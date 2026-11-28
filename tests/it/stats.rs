@@ -507,3 +507,30 @@ fn the_kind_filter_keeps_only_that_kind() {
     assert_eq!(board.rows[0].n, 1);
     assert_eq!(board.rows[1].kind.as_deref(), Some("test"));
 }
+
+#[test]
+fn a_job_from_before_v0_2_with_no_model_and_no_report_doesnt_break_it() {
+    let mut old = job("m", Some("test"), JobStatus::Running, 0, JobStatus::Running);
+    old.state.model = None;
+    old.state.server = None;
+    old.report = None;
+
+    let board = Scoreboard::from_jobs(&[old], GroupBy::Model, None);
+
+    assert_eq!(board.rows[0].key, "? @ ?");
+    assert_eq!(board.rows[0].n, 0, "still running: it counts nowhere");
+}
+
+#[test]
+fn money_spent_counts_even_when_the_job_ended_in_an_error() {
+    let mut failed = job("m", Some("fix"), JobStatus::Error, 0, JobStatus::Error);
+    failed.report.as_mut().unwrap().cost = Some(0.25);
+    let mut passed = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Passed);
+    passed.report.as_mut().unwrap().cost = Some(0.5);
+
+    let board = Scoreboard::from_jobs(&[failed, passed], GroupBy::Model, None);
+
+    let all = &board.rows[0];
+    assert_eq!((all.n, all.errors), (1, 1));
+    assert_eq!(all.cost, Some(0.75));
+}

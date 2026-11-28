@@ -409,15 +409,16 @@ impl Scoreboard {
 fn group_key(job: &JobRecord, by: GroupBy) -> String {
     match by {
         GroupBy::Model => {
+            // Jobs from before v0.2 have no model in their state: their report has it (and a job
+            // that never got a report, nothing).
             let (model, server) = match (&job.state.model, &job.state.server) {
                 (Some(model), Some(server)) => (model.clone(), server.clone()),
-                _ => {
-                    let report = job
-                        .report
+                _ => (
+                    job.report
                         .as_ref()
-                        .expect("a job without a model has a report");
-                    (report.model.clone(), "?".to_string())
-                }
+                        .map_or("?".to_string(), |r| r.model.clone()),
+                    "?".to_string(),
+                ),
             };
             format!("{model} @ {server}")
         }
@@ -465,6 +466,10 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
     for job in group {
         let state = &job.state;
         let report = job.report.as_ref();
+        // Money spent counts whatever came of the job, errors too.
+        if let Some(c) = report.and_then(|r| r.cost) {
+            *cost.get_or_insert(0.0) += c;
+        }
         if state.status == JobStatus::Error || report.is_some_and(|r| r.status == JobStatus::Error)
         {
             errors += 1;
@@ -487,9 +492,6 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
         }
         minutes += report.duration_s / 60.0;
         tokens += report.tokens.input + report.tokens.output;
-        if let Some(c) = report.cost {
-            *cost.get_or_insert(0.0) += c;
-        }
         if job
             .order
             .as_ref()
