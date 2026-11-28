@@ -52,6 +52,11 @@ pub const COMMANDS: &[SlashCommand] = &[
         about: "which model does each role, on which server",
     },
     SlashCommand {
+        name: "stats",
+        args: "",
+        about: "the scoreboard: which model does which kind of order well",
+    },
+    SlashCommand {
         name: "guide",
         args: "",
         about: "the guide your agent reads",

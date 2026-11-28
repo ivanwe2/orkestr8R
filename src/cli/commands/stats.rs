@@ -38,7 +38,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
         && !KINDS.contains(&kind.as_str())
         && kind != "other"
     {
-        bail!("--kind: {kind} isn't one of {}, …", KINDS.join(", "));
+        bail!("--kind: {kind} isn't one of {}, other", KINDS.join(", "));
     }
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
     let root = git.repo_root(&ctx.cwd).await?;
@@ -76,10 +76,20 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
     if board.rows.is_empty() {
         ctx.say("no finished jobs yet");
     } else {
-        let key_width = board.rows.iter().map(|r| r.key.len()).max().unwrap_or(0);
+        // Wide enough for the header too.
+        let key_width = board
+            .rows
+            .iter()
+            .map(|r| r.key.chars().count())
+            .max()
+            .unwrap_or(0)
+            .max("model @ server".len());
         ctx.say(&format!(
             "{:<w$}  {:<11}  {:>4}  {:>8}  {:>7}  {:>8}  {:>8}  {:>7}  {:>7}  {:>4}",
-            "key",
+            match args.by {
+                By::Model => "model @ server",
+                By::Role => "role",
+            },
             "kind",
             "n",
             "1st try",

@@ -1254,7 +1254,7 @@ fn draw_pager(frame: &mut Frame, app: &App, pager: &Pager, area: Rect) {
                 PagerKind::Diff => t.fg(diff_color(t, &line)),
                 PagerKind::Logs => t.fg(logs_color(t, &line)),
                 PagerKind::Doctor => t.fg(doctor_color(t, &line)),
-                PagerKind::Models => t.fg(t.text),
+                PagerKind::Models | PagerKind::Stats => t.fg(t.text),
                 PagerKind::Guide => guide_style(t, &line),
                 PagerKind::Help => help_style(t, &line),
             };

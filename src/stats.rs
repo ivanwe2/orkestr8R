@@ -354,7 +354,8 @@ pub struct ScoreRow {
     pub passed: Option<f64>,
     /// Applied, over applied + discarded (write orders only).
     pub applied: Option<f64>,
-    /// Mean wall time of the jobs in `n`, in minutes.
+    /// Mean wall time of the jobs in `n` that recorded one (reports from before v0.1.1 have none), in
+    /// minutes.
     pub avg_minutes: Option<f64>,
     /// Mean tokens in + out of the jobs in `n`.
     pub avg_tokens: Option<f64>,
@@ -462,6 +463,7 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
     let mut applied = 0u32;
     let mut discarded = 0u32;
     let mut minutes = 0.0;
+    let mut timed = 0u32;
     let mut tokens = 0u64;
     let mut cost = None;
     let mut errors = 0u32;
@@ -493,7 +495,11 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
                 first_try += 1;
             }
         }
-        minutes += report.duration_s / 60.0;
+        // Old reports have no duration (0): left out, not counted as instant.
+        if report.duration_s > 0.0 {
+            minutes += report.duration_s / 60.0;
+            timed += 1;
+        }
         tokens += report.tokens.input + report.tokens.output;
         if job
             .order
@@ -515,7 +521,7 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
         first_try: (n > 0).then(|| first_try as f64 / n as f64),
         passed: (n > 0).then(|| passed as f64 / n as f64),
         applied: (applied + discarded > 0).then(|| applied as f64 / (applied + discarded) as f64),
-        avg_minutes: (n > 0).then(|| minutes / n as f64),
+        avg_minutes: (timed > 0).then(|| minutes / f64::from(timed)),
         avg_tokens: (n > 0).then(|| tokens as f64 / n as f64),
         cost,
         errors,

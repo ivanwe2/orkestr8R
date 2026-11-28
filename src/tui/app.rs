@@ -125,6 +125,7 @@ pub enum Action {
     },
     Doctor,
     Models,
+    Stats,
     Guide,
     InstallSkill {
         agents: Vec<Agent>,
@@ -142,6 +143,7 @@ impl Action {
             Action::Apply { job, .. } => vec!["apply".into(), job.clone()],
             Action::Doctor => vec!["doctor".into()],
             Action::Models => vec!["models".into()],
+            Action::Stats => vec!["stats".into()],
             Action::Guide => vec!["guide".into()],
             Action::InstallSkill { agents } => ["skill", "install"]
                 .into_iter()
@@ -169,6 +171,7 @@ impl Action {
             Action::Discard { job } => format!("discarding {job}…"),
             Action::Doctor => "checking the config, the server and tool calling…".into(),
             Action::Models => "reading the models…".into(),
+            Action::Stats => "adding up the scoreboard…".into(),
             Action::Guide => "reading the guide…".into(),
             Action::InstallSkill { .. } => "installing the skill…".into(),
             Action::Quit | Action::Refresh => String::new(),
@@ -226,6 +229,7 @@ pub enum PagerKind {
     Logs,
     Doctor,
     Models,
+    Stats,
     Guide,
     Help,
 }
@@ -237,6 +241,7 @@ impl PagerKind {
             PagerKind::Logs => "TRANSCRIPT",
             PagerKind::Doctor => "DOCTOR",
             PagerKind::Models => "MODELS",
+            PagerKind::Stats => "SCOREBOARD",
             PagerKind::Guide => "THE AGENTS' GUIDE",
             PagerKind::Help => "HELP",
         }
@@ -619,6 +624,7 @@ impl App {
             "skill" => self.open_picker(),
             "doctor" => return Some(Action::Doctor),
             "models" => return Some(Action::Models),
+            "stats" => return Some(Action::Stats),
             "guide" => return Some(Action::Guide),
             "theme" => {
                 let name = match arg.as_deref() {
@@ -761,6 +767,7 @@ impl App {
         let shown = match action {
             Action::Doctor => Some(PagerKind::Doctor),
             Action::Models => Some(PagerKind::Models),
+            Action::Stats => Some(PagerKind::Stats),
             Action::Guide => Some(PagerKind::Guide),
             _ => None,
         };
@@ -814,7 +821,12 @@ impl App {
                     Tone::Good,
                 );
             }
-            Action::Doctor | Action::Models | Action::Guide | Action::Quit | Action::Refresh => {}
+            Action::Doctor
+            | Action::Models
+            | Action::Stats
+            | Action::Guide
+            | Action::Quit
+            | Action::Refresh => {}
         }
     }
 }

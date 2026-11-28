@@ -702,3 +702,16 @@ async fn stats_all_reads_every_repo_that_ran_a_job() {
     let lines: Vec<&str> = repos.lines().collect();
     assert_eq!(lines.len(), 2, "{repos}");
 }
+
+#[test]
+fn reports_with_no_duration_are_left_out_of_the_average() {
+    // From before reports had `duration_s`: 0, not an instant job.
+    let mut old = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+    old.report.as_mut().unwrap().duration_s = 0.0;
+    let timed = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+
+    let board = Scoreboard::from_jobs(&[old, timed], GroupBy::Model, None);
+
+    assert_eq!(board.rows[0].n, 2);
+    assert_eq!(board.rows[0].avg_minutes, Some(10.0));
+}
