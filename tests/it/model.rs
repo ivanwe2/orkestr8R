@@ -321,6 +321,7 @@ async fn an_unreachable_server_is_an_error() {
     let server = ServerConfig {
         url: unreachable_url().await,
         key_env: None,
+        ..Default::default()
     };
     let role = RoleConfig {
         model: "m".into(),

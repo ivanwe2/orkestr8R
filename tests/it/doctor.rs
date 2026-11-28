@@ -177,6 +177,12 @@ async fn models_lists_the_roles() {
     assert_eq!(grunt["key_set"], false);
     assert!(grunt.get("test").is_none());
     assert!(server.requests().is_empty(), "no request without --test");
+    // the server: a local one runs one job at a time unless it says otherwise
+    let box_server = &result["data"]["servers"][0];
+    assert_eq!(box_server["name"], "box");
+    assert_eq!(box_server["place"], "local");
+    assert_eq!(box_server["max_concurrent"], 1);
+    assert_eq!(box_server["default"], true);
 }
 
 #[tokio::test]

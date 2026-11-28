@@ -109,6 +109,8 @@ examples below leave `ts` out after the first two.
 | `finish` | the grunt called `finish` |
 | `check` | every check: command, exit code, seconds, last lines |
 | `repair` | a repair turn starts |
+| `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
+| `slot` | got a slot after waiting: `server`, `waited_s` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
@@ -212,7 +214,13 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 ```
 
 - `servers.<name>`: `url` (OpenAI-compatible, ending in `/v1`); `key_env`, the variable holding the
-  API key (only from the user file: a repo can't send your key elsewhere).
+  API key (only from the user file: a repo can't send your key elsewhere); `max_concurrent`, how
+  many jobs it runs at once (llama.cpp's `--parallel N`). The rest wait their turn, first come first
+  served, as `queued`. Left out: 1 for a local server (one GPU), no limit for a cloud one. The queue
+  is shared by every repo on the machine (it lives in the state dir: `ORK_STATE_DIR`, else
+  `%LOCALAPPDATA%\orkestr8r` on Windows, `$XDG_STATE_HOME/orkestr8r` or `~/.local/state/orkestr8r`),
+  so set it in your user file. On llama-swap, jobs on different models swap the loaded model on
+  every request: keep it at 1 there unless the models share a group.
 - `roles.<name>`: `server`, `model`; `context_tokens` (32768), `temperature` (0.2),
   `max_output_tokens` (8192).
   - `thinking`: `true`/`false` turns a reasoning model's thinking on or off; left out, the server's

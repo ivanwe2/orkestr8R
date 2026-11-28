@@ -18,10 +18,11 @@ use tokio_util::sync::CancellationToken;
 use crate::cli::{CommandResult, exit};
 use crate::config::OrkConfig;
 use crate::env::Env;
-use crate::events::{CompositeSink, EventSink, FileSink};
+use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, Report};
+use crate::queue::{self, Queue};
 use crate::runs::RunService;
 
 /// How often the ticker looks for a cancel request.
@@ -72,6 +73,36 @@ async fn run(
     let order = store.load_order(id)?;
     let role_name = order.role_name().to_string();
     let (client, role) = ModelClient::for_role(config, &role_name, env)?;
+
+    // Wait for a slot on the role's server, in turn: still `queued` while it waits. The slot is
+    // held until this function returns, so the whole run counts against the server's limit.
+    let _slot = match (
+        config.servers.get(&role.server).and_then(queue::limit),
+        queue::state_dir(env),
+    ) {
+        (Some(max), Some(state_dir)) => {
+            let server = &config.servers[&role.server];
+            let queue = Queue::new(&state_dir, &server.url);
+            let ticket = queue::ticket_name(store.root(), id);
+            let granted = queue
+                .acquire(max, &ticket, &token, |ahead| {
+                    events.emit(&OrkEvent::Queued {
+                        server: role.server.clone(),
+                        ahead,
+                        max,
+                    });
+                })
+                .await?;
+            if let Some(waited) = granted.waited {
+                events.emit(&OrkEvent::Slot {
+                    server: role.server.clone(),
+                    waited_s: (waited.as_secs_f64() * 10.0).round() / 10.0,
+                });
+            }
+            Some(granted.slot)
+        }
+        _ => None,
+    };
     let job = store.start(id)?;
     let service = RunService {
         model: &client,
