@@ -82,6 +82,8 @@ pub fn spawn_detached(
         const ACCESS_DENIED: i32 = 5;
         let flags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
 
+        // Before anything is spawned: our own stdout (an agent's pipe) must not go to the worker.
+        super::no_inherit::keep_std_handles();
         let (stdout, stderr) = open_log()?;
         let mut free = command(stdout, stderr);
         free.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
