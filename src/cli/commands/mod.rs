@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod models;
 pub mod run;
 pub mod skill;
+pub mod stats;
 pub mod tui;
 pub mod work;
 

@@ -19,6 +19,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--max-tokens N] [--base head|worktree|JOB] [--detach]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
+ork stats [--by model|role] [--kind KIND] [--all]
+                                           the scoreboard: per model (or role) and kind, how often its jobs pass and land
 ork status JOB                             one job: status, the last event while running, the report when done
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run

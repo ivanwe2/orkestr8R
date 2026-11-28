@@ -360,6 +360,38 @@ impl JobStore {
     }
 }
 
+/// The repos that have run a job on this machine, one per line in `state_dir/repos.txt`: what
+/// `ork stats --all` reads.
+pub fn remember_repo(state_dir: &Path, root: &Path) -> anyhow::Result<()> {
+    let line = root.display().to_string();
+    let path = state_dir.join("repos.txt");
+    std::fs::create_dir_all(state_dir)
+        .with_context(|| format!("creating {}", state_dir.display()))?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.lines().any(|l| l == line) {
+        return Ok(());
+    }
+    let mut text = existing;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    write_atomic(&path, text.as_bytes())
+}
+
+/// The repos in `state_dir/repos.txt`, one per line (empty lines skipped); empty when the file is
+/// missing.
+pub fn known_repos(state_dir: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(state_dir.join("repos.txt")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Writes the whole file or nothing: into `<file>.tmp`, then a rename over the old one (atomic on
 /// one filesystem). A crash mid-write leaves the old file whole and a stray `.tmp` behind.
 fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
