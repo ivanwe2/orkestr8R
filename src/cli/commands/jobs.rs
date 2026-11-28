@@ -137,7 +137,8 @@ pub fn job_result(store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
         JobStatus::Error => exit::ERROR,
         _ => exit::OK,
     };
-    let mut result = CommandResult::new(state.status.as_str(), code).with_data(json!({ "state": state }));
+    let mut result =
+        CommandResult::new(state.status.as_str(), code).with_data(json!({ "state": state }));
     result.job = Some(state.id.clone());
     result.report = report;
     if state.status == JobStatus::Error {

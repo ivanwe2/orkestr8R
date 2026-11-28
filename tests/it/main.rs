@@ -7,6 +7,7 @@ mod background;
 mod checks;
 mod config;
 mod doctor;
+mod follow;
 mod git;
 mod grunt;
 mod guide;

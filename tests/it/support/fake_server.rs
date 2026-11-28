@@ -83,6 +83,13 @@ impl Script {
         self
     }
 
+    /// `other`'s replies after these: the script of a second run on the same server. (Its call
+    /// ids start again at `call_1`: each run is its own conversation.)
+    pub fn then(mut self, other: Script) -> Self {
+        self.steps.extend(other.steps);
+        self
+    }
+
     /// The next reply comes `ms` milliseconds late.
     pub fn delay(mut self, ms: u64) -> Self {
         self.steps.push(Step::Delay(Duration::from_millis(ms)));

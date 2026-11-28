@@ -3,6 +3,7 @@
 use std::io::{Read, Seek};
 use std::time::Duration;
 
+use anyhow::Context;
 use clap::Args;
 use serde_json::{Value, json};
 
@@ -31,26 +32,33 @@ pub struct WaitArgs {
 pub async fn watch(ctx: &CliContext, args: super::jobs::JobArg) -> anyhow::Result<CommandResult> {
     let (_, _, store) = open(ctx).await?;
     let id = job_id(&args.job);
+    // An unknown job is an error that says so, not a missing file.
+    store.load(id)?;
     let events = store.paths(id).events;
 
-    let mut file = std::fs::File::open(&events)?;
+    let mut file = std::fs::File::open(&events)
+        .with_context(|| format!("job {id} has no events yet ({})", events.display()))?;
     let mut offset: u64 = 0;
-    let mut pending = String::new();
+    // Bytes, not text, until a line is whole: a read can end inside a multi-byte character.
+    let mut pending: Vec<u8> = Vec::new();
     loop {
-        // What was added since the last read.
+        // The status first, then the read: a job that had ended before the read has written
+        // everything by then, so nothing written after the status check is lost.
+        let ended = !store.load(id)?.status.is_live();
+        // What was added since the last read; the offset moves by what was read (the file may
+        // have grown since).
         let mut chunk = Vec::new();
         file.seek(std::io::SeekFrom::Start(offset))?;
         file.read_to_end(&mut chunk)?;
-        offset = file.metadata()?.len();
-        pending.push_str(&String::from_utf8_lossy(&chunk));
+        offset += chunk.len() as u64;
+        pending.extend_from_slice(&chunk);
         // A line still being written doesn't end in `\n` yet: hold it back for the next read.
-        let held = pending
-            .rsplit_once('\n')
-            .map(|(_, rest)| rest.len())
-            .unwrap_or(pending.len());
-        let complete = pending[..pending.len() - held].to_string();
-        pending = pending[pending.len() - held..].to_string();
-        for line in complete.lines() {
+        let whole = pending
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |i| i + 1);
+        let complete: Vec<u8> = pending.drain(..whole).collect();
+        for line in String::from_utf8_lossy(&complete).lines() {
             if line.trim().is_empty() {
                 continue;
             }
@@ -65,9 +73,9 @@ pub async fn watch(ctx: &CliContext, args: super::jobs::JobArg) -> anyhow::Resul
             }
         }
 
-        let state = store.load(id)?;
-        if !state.status.is_live() && pending.is_empty() {
-            return Ok(job_result(&store, id)?);
+        // Ended: what's left without a newline will never be finished (a writer killed mid-line).
+        if ended {
+            return job_result(&store, id);
         }
         tokio::select! {
             _ = ctx.cancel.cancelled() => {
@@ -90,88 +98,62 @@ pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandRes
         .timeout
         .map(|s| tokio::time::Instant::now() + Duration::from_secs(s));
 
+    // An unknown job is an error at once, not after the wait.
+    for id in &ids {
+        store.load(id)?;
+    }
     loop {
-        let results: Vec<CommandResult> = ids
-            .iter()
-            .map(|id| job_result(&store, id))
-            .collect::<anyhow::Result<_>>()?;
-        let live: Vec<&str> = ids
-            .iter()
-            .zip(results.iter())
-            .filter(|(_, r)| {
-                r.data.as_ref().unwrap()["state"]["status"]
-                    .as_str()
-                    .is_some_and(|s| matches!(s, "queued" | "running"))
-            })
-            .map(|(id, _)| *id)
-            .collect();
-
-        if ids.len() == 1 {
-            if live.is_empty() {
-                return Ok(results[0].clone());
+        let mut live = Vec::new();
+        let mut results = Vec::new();
+        for id in &ids {
+            if store.load(id)?.status.is_live() {
+                live.push(*id);
             }
-        } else if args.any {
-            if let Some((id, result)) = ids
-                .iter()
-                .zip(results.iter())
-                .find(|(id, _)| !live.contains(id))
-            {
-                let mut result = result.clone();
-                let waiting: Vec<&str> = live.iter().copied().filter(|live_id| live_id != id).collect();
-                result.data.as_mut().unwrap()["waiting"] = json!(waiting);
-                return Ok(result);
-            }
-        } else if live.is_empty() {
-            let jobs: Vec<Value> = results
-                .iter()
-                .zip(ids.iter())
-                .map(|(r, id)| {
-                    json!({
-                        "job": id,
-                        "status": r.status,
-                        "exit_code": r.exit_code,
-                        "report": r.report,
-                    })
-                })
-                .collect();
-            let code = if results.iter().any(|r| r.status == "error") {
-                exit::ERROR
-            } else if results
-                .iter()
-                .any(|r| matches!(r.status.as_str(), "failed_checks" | "gave_up"))
-            {
-                exit::CHECKS_FAILED
-            } else {
-                exit::OK
-            };
-            return Ok(CommandResult::new("ok", code).with_data(json!({ "jobs": jobs })));
+            results.push(job_result(&store, id)?);
         }
 
-        // The deadline passed, or Ctrl+C: the current state, marked `timed_out`.
-        let done = deadline.is_some_and(|d| tokio::time::Instant::now() >= d)
-            || ctx.cancel.is_cancelled();
+        if ids.len() == 1 && live.is_empty() {
+            return Ok(results.remove(0));
+        }
+        if ids.len() > 1 && args.any {
+            if let Some(i) = ids.iter().position(|id| !live.contains(id)) {
+                let mut result = results.remove(i);
+                if let Some(data) = result.data.as_mut() {
+                    data["waiting"] = json!(live);
+                }
+                return Ok(result);
+            }
+        } else if ids.len() > 1 && live.is_empty() {
+            // The worst of them decides the exit code: an error, then failed checks.
+            let code = results
+                .iter()
+                .map(|r| r.exit_code)
+                .find(|code| *code == exit::ERROR)
+                .or_else(|| {
+                    results
+                        .iter()
+                        .map(|r| r.exit_code)
+                        .find(|code| *code == exit::CHECKS_FAILED)
+                })
+                .unwrap_or(exit::OK);
+            return Ok(CommandResult::new("ok", code).with_data(jobs_data(&ids, &results)));
+        }
+
+        // The deadline passed, or Ctrl+C: the state as it is, marked `timed_out`, exit 0.
+        let done =
+            deadline.is_some_and(|d| tokio::time::Instant::now() >= d) || ctx.cancel.is_cancelled();
         if done {
-            let mut data = if ids.len() == 1 {
-                let mut result = results[0].clone();
+            let mut result = if ids.len() == 1 {
+                let mut result = results.remove(0);
                 result.exit_code = exit::OK;
-                result.data.take()
+                result
             } else {
-                let jobs: Vec<Value> = results
-                    .iter()
-                    .zip(ids.iter())
-                    .map(|(r, id)| {
-                        json!({
-                            "job": id,
-                            "status": r.status,
-                            "exit_code": r.exit_code,
-                            "report": r.report,
-                        })
-                    })
-                    .collect();
-                Some(json!({ "jobs": jobs }))
+                CommandResult::ok_with(jobs_data(&ids, &results))
             };
-            data.as_mut().unwrap()["timed_out"] = json!(true);
-            return Ok(CommandResult::ok_with(data.unwrap()));
+            if let Some(data) = result.data.as_mut() {
+                data["timed_out"] = json!(true);
+            }
+            return Ok(result);
         }
 
         tokio::select! {
@@ -179,6 +161,23 @@ pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandRes
             _ = tokio::time::sleep(Duration::from_millis(500)) => {}
         }
     }
+}
+
+/// `data.jobs` for several jobs: each one's status, exit code and report.
+fn jobs_data(ids: &[&str], results: &[CommandResult]) -> Value {
+    let jobs: Vec<Value> = ids
+        .iter()
+        .zip(results)
+        .map(|(id, r)| {
+            json!({
+                "job": id,
+                "status": r.status,
+                "exit_code": r.exit_code,
+                "report": r.report,
+            })
+        })
+        .collect();
+    json!({ "jobs": jobs })
 }
 
 /// The repo's git and job store, from wherever in the repo `ork` runs.
