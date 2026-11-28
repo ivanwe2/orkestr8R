@@ -139,6 +139,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off.
 - `ork models [--test]`: which model does each role, on which server; `--test` measures the speed.
+- A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
+  a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
+  `worktree.setup`; a check that fails with "module not found" or the like is the hint.
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
   worktree.

@@ -43,6 +43,9 @@ impl RunService<'_> {
         cancel: CancellationToken,
     ) -> anyhow::Result<Report> {
         let worktree = store.worktree_path(&job.id);
+        // Its links and copies (`worktree.link`): never committed, removed before the worktree.
+        let links = crate::worktree::load(&store.paths(&job.id).links);
+        let leave_out: Vec<String> = links.iter().map(|l| l.path.clone()).collect();
         // The report's counts (tool calls, files read) come from the events as they pass.
         let counted = Counted {
             inner: self.events,
@@ -77,7 +80,7 @@ impl RunService<'_> {
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
         let message = format!("ork({}): {}", job.id, first_line(&order.goal));
-        if let Err(err) = git.commit_all(&ctx.root, &message).await {
+        if let Err(err) = git.commit_all(&ctx.root, &message, &leave_out).await {
             self.events.emit(&OrkEvent::Warning {
                 code: "commit_failed".into(),
                 message: format!("{err:#}"),
@@ -111,11 +114,14 @@ impl RunService<'_> {
             let baseline = async {
                 git.worktree_add_detached(store.root(), &dir, &job.base_sha)
                     .await?;
+                // The same links as the job's, so the check finds what it found there.
+                let (base_links, _) =
+                    crate::worktree::make(store.root(), &dir, &self.config.worktree.link);
                 let run = judge
                     .runner
                     .run(std::slice::from_ref(&failure.cmd), &dir, &Quiet, &cancel)
                     .await;
-                let _ = git.worktree_remove(store.root(), &dir).await;
+                let _ = crate::worktree::remove(&git, store.root(), &dir, &base_links).await;
                 run
             };
             match baseline.await {
@@ -178,7 +184,7 @@ impl RunService<'_> {
         // branch go now; the job's files (the report, the logs) stay.
         if readonly {
             let cleaned = async {
-                git.worktree_remove(store.root(), &worktree).await?;
+                crate::worktree::remove(&git, store.root(), &worktree, &links).await?;
                 git.branch_delete(store.root(), &job.branch, true).await
             };
             if let Err(err) = cleaned.await {

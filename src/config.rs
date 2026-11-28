@@ -21,6 +21,18 @@ pub struct OrkConfig {
     pub defaults: DefaultsConfig,
     /// Files the grunt's tools never read or write, beyond the built-in list (src/secrets.rs).
     pub secrets: SecretsConfig,
+    /// What a job's worktree gets beyond git's files.
+    pub worktree: WorktreeConfig,
+}
+
+/// `link`: untracked paths of your checkout a job's worktree needs (`node_modules`, `.venv`,
+/// `.env`): directories are linked, files copied. `setup`: commands run in the worktree before the
+/// job starts (`npm ci`), allowed by `allow_commands` like checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorktreeConfig {
+    pub link: Vec<String>,
+    pub setup: Vec<String>,
 }
 
 /// `deny` adds secret-file patterns (from any config file; they add up); `allow` makes exceptions,
@@ -440,6 +452,11 @@ impl OrkConfig {
                 if let Err(err) = crate::secrets::check_pattern(pattern) {
                     problems.push(format!("secrets.{key}: {pattern}: {err}"));
                 }
+            }
+        }
+        for path in &self.worktree.link {
+            if let Some(problem) = crate::worktree::link_problem(path) {
+                problems.push(format!("worktree.link: {path}: {problem}"));
             }
         }
         for (name, server) in &self.servers {

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::checks::CheckRunner;
 use crate::cli::{CommandResult, exit};
 use crate::config::OrkConfig;
 use crate::env::Env;
@@ -22,6 +23,7 @@ use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, Report};
+use crate::process::{CommandPolicy, ProcessRunner};
 use crate::queue::{self, Queue};
 use crate::runs::RunService;
 
@@ -74,6 +76,10 @@ async fn run(
     let role_name = order.role_name().to_string();
     let (client, role) = ModelClient::for_role(config, &role_name, env)?;
 
+    // The worktree's extras first: links to your checkout's untracked directories, then the
+    // setup commands. Before the slot: an `npm ci` needs no GPU, so it doesn't hold one.
+    prepare(store, id, config, env, events, &token).await?;
+
     // Wait for a slot on the role's server, in turn: still `queued` while it waits. The slot is
     // held until this function returns, so the whole run counts against the server's limit.
     let _slot = match (
@@ -113,6 +119,61 @@ async fn run(
         events,
     };
     service.run(&order, &job, store, token).await
+}
+
+/// `worktree.link` and `worktree.setup`: the links (recorded in `links.json`, for whoever removes
+/// the worktree), then each setup command in the worktree, one `setup` event each. A failing one
+/// ends the job as `error` before any model request.
+async fn prepare(
+    store: &JobStore,
+    id: &str,
+    config: &OrkConfig,
+    env: &Env,
+    events: &dyn EventSink,
+    token: &CancellationToken,
+) -> anyhow::Result<()> {
+    let worktree = store.worktree_path(id);
+    let wanted = &config.worktree;
+    if !wanted.link.is_empty() {
+        let (links, skipped) = crate::worktree::make(store.root(), &worktree, &wanted.link);
+        for message in skipped {
+            events.emit(&OrkEvent::Warning {
+                code: "link_skipped".into(),
+                message,
+            });
+        }
+        crate::worktree::save(&store.paths(id).links, &links)?;
+    }
+    if wanted.setup.is_empty() {
+        return Ok(());
+    }
+    let runner = CheckRunner::new(
+        CommandPolicy::new(&config.allow_commands),
+        ProcessRunner::new(env.clone()),
+        Duration::from_secs(config.defaults.check_timeout_seconds),
+    );
+    // The runner's own `check` events aren't wanted: these are `setup` events.
+    let run = runner
+        .run(&wanted.setup, &worktree, &NoEvents, token)
+        .await?;
+    for result in &run.results {
+        events.emit(&OrkEvent::Setup {
+            cmd: result.cmd.clone(),
+            exit: result.exit,
+            seconds: result.seconds,
+            tail: result.tail.clone(),
+        });
+    }
+    if let Some(failure) = run.failure {
+        anyhow::bail!("setup: {} exited {}", failure.cmd, failure.exit);
+    }
+    Ok(())
+}
+
+struct NoEvents;
+
+impl EventSink for NoEvents {
+    fn emit(&self, _event: &OrkEvent) {}
 }
 
 /// Once a second: a cancel request cancels the job's token; every tenth tick, the heartbeat.

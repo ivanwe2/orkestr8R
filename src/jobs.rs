@@ -100,6 +100,8 @@ pub struct JobPaths {
     pub heartbeat: PathBuf,
     /// Present when someone asked the job to stop (`ork cancel`); the job watches for it.
     pub cancel: PathBuf,
+    /// The links and copies made in its worktree (`worktree.link`), for whoever removes it.
+    pub links: PathBuf,
 }
 
 /// The jobs of one repository.
@@ -132,6 +134,7 @@ impl JobStore {
             report: dir.join("report.json"),
             heartbeat: dir.join("heartbeat"),
             cancel: dir.join("cancel"),
+            links: dir.join("links.json"),
             dir,
         }
     }

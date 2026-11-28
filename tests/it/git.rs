@@ -46,11 +46,14 @@ async fn a_worktree_is_made_from_head_on_its_own_branch() {
 async fn commit_all_returns_none_when_nothing_changed() {
     let (_repo, git, base, worktree) = repo_with_worktree("ab23").await;
 
-    assert_eq!(git.commit_all(&worktree, "nothing").await.unwrap(), None);
+    assert_eq!(
+        git.commit_all(&worktree, "nothing", &[]).await.unwrap(),
+        None
+    );
 
     std::fs::write(worktree.join("src/new.rs"), "pub fn two() {}\n").unwrap();
     let sha = git
-        .commit_all(&worktree, "ork(ab23): add two")
+        .commit_all(&worktree, "ork(ab23): add two", &[])
         .await
         .unwrap()
         .unwrap();
@@ -69,7 +72,9 @@ async fn commits_are_made_by_orkestr8r() {
     let (_repo, git, _, worktree) = repo_with_worktree("ab23").await;
     std::fs::write(worktree.join("x.txt"), "x\n").unwrap();
 
-    git.commit_all(&worktree, "ork(ab23): x").await.unwrap();
+    git.commit_all(&worktree, "ork(ab23): x", &[])
+        .await
+        .unwrap();
 
     assert_eq!(
         last_commit(&worktree).trim(),
@@ -86,7 +91,7 @@ async fn num_stat_counts_lines_and_binary_files_as_zero() {
     )
     .unwrap();
     std::fs::write(worktree.join("logo.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
-    git.commit_all(&worktree, "change").await.unwrap();
+    git.commit_all(&worktree, "change", &[]).await.unwrap();
 
     let mut changes = git.num_stat(&repo.path, &base, "ork/ab23").await.unwrap();
     changes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -114,7 +119,7 @@ async fn num_stat_counts_lines_and_binary_files_as_zero() {
 async fn a_no_ff_merge_makes_a_merge_commit() {
     let (repo, git, _, worktree) = repo_with_worktree("ab23").await;
     std::fs::write(worktree.join("src/new.rs"), "pub fn two() {}\n").unwrap();
-    git.commit_all(&worktree, "add two").await.unwrap();
+    git.commit_all(&worktree, "add two", &[]).await.unwrap();
 
     git.merge(&repo.path, "ork/ab23", false, "ork(ab23): add two")
         .await
@@ -137,7 +142,7 @@ async fn a_no_ff_merge_makes_a_merge_commit() {
 async fn a_squash_merge_makes_one_plain_commit() {
     let (repo, git, _, worktree) = repo_with_worktree("ab23").await;
     std::fs::write(worktree.join("src/new.rs"), "pub fn two() {}\n").unwrap();
-    git.commit_all(&worktree, "add two").await.unwrap();
+    git.commit_all(&worktree, "add two", &[]).await.unwrap();
 
     git.merge(&repo.path, "ork/ab23", true, "ork(ab23): add two")
         .await
@@ -161,7 +166,7 @@ async fn a_conflict_aborts_and_changes_nothing() {
             "pub fn one() -> i32 {\n    2\n}\n",
         )
         .unwrap();
-        git.commit_all(&worktree, "two on the branch")
+        git.commit_all(&worktree, "two on the branch", &[])
             .await
             .unwrap();
         repo.write("src/calc.rs", "pub fn one() -> i32 {\n    3\n}\n");

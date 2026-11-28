@@ -152,6 +152,7 @@ examples below leave `ts` out after the first two.
 | `repair` | a repair turn starts |
 | `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
 | `slot` | got a slot after waiting: `server`, `waited_s` |
+| `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
@@ -279,6 +280,19 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   depth) and adds up over the files; `allow` makes exceptions and counts only from your own file (a
   repo's is dropped with an `allow_ignored` warning). Order `paths` and `ork ask --path` refuse them
   too. Commands and checks aren't covered: they can read anything.
+- `worktree`: what a job's worktree needs beyond git's files (it has only tracked files).
+  - `link`: untracked paths of your checkout, relative to the repo, inside it, not `.git` or
+    `.ork`. A directory is linked (a symlink on Unix, a junction on Windows: no admin rights
+    needed), so the checks use your installed `node_modules` or venv; a file is copied (`.env`,
+    for the checks: the grunt's tools still refuse it). A path your checkout lacks, or the worktree
+    has already (a tracked file), is skipped with `link_skipped`. Links are never committed and are
+    removed before the worktree (by apply, discard and the read-only cleanup), so what they point
+    to is never touched; they're recorded in `.ork/jobs/<id>/links.json`. The check on the base
+    commit (`failing_before`) gets them too.
+  - `setup`: commands run in the worktree, in order, before the job starts (and before it waits
+    for a slot), e.g. `npm ci`. Allowed by `allow_commands` and found on PATH at submit, like
+    checks; each gives a `setup` event; one that fails ends the job as `error`
+    (`setup: npm ci exited 1`) before any model request. Timeout: `check_timeout_seconds`.
 - `defaults`: the limits an order doesn't set; `max_tokens` has no default.
 
 ## MCP tools
