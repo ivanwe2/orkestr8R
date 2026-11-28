@@ -83,6 +83,17 @@ pub enum OrkEvent {
     Repair {
         attempt: u32,
     },
+    /// Waiting for a slot on a server that's full; again whenever the number ahead changes.
+    Queued {
+        server: String,
+        ahead: u32,
+        max: u32,
+    },
+    /// Got a slot, after waiting.
+    Slot {
+        server: String,
+        waited_s: f64,
+    },
     Warning {
         code: String,
         message: String,
@@ -347,6 +358,12 @@ impl EventSink for HumanSink {
                 })
             }
             OrkEvent::Repair { attempt } => Some(format!("  repair {attempt}")),
+            OrkEvent::Queued { server, ahead, max } => {
+                Some(format!("  queued for {server} (max {max}): {ahead} ahead"))
+            }
+            OrkEvent::Slot { server, waited_s } => {
+                Some(format!("  slot on {server} after {waited_s:.1}s"))
+            }
             OrkEvent::Warning { code, message } => Some(format!("  warning {code}: {message}")),
             OrkEvent::Result {
                 status,

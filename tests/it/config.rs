@@ -193,6 +193,7 @@ fn the_api_key_comes_from_the_environment_only() {
     let server = config::ServerConfig {
         url: "http://box/v1".into(),
         key_env: Some("LLAMA_API_KEY".into()),
+        ..Default::default()
     };
 
     assert_eq!(config::api_key(&server, &Env::default()), None);
