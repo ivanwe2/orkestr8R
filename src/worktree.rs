@@ -49,7 +49,14 @@ pub fn link_problem(path: &str) -> Option<String> {
     for part in rel.components() {
         match part {
             Component::Normal(name) => {
-                first.get_or_insert(name.to_string_lossy().to_lowercase());
+                let name = name.to_string_lossy();
+                // Windows reads `.git.` and `.git ` as `.git`, and `a:b` as a stream of `a`: names
+                // it would rewrite are refused, so what's checked is what's opened. (8.3 short
+                // names like `GIT~1` are caught by `make`, on the real path.)
+                if (name.ends_with(['.', ' ']) && name != ".") || name.contains(':') {
+                    return Some("must be a plain path (no trailing dot or space, no `:`)".into());
+                }
+                first.get_or_insert(name.to_lowercase());
             }
             Component::CurDir => {}
             _ => return Some("must stay inside the repo (no `..`)".into()),
@@ -75,6 +82,12 @@ pub fn make(root: &Path, worktree: &Path, paths: &[String]) -> (Vec<Link>, Vec<S
             skipped.push(format!("{rel}: not in your checkout"));
             continue;
         }
+        // The real path, as the OS opens it: inside the repo, and not in .git or .ork, whatever the
+        // spelling (8.3 short names on Windows) or a symlink in your checkout says.
+        if let Some(problem) = outside(root, &from) {
+            skipped.push(format!("{rel}: {problem}"));
+            continue;
+        }
         if to.symlink_metadata().is_ok() {
             skipped.push(format!("{rel}: the worktree has it already (tracked)"));
             continue;
@@ -85,6 +98,20 @@ pub fn make(root: &Path, worktree: &Path, paths: &[String]) -> (Vec<Link>, Vec<S
         }
     }
     (links, skipped)
+}
+
+/// Why the real `from` can't be linked: outside the repo, or inside `.git` or `.ork`.
+fn outside(root: &Path, from: &Path) -> Option<&'static str> {
+    let (Ok(root), Ok(from)) = (dunce::canonicalize(root), dunce::canonicalize(from)) else {
+        return Some("can't be resolved");
+    };
+    if !from.starts_with(&root) || from == root {
+        return Some("is outside the repo");
+    }
+    if from.starts_with(root.join(".git")) || from.starts_with(root.join(".ork")) {
+        return Some("is in .git or .ork");
+    }
+    None
 }
 
 fn make_one(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {

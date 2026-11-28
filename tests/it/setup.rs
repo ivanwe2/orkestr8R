@@ -163,6 +163,10 @@ async fn links_must_stay_inside_the_repo() {
         ("/etc", "must be relative"),
         (".git/hooks", "can't be .git or .ork"),
         (".ork", "can't be .git or .ork"),
+        // Spellings Windows would read as .git, or as a stream.
+        (".git.", "must be a plain path"),
+        (".ork ", "must be a plain path"),
+        ("src:x", "must be a plain path"),
     ] {
         let (ws, _server) = workspace(json!({ "link": [link] }), &["git grep"]).await;
 
@@ -234,4 +238,27 @@ async fn a_setup_command_that_isnt_allowed_is_refused_at_submit() {
         "no job made"
     );
     assert!(server.requests().is_empty());
+}
+
+/// Whatever the name says, the real path decides: a symlink in your checkout that points out of
+/// the repo, or into .git, isn't linked.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_whose_real_path_is_outside_or_in_git_is_skipped() {
+    let (ws, _server) = workspace(json!({ "link": ["out", "hooks"] }), &["git grep"]).await;
+    std::os::unix::fs::symlink(ws.dir(), ws.repo.join("out")).unwrap();
+    std::os::unix::fs::symlink(ws.repo.join(".git/hooks"), ws.repo.join("hooks")).unwrap();
+
+    let (code, events) = run(&ws).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let skipped: Vec<&str> = events
+        .iter()
+        .filter(|e| e["code"] == "link_skipped")
+        .map(|e| e["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        skipped,
+        ["out: is outside the repo", "hooks: is in .git or .ork"]
+    );
 }
