@@ -1,7 +1,10 @@
 //! Running commands: finding them, deciding whether they may run, running them, and keeping
 //! their output short.
 
+pub mod detach;
 pub mod find;
+#[cfg(windows)]
+pub mod no_inherit;
 pub mod policy;
 pub mod runner;
 pub mod split;

@@ -32,7 +32,10 @@ impl Workspace {
         let temp = TempRepo::new();
         let config_path = temp.dir.path().join("ork.json");
         std::fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
-        let env = Env::from_process().with("ORK_CONFIG", config_path.display().to_string());
+        // ORK_EXE: background workers (`ork run --detach`) run the built binary, not the test.
+        let env = Env::from_process()
+            .with("ORK_CONFIG", config_path.display().to_string())
+            .with("ORK_EXE", env!("CARGO_BIN_EXE_ork"));
         Self {
             repo: temp.path.clone(),
             temp,

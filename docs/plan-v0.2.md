@@ -28,7 +28,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T04 Shrink old tool arguments · explain
 - [x] T05 Secret files guard · explain
 - [x] T06 Job lifecycle: `queued`, `ork cancel`, one run path · explain
-- [ ] T07 Background jobs: `ork run --detach` and the worker · explain
+- [x] T07 Background jobs: `ork run --detach` and the worker · explain
 - [ ] T08 `ork watch` and `ork wait`
 - [ ] T09 A per-server queue · explain
 - [ ] T10 Start from the working tree; apply modes · explain
@@ -816,7 +816,7 @@ from `started_at`; small terminals.
 
 | Risk | What to do |
 |---|---|
-| **Windows handle inheritance**: the worker inherits the `--detach` parent's stdout pipe, and an agent shell tool that waits for EOF hangs until the job ends | T07's `detach_closes_its_stdout_at_once` shows it; the decided fix is the one reviewed `unsafe` module (Decisions) |
+| **Windows handle inheritance**: the worker inherits the `--detach` parent's stdout pipe, and an agent shell tool that waits for EOF hangs until the job ends | **Happened** (measured on Windows 11: output captured after 14.4 s for a 13 s job); fixed in T07 with `src/process/no_inherit.rs`: 1.3 s after |
 | The caller's job object refuses breakaway, so the worker dies when an IDE or agent closes its job | `worker_in_job` warning, heartbeat → `ork stopped`; measured in T16 |
 | `git worktree remove` follows a junction and deletes the real `node_modules` | links removed first (T12), tested on Windows CI |
 | Snapshots of large repos are slow, or swallow build output that isn't ignored | the index copy keeps the cache; the untracked size guard; measured |

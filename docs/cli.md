@@ -16,7 +16,7 @@ ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME] [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
-        [--max-tokens N]
+        [--max-tokens N] [--detach]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork status JOB                             one job: status, the last event while running, the report when done
@@ -33,10 +33,13 @@ ork tui                                    a live view for people: jobs, the mod
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
-In v0.1, `ork run` blocks until the job ends. An agent whose shell tool has a time limit starts it
-in the background, reads the job id from the first line, and polls `ork status JOB --json`. Its
-`result` has the job's status (`running` until the run ends) and, once it has ended, the same
-report and exit code `ork run` gave. A job is `queued` from when it's made until it starts (a background worker
+`ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
+order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,
+hidden, cut off from the terminal, its output in `.ork/jobs/<id>/worker.log`) and ends with a
+`result` whose status is `queued` (exit 0) and whose `job` is the id. The worker runs the job exactly
+as `ork run` would, writing its events to `events.jsonl`. Poll `ork status JOB --json`: its `result`
+has the job's status (`queued`, then `running`) and, once it has ended, the same report and exit
+code `ork run` gives. A job is `queued` from when it's made until it starts (a background worker
 starting, a server with no free slot: v0.2), then `running`. `ork cancel JOB` asks it to stop (a
 `cancel` file in its job directory, checked every second) and waits up to 30 s: it ends as `error`,
 reason `cancelled`, with its work committed on its branch and a report. A running job keeps a heartbeat (`.ork/jobs/<id>/heartbeat`, rewritten
@@ -61,7 +64,6 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 ### Planned
 
 ```
-ork run … --detach                         (v0.2) start in the background, print the job id
 ork watch JOB                              (v0.2) follow a job's events live
 ork mcp                                    (v0.2) the MCP server over stdio
 ork init                                   (v0.2) also writes delegation rules for AGENTS.md / CLAUDE.md and MCP registration snippets

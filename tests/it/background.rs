@@ -186,3 +186,180 @@ fn a_queued_job_whose_heartbeat_went_quiet_reads_stopped() {
     assert_eq!(state.status, JobStatus::Error);
     assert!(state.reason.unwrap().contains("ork stopped"));
 }
+
+// --- ork run --detach and the worker (T07) -----------------------------------------------------
+
+fn passing_script() -> Script {
+    Script::new()
+        .tool_call("edit_file", add_sum())
+        .tool_call("finish", json!({ "summary": "Added Sum" }))
+}
+
+fn detach_args() -> Vec<String> {
+    let mut args = run_args();
+    args.push("--detach".into());
+    args
+}
+
+async fn detach(
+    ws: &Workspace,
+    cwd: &std::path::Path,
+    env: Env,
+) -> (crate::support::cli::CliOutput, String) {
+    let args = detach_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run_cli(&args, cwd, env).await;
+    let id = json_lines(&out.stdout)
+        .first()
+        .and_then(|e| e["job"].as_str().map(String::from))
+        .unwrap_or_default();
+    let _ = ws;
+    (out, id)
+}
+
+async fn wait_for_status(ws: &Workspace, id: &str, status: JobStatus) {
+    let store = JobStore::new(&ws.repo);
+    wait_until(60, &format!("{id} to be {}", status.as_str()), || {
+        store.load(id).is_ok_and(|s| s.status == status)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detach_returns_at_once_and_the_job_runs_in_the_background() {
+    let server = FakeModelServer::start(passing_script()).await;
+    let ws = workspace(&server);
+    let started = std::time::Instant::now();
+
+    let (out, id) = detach(&ws, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "it doesn't wait for the job"
+    );
+    let events = json_lines(&out.stdout);
+    assert_eq!(events[0]["event"], "start");
+    let result = events.last().unwrap();
+    assert_eq!(
+        (result["status"].as_str(), result["exit_code"].as_i64()),
+        (Some("queued"), Some(0))
+    );
+    assert_eq!(result["job"], id.as_str());
+
+    wait_for_status(&ws, &id, JobStatus::Passed).await;
+    let store = JobStore::new(&ws.repo);
+    let log = json_lines(&std::fs::read_to_string(store.paths(&id).events).unwrap());
+    assert_eq!(log.first().unwrap()["event"], "start");
+    assert_eq!(log.iter().filter(|e| e["event"] == "start").count(), 1);
+    assert_eq!(log.iter().filter(|e| e["event"] == "result").count(), 1);
+    assert_eq!(log.last().unwrap()["status"], "passed");
+    assert!(store.paths(&id).dir.join("worker.log").is_file());
+
+    // The worker won't run a job twice.
+    let again = run_cli(&["__work", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(again.code, exit::ERROR);
+    assert!(again.stderr.contains("not queued"), "{}", again.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relative_ork_config_still_reaches_the_worker() {
+    let server = FakeModelServer::start(passing_script()).await;
+    let ws = workspace(&server);
+    let subdir = ws.repo.join("src");
+    // the config sits next to the repo: `../../ork.json` from src/, wrong from the repo root
+    let env = ws.env.clone().with("ORK_CONFIG", "../../ork.json");
+
+    let (out, id) = detach(&ws, &subdir, env).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    wait_for_status(&ws, &id, JobStatus::Passed).await;
+}
+
+#[tokio::test]
+async fn a_bad_order_starts_no_job_and_no_worker() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+
+    let out = run_cli(
+        &["run", "--goal", "x", "--detach", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR);
+    assert!(!ws.repo.join(".ork/jobs").exists());
+}
+
+#[tokio::test]
+async fn the_worker_is_hidden_and_takes_one_job_once() {
+    let help = run_cli(&["--help"], &std::env::temp_dir(), Env::default()).await;
+    assert!(!help.stdout.contains("__work"), "{}", help.stdout);
+
+    // A job whose lock someone holds already has a worker.
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let store = JobStore::new(&ws.repo);
+    let job = store
+        .create(
+            &Order {
+                goal: "Waits".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap();
+    let lock = std::fs::File::create(store.paths(&job.id).dir.join("lock")).unwrap();
+    lock.lock().unwrap();
+
+    let out = run_cli(&["__work", &job.id], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::ERROR);
+    assert!(
+        out.stderr.contains("already has a worker"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        store.load(&job.id).unwrap().status,
+        JobStatus::Queued,
+        "untouched"
+    );
+}
+
+/// An agent's shell tool reads `ork run --detach`'s output until the pipe closes. If the worker
+/// held the pipe (Windows hands every inheritable handle to a child), the tool would wait for the
+/// whole job.
+#[tokio::test(flavor = "multi_thread")]
+async fn detach_closes_its_stdout_at_once() {
+    let server = FakeModelServer::start(slow_script()).await;
+    let ws = workspace(&server);
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ork"));
+    command
+        .args(detach_args())
+        .current_dir(&ws.repo)
+        .env_clear()
+        .envs(ws.env.iter())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut child = command.spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut stdout, &mut text);
+        let _ = tx.send(text);
+    });
+
+    let text = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the output pipe stayed open: the worker holds it");
+    child.wait().unwrap();
+
+    let id = json_lines(&text)[0]["job"].as_str().unwrap().to_string();
+    wait_for_status(&ws, &id, JobStatus::Running).await;
+    let cancel = run_cli(&["cancel", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(cancel.code, exit::OK, "{}", cancel.stderr);
+}

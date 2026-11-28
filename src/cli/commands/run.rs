@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::Args;
+use serde_json::json;
 
 use crate::cli::{CliContext, CommandResult};
 use crate::config;
@@ -14,6 +15,7 @@ use crate::git::Git;
 use crate::jobs::JobStore;
 use crate::model::ModelClient;
 use crate::orders::{self, JobStatus, Order, OrderMode, Report};
+use crate::process::detach::{self, Detached};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::work;
 
@@ -57,6 +59,10 @@ pub struct RunArgs {
     /// The job's token budget: tokens in + out over all its requests
     #[arg(long)]
     pub max_tokens: Option<u64>,
+    /// Run it in the background: print the job id and return at once (ork watch, ork wait,
+    /// ork cancel)
+    #[arg(long)]
+    pub detach: bool,
 }
 
 pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
@@ -153,7 +159,12 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         });
     }
 
-    // 5. The run: the same path a background worker takes (src/work.rs), with the events also
+    // 5a. In the background: a worker process runs it (`ork __work`), and this returns now.
+    if args.detach {
+        return detach(ctx, &store, &job.id, &root);
+    }
+
+    // 5b. Here: the same path a background worker takes (src/work.rs), with the events also
     // going to the caller.
     let result = work::run_job(
         &store,
@@ -273,4 +284,56 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
             "next: ork diff {id} · ork logs {id} · ork discard {id}"
         ));
     }
+}
+
+/// Starts the worker for job `id` and returns its `queued` result. The worker gets exactly this
+/// command's environment (with `ORK_CONFIG` made absolute: it runs from the repo root), and its
+/// output goes to the job's `worker.log`.
+fn detach(
+    ctx: &CliContext,
+    store: &JobStore,
+    id: &str,
+    root: &Path,
+) -> anyhow::Result<CommandResult> {
+    let mut env = ctx.env.clone();
+    if let Some(path) = env.get("ORK_CONFIG").map(PathBuf::from)
+        && path.is_relative()
+    {
+        env.set("ORK_CONFIG", ctx.cwd.join(path).display().to_string());
+    }
+    let started = detach::ork_exe(&env).and_then(|exe| {
+        detach::spawn_detached(
+            &exe,
+            &["__work".to_string(), id.to_string()],
+            root,
+            &env,
+            &store.paths(id).dir.join("worker.log"),
+        )
+    });
+    match started {
+        Ok(Detached::Free) => {}
+        Ok(Detached::InCallersJob) => {
+            let warning = OrkEvent::Warning {
+                code: "worker_in_job".into(),
+                message:
+                    "the worker couldn't leave this program's job object: if whatever started \
+                          ork closes it, the job stops too (then it reads as stopped)"
+                        .into(),
+            };
+            ctx.emit(warning.clone());
+            FileSink::new(store.paths(id).events).emit(&warning);
+        }
+        Err(err) => {
+            let reason = format!("couldn't start the worker: {err:#}");
+            store.set_status(id, JobStatus::Error, Some(reason.clone()))?;
+            bail!(reason);
+        }
+    }
+    ctx.say(&format!(
+        "{id} queued in the background · ork watch {id} · ork wait {id} · ork cancel {id}"
+    ));
+    let mut result = CommandResult::new(JobStatus::Queued.as_str(), crate::cli::exit::OK)
+        .with_data(json!({ "state": store.load(id)? }));
+    result.job = Some(id.to_string());
+    Ok(result)
 }
