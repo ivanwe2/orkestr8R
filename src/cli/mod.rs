@@ -55,6 +55,10 @@ pub enum Commands {
     Jobs,
     /// One job: status, the last event while running, the report when done
     Status(commands::jobs::JobArg),
+    /// Follow a job's events live until it ends
+    Watch(commands::jobs::JobArg),
+    /// Block until the job(s) end; the same result as ork run
+    Wait(commands::follow::WaitArgs),
     /// The job's changes
     Diff(commands::jobs::DiffArgs),
     /// The transcript: every message to and from the model
@@ -183,6 +187,8 @@ pub async fn run(
         Commands::Run(args) => complete(&ctx, commands::run::run(&ctx, args)).await,
         Commands::Jobs => complete(&ctx, commands::jobs::jobs(&ctx)).await,
         Commands::Status(args) => complete(&ctx, commands::jobs::status(&ctx, args)).await,
+        Commands::Watch(args) => complete(&ctx, commands::follow::watch(&ctx, args)).await,
+        Commands::Wait(args) => complete(&ctx, commands::follow::wait(&ctx, args)).await,
         Commands::Diff(args) => complete(&ctx, commands::jobs::diff(&ctx, args)).await,
         Commands::Logs(args) => complete(&ctx, commands::jobs::logs(&ctx, args)).await,
         Commands::Apply(args) => complete(&ctx, commands::jobs::apply(&ctx, args)).await,

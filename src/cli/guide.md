@@ -89,7 +89,9 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 A run takes minutes, often 5–20. If your shell tool has a time limit, use `ork run … --detach
 --json`: it returns at once, its `result` has the job id (`job`) and status `queued`, and the job
 runs in the background. Keep working, then poll `ork status JOB --json` until its result's `status`
-isn't `queued` or `running`. That result is then the same one `ork run` would have returned. If the
+isn't `queued` or `running`. That result is then the same one `ork run` would have returned. Or run
+`ork wait JOB --timeout 540 --json` instead of polling: it blocks until the job ends and returns
+that same result; while its `data.timed_out` is true the job is still going, so wait again. If the
 `ork` running it was killed (a closed terminal, a crash), `status` says `error` with a reason that
 starts `ork stopped` after 90 seconds without its heartbeat: stop polling and `ork discard` it.
 
@@ -126,6 +128,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork cancel JOB`: stop a queued or running job; it ends as `error`, reason `cancelled`.
 - `ork logs JOB`: the whole conversation with the model, for when something needs debugging.
 - `ork jobs`: every job, newest first. `ork status JOB`: one job.
+- `ork watch JOB`: the job's events live, until it ends.
+- `ork wait JOB… [--any] [--timeout SECONDS]`: block until the job(s) end; the same result as
+  `ork run`.
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
   `ork status JOB --json` instead.
 

@@ -3,6 +3,7 @@
 
 pub mod ask;
 pub mod doctor;
+pub mod follow;
 pub mod guide;
 pub mod init;
 pub mod jobs;

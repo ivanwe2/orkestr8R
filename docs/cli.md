@@ -20,6 +20,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork status JOB                             one job: status, the last event while running, the report when done
+ork watch JOB                              follow a job's events live until it ends
+ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
 ork diff JOB [--stat]                      the job's changes
 ork logs JOB                               the transcript: every message to and from the model
 ork apply JOB [--squash | --patch] [--force]

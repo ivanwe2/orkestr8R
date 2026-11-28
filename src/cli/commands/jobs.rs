@@ -55,7 +55,7 @@ async fn open(ctx: &CliContext) -> anyhow::Result<(Git, PathBuf, JobStore)> {
     Ok((git, root, store))
 }
 
-fn job_id(arg: &str) -> &str {
+pub fn job_id(arg: &str) -> &str {
     arg.strip_prefix("ork/").unwrap_or(arg)
 }
 
@@ -95,11 +95,11 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
     let state = store.load(id)?;
     let report = store.load_report(id)?;
 
-    let mut data = json!({ "state": state });
+    let mut result = job_result(&store, id)?;
     if state.status.is_live()
         && let Some(last) = last_event(&store, id)
     {
-        data["last_event"] = last;
+        result.data.as_mut().unwrap()["last_event"] = last;
     }
 
     ctx.say(&format!(
@@ -123,12 +123,21 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
         ));
     }
 
+    Ok(result)
+}
+
+/// The result of a finished or running job: its status, `ork run`'s exit code for it, its report
+/// and its state. `status`, `watch` and `wait` all end with it, so polling a job ends with exactly
+/// what the run would have returned.
+pub fn job_result(store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
+    let state = store.load(id)?;
+    let report = store.load_report(id)?;
     let code = match state.status {
         JobStatus::FailedChecks | JobStatus::GaveUp => exit::CHECKS_FAILED,
         JobStatus::Error => exit::ERROR,
         _ => exit::OK,
     };
-    let mut result = CommandResult::new(state.status.as_str(), code).with_data(data);
+    let mut result = CommandResult::new(state.status.as_str(), code).with_data(json!({ "state": state }));
     result.job = Some(state.id.clone());
     result.report = report;
     if state.status == JobStatus::Error {
