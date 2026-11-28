@@ -20,6 +20,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork status JOB                             one job: status, the last event while running, the report when done
+ork watch JOB                              follow a job's events live until it ends
+ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
 ork diff JOB [--stat]                      the job's changes
 ork logs JOB                               the transcript: every message to and from the model
 ork apply JOB [--squash | --patch] [--force]
@@ -33,6 +35,16 @@ ork tui                                    a live view for people: jobs, the mod
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
+
+**`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
+events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
+gives; Ctrl+C stops the watching, not the job (exit 0). **`ork wait JOB…`** blocks until the job
+has ended and returns that same result, exit code included. For several jobs it returns when all
+have ended, status `ok`, `data.jobs: [{job, status, exit_code, report}]` and the worst exit code
+(1 before 4 before 0); `--any` returns the first to end, with `data.waiting` (the ids still
+going). `--timeout SECONDS` (or Ctrl+C) returns the state so far with `data.timed_out: true`, exit
+0: wait again. An agent with a time limit on its shell runs `ork wait JOB --timeout 540 --json`
+in a loop instead of polling `ork status`.
 
 `ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
 order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,

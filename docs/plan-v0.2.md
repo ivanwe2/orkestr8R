@@ -29,7 +29,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T05 Secret files guard · explain
 - [x] T06 Job lifecycle: `queued`, `ork cancel`, one run path · explain
 - [x] T07 Background jobs: `ork run --detach` and the worker · explain
-- [ ] T08 `ork watch` and `ork wait`
+- [x] T08 `ork watch` and `ork wait`
 - [x] T09 A per-server queue · explain
 - [x] T10 Start from the working tree; apply modes · explain
 - [x] T11 Stacked orders (`--base JOB`) and overlap warnings
