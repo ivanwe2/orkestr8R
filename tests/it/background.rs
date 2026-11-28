@@ -249,6 +249,12 @@ async fn detach_returns_at_once_and_the_job_runs_in_the_background() {
 
     wait_for_status(&ws, &id, JobStatus::Passed).await;
     let store = JobStore::new(&ws.repo);
+    // The status turns passed a moment before the worker writes the result line.
+    let events_file = store.paths(&id).events;
+    wait_until(10, "the result line", || {
+        std::fs::read_to_string(&events_file).is_ok_and(|log| log.contains("\"event\":\"result\""))
+    })
+    .await;
     let log = json_lines(&std::fs::read_to_string(store.paths(&id).events).unwrap());
     assert_eq!(log.first().unwrap()["event"], "start");
     assert_eq!(log.iter().filter(|e| e["event"] == "start").count(), 1);

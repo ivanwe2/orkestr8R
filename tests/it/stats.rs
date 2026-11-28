@@ -83,6 +83,7 @@ fn a_log_adds_up_to_the_job_stats() {
                 role: None,
                 model: None,
                 server: None,
+                base: None,
             },
         ),
         // 100 tokens at 50 t/s: 2 s writing

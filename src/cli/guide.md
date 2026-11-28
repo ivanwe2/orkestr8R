@@ -116,7 +116,11 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 ## Then
 
 - `ork diff JOB [--stat]`: the job's changes.
-- `ork apply JOB [--squash]`: merge them into your current branch (needs a clean checkout).
+- `ork apply JOB`: land the job the way it started. From a clean checkout (HEAD) it's a merge
+  (`--squash`: one commit; `--patch`: uncommitted changes instead). Started from your uncommitted
+  work (the default when your checkout is dirty: the job sees what you haven't committed yet), its
+  changes land as uncommitted changes in your working tree, yours kept, for you to review and
+  commit. It refuses, naming the files, when they've changed since the job started.
   `--force` applies a `failed_checks` or `gave_up` job.
 - `ork discard JOB`: drop the job's worktree and branch (a job still going is cancelled first).
 - `ork cancel JOB`: stop a queued or running job; it ends as `error`, reason `cancelled`.

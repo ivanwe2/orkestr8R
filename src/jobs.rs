@@ -32,7 +32,8 @@ pub fn new_job_id(taken: impl Fn(&str) -> bool) -> String {
         let id: String = (0..ID_LENGTH)
             .map(|_| ID_ALPHABET[fastrand::usize(..ID_ALPHABET.len())] as char)
             .collect();
-        if !taken(&id) {
+        // `head` is a word `--base` takes: never a job id.
+        if id != "head" && !taken(&id) {
             return id;
         }
     }

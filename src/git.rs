@@ -352,7 +352,7 @@ impl Git {
             .collect();
         let total: u64 = files.iter().map(|(size, _)| size).sum();
         if files.len() > 1000 || total > 100 * 1024 * 1024 {
-            files.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            files.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
             let biggest: Vec<&str> = files.iter().take(3).map(|(_, p)| *p).collect();
             bail!(
                 "your working tree has {} untracked files ({} MB), too many to start a job from \
@@ -367,21 +367,51 @@ impl Git {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or_default();
-        std::fs::create_dir_all(root.join(".ork"))?;
-        let tmp = root.join(".ork").join(format!("snapshot-{ns}.index"));
+        // Beside the real index, in the git dir: never in the working tree, so `add -A` can't
+        // pick it up.
+        let tmp = self
+            .run(
+                root,
+                &[
+                    "rev-parse",
+                    "--git-path",
+                    &format!("ork-snapshot-{ns}.index"),
+                ],
+            )
+            .await?;
+        let tmp = root.join(tmp.trim());
         let tmp_str = tmp.to_string_lossy().into_owned();
         let index_env = [("GIT_INDEX_FILE", tmp_str.as_str())];
         let made = async {
             // Start from a copy of the real index, so git's file-status cache spares re-hashing
             // every file; without one (a fresh repo), from HEAD.
-            let index = self.run(root, &["rev-parse", "--git-path", "index"]).await?;
+            let index = self
+                .run(root, &["rev-parse", "--git-path", "index"])
+                .await?;
             let index = root.join(index.trim());
             if index.is_file() {
                 std::fs::copy(&index, &tmp).context("copying the index")?;
             } else {
-                self.run_env(root, &["read-tree", "HEAD"], &index_env).await?;
+                self.run_env(root, &["read-tree", "HEAD"], &index_env)
+                    .await?;
             }
+            // `.ork/` never goes in, even where it isn't in git's exclude file.
             self.run_env(root, &["add", "-A"], &index_env).await?;
+            self.run_env(
+                root,
+                &[
+                    "rm",
+                    "-r",
+                    "-q",
+                    "-f",
+                    "--cached",
+                    "--ignore-unmatch",
+                    "--",
+                    ".ork",
+                ],
+                &index_env,
+            )
+            .await?;
             let tree = self.run_env(root, &["write-tree"], &index_env).await?;
             anyhow::Ok(tree.trim().to_string())
         }
@@ -434,9 +464,7 @@ impl Git {
 
     /// Whether anything is staged (the index differs from HEAD).
     pub async fn has_staged(&self, root: &Path) -> anyhow::Result<bool> {
-        let output = self
-            .output(root, &["diff", "--cached", "--quiet"])
-            .await?;
+        let output = self.output(root, &["diff", "--cached", "--quiet"]).await?;
         Ok(!output.status.success())
     }
 
@@ -477,9 +505,17 @@ impl Git {
     }
 
     /// The blob id of `path` in commit `rev`, or `None` when the commit doesn't have it.
-    pub async fn blob_at(&self, root: &Path, rev: &str, path: &str) -> anyhow::Result<Option<String>> {
+    pub async fn blob_at(
+        &self,
+        root: &Path,
+        rev: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<String>> {
         let output = self
-            .output(root, &["rev-parse", "--verify", "--quiet", &format!("{rev}:{path}")])
+            .output(
+                root,
+                &["rev-parse", "--verify", "--quiet", &format!("{rev}:{path}")],
+            )
             .await?;
         Ok(output
             .status
