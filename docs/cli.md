@@ -16,7 +16,7 @@ ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME] [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
-        [--max-tokens N] [--base head|worktree] [--detach]
+        [--max-tokens N] [--base head|worktree|JOB] [--detach]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork status JOB                             one job: status, the last event while running, the report when done
@@ -75,14 +75,29 @@ work. `ork apply` lands it the way it started:
 
 - **A merge or one commit** works onto a dirty checkout, as long as nothing is staged and none of
   your uncommitted files are ones the job changed (refused, naming them; `--patch` is the way
-  then). If the commit the job started from is no longer in your branch's history (you rebased),
-  it's applied as one commit, with a note.
+  then). If the commit the job started from is no longer in your branch's history (you rebased,
+  or the job it built on was squashed), only its own commits are applied (`cherry-pick
+  --no-commit`), as one commit, with a note.
 - **Uncommitted changes:** every file the job changed must be as the job found it, or it's
   refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
   laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
   kept. Review them, then commit.
 - `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `branch`, `commit` (the new commit;
   for a patch the job's own tip), `squash`, `files`.
+
+**Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
+new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
+`running`), not be read-only, and still have its branch (not applied or discarded); one that
+didn't pass gives the `base_not_passed` warning. `start.base` is its id; the state has
+`base: job`, `base_job`. It lands after its parent: `ork apply CHILD` first is refused (`apply
+PARENT first: CHILD starts from its work`); after a merged parent it merges, after a squashed one
+its own changes go in as one commit; a chain that starts from your working tree lands as
+uncommitted changes. A discarded parent: `discard` warns (`base_discarded`), and the child can
+only be applied with `--patch` (its own changes alone; `--patch` never needs the parent applied).
+
+At apply, other open jobs that change files this one changed (their branch so far, or, while
+queued or running, their `write_scope`) give a `scope_overlap` warning naming them and the files;
+the apply goes on. Its parent and the jobs built on it are left out.
 
 `ork run -` reads the order JSON from stdin (no quoting trouble with long goals). `--path`, for
 `run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to

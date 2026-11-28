@@ -552,6 +552,38 @@ impl Git {
         .await
     }
 
+    /// Only the commits `base..tip`, each merged against its own parent, as one new commit on top
+    /// of HEAD: for a job whose base isn't in your history (you rebased, or the job it built on
+    /// was squashed), where `merge --squash` would merge from an older common base and bring that
+    /// work in a second time. A conflict leaves everything as it was (your unstaged changes too).
+    pub async fn pick(
+        &self,
+        root: &Path,
+        base: &str,
+        tip: &str,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        let range = format!("{base}..{tip}");
+        let picked = self
+            .output(
+                root,
+                &["cherry-pick", "--no-commit", "--allow-empty", &range],
+            )
+            .await?;
+        if !picked.status.success() {
+            let _ = self.run(root, &["reset", "--merge"]).await;
+            let _ = self.run(root, &["cherry-pick", "--quit"]).await;
+            bail!(
+                "merge conflict: {}",
+                combined(&picked.stdout, &picked.stderr).trim()
+            );
+        }
+        let _ = self.run(root, &["cherry-pick", "--quit"]).await;
+        self.run(root, &["commit", "-q", "--allow-empty", "-m", message])
+            .await?;
+        Ok(())
+    }
+
     /// Lays `patch_file` onto the working tree only (the index untouched); all or nothing.
     pub async fn apply_patch(&self, root: &Path, patch_file: &Path) -> anyhow::Result<()> {
         self.run(root, &["apply", "--", &patch_file.to_string_lossy()])

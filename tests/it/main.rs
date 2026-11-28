@@ -22,6 +22,7 @@ mod run;
 mod scaffold;
 mod skill;
 mod snapshot;
+mod stacked;
 mod stats;
 mod support;
 mod text;
