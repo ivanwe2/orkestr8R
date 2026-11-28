@@ -85,6 +85,7 @@ fn a_log_adds_up_to_the_job_stats() {
                 role: None,
                 model: None,
                 server: None,
+                base: None,
             },
         ),
         // 100 tokens at 50 t/s: 2 s writing
@@ -249,6 +250,7 @@ fn job(
         model: Some(model.into()),
         server: Some("box".into()),
         started_at: None,
+        base: None,
     };
     let order = Some(Order {
         kind: kind.map(str::to_string),

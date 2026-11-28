@@ -189,7 +189,7 @@ async fn flags_override_the_order_file() {
 }
 
 #[tokio::test]
-async fn a_dirty_checkout_is_a_warning_after_start() {
+async fn a_dirty_checkout_with_base_head_is_a_warning_after_start() {
     let server = FakeModelServer::start(
         Script::new()
             .tool_call("edit_file", add_sum())
@@ -199,7 +199,12 @@ async fn a_dirty_checkout_is_a_warning_after_start() {
     let ws = workspace(&server);
     ws.write("notes.txt", "not committed\n");
 
-    let out = run_cli(&run_args(&["--json"]), &ws.repo, ws.env.clone()).await;
+    let out = run_cli(
+        &run_args(&["--json", "--base", "head"]),
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
 
     assert_eq!(out.code, exit::OK, "{}", out.stdout);
     let events = json_lines(&out.stdout);

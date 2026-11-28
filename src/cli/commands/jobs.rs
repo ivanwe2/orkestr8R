@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::cli::{CliContext, CommandResult, exit};
 use crate::git::Git;
 use crate::grunt::short_args;
-use crate::jobs::{JobState, JobStore};
+use crate::jobs::{Base, JobState, JobStore};
 use crate::orders::{JobStatus, OrderMode};
 use crate::process::ProcessRunner;
 use crate::text;
@@ -38,6 +38,10 @@ pub struct ApplyArgs {
     /// One commit instead of a merge commit
     #[arg(long)]
     pub squash: bool,
+    /// Lay its changes onto your working tree as uncommitted changes, no commit (how a job that
+    /// started from your working tree always lands)
+    #[arg(long, conflicts_with = "squash")]
+    pub patch: bool,
     /// Apply a job whose checks failed or that gave up
     #[arg(long)]
     pub force: bool,
@@ -253,20 +257,95 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
             other.as_str()
         ),
     }
-    if !git.is_clean(&root).await? {
-        bail!("your checkout has uncommitted changes; commit or stash them first");
-    }
     let current = git.current_branch(&root).await?;
     if current == state.branch {
         bail!("you're on the job's branch ({current}); switch to the branch to apply it to");
     }
+    let id = state.id.clone();
+    let base = state.base_sha.clone();
+    let tip = git
+        .run(
+            &root,
+            &["rev-parse", "--verify", "--end-of-options", &state.branch],
+        )
+        .await?
+        .trim()
+        .to_string();
+    let changed = git.changed_paths(&root, &base, &tip).await?;
 
-    // Cut like the job's own commit message, so a long goal doesn't make a page-wide subject.
-    let goal = state.goal.lines().next().unwrap_or_default().trim();
-    let message = format!("ork({}): {}", state.id, text::ellipsize(goal, 72));
-    git.merge(&root, &state.branch, args.squash, &message)
-        .await?;
-    let commit = git.head_sha(&root).await?;
+    // A job lands the way it started: from your working tree → as uncommitted changes (its base
+    // holds your uncommitted work, so a merge would bring that in twice); from a commit → as a
+    // commit, unless you ask for --patch.
+    let from_worktree = state.base == Some(Base::Worktree);
+    if from_worktree && args.squash {
+        bail!(
+            "job {id} started from your working tree, so it lands as uncommitted changes: \
+             `ork apply {id}` (--squash is for jobs that started from a commit)"
+        );
+    }
+    let (mode, commit) = if from_worktree || args.patch {
+        // Every file the job changed must be as the job found it, or its patch won't fit.
+        let mut moved = Vec::new();
+        for path in &changed {
+            let found = git.blob_at(&root, &base, path).await?;
+            let now = git.blob_of_file(&root, path).await?;
+            if found != now {
+                moved.push(path.as_str());
+            }
+        }
+        if !moved.is_empty() {
+            bail!(
+                "these files changed since job {id} started, so its changes can't be laid on \
+                 cleanly: {}; commit or stash yours first, or look at it with ork diff {id}",
+                moved.join(", ")
+            );
+        }
+        let patch = git.patch(&root, &base, &tip).await?;
+        let patch_file = store.paths(&id).dir.join("apply.patch");
+        std::fs::write(&patch_file, &patch)
+            .with_context(|| format!("writing {}", patch_file.display()))?;
+        if !patch.trim().is_empty() {
+            git.apply_patch(&root, &patch_file).await?;
+        }
+        ("patch", tip.clone())
+    } else {
+        // A merge works onto a dirty checkout as long as none of your uncommitted files are
+        // the job's, and nothing is staged (it would end up in the merge commit).
+        if git.has_staged(&root).await? {
+            bail!(
+                "you have staged changes; commit them, or unstage them (git restore --staged .), first"
+            );
+        }
+        let dirty = git.dirty_paths(&root).await?;
+        let overlap: Vec<&str> = changed
+            .iter()
+            .filter(|path| dirty.contains(path))
+            .map(String::as_str)
+            .collect();
+        if !overlap.is_empty() {
+            bail!(
+                "you have uncommitted changes in files job {id} changed: {}; commit or stash them, \
+                 or lay its changes onto your working tree with ork apply {id} --patch",
+                overlap.join(", ")
+            );
+        }
+        // Its base must be in your branch's history for a merge; otherwise (you rebased, or the
+        // job it built on was squashed) only its own changes can go in: as one commit.
+        let squash = args.squash || !git.is_ancestor(&root, &base, "HEAD").await?;
+        if squash && !args.squash {
+            ctx.note(&format!(
+                "{id} started from a commit that isn't in {current}'s history: applied as one commit"
+            ));
+        }
+        // Cut like the job's own commit message, so a long goal doesn't make a page-wide subject.
+        let goal = state.goal.lines().next().unwrap_or_default().trim();
+        let message = format!("ork({id}): {}", text::ellipsize(goal, 72));
+        git.merge(&root, &state.branch, squash, &message).await?;
+        (
+            if squash { "squash" } else { "merge" },
+            git.head_sha(&root).await?,
+        )
+    };
 
     // Landed: the worktree and the branch have done their job. The job's files stay, for the logs.
     let worktree = store.worktree_path(&state.id);
@@ -276,19 +355,26 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
     git.branch_delete(&root, &state.branch, true).await?;
     store.set_status(&state.id, JobStatus::Applied, None)?;
 
-    let how = if args.squash {
-        "squashed into"
-    } else {
-        "merged into"
-    };
-    ctx.say(&format!(
-        "{} {how} {current} ({})",
-        state.id,
-        &commit[..commit.len().min(10)]
-    ));
-    Ok(CommandResult::ok_with(
-        json!({ "job": state.id, "branch": current, "commit": commit, "squash": args.squash }),
-    ))
+    match mode {
+        "patch" => ctx.say(&format!(
+            "{id} laid onto your working tree as uncommitted changes ({} files); review them, then commit",
+            changed.len()
+        )),
+        _ => ctx.say(&format!(
+            "{id} {} into {current} ({})",
+            if mode == "squash" { "squashed" } else { "merged" },
+            &commit[..commit.len().min(10)]
+        )),
+    }
+    // `commit`: the new commit, or for a patch the job's own tip (what was laid on).
+    Ok(CommandResult::ok_with(json!({
+        "job": id,
+        "branch": current,
+        "mode": mode,
+        "commit": commit,
+        "squash": mode == "squash",
+        "files": changed,
+    })))
 }
 
 /// `ork discard JOB`: drop the worktree and the branch. Safe to repeat.

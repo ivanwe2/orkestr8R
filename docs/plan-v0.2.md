@@ -31,7 +31,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T07 Background jobs: `ork run --detach` and the worker · explain
 - [ ] T08 `ork watch` and `ork wait`
 - [x] T09 A per-server queue · explain
-- [ ] T10 Start from the working tree; apply modes · explain
+- [x] T10 Start from the working tree; apply modes · explain
 - [ ] T11 Stacked orders (`--base JOB`) and overlap warnings
 - [ ] T12 Worktree setup: links and setup commands
 - [ ] T13 Scoreboard v1: `ork stats`
@@ -622,20 +622,23 @@ generator skips `head`), `src/events.rs`, `tests/it/snapshot.rs`; update
 - **The snapshot** (the user's index and files are never written):
   1. Size guard: untracked files (`ls-files --others --exclude-standard -z`) over 1,000 files or
      100 MB are refused, naming the biggest, with the hint `.gitignore` or `--base head`.
-  2. `tmp = .ork/snapshot-<ns>.index`: copy the file at `git rev-parse --git-path index` (keeping
-     git's file-status cache, so nothing is re-hashed); without an index,
-     `GIT_INDEX_FILE=tmp git read-tree HEAD`.
+  2. `tmp = git rev-parse --git-path ork-snapshot-<ns>.index` (in the git dir, *not* `.ork/`:
+     inside the working tree `add -A` would pick it up): copy the file at
+     `git rev-parse --git-path index` (keeping git's file-status cache, so nothing is re-hashed);
+     without an index, `GIT_INDEX_FILE=tmp git read-tree HEAD`.
   3. `GIT_INDEX_FILE=tmp git add -A`: modified, deleted, staged and untracked files; respects
-     `.gitignore` and `.ork/`.
+     `.gitignore`. Then `git rm -r -q -f --cached --ignore-unmatch -- .ork` on the same index, so
+     `.ork/` stays out even where it isn't in git's exclude file. (Not an `:(exclude).ork`
+     pathspec: git refuses that when `.ork` is ignored.)
   4. `tree = GIT_INDEX_FILE=tmp git write-tree`; delete `tmp`, also on error.
   5. If `tree == HEAD^{tree}`, the base is HEAD.
   6. Else `base = git commit-tree <tree> -p HEAD -m "ork: snapshot of the working tree"`, with ork's
      identity.
-  - `Git` gains `run_env` (for `GIT_INDEX_FILE`), `status_paths`
+  - `Git` gains `run_env` (for `GIT_INDEX_FILE`), `snapshot`, `dirty_paths`
     (`status --porcelain=v1 -z --no-renames --untracked-files=all`, ignoring `.ork/`),
-    `changed_paths` (`diff --name-only -z --no-renames`), `is_ancestor`
-    (`merge-base --is-ancestor`), `rev_parse`, `blob_matches` (`hash-object --path` against
-    `rev-parse base:path`) and `apply_patch`.
+    `has_staged` (`diff --cached --quiet`), `changed_paths` (`diff --name-only -z --no-renames`),
+    `is_ancestor` (`merge-base --is-ancestor`), `blob_at` (`rev-parse --verify base:path`) and
+    `blob_of_file` (`hash-object --path`, so CRLF filters apply), `patch` and `apply_patch`.
   - Not `git stash create`: it skips untracked files, usually the new code the tests are for.
 - **Apply** (the table in Contracts):
   - **Commit modes:** nothing may be staged; no file the job changed may have uncommitted changes

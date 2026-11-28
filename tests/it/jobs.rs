@@ -314,19 +314,17 @@ async fn apply_squash_makes_one_plain_commit() {
 }
 
 #[tokio::test]
-async fn apply_refuses_a_dirty_checkout() {
+async fn apply_refuses_when_your_uncommitted_changes_touch_its_files() {
     let (ws, _server, job) = passing_job().await;
     ws.write("src/calc.rs", "// my own edit\n");
 
     let (code, events, _) = ork(&ws, &["apply", &job]).await;
 
     assert_eq!(code, exit::ERROR);
-    assert!(
-        events.last().unwrap()["error"]
-            .as_str()
-            .unwrap()
-            .contains("uncommitted changes")
-    );
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains("uncommitted changes in files"), "{error}");
+    assert!(error.contains("src/calc.rs"), "it names them: {error}");
+    assert!(error.contains("--patch"), "{error}");
     assert_eq!(
         std::fs::read_to_string(ws.repo.join("src/calc.rs")).unwrap(),
         "// my own edit\n"

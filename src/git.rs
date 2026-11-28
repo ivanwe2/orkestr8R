@@ -37,6 +37,33 @@ impl Git {
     }
 
     async fn output(&self, dir: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
+        self.output_env(dir, args, &[]).await
+    }
+
+    /// `git ARGS` with extra environment variables (`GIT_INDEX_FILE` for a snapshot).
+    pub async fn run_env(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> anyhow::Result<String> {
+        let output = self.output_env(dir, args, env).await?;
+        if !output.status.success() {
+            bail!(
+                "git {} failed: {}",
+                args.join(" "),
+                combined(&output.stdout, &output.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    async fn output_env(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> anyhow::Result<std::process::Output> {
         let git = find("git", self.runner.env(), dir).context("git: not found on PATH")?;
         tokio::process::Command::new(git)
             .args([
@@ -51,6 +78,7 @@ impl Git {
             .current_dir(dir)
             .env_clear()
             .envs(self.runner.child_env())
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output()
@@ -303,6 +331,231 @@ impl Git {
             ],
         )
         .await?;
+        Ok(())
+    }
+
+    /// A commit of the working tree as it is now (modified, deleted, staged and untracked files;
+    /// not ignored ones, nor `.ork/`), on top of HEAD, made through a temporary index: the user's
+    /// index and files are never written. `None` when the working tree is the same as HEAD.
+    ///
+    /// Not `git stash create`: it leaves untracked files out, and they're usually the new code the
+    /// job is for (tests for a file just written).
+    pub async fn snapshot(&self, root: &Path) -> anyhow::Result<Option<String>> {
+        // Untracked files go in too: refuse when that's a build output nobody ignored.
+        let untracked = self
+            .run(root, &["ls-files", "--others", "--exclude-standard", "-z"])
+            .await?;
+        let mut files: Vec<(u64, &str)> = untracked
+            .split('\0')
+            .filter(|p| !p.is_empty() && !p.starts_with(".ork/"))
+            .map(|p| (std::fs::metadata(root.join(p)).map_or(0, |m| m.len()), p))
+            .collect();
+        let total: u64 = files.iter().map(|(size, _)| size).sum();
+        if files.len() > 1000 || total > 100 * 1024 * 1024 {
+            files.sort_unstable_by_key(|(size, _)| std::cmp::Reverse(*size));
+            let biggest: Vec<&str> = files.iter().take(3).map(|(_, p)| *p).collect();
+            bail!(
+                "your working tree has {} untracked files ({} MB), too many to start a job from \
+                 (biggest: {}); add them to .gitignore, or start from HEAD with --base head",
+                files.len(),
+                total / (1024 * 1024),
+                biggest.join(", ")
+            );
+        }
+
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        // Beside the real index, in the git dir: never in the working tree, so `add -A` can't
+        // pick it up.
+        let tmp = self
+            .run(
+                root,
+                &[
+                    "rev-parse",
+                    "--git-path",
+                    &format!("ork-snapshot-{ns}.index"),
+                ],
+            )
+            .await?;
+        let tmp = root.join(tmp.trim());
+        let tmp_str = tmp.to_string_lossy().into_owned();
+        let index_env = [("GIT_INDEX_FILE", tmp_str.as_str())];
+        let made = async {
+            // Start from a copy of the real index, so git's file-status cache spares re-hashing
+            // every file; without one (a fresh repo), from HEAD.
+            let index = self
+                .run(root, &["rev-parse", "--git-path", "index"])
+                .await?;
+            let index = root.join(index.trim());
+            if index.is_file() {
+                std::fs::copy(&index, &tmp).context("copying the index")?;
+            } else {
+                self.run_env(root, &["read-tree", "HEAD"], &index_env)
+                    .await?;
+            }
+            // `.ork/` never goes in, even where it isn't in git's exclude file.
+            self.run_env(root, &["add", "-A"], &index_env).await?;
+            self.run_env(
+                root,
+                &[
+                    "rm",
+                    "-r",
+                    "-q",
+                    "-f",
+                    "--cached",
+                    "--ignore-unmatch",
+                    "--",
+                    ".ork",
+                ],
+                &index_env,
+            )
+            .await?;
+            let tree = self.run_env(root, &["write-tree"], &index_env).await?;
+            anyhow::Ok(tree.trim().to_string())
+        }
+        .await;
+        let _ = std::fs::remove_file(&tmp);
+        let tree = made?;
+
+        let head_tree = self.run(root, &["rev-parse", "HEAD^{tree}"]).await?;
+        if tree == head_tree.trim() {
+            return Ok(None);
+        }
+        let commit = self
+            .run(
+                root,
+                &[
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    "HEAD",
+                    "-m",
+                    "ork: snapshot of the working tree",
+                ],
+            )
+            .await?;
+        Ok(Some(commit.trim().to_string()))
+    }
+
+    /// Paths with uncommitted changes (staged, unstaged or untracked), relative to the root, with
+    /// `/`; `.ork/` left out.
+    pub async fn dirty_paths(&self, root: &Path) -> anyhow::Result<Vec<String>> {
+        let status = self
+            .run(
+                root,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--no-renames",
+                    "--untracked-files=all",
+                ],
+            )
+            .await?;
+        Ok(status
+            .split('\0')
+            .filter_map(|entry| entry.get(3..))
+            .filter(|path| !path.is_empty() && !path.starts_with(".ork/") && *path != ".ork")
+            .map(String::from)
+            .collect())
+    }
+
+    /// Whether anything is staged (the index differs from HEAD).
+    pub async fn has_staged(&self, root: &Path) -> anyhow::Result<bool> {
+        let output = self.output(root, &["diff", "--cached", "--quiet"]).await?;
+        Ok(!output.status.success())
+    }
+
+    /// The paths that differ between two commits, with `/`.
+    pub async fn changed_paths(
+        &self,
+        root: &Path,
+        from: &str,
+        to: &str,
+    ) -> anyhow::Result<Vec<String>> {
+        let names = self
+            .run(
+                root,
+                &[
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-renames",
+                    "--end-of-options",
+                    from,
+                    to,
+                ],
+            )
+            .await?;
+        Ok(names
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect())
+    }
+
+    /// Whether `ancestor` is an ancestor of (or the same as) `of`.
+    pub async fn is_ancestor(&self, root: &Path, ancestor: &str, of: &str) -> anyhow::Result<bool> {
+        let output = self
+            .output(root, &["merge-base", "--is-ancestor", ancestor, of])
+            .await?;
+        Ok(output.status.success())
+    }
+
+    /// The blob id of `path` in commit `rev`, or `None` when the commit doesn't have it.
+    pub async fn blob_at(
+        &self,
+        root: &Path,
+        rev: &str,
+        path: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let output = self
+            .output(
+                root,
+                &["rev-parse", "--verify", "--quiet", &format!("{rev}:{path}")],
+            )
+            .await?;
+        Ok(output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
+    }
+
+    /// The blob id the working tree's `path` would get (git's filters applied, CRLF included), or
+    /// `None` when there's no such file.
+    pub async fn blob_of_file(&self, root: &Path, path: &str) -> anyhow::Result<Option<String>> {
+        if !root.join(path).is_file() {
+            return Ok(None);
+        }
+        let id = self
+            .run(root, &["hash-object", "--path", path, "--", path])
+            .await?;
+        Ok(Some(id.trim().to_string()))
+    }
+
+    /// The job's own changes, `from..to`, as a patch git can apply anywhere (binary included).
+    pub async fn patch(&self, root: &Path, from: &str, to: &str) -> anyhow::Result<String> {
+        self.run(
+            root,
+            &[
+                "diff",
+                "--binary",
+                "--full-index",
+                "--no-renames",
+                "--end-of-options",
+                from,
+                to,
+            ],
+        )
+        .await
+    }
+
+    /// Lays `patch_file` onto the working tree only (the index untouched); all or nothing.
+    pub async fn apply_patch(&self, root: &Path, patch_file: &Path) -> anyhow::Result<()> {
+        self.run(root, &["apply", "--", &patch_file.to_string_lossy()])
+            .await?;
         Ok(())
     }
 

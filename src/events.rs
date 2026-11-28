@@ -37,6 +37,10 @@ pub enum OrkEvent {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server: Option<String>,
+        /// Where the job starts: `head`, `worktree` (a snapshot of your uncommitted work), or the id
+        /// of the job it builds on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
     },
     /// One model request.
     Call {
@@ -269,6 +273,7 @@ impl EventSink for HumanSink {
                 role,
                 model,
                 server,
+                base,
                 ..
             } => {
                 let mut line = format!("ork {command}");
@@ -283,6 +288,11 @@ impl EventSink for HumanSink {
                 }
                 if let Some(worktree) = worktree {
                     line += &format!(" · {worktree}");
+                }
+                match base.as_deref() {
+                    Some("worktree") => line += " · from your working tree",
+                    Some("head") | None => {}
+                    Some(job) => line += &format!(" · on {job}"),
                 }
                 Some(line)
             }

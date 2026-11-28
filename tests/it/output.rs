@@ -66,6 +66,7 @@ fn start() -> OrkEvent {
         role: Some("grunt".into()),
         model: Some("qwen-27b".into()),
         server: Some("box".into()),
+        base: Some("head".into()),
     }
 }
 

@@ -20,6 +20,7 @@ mod processes;
 mod run;
 mod scaffold;
 mod skill;
+mod snapshot;
 mod stats;
 mod support;
 mod text;

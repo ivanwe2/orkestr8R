@@ -16,13 +16,14 @@ ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME] [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
-        [--max-tokens N] [--detach]
+        [--max-tokens N] [--base head|worktree] [--detach]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork status JOB                             one job: status, the last event while running, the report when done
 ork diff JOB [--stat]                      the job's changes
 ork logs JOB                               the transcript: every message to and from the model
-ork apply JOB [--squash] [--force]         merge the job's branch into the current branch, then clean up
+ork apply JOB [--squash | --patch] [--force]
+                                           land the job (a merge, one commit, or uncommitted changes), then clean up
 ork discard JOB                            drop the worktree and the branch (a job still going is cancelled first)
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
 ork guide                                  the guide for AI agents (this file is the one for people)
@@ -45,6 +46,31 @@ starting, a server with no free slot: v0.2), then `running`. `ork cancel JOB` as
 reason `cancelled`, with its work committed on its branch and a report. A running job keeps a heartbeat (`.ork/jobs/<id>/heartbeat`, rewritten
 every 10 s); one quiet for 90 s is reported as `error`, reason `ork stopped: …`, by `status`, `jobs`
 and the TUI. That's computed, not written: if the run was only asleep, its final status still lands.
+
+**Where a job starts, and how it lands.** With uncommitted changes in your checkout, a job starts
+from **your working tree**: a snapshot of it (modified, deleted, staged and untracked files; not
+ignored ones, nor `.ork/`) committed on top of HEAD through a temporary index, so your files and
+your index are never written. A clean checkout starts from HEAD. `--base head` (or the order's
+`base`) starts from HEAD anyway, with the `dirty_checkout` warning; more than 1,000 untracked
+files or 100 MB of them are refused (add them to `.gitignore`, or `--base head`). `start.base`
+says which, and the human line ends `· from your working tree`. The job's diff is only its own
+work. `ork apply` lands it the way it started:
+
+| The job started from | `ork apply` | `--squash` | `--patch` |
+|---|---|---|---|
+| HEAD | a merge commit | one commit | its changes in your working tree, uncommitted |
+| your working tree | its changes in your working tree, uncommitted | refused | the same as plain |
+
+- **A merge or one commit** works onto a dirty checkout, as long as nothing is staged and none of
+  your uncommitted files are ones the job changed (refused, naming them; `--patch` is the way
+  then). If the commit the job started from is no longer in your branch's history (you rebased),
+  it's applied as one commit, with a note.
+- **Uncommitted changes:** every file the job changed must be as the job found it, or it's
+  refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
+  laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
+  kept. Review them, then commit.
+- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `branch`, `commit` (the new commit;
+  for a patch the job's own tip), `squash`, `files`.
 
 `ork run -` reads the order JSON from stdin (no quoting trouble with long goals). `--path`, for
 `run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to
@@ -103,7 +129,7 @@ examples below leave `ts` out after the first two.
 
 | Event | When |
 |---|---|
-| `start` | the command started; for `run`: job, branch, worktree, role, model, server |
+| `start` | the command started; for `run`: job, branch, worktree, role, model, server, base (`head`, `worktree`) |
 | `call` | every model request: model, server, tokens in/out, seconds, tokens per second; `cost` in US dollars when the server reports one (OpenRouter does) |
 | `tool` | every tool call: name, short args, ok, ms (errors carry `error`) |
 | `finish` | the grunt called `finish` |
