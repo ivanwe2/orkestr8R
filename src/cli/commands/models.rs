@@ -118,7 +118,28 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
         .iter()
         .filter(|line| line.test.as_ref().is_some_and(|t| !t.ok))
         .count();
-    let data = json!({ "roles": lines });
+    // The servers, and how many jobs each runs at once (the rest wait their turn).
+    let mut servers = Vec::new();
+    for (name, server) in &config.servers {
+        let place = crate::stats::Place::of_url(&server.url).map(|p| p.as_str());
+        let max = crate::queue::limit(server);
+        let default = server.max_concurrent.is_none();
+        ctx.say(&format!(
+            "server {name}  {}  {}  {}{}",
+            server.url,
+            place.unwrap_or("?"),
+            max.map_or("no limit".to_string(), |m| format!("max {m}")),
+            if default { " (default)" } else { "" }
+        ));
+        servers.push(json!({
+            "name": name,
+            "url": server.url,
+            "place": place,
+            "max_concurrent": max,
+            "default": default,
+        }));
+    }
+    let data = json!({ "roles": lines, "servers": servers });
     Ok(if failed == 0 {
         CommandResult::ok_with(data)
     } else {

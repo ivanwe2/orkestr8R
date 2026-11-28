@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod model;
 pub mod orders;
 pub mod process;
+pub mod queue;
 pub mod runs;
 pub mod secrets;
 pub mod skill;

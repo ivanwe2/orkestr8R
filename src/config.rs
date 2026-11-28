@@ -40,6 +40,10 @@ pub struct ServerConfig {
     /// The name of the environment variable that holds the API key. Keys never live in the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_env: Option<String>,
+    /// How many jobs it runs at once (llama.cpp's `--parallel`); jobs beyond wait their turn.
+    /// `None`: 1 for a local server, no limit for a cloud one (`queue::limit`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_concurrent: Option<u32>,
 }
 
 /// A role (`grunt` in v0.1): which model on which server, and how to call it.
@@ -436,6 +440,11 @@ impl OrkConfig {
                 if let Err(err) = crate::secrets::check_pattern(pattern) {
                     problems.push(format!("secrets.{key}: {pattern}: {err}"));
                 }
+            }
+        }
+        for (name, server) in &self.servers {
+            if server.max_concurrent == Some(0) {
+                problems.push(format!("servers.{name}.max_concurrent: must be at least 1"));
             }
         }
         for (name, server) in &self.servers {

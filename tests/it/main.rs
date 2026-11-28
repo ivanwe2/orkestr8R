@@ -13,6 +13,7 @@ mod guide;
 mod jobs;
 mod model;
 mod output;
+mod queue;
 // runs ork-testtool, which is only built with --features testtool
 #[cfg(feature = "testtool")]
 mod processes;
