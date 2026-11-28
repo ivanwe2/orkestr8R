@@ -289,7 +289,10 @@ impl JobStats {
             }
             OrkEvent::Warning { .. } => self.warnings += 1,
             OrkEvent::Result { status, .. } => self.result = Some(status.clone()),
-            OrkEvent::Start { .. } | OrkEvent::Queued { .. } | OrkEvent::Slot { .. } => {}
+            OrkEvent::Start { .. }
+            | OrkEvent::Queued { .. }
+            | OrkEvent::Slot { .. }
+            | OrkEvent::Setup { .. } => {}
         }
     }
 

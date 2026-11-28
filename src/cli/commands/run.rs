@@ -113,6 +113,18 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             problems.push(format!("checks: {check}: `{}` isn't on PATH", argv[0]));
         }
     }
+    // The setup commands (worktree.setup) are allowed and found the same way, now.
+    for cmd in &config.worktree.setup {
+        match policy.check(cmd) {
+            Err(refused) => problems.push(format!("worktree.setup: {cmd}: {refused}")),
+            Ok(argv) if crate::process::find(&argv[0], runner.env(), &root).is_none() => problems
+                .push(format!(
+                    "worktree.setup: {cmd}: `{}` isn't on PATH",
+                    argv[0]
+                )),
+            Ok(_) => {}
+        }
+    }
     if !problems.is_empty() {
         bail!("the order has problems:\n  {}", problems.join("\n  "));
     }

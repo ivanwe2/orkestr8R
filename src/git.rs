@@ -186,16 +186,27 @@ impl Git {
         Ok(())
     }
 
-    /// Stages everything and commits it, without the repo's hooks (this is ork's own commit on a job
-    /// branch, not the user's). The new commit's sha, or `None` when nothing changed.
-    pub async fn commit_all(&self, dir: &Path, message: &str) -> anyhow::Result<Option<String>> {
+    /// Stages everything but `leave_out` and commits it, without the repo's hooks (this is ork's own
+    /// commit on a job branch, not the user's). The new commit's sha, or `None` when nothing changed.
+    ///
+    /// `leave_out`: the worktree's links and copies (`worktree.link`). A symlink named
+    /// `node_modules` isn't matched by `node_modules/` in `.gitignore`, and a copied `.env` may not
+    /// be ignored at all, so they're unstaged by name after `add -A` (an `:(exclude)` pathspec
+    /// fails when the path is ignored). Whether anything is left to commit is then the index's
+    /// word, not `status`'s: the links still show there as untracked.
+    pub async fn commit_all(
+        &self,
+        dir: &Path,
+        message: &str,
+        leave_out: &[String],
+    ) -> anyhow::Result<Option<String>> {
         self.run(dir, &["add", "-A"]).await?;
-        if self
-            .run(dir, &["status", "--porcelain"])
-            .await?
-            .trim()
-            .is_empty()
-        {
+        if !leave_out.is_empty() {
+            let mut args = vec!["rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--"];
+            args.extend(leave_out.iter().map(String::as_str));
+            self.run(dir, &args).await?;
+        }
+        if !self.has_staged(dir).await? {
             return Ok(None);
         }
         self.run(dir, &["commit", "-q", "--no-verify", "-m", message])

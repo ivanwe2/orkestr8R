@@ -33,7 +33,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T09 A per-server queue · explain
 - [x] T10 Start from the working tree; apply modes · explain
 - [x] T11 Stacked orders (`--base JOB`) and overlap warnings
-- [ ] T12 Worktree setup: links and setup commands
+- [x] T12 Worktree setup: links and setup commands
 - [ ] T13 Scoreboard v1: `ork stats`
 - [ ] T14 The TUI for background jobs
 - [ ] T15 Guide, skill, README, decisions
@@ -710,8 +710,9 @@ baseline worktree, cleanup), `src/cli/commands/jobs.rs`, `src/events.rs`, `Cargo
 (`[target.'cfg(windows)'.dependencies] junction`), `tests/it/setup.rs`, docs.
 
 **Details**
-- **`worktree.link`** entries: relative to the repo, inside it, no `..`; not `.git` or `.ork`; must
-  exist in the main checkout. Directories → a symlink on Unix, a junction on Windows
+- **`worktree.link`** entries: relative to the repo, inside it, no `..`; not `.git` or `.ork` (a config
+  problem otherwise). One the main checkout lacks is skipped with `link_skipped`, not refused (built
+  that way: `node_modules` may not be installed yet, and setup can install it). Directories → a symlink on Unix, a junction on Windows
   (`junction::create`); files → copied. A path the worktree already has (a tracked file) is skipped
   with `link_skipped`. Each is recorded in `links.json`.
 - **`worktree.setup`** commands: checked against the allow-list, program found on PATH, at submit
@@ -721,7 +722,9 @@ baseline worktree, cleanup), `src/cli/commands/jobs.rs`, `src/events.rs`, `Cargo
 - **`worktree::remove`** removes the links first (`remove_file` on a symlink, `remove_dir` on a
   junction, which never follows it), then `git worktree remove --force`. apply, discard, the readonly
   cleanup and the baseline worktree all use it; the baseline worktree gets the links too.
-- **`commit_all`** adds with `:(exclude)<link>` pathspecs (a symlink named `node_modules` isn't
+- **`commit_all`** leaves the links out (built as `add -A` then `rm -r -f --cached --ignore-unmatch --
+  <links>`: an `:(exclude)<link>` pathspec makes git fail when the path is ignored, found in T10;
+  a symlink named `node_modules` isn't
   matched by `node_modules/` in `.gitignore`, and a copied `.env` may not be ignored at all), and
   decides there's nothing to commit by `diff --cached --quiet`, not by `status`.
 - `.env` may be linked so the checks can read it; T05 still refuses the grunt.

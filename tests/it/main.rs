@@ -20,6 +20,7 @@ mod queue;
 mod processes;
 mod run;
 mod scaffold;
+mod setup;
 mod skill;
 mod snapshot;
 mod stacked;

@@ -94,6 +94,13 @@ pub enum OrkEvent {
         server: String,
         waited_s: f64,
     },
+    /// A `worktree.setup` command ran in the job's worktree, before the job started.
+    Setup {
+        cmd: String,
+        exit: i32,
+        seconds: f64,
+        tail: String,
+    },
     Warning {
         code: String,
         message: String,
@@ -364,6 +371,13 @@ impl EventSink for HumanSink {
             OrkEvent::Slot { server, waited_s } => {
                 Some(format!("  slot on {server} after {waited_s:.1}s"))
             }
+            OrkEvent::Setup {
+                cmd, exit, seconds, ..
+            } => Some(if *exit == 0 {
+                format!("  setup ✓ {cmd}  {seconds:.1}s")
+            } else {
+                format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
+            }),
             OrkEvent::Warning { code, message } => Some(format!("  warning {code}: {message}")),
             OrkEvent::Result {
                 status,
