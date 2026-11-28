@@ -186,6 +186,7 @@ impl FakeModelServer {
         ServerConfig {
             url: self.base_url(),
             key_env: None,
+            ..Default::default()
         }
     }
 

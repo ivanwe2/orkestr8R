@@ -32,7 +32,14 @@ impl Workspace {
         let temp = TempRepo::new();
         let config_path = temp.dir.path().join("ork.json");
         std::fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
-        let env = Env::from_process().with("ORK_CONFIG", config_path.display().to_string());
+        // The queue lives in the state dir: each workspace gets its own, so tests don't queue
+        // behind each other.
+        let env = Env::from_process()
+            .with("ORK_CONFIG", config_path.display().to_string())
+            .with(
+                "ORK_STATE_DIR",
+                temp.dir.path().join("state").display().to_string(),
+            );
         Self {
             repo: temp.path.clone(),
             temp,

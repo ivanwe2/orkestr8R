@@ -30,7 +30,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T06 Job lifecycle: `queued`, `ork cancel`, one run path · explain
 - [ ] T07 Background jobs: `ork run --detach` and the worker · explain
 - [ ] T08 `ork watch` and `ork wait`
-- [ ] T09 A per-server queue · explain
+- [x] T09 A per-server queue · explain
 - [ ] T10 Start from the working tree; apply modes · explain
 - [ ] T11 Stacked orders (`--base JOB`) and overlap warnings
 - [ ] T12 Worktree setup: links and setup commands
