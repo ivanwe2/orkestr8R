@@ -89,14 +89,16 @@ fn ticker(store: JobStore, id: String, token: CancellationToken) -> AbortOnDrop 
     let beat_every = (BEAT.as_secs() / TICK.as_secs()).max(1);
     AbortOnDrop(tokio::spawn(async move {
         let mut tick = tokio::time::interval(TICK);
-        for n in 0u64.. {
+        let mut n: u64 = 0;
+        loop {
             tick.tick().await;
             if store.cancel_requested(&id) {
                 token.cancel();
             }
-            if n % beat_every == 0 {
+            if n.is_multiple_of(beat_every) {
                 let _ = store.beat(&id);
             }
+            n = n.wrapping_add(1);
         }
     }))
 }

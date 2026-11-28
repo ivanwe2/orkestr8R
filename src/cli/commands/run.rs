@@ -1,5 +1,5 @@
-//! `ork run`: one order, start to end. Validate it, make the job and its worktree, run the grunt
-//! loop with the checks, and report. Blocks until the job ends (background jobs are v0.2).
+//! `ork run`: one order, start to end. Validate it, make the job and its worktree (submit), then run
+//! it through `work::run_job`, the path background workers take too. Blocks until the job ends.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

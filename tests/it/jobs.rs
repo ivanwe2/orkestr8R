@@ -509,6 +509,7 @@ fn quiet_job(store: &JobStore) -> String {
             "abc123",
         )
         .unwrap();
+    store.start(&job.id).unwrap();
     let five_minutes_ago = (chrono::Utc::now() - chrono::Duration::seconds(300)).to_rfc3339();
     std::fs::write(store.paths(&job.id).heartbeat, five_minutes_ago).unwrap();
     job.id
