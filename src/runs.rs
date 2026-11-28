@@ -166,6 +166,7 @@ impl RunService<'_> {
             },
             model: self.model.model().to_string(),
             role: self.role_name.to_string(),
+            cost: stats.total.cost,
             branch: job.branch.clone(),
             open_questions: outcome.open_questions.clone(),
             reason: reason.clone(),
