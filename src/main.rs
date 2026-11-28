@@ -14,6 +14,18 @@ async fn main() -> ExitCode {
             on_ctrl_c.cancel();
         }
     });
+    // On Unix, `kill` (SIGTERM) too: a background worker then ends its job as `cancelled`.
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let on_term = cancel.clone();
+        tokio::spawn(async move {
+            if let Ok(mut term) = signal(SignalKind::terminate()) {
+                term.recv().await;
+                on_term.cancel();
+            }
+        });
+    }
 
     let args = std::env::args().collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());

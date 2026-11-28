@@ -71,6 +71,9 @@ pub enum Commands {
     Skill(commands::skill::SkillArgs),
     /// A live view of the jobs and the models, for people: tokens, speed, cost; diff, apply
     Tui,
+    /// The background worker `ork run --detach` starts (not for people)
+    #[command(name = "__work", hide = true)]
+    Work(commands::work::WorkArgs),
 }
 
 /// The clap command tree (T15's sync test enumerates its subcommands).
@@ -188,6 +191,7 @@ pub async fn run(
         Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
         Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
         Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,
+        Commands::Work(args) => complete(&ctx, commands::work::run(&ctx, args)).await,
     }
 }
 

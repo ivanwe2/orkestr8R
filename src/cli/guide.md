@@ -86,9 +86,10 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 `ork run … --json` prints one JSON event per line on stdout. The first line is `start` (with the
 `job` id); the last line is always `result`. Progress for people goes to stderr.
 
-A run takes minutes, often 5–20. If your shell tool has a time limit, start `ork run --json` in the
-background, read the job id from the first line (`start`), and poll `ork status JOB --json` until
-its result's `status` isn't `running`. That result is then the same one the run returned. If the
+A run takes minutes, often 5–20. If your shell tool has a time limit, use `ork run … --detach
+--json`: it returns at once, its `result` has the job id (`job`) and status `queued`, and the job
+runs in the background. Keep working, then poll `ork status JOB --json` until its result's `status`
+isn't `queued` or `running`. That result is then the same one `ork run` would have returned. If the
 `ork` running it was killed (a closed terminal, a crash), `status` says `error` with a reason that
 starts `ork stopped` after 90 seconds without its heartbeat: stop polling and `ork discard` it.
 

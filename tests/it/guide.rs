@@ -16,6 +16,8 @@ fn repo_file(rel: &str) -> String {
 fn command_names() -> Vec<String> {
     cli::command()
         .get_subcommands()
+        // hidden ones (`__work`) are for ork itself, not people or agents
+        .filter(|c| !c.is_hide_set())
         .map(|c| c.get_name().to_string())
         .collect()
 }

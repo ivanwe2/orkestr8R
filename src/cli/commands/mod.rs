@@ -10,6 +10,7 @@ pub mod models;
 pub mod run;
 pub mod skill;
 pub mod tui;
+pub mod work;
 
 use crate::cli::CliContext;
 use crate::config::{self, LoadedConfig};
