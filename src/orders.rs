@@ -215,6 +215,9 @@ pub struct Report {
     /// The role that ran it (`""` in reports from before roles: `grunt`).
     #[serde(default)]
     pub role: String,
+    /// US dollars, when the server reported a cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
     pub branch: String,
     pub open_questions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
