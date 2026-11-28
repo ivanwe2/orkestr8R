@@ -360,6 +360,46 @@ impl JobStore {
     }
 }
 
+/// The repos that have run a job on this machine, one per line in `state_dir/repos.txt`: what
+/// `ork stats --all` reads.
+pub fn remember_repo(state_dir: &Path, root: &Path) -> anyhow::Result<()> {
+    let line = root.display().to_string();
+    let path = state_dir.join("repos.txt");
+    std::fs::create_dir_all(state_dir)
+        .with_context(|| format!("creating {}", state_dir.display()))?;
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.lines().any(|l| l == line) {
+        return Ok(());
+    }
+    // An append, not a rewrite: two repos starting jobs at once can't lose each other's line (at
+    // worst both add theirs, and `ork stats --all` skips repeats).
+    let mut text = String::new();
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// The repos in `state_dir/repos.txt`, one per line (empty lines skipped); empty when the file is
+/// missing.
+pub fn known_repos(state_dir: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(state_dir.join("repos.txt")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Writes the whole file or nothing: into `<file>.tmp`, then a rename over the old one (atomic on
 /// one filesystem). A crash mid-write leaves the old file whole and a stray `.tmp` behind.
 fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {

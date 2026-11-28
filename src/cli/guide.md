@@ -134,6 +134,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork watch JOB`: the job's events live, until it ends.
 - `ork wait JOB… [--any] [--timeout SECONDS]`: block until the job(s) end; the same result as
   `ork run`.
+- `ork stats [--by role] [--kind KIND]`: which model does which kind of order well (first-try and
+  pass rates, applied, time, tokens, cost); `~` marks too few jobs to trust.
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
   `ork status JOB --json` instead.
 

@@ -3,6 +3,11 @@ use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::JobState;
 use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
 use orkestr8r::stats::{GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Scoreboard};
+use serde_json::json;
+
+use crate::support::cli::run_cli;
+use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::workspace::{Workspace, json_lines};
 
 fn at(seconds: i64) -> DateTime<Utc> {
     "2026-11-26T16:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::seconds(seconds)
@@ -536,4 +541,177 @@ fn money_spent_counts_even_when_the_job_ended_in_an_error() {
     let all = &board.rows[0];
     assert_eq!((all.n, all.errors), (1, 1));
     assert_eq!(all.cost, Some(0.75));
+}
+
+// `ork stats`, end to end.
+
+fn passing_script() -> Script {
+    Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "    1\n}", "new": "    1\n}\n\npub fn Sum(a: i32, b: i32) -> i32 { a + b }" }),
+        )
+        .tool_call("finish", json!({ "summary": "ok" }))
+}
+
+/// A repo with one commit and one passing `ork run --kind feature` in it.
+async fn one_passing_run() -> (Workspace, FakeModelServer) {
+    let server = FakeModelServer::start(passing_script()).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("initial");
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Add Sum",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Sum -- src/calc.rs",
+            "--kind",
+            "feature",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    (ws, server)
+}
+
+#[tokio::test]
+async fn stats_scores_the_finished_jobs() {
+    let (ws, _server) = one_passing_run().await;
+
+    let out = run_cli(&["stats", "--json"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    let rows = &result["data"]["rows"];
+    assert_eq!(rows[0]["key"], "fake-model @ box");
+    assert!(rows[0]["kind"].is_null());
+    assert_eq!(rows[0]["n"], 1);
+    assert_eq!(rows[0]["passed"], 1.0);
+    assert_eq!(rows[0]["few"], true);
+    assert_eq!(rows[1]["kind"], "feature");
+
+    let out = run_cli(&["stats"], &ws.repo, ws.env.clone()).await;
+    assert!(out.stdout.contains("fake-model @ box"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("~ fewer than 10 jobs: too few to rank"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test]
+async fn stats_can_group_by_role() {
+    let (ws, _server) = one_passing_run().await;
+
+    let out = run_cli(
+        &["stats", "--by", "role", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    assert_eq!(result["data"]["by"], "role");
+    assert_eq!(result["data"]["rows"][0]["key"], "grunt");
+}
+
+#[tokio::test]
+async fn stats_rejects_a_kind_that_is_not_one_of_the_kinds() {
+    let (ws, _server) = one_passing_run().await;
+
+    let out = run_cli(
+        &["stats", "--kind", "nope", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 1);
+}
+
+#[tokio::test]
+async fn stats_of_a_repo_with_no_jobs() {
+    let server = FakeModelServer::start(passing_script()).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("initial");
+
+    let out = run_cli(&["stats"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("no finished jobs yet"),
+        "{}",
+        out.stdout
+    );
+
+    let out = run_cli(&["stats", "--json"], &ws.repo, ws.env.clone()).await;
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    assert!(result["data"]["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stats_all_reads_every_repo_that_ran_a_job() {
+    let (ws1, _server1) = one_passing_run().await;
+    let state_dir = ws1.env.get("ORK_STATE_DIR").unwrap().to_string();
+
+    let server2 = FakeModelServer::start(passing_script()).await;
+    let ws2 = Workspace::with_config(json!({
+        "servers": { "box": { "url": server2.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+    }));
+    let env2 = ws2.env.clone().with("ORK_STATE_DIR", &state_dir);
+    ws2.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws2.commit("initial");
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Add Sum",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Sum -- src/calc.rs",
+            "--kind",
+            "feature",
+            "--json",
+        ],
+        &ws2.repo,
+        env2,
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+
+    let out = run_cli(&["stats", "--all", "--json"], &ws1.repo, ws1.env.clone()).await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    assert_eq!(result["data"]["repos"], 2);
+    assert_eq!(result["data"]["rows"][0]["n"], 2);
+
+    let repos =
+        std::fs::read_to_string(std::path::Path::new(&state_dir).join("repos.txt")).unwrap();
+    let lines: Vec<&str> = repos.lines().collect();
+    assert_eq!(lines.len(), 2, "{repos}");
+}
+
+#[test]
+fn reports_with_no_duration_are_left_out_of_the_average() {
+    // From before reports had `duration_s`: 0, not an instant job.
+    let mut old = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+    old.report.as_mut().unwrap().duration_s = 0.0;
+    let timed = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+
+    let board = Scoreboard::from_jobs(&[old, timed], GroupBy::Model, None);
+
+    assert_eq!(board.rows[0].n, 2);
+    assert_eq!(board.rows[0].avg_minutes, Some(10.0));
 }

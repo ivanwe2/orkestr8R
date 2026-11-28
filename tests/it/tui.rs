@@ -1116,3 +1116,31 @@ fn a_read_only_job_shows_as_answered_and_waits_on_no_one() {
     assert_eq!(app.on_key(key(KeyCode::Char('d'))), None);
     assert!(app.confirm.is_none());
 }
+
+#[test]
+fn slash_stats_shows_the_scoreboard_in_the_pager() {
+    let jobs = jobs();
+    let mut app = app(&jobs);
+    app.on_key(key(KeyCode::Char('/')));
+    typed(&mut app, "stats");
+
+    assert_eq!(app.on_key(key(KeyCode::Enter)), Some(Action::Stats));
+    assert_eq!(Action::Stats.args().unwrap(), ["stats"]);
+    app.done(
+        &Action::Stats,
+        Outcome {
+            code: 0,
+            stdout: "model @ server  kind  n\nqwen38 @ box    all   3\n".into(),
+            stderr: String::new(),
+        },
+    );
+    let Screen::Pager(pager) = &app.screen else {
+        panic!("no pager: {:?}", app.screen);
+    };
+    assert_eq!(pager.kind, PagerKind::Stats);
+    let s = screen(&app, 100, 20);
+    assert!(
+        s.contains("SCOREBOARD") && s.contains("qwen38 @ box"),
+        "{s}"
+    );
+}

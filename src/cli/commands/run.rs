@@ -176,6 +176,9 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         base_job.as_deref(),
         Some((client.model(), client.server_name())),
     )?;
+    if let Some(dir) = crate::queue::state_dir(&ctx.env) {
+        let _ = crate::jobs::remember_repo(&dir, &root);
+    }
     if let Err(err) = git
         .worktree_add(&root, &store.worktree_path(&job.id), &job.branch, &base)
         .await

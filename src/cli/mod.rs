@@ -53,6 +53,8 @@ pub enum Commands {
     Run(commands::run::RunArgs),
     /// Every job, newest first
     Jobs,
+    /// The scoreboard: finished jobs per model (or role) and kind
+    Stats(commands::stats::StatsArgs),
     /// One job: status, the last event while running, the report when done
     Status(commands::jobs::JobArg),
     /// Follow a job's events live until it ends
@@ -186,6 +188,7 @@ pub async fn run(
         Commands::Ask(args) => complete(&ctx, commands::ask::run(&ctx, args)).await,
         Commands::Run(args) => complete(&ctx, commands::run::run(&ctx, args)).await,
         Commands::Jobs => complete(&ctx, commands::jobs::jobs(&ctx)).await,
+        Commands::Stats(args) => complete(&ctx, commands::stats::run(&ctx, args)).await,
         Commands::Status(args) => complete(&ctx, commands::jobs::status(&ctx, args)).await,
         Commands::Watch(args) => complete(&ctx, commands::follow::watch(&ctx, args)).await,
         Commands::Wait(args) => complete(&ctx, commands::follow::wait(&ctx, args)).await,
