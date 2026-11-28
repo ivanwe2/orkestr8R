@@ -47,6 +47,10 @@ pub struct Order {
     /// The job's token budget, tokens in + out over all its requests; `None` → the config's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
+    /// Where it starts: `head`, `worktree` (a snapshot of the uncommitted work), or a job id to
+    /// build on; `None` → `worktree` when the checkout has uncommitted changes, else `head`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// The kinds of order the chief can name (`--kind`): the scoreboard compares models per kind.

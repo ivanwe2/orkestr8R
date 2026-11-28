@@ -119,19 +119,41 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .iter()
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
-    if !git.is_clean(&root).await? {
-        warnings.push((
-            "dirty_checkout",
-            "your checkout has uncommitted changes; the job starts from HEAD, so they're not in its worktree".into(),
-        ));
-    }
     git.add_exclude(&root, ".ork/").await?;
-    let base = git
+    let head = git
         .head_sha(&root)
         .await
         .context("the repository has no commits yet")?;
+    // Where it starts: by default from your working tree when it has uncommitted changes (tests
+    // for code you just wrote), else from HEAD.
+    let clean = git.is_clean(&root).await?;
+    let wanted = order
+        .base
+        .clone()
+        .unwrap_or_else(|| if clean { "head" } else { "worktree" }.to_string());
+    let (base, base_kind) = match wanted.as_str() {
+        "head" => {
+            if !clean {
+                warnings.push((
+                    "dirty_checkout",
+                    "your checkout has uncommitted changes; the job starts from HEAD, so they're not in its worktree".into(),
+                ));
+            }
+            (head, Base::Head)
+        }
+        "worktree" => match git.snapshot(&root).await? {
+            Some(snapshot) => (snapshot, Base::Worktree),
+            None => (head, Base::Head),
+        },
+        other => bail!("base: {other} isn't head or worktree"),
+    };
     let store = JobStore::new(&root);
-    let job = store.create_on(&order, &base, Some((client.model(), client.server_name())))?;
+    let job = store.create_on(
+        &order,
+        &base,
+        base_kind,
+        Some((client.model(), client.server_name())),
+    )?;
     if let Err(err) = git
         .worktree_add(&root, &store.worktree_path(&job.id), &job.branch, &base)
         .await

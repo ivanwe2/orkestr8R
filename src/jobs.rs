@@ -66,6 +66,21 @@ pub struct JobState {
     /// When it left the queue and began to run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<DateTime<Utc>>,
+    /// What it started from; `None` (jobs from before v0.2) is `Head`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
+}
+
+/// What a job started from, which decides how it lands (`ork apply`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Base {
+    /// A commit: HEAD when it was made. Lands as a commit (merge or squash).
+    Head,
+    /// A snapshot of the uncommitted working tree. Lands as uncommitted changes (a patch).
+    Worktree,
+    /// Another job's branch (T11).
+    Job,
 }
 
 /// The files of one job.
@@ -125,7 +140,7 @@ impl JobStore {
     /// A new job: picks an id, writes `order.json` and `state.json` (status `queued`: it starts
     /// with [`JobStore::start`]).
     pub fn create(&self, order: &Order, base_sha: &str) -> anyhow::Result<JobState> {
-        self.create_on(order, base_sha, None)
+        self.create_on(order, base_sha, Base::Head, None)
     }
 
     /// The same, recording the model and server (`(model, server)`) the order's role resolved to.
@@ -133,6 +148,7 @@ impl JobStore {
         &self,
         order: &Order,
         base_sha: &str,
+        base: Base,
         model: Option<(&str, &str)>,
     ) -> anyhow::Result<JobState> {
         // Several processes may make jobs at once (background runs): an id is only ours once its
@@ -168,6 +184,7 @@ impl JobStore {
             model: model.map(|(model, _)| model.to_string()),
             server: model.map(|(_, server)| server.to_string()),
             started_at: None,
+            base: Some(base),
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;
