@@ -70,6 +70,9 @@ pub struct JobState {
     /// What it started from; `None` (jobs from before v0.2) is `Head`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
+    /// The job it builds on, when `base` is `Job`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_job: Option<String>,
 }
 
 /// What a job started from, which decides how it lands (`ork apply`).
@@ -80,7 +83,7 @@ pub enum Base {
     Head,
     /// A snapshot of the uncommitted working tree. Lands as uncommitted changes (a patch).
     Worktree,
-    /// Another job's branch (T11).
+    /// Another job's branch (`--base JOB`): lands once that job has.
     Job,
 }
 
@@ -141,7 +144,7 @@ impl JobStore {
     /// A new job: picks an id, writes `order.json` and `state.json` (status `queued`: it starts
     /// with [`JobStore::start`]).
     pub fn create(&self, order: &Order, base_sha: &str) -> anyhow::Result<JobState> {
-        self.create_on(order, base_sha, Base::Head, None)
+        self.create_on(order, base_sha, Base::Head, None, None)
     }
 
     /// The same, recording the model and server (`(model, server)`) the order's role resolved to.
@@ -150,6 +153,7 @@ impl JobStore {
         order: &Order,
         base_sha: &str,
         base: Base,
+        base_job: Option<&str>,
         model: Option<(&str, &str)>,
     ) -> anyhow::Result<JobState> {
         // Several processes may make jobs at once (background runs): an id is only ours once its
@@ -186,6 +190,7 @@ impl JobStore {
             server: model.map(|(_, server)| server.to_string()),
             started_at: None,
             base: Some(base),
+            base_job: base_job.map(str::to_string),
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;

@@ -76,6 +76,9 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   paid role for harder orders, a small one for trivial ones.
 - `--kind KIND`: `test`, `fix`, `feature`, `refactor`, `docs`, `chore` or `investigate`; it feeds
   the scoreboard that compares models per kind, so set it.
+- `--base JOB`: build on another job's work (the next step of a change, before the first is
+  applied). Apply them in order: the parent first. Left out, a job starts from your working tree
+  when it has uncommitted changes, else from HEAD (`--base head` to leave them out).
 - Limits: `max_turns` 40, `max_repairs` 2, `max_minutes` 20 unless the config or the order says
   otherwise. `max_tokens` (`--max-tokens N`): a token budget, in + out over every request; at 80%
   the grunt is told to finish, at the budget it stops (`gave_up`, `max_tokens`). Worth setting on

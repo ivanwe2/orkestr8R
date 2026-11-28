@@ -251,6 +251,7 @@ fn job(
         server: Some("box".into()),
         started_at: None,
         base: None,
+        base_job: None,
     };
     let order = Some(Order {
         kind: kind.map(str::to_string),

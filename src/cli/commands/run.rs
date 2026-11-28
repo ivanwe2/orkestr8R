@@ -63,8 +63,9 @@ pub struct RunArgs {
     /// ork cancel)
     #[arg(long)]
     pub detach: bool,
-    /// Where it starts: head (the last commit), or worktree (a snapshot of your uncommitted
-    /// work); left out: worktree when the checkout has uncommitted changes, else head
+    /// Where it starts: head (the last commit), worktree (a snapshot of your uncommitted work), or
+    /// a job id to build on its work; left out: worktree when the checkout has uncommitted
+    /// changes, else head
     #[arg(long)]
     pub base: Option<String>,
 }
@@ -135,7 +136,8 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .base
         .clone()
         .unwrap_or_else(|| if clean { "head" } else { "worktree" }.to_string());
-    let (base, base_kind) = match wanted.as_str() {
+    let store = JobStore::new(&root);
+    let (base, base_kind, base_job) = match wanted.as_str() {
         "head" => {
             if !clean {
                 warnings.push((
@@ -143,19 +145,23 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
                     "your checkout has uncommitted changes; the job starts from HEAD, so they're not in its worktree".into(),
                 ));
             }
-            (head, Base::Head)
+            (head, Base::Head, None)
         }
         "worktree" => match git.snapshot(&root).await? {
-            Some(snapshot) => (snapshot, Base::Worktree),
-            None => (head, Base::Head),
+            Some(snapshot) => (snapshot, Base::Worktree, None),
+            None => (head, Base::Head, None),
         },
-        other => bail!("base: {other} isn't head or worktree"),
+        other => {
+            let parent = other.strip_prefix("ork/").unwrap_or(other);
+            let tip = parent_tip(&git, &root, &store, parent, &mut warnings).await?;
+            (tip, Base::Job, Some(parent.to_string()))
+        }
     };
-    let store = JobStore::new(&root);
     let job = store.create_on(
         &order,
         &base,
         base_kind,
+        base_job.as_deref(),
         Some((client.model(), client.server_name())),
     )?;
     if let Err(err) = git
@@ -177,14 +183,11 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         role: Some(role_name.clone()),
         model: Some(client.model().into()),
         server: Some(client.server_name().into()),
-        base: Some(
-            match base_kind {
-                Base::Head => "head",
-                Base::Worktree => "worktree",
-                Base::Job => "job",
-            }
-            .to_string(),
-        ),
+        base: Some(match base_kind {
+            Base::Head => "head".to_string(),
+            Base::Worktree => "worktree".to_string(),
+            Base::Job => base_job.clone().unwrap_or_default(),
+        }),
     });
     for (code, message) in warnings {
         events.emit(&OrkEvent::Warning {
@@ -216,6 +219,66 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
 }
 
 /// The order file (if any), with the flags on top.
+/// `--base JOB`: the tip of the job's branch, once the job can be built on. Warns when it didn't
+/// pass (the child builds on work whose checks failed).
+async fn parent_tip(
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    parent: &str,
+    warnings: &mut Vec<(&'static str, String)>,
+) -> anyhow::Result<String> {
+    if !crate::jobs::is_job_id(parent) {
+        bail!("base: {parent} isn't head, worktree or a job id");
+    }
+    let state = store
+        .load(parent)
+        .with_context(|| format!("base: there's no job {parent}"))?;
+    if store
+        .load_order(parent)
+        .is_ok_and(|o| o.mode == OrderMode::Readonly)
+    {
+        bail!("base: job {parent} was read-only: it has no work to build on");
+    }
+    match state.status {
+        status if status.is_live() => bail!(
+            "base: job {parent} is {}; build on it once it has ended (ork status {parent})",
+            status.as_str()
+        ),
+        JobStatus::Applied | JobStatus::Discarded => bail!(
+            "base: job {parent} was {}, so its branch is gone{}",
+            state.status.as_str(),
+            if state.status == JobStatus::Applied {
+                "; its work is in your branch now: start from head"
+            } else {
+                ""
+            }
+        ),
+        JobStatus::Passed => {}
+        other => warnings.push((
+            "base_not_passed",
+            format!(
+                "job {parent} is {}: this job builds on work whose checks didn't pass",
+                other.as_str()
+            ),
+        )),
+    }
+    let tip = git
+        .run(
+            root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &format!("refs/heads/{}", state.branch),
+            ],
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("base: job {parent}'s branch {} is gone", state.branch))?;
+    Ok(tip.trim().to_string())
+}
+
 fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<Order> {
     let mut order = match &args.order {
         // PowerShell and long goals: an order on stdin needs no quoting and no temp file.

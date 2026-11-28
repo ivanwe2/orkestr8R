@@ -18,24 +18,29 @@ pub struct PathGuard {
     secrets: Secrets,
 }
 
+/// An order's `write_scope` as a matcher for paths relative to the root, with `/`.
+pub fn scope_set(write_scope: &[String]) -> anyhow::Result<GlobSet> {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in write_scope {
+        // literal_separator: `*` stays within one directory, as in a shell; `**` crosses them.
+        let glob = GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .case_insensitive(cfg!(windows))
+            .build()
+            .with_context(|| format!("write_scope: {pattern} is not a valid glob"))?;
+        builder.add(glob);
+    }
+    Ok(builder.build()?)
+}
+
 impl PathGuard {
     /// `root` is the worktree; `write_scope` holds globs relative to it (`src/**`, `tests/*.rs`).
     pub fn new(root: &Path, write_scope: &[String], secrets: Secrets) -> anyhow::Result<Self> {
         let root = dunce::canonicalize(root)
             .with_context(|| format!("{} doesn't exist", root.display()))?;
-        let mut builder = GlobSetBuilder::new();
-        for pattern in write_scope {
-            // literal_separator: `*` stays within one directory, as in a shell; `**` crosses them.
-            let glob = GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .case_insensitive(cfg!(windows))
-                .build()
-                .with_context(|| format!("write_scope: {pattern} is not a valid glob"))?;
-            builder.add(glob);
-        }
         Ok(Self {
             root,
-            scope: builder.build()?,
+            scope: scope_set(write_scope)?,
             scope_patterns: write_scope.to_vec(),
             secrets,
         })

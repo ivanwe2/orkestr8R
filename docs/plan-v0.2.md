@@ -32,7 +32,7 @@ The same rules as docs/plan-v0.1.md:
 - [ ] T08 `ork watch` and `ork wait`
 - [x] T09 A per-server queue · explain
 - [x] T10 Start from the working tree; apply modes · explain
-- [ ] T11 Stacked orders (`--base JOB`) and overlap warnings
+- [x] T11 Stacked orders (`--base JOB`) and overlap warnings
 - [ ] T12 Worktree setup: links and setup commands
 - [ ] T13 Scoreboard v1: `ork stats`
 - [ ] T14 The TUI for background jobs
@@ -207,7 +207,7 @@ Queued { server: String, ahead: u32, max: u32 }                // T09: waiting f
 Slot   { server: String, waited_s: f64 }                       // T09: got one, after waiting
 Setup  { cmd: String, exit: i32, seconds: f64, tail: String }  // T12
 // new warning codes: token_budget (T02), allow_ignored (T05), worker_in_job (T07),
-//                    scope_overlap, base_not_passed (T11), link_skipped (T12)
+//                    scope_overlap, base_not_passed, base_discarded (T11), link_skipped (T12)
 ```
 
 **Statuses.**
@@ -643,8 +643,10 @@ generator skips `head`), `src/events.rs`, `tests/it/snapshot.rs`; update
 - **Apply** (the table in Contracts):
   - **Commit modes:** nothing may be staged; no file the job changed may have uncommitted changes
     (refused, naming them; hint `--patch`); if the job's base isn't an ancestor of HEAD (you rebased,
-    or its parent was squashed), it's applied as a squash, with a note; then v0.1's `git merge` or
-    `--squash`, which works onto a dirty tree because the files don't overlap. A conflict aborts with
+    or its parent was squashed), only its own commits go in, as one commit, with a note
+    (`cherry-pick --no-commit base..tip`, then a commit: built in T11, after `merge --squash` from the
+    older common base conflicted on a squashed parent, bringing its work in twice); otherwise
+    v0.1's `git merge` or `--squash`, which works onto a dirty tree because the files don't overlap. A conflict aborts with
     `reset --merge`, which keeps your unstaged changes.
   - **Patch mode:** every file the job changed must be as the job found it (the same blob as in its
     base; deleted files present; added files absent), otherwise refused, naming them; then
@@ -685,11 +687,13 @@ docs.
   your uncommitted work).
 - **Applying a child:** the parent must be applied first (`apply k7f2 first: c3d4 starts from its
   work`); a discarded parent → refused, with the hint to re-run the order, or `--patch` for the
-  child's own changes alone; a squashed parent → T10's ancestor rule makes the child a squash too.
+  child's own changes alone (`--patch` never needs the parent applied: it checks the files
+  itself); a squashed parent → T10's ancestor rule applies the child's own commits as one.
 - **Overlap warning at apply** (`scope_overlap`; the apply still goes on), for every other open job
   B: if B has a branch, B's changed files ∩ the applied job's; if B is queued or running, B's
-  `write_scope` matched against the applied job's changed files. It names B and the files.
-- `ork discard PARENT` warns when children are built on it.
+  `write_scope` matched against the applied job's changed files. It names B and the files. The
+  applied job's parent and the jobs built on it are left out (one line of work, not a clash).
+- `ork discard PARENT` warns (`base_discarded`) when children are built on it.
 
 **Tests:** the child sees the parent's changes and its diff is only its own; applying the child first
 → refused; parent then child → both land; a squashed parent → the child is squashed; two passed jobs
