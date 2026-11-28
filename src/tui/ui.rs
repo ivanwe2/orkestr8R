@@ -121,6 +121,7 @@ fn draw_jobs_screen(frame: &mut Frame, app: &App, area: Rect) {
                 ("a", "apply"),
                 ("s", "squash"),
                 ("x", "discard"),
+                ("c", "cancel"),
                 ("t", "theme"),
                 ("q", "quit"),
             ],
@@ -188,13 +189,19 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         ));
         left.push(Span::raw(" "));
     }
+    // Waiting for a slot on a full server: quiet, it's nobody's turn yet.
+    let queued = count(app, |job| job.state.status == JobStatus::Queued);
+    if queued > 0 {
+        left.push(Span::styled(format!(" ◌ {queued} QUEUED "), t.pill_quiet()));
+        left.push(Span::raw(" "));
+    }
     if yours > 0 {
         left.push(Span::styled(
             format!(" ◆ {yours} YOUR TURN "),
             t.pill(t.amber),
         ));
     }
-    if running == 0 && yours == 0 {
+    if running == 0 && yours == 0 && queued == 0 {
         left.push(Span::styled(" ○ IDLE ", t.fg(t.faint).add_modifier(bold)));
     }
 
@@ -303,10 +310,10 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
         .enumerate()
         .map(|(i, job)| {
             let status = job.state.status;
-            let marker = if status == JobStatus::Running {
-                Span::styled(spinner(app), t.fg(t.green))
-            } else {
-                Span::raw(" ")
+            let marker = match status {
+                JobStatus::Running => Span::styled(spinner(app), t.fg(t.green)),
+                JobStatus::Queued => Span::styled("◌", t.fg(t.muted)),
+                _ => Span::raw(" "),
             };
             let files = match job.report.as_ref().map(|r| r.files) {
                 Some(1) => "1 file".to_string(),
@@ -716,6 +723,26 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
     head.push(track(t, stats, inner.width, status == JobStatus::Running));
     let context_row = head.len();
     head.push(Line::default());
+    // Still in the queue: for which server, and how many go first.
+    if status == JobStatus::Queued
+        && let Some(waiting) = &stats.waiting
+    {
+        let turn = match waiting.ahead {
+            0 => "next".to_string(),
+            n => format!("{n} ahead"),
+        };
+        head.push(Line::from(vec![
+            Span::styled("WAITING  ", t.kicker()),
+            Span::styled(
+                format!(
+                    "for a slot on {} · {turn} (max {})",
+                    crate::text::clean(&waiting.server),
+                    waiting.max
+                ),
+                t.fg(t.muted),
+            ),
+        ]));
+    }
     if let Some(reason) = &job.state.reason {
         head.push(Line::from(vec![
             Span::styled("REASON   ", t.kicker()),

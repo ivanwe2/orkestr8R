@@ -192,6 +192,18 @@ pub struct JobStats {
     pub last_ts: Option<DateTime<Utc>>,
     /// The files `read_file` read, each once, in the order first read.
     pub files_read: Vec<String>,
+    /// Waiting for a slot on a full server: its last `queued` event, until a `slot` or a request.
+    pub waiting: Option<Waiting>,
+}
+
+/// A job waiting its turn on a server (`queued`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub server: String,
+    /// The jobs before it.
+    pub ahead: u32,
+    /// The server's limit.
+    pub max: u32,
 }
 
 impl JobStats {
@@ -222,6 +234,8 @@ impl JobStats {
                 tokens_per_second,
                 cost,
             } => {
+                // A request: whatever it waited for, it has.
+                self.waiting = None;
                 self.turns = self.turns.max(*turn);
                 let key = ModelKey {
                     model: model.clone(),
@@ -289,10 +303,15 @@ impl JobStats {
             }
             OrkEvent::Warning { .. } => self.warnings += 1,
             OrkEvent::Result { status, .. } => self.result = Some(status.clone()),
-            OrkEvent::Start { .. }
-            | OrkEvent::Queued { .. }
-            | OrkEvent::Slot { .. }
-            | OrkEvent::Setup { .. } => {}
+            OrkEvent::Queued { server, ahead, max } => {
+                self.waiting = Some(Waiting {
+                    server: server.clone(),
+                    ahead: *ahead,
+                    max: *max,
+                });
+            }
+            OrkEvent::Slot { .. } => self.waiting = None,
+            OrkEvent::Start { .. } | OrkEvent::Setup { .. } => {}
         }
     }
 
