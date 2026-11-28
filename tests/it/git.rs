@@ -323,6 +323,7 @@ fn the_job_store_keeps_state_order_and_report() {
         },
         model: "m".into(),
         role: "grunt".into(),
+        cost: None,
         branch: first.branch.clone(),
         open_questions: vec![],
         reason: Some("max_turns".into()),

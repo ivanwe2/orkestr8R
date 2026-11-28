@@ -50,6 +50,7 @@ fn report() -> Report {
         },
         model: "qwen-27b".into(),
         role: "grunt".into(),
+        cost: None,
         branch: "ork/k7f2".into(),
         open_questions: vec![],
         reason: None,

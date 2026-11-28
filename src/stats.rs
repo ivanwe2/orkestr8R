@@ -7,7 +7,11 @@ use std::net::IpAddr;
 
 use chrono::{DateTime, Utc};
 
+use serde::Serialize;
+
 use crate::events::{EventLine, OrkEvent};
+use crate::jobs::JobState;
+use crate::orders::{JobStatus, Order, OrderMode, Report};
 
 /// Where a server runs: on your own machines, or a provider's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,5 +319,201 @@ impl Ledger {
             total.merge(stats);
         }
         total
+    }
+}
+
+/// One job as the scoreboard sees it.
+pub struct JobRecord {
+    pub state: JobState,
+    pub order: Option<Order>,
+    pub report: Option<Report>,
+}
+
+/// What the scoreboard groups jobs by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupBy {
+    Model,
+    Role,
+}
+
+/// One row of the scoreboard: one key (a model on a server, or a role), one kind of order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScoreRow {
+    /// `"model @ server"` (`GroupBy::Model`) or the role name.
+    pub key: String,
+    /// `None` = the row for all kinds of this key.
+    pub kind: Option<String>,
+    /// The finished jobs: passed, failed checks or gave up.
+    pub n: u32,
+    /// Passed on the first try, over `n`; `0.0..=1.0`.
+    pub first_try: Option<f64>,
+    /// Passed, over `n`.
+    pub passed: Option<f64>,
+    /// Applied, over applied + discarded (write orders only).
+    pub applied: Option<f64>,
+    /// Mean wall time of the jobs in `n`, in minutes.
+    pub avg_minutes: Option<f64>,
+    /// Mean tokens in + out of the jobs in `n`.
+    pub avg_tokens: Option<f64>,
+    /// The sum of the costs the servers reported; `None` when none did.
+    pub cost: Option<f64>,
+    /// The jobs that ended in an error.
+    pub errors: u32,
+    /// `n < 10`: the numbers are too few to trust.
+    pub few: bool,
+}
+
+/// The finished jobs, added up per model (or per role) and per kind of order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Scoreboard {
+    pub rows: Vec<ScoreRow>,
+}
+
+impl Scoreboard {
+    /// The rows of `jobs`, grouped by `by`, keeping only the kind `kind` when it's `Some`.
+    /// For each key, the row for all kinds comes first, then one row per kind, by name.
+    pub fn from_jobs(jobs: &[JobRecord], by: GroupBy, kind: Option<&str>) -> Self {
+        // key → kind (None = all kinds) → the jobs that count.
+        let mut groups: BTreeMap<String, BTreeMap<Option<String>, Vec<&JobRecord>>> =
+            BTreeMap::new();
+        for job in jobs {
+            let job_kind = job_kind(job);
+            if let Some(kind) = kind
+                && job_kind != kind
+            {
+                continue;
+            }
+            let key = group_key(job, by);
+            let kinds = groups.entry(key).or_default();
+            kinds.entry(None).or_default().push(job);
+            kinds
+                .entry(Some(job_kind.to_string()))
+                .or_default()
+                .push(job);
+        }
+
+        let mut rows = Vec::new();
+        for (key, kinds) in groups {
+            for (row_kind, group) in kinds {
+                if group.is_empty() {
+                    continue;
+                }
+                rows.push(score_row(&key, row_kind, &group));
+            }
+        }
+        Scoreboard { rows }
+    }
+}
+
+/// The key a job is grouped under.
+fn group_key(job: &JobRecord, by: GroupBy) -> String {
+    match by {
+        GroupBy::Model => {
+            let (model, server) = match (&job.state.model, &job.state.server) {
+                (Some(model), Some(server)) => (model.clone(), server.clone()),
+                _ => {
+                    let report = job
+                        .report
+                        .as_ref()
+                        .expect("a job without a model has a report");
+                    (report.model.clone(), "?".to_string())
+                }
+            };
+            format!("{model} @ {server}")
+        }
+        GroupBy::Role => {
+            if let Some(role) = &job.state.role
+                && !role.is_empty()
+            {
+                return role.clone();
+            }
+            if let Some(report) = &job.report
+                && !report.role.is_empty()
+            {
+                return report.role.clone();
+            }
+            "grunt".to_string()
+        }
+    }
+}
+
+/// The kind of order a job is: the order's, else `investigate` for a read-only order, else `other`.
+fn job_kind(job: &JobRecord) -> &str {
+    if let Some(order) = &job.order {
+        if let Some(kind) = &order.kind {
+            return kind;
+        }
+        if order.mode == OrderMode::Readonly {
+            return "investigate";
+        }
+    }
+    "other"
+}
+
+/// The row for one group of jobs.
+fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow {
+    let mut n = 0u32;
+    let mut first_try = 0u32;
+    let mut passed = 0u32;
+    let mut applied = 0u32;
+    let mut discarded = 0u32;
+    let mut minutes = 0.0;
+    let mut tokens = 0u64;
+    let mut cost = None;
+    let mut errors = 0u32;
+
+    for job in group {
+        let state = &job.state;
+        let report = job.report.as_ref();
+        if state.status == JobStatus::Error || report.is_some_and(|r| r.status == JobStatus::Error)
+        {
+            errors += 1;
+            continue;
+        }
+        let Some(report) = report.filter(|r| {
+            matches!(
+                r.status,
+                JobStatus::Passed | JobStatus::FailedChecks | JobStatus::GaveUp
+            )
+        }) else {
+            continue;
+        };
+        n += 1;
+        if report.status == JobStatus::Passed {
+            passed += 1;
+            if report.repairs_used == 0 {
+                first_try += 1;
+            }
+        }
+        minutes += report.duration_s / 60.0;
+        tokens += report.tokens.input + report.tokens.output;
+        if let Some(c) = report.cost {
+            *cost.get_or_insert(0.0) += c;
+        }
+        if job
+            .order
+            .as_ref()
+            .is_none_or(|o| o.mode != OrderMode::Readonly)
+        {
+            match state.status {
+                JobStatus::Applied => applied += 1,
+                JobStatus::Discarded => discarded += 1,
+                _ => {}
+            }
+        }
+    }
+
+    ScoreRow {
+        key: key.to_string(),
+        kind,
+        n,
+        first_try: (n > 0).then(|| first_try as f64 / n as f64),
+        passed: (n > 0).then(|| passed as f64 / n as f64),
+        applied: (applied + discarded > 0).then(|| applied as f64 / (applied + discarded) as f64),
+        avg_minutes: (n > 0).then(|| minutes / n as f64),
+        avg_tokens: (n > 0).then(|| tokens as f64 / n as f64),
+        cost,
+        errors,
+        few: n < 10,
     }
 }

@@ -1,6 +1,8 @@
 use chrono::{DateTime, Duration, Utc};
 use orkestr8r::events::OrkEvent;
-use orkestr8r::stats::{JobStats, Ledger, Mark, ModelKey, Place};
+use orkestr8r::jobs::JobState;
+use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
+use orkestr8r::stats::{GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Scoreboard};
 
 fn at(seconds: i64) -> DateTime<Utc> {
     "2026-11-26T16:00:00Z".parse::<DateTime<Utc>>().unwrap() + Duration::seconds(seconds)
@@ -220,4 +222,288 @@ fn logs_from_before_times_still_add_up() {
     assert_eq!(stats.total.calls, 1);
     assert_eq!(stats.first_ts, None);
     assert_eq!(stats.total.tokens_per_second(), Some(5.0));
+}
+
+/// A job on `model` at `box`: the order's `kind`, the report's `status` and `repairs`, and the
+/// state's `status`. Queued and running jobs have no report.
+fn job(
+    model: &str,
+    kind: Option<&str>,
+    status: JobStatus,
+    repairs: u32,
+    state_status: JobStatus,
+) -> JobRecord {
+    let now = at(0);
+    let state = JobState {
+        id: "k7f2".into(),
+        status: state_status,
+        goal: "g".into(),
+        base_sha: "b".into(),
+        branch: "ork/k7f2".into(),
+        worktree: ".ork/worktrees/k7f2".into(),
+        created_at: now,
+        updated_at: now,
+        finished_at: None,
+        reason: None,
+        role: None,
+        model: Some(model.into()),
+        server: Some("box".into()),
+        started_at: None,
+    };
+    let order = Some(Order {
+        kind: kind.map(str::to_string),
+        mode: if kind == Some("investigate") {
+            OrderMode::Readonly
+        } else {
+            OrderMode::Write
+        },
+        ..Default::default()
+    });
+    let report = matches!(
+        status,
+        JobStatus::Passed | JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error
+    )
+    .then(|| Report {
+        job: "k7f2".into(),
+        status,
+        summary: String::new(),
+        files_changed: vec![],
+        checks: vec![],
+        repairs_used: repairs,
+        turns: 1,
+        duration_s: 600.0,
+        tool_calls: 0,
+        failed_tool_calls: 0,
+        files_read: vec![],
+        failing_before: vec![],
+        tokens: TokenCount {
+            input: 100,
+            output: 50,
+        },
+        model: model.into(),
+        role: String::new(),
+        cost: None,
+        branch: "ork/k7f2".into(),
+        open_questions: vec![],
+        reason: None,
+    });
+    JobRecord {
+        state,
+        order,
+        report,
+    }
+}
+
+#[test]
+fn the_scoreboard_counts_only_finished_jobs() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Queued,
+            0,
+            JobStatus::Queued,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Running,
+            0,
+            JobStatus::Running,
+        ),
+        job("qwen", Some("test"), JobStatus::Error, 0, JobStatus::Error),
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    let all = &board.rows[0];
+    assert_eq!(all.key, "qwen @ box");
+    assert_eq!(all.kind, None);
+    assert_eq!(all.n, 1, "queued, running and errored jobs don't count");
+    assert_eq!(all.errors, 1);
+    assert_eq!(all.avg_minutes, Some(10.0));
+    assert_eq!(all.avg_tokens, Some(150.0));
+    assert_eq!(all.cost, None);
+}
+
+#[test]
+fn first_try_counts_only_the_unrepaired_passes() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            2,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::FailedChecks,
+            1,
+            JobStatus::FailedChecks,
+        ),
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    let all = &board.rows[0];
+    assert_eq!(all.n, 3);
+    assert_eq!(all.passed, Some(2.0 / 3.0));
+    assert_eq!(all.first_try, Some(1.0 / 3.0));
+}
+
+#[test]
+fn applied_is_over_applied_and_discarded_only() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("fix"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Applied,
+        ),
+        job(
+            "qwen",
+            Some("fix"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Discarded,
+        ),
+        job("qwen", Some("fix"), JobStatus::Passed, 0, JobStatus::Passed),
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    let all = &board.rows[0];
+    assert_eq!(all.applied, Some(0.5));
+}
+
+#[test]
+fn a_readonly_order_is_investigate_and_not_counted_in_applied() {
+    let mut jobs = vec![
+        job(
+            "qwen",
+            Some("fix"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Applied,
+        ),
+        job(
+            "qwen",
+            Some("fix"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Discarded,
+        ),
+    ];
+    let mut probe = job("qwen", None, JobStatus::Passed, 0, JobStatus::Applied);
+    probe.order.as_mut().unwrap().mode = OrderMode::Readonly;
+    jobs.push(probe);
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    let all = &board.rows[0];
+    assert_eq!(
+        all.applied,
+        Some(0.5),
+        "the readonly job doesn't count in applied"
+    );
+    let investigate = board
+        .rows
+        .iter()
+        .find(|r| r.kind.as_deref() == Some("investigate"))
+        .unwrap();
+    assert_eq!(investigate.n, 1);
+}
+
+#[test]
+fn few_marks_groups_with_under_ten_jobs() {
+    let mut jobs = (0..9)
+        .map(|_| {
+            job(
+                "qwen",
+                Some("test"),
+                JobStatus::Passed,
+                0,
+                JobStatus::Passed,
+            )
+        })
+        .collect::<Vec<_>>();
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    assert!(board.rows[0].few);
+    jobs.push(job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    ));
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    assert!(!board.rows[0].few);
+}
+
+#[test]
+fn the_scoreboard_can_group_by_role() {
+    let mut jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job("big", Some("test"), JobStatus::Passed, 0, JobStatus::Passed),
+    ];
+    jobs[1].state.role = Some("reviewer".into());
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Role, None);
+    assert_eq!(board.rows[0].key, "grunt");
+    assert_eq!(board.rows[2].key, "reviewer");
+    assert_eq!(board.rows[0].n, 1);
+    assert_eq!(board.rows[2].n, 1);
+}
+
+#[test]
+fn the_all_kinds_row_comes_first() {
+    let jobs = [
+        job("qwen", Some("fix"), JobStatus::Passed, 0, JobStatus::Passed),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    assert_eq!(board.rows.len(), 3);
+    assert_eq!(board.rows[0].kind, None);
+    assert_eq!(board.rows[0].n, 2);
+    assert_eq!(board.rows[1].kind.as_deref(), Some("fix"));
+    assert_eq!(board.rows[2].kind.as_deref(), Some("test"));
+}
+
+#[test]
+fn the_kind_filter_keeps_only_that_kind() {
+    let jobs = [
+        job("qwen", Some("fix"), JobStatus::Passed, 0, JobStatus::Passed),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, Some("test"));
+    assert_eq!(board.rows.len(), 2);
+    assert_eq!(board.rows[0].kind, None);
+    assert_eq!(board.rows[0].n, 1);
+    assert_eq!(board.rows[1].kind.as_deref(), Some("test"));
 }

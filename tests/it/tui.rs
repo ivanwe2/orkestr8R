@@ -95,6 +95,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         },
         model: "qwen-27b".into(),
         role: "grunt".into(),
+        cost: None,
         branch: format!("ork/{job}"),
         open_questions: vec![],
         reason: None,
