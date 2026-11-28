@@ -1,7 +1,7 @@
 //! The job commands: `jobs`, `status`, `diff`, `logs`, `apply`, `discard`. What the chief does
 //! with a job after `ork run`: read it, look at it, land it or drop it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use chrono::Utc;
@@ -9,6 +9,7 @@ use clap::Args;
 use serde_json::{Value, json};
 
 use crate::cli::{CliContext, CommandResult, exit};
+use crate::events::OrkEvent;
 use crate::git::Git;
 use crate::grunt::short_args;
 use crate::jobs::{Base, JobState, JobStore};
@@ -276,7 +277,20 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
     // A job lands the way it started: from your working tree → as uncommitted changes (its base
     // holds your uncommitted work, so a merge would bring that in twice); from a commit → as a
     // commit, unless you ask for --patch.
-    let from_worktree = state.base == Some(Base::Worktree);
+    // A job built on another lands once that one has (unless you take its own changes alone,
+    // --patch); built on a working-tree job, it lands as uncommitted changes too.
+    if let (Some(Base::Job), Some(parent), false) =
+        (state.base, state.base_job.as_deref(), args.patch)
+    {
+        match store.load(parent).map(|p| p.status) {
+            Ok(JobStatus::Applied) => {}
+            Ok(JobStatus::Discarded) => bail!(
+                "job {parent}, which {id} builds on, was discarded: run {id}'s order again, or lay \n                 on {id}'s own changes alone with ork apply {id} --patch"
+            ),
+            _ => bail!("apply {parent} first: {id} starts from its work"),
+        }
+    }
+    let from_worktree = starts_from_worktree(&store, &state);
     if from_worktree && args.squash {
         bail!(
             "job {id} started from your working tree, so it lands as uncommitted changes: \
@@ -331,21 +345,35 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
         }
         // Its base must be in your branch's history for a merge; otherwise (you rebased, or the
         // job it built on was squashed) only its own changes can go in: as one commit.
-        let squash = args.squash || !git.is_ancestor(&root, &base, "HEAD").await?;
-        if squash && !args.squash {
-            ctx.note(&format!(
-                "{id} started from a commit that isn't in {current}'s history: applied as one commit"
-            ));
-        }
         // Cut like the job's own commit message, so a long goal doesn't make a page-wide subject.
         let goal = state.goal.lines().next().unwrap_or_default().trim();
         let message = format!("ork({id}): {}", text::ellipsize(goal, 72));
-        git.merge(&root, &state.branch, squash, &message).await?;
+        let squash = if git.is_ancestor(&root, &base, "HEAD").await? {
+            git.merge(&root, &state.branch, args.squash, &message)
+                .await?;
+            args.squash
+        } else {
+            // Only its own commits: a merge from the older common base would bring in work that
+            // is already in your branch in another form (rebased, or a parent squashed).
+            ctx.note(&format!(
+                "{id} started from a commit that isn't in {current}'s history: its own changes applied as one commit"
+            ));
+            git.pick(&root, &base, &tip, &message).await?;
+            true
+        };
         (
             if squash { "squash" } else { "merge" },
             git.head_sha(&root).await?,
         )
     };
+
+    // Other open jobs changing the same files may not apply cleanly after this one.
+    for (code, message) in overlaps(&git, &root, &store, &state, &changed).await {
+        ctx.emit(OrkEvent::Warning {
+            code: code.into(),
+            message,
+        });
+    }
 
     // Landed: the worktree and the branch have done their job. The job's files stay, for the logs.
     let worktree = store.worktree_path(&state.id);
@@ -391,6 +419,24 @@ pub async fn discard(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRe
             "job {} was applied already; there's nothing to discard",
             state.id
         );
+    }
+    let children: Vec<String> = store
+        .list()?
+        .into_iter()
+        .filter(|j| {
+            j.base_job.as_deref() == Some(id)
+                && !matches!(j.status, JobStatus::Applied | JobStatus::Discarded)
+        })
+        .map(|j| j.id)
+        .collect();
+    if !children.is_empty() {
+        ctx.emit(OrkEvent::Warning {
+            code: "base_discarded".into(),
+            message: format!(
+                "{} built on {id}: now only their own changes can be applied (--patch)",
+                children.join(", ")
+            ),
+        });
     }
     let worktree = store.worktree_path(&state.id);
     if worktree.exists() {
@@ -448,6 +494,99 @@ async fn stop(ctx: &CliContext, store: &JobStore, id: &str) -> anyhow::Result<Jo
 }
 
 /// A read-only job (`--readonly`): nothing to diff or apply; its worktree is gone when it ends.
+/// Whether the job, or the first job in its chain of parents, started from your working tree: its
+/// base then holds your uncommitted work, so it lands as uncommitted changes.
+fn starts_from_worktree(store: &JobStore, state: &JobState) -> bool {
+    let mut current = state.clone();
+    // A chain is short; the bound only guards against a cycle in hand-edited state files.
+    for _ in 0..64 {
+        match (current.base, current.base_job.as_deref()) {
+            (Some(Base::Worktree), _) => return true,
+            (Some(Base::Job), Some(parent)) => match store.load(parent) {
+                Ok(parent) => current = parent,
+                Err(_) => return false,
+            },
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// `scope_overlap` warnings: other open jobs that change (or, still going, may change) files the
+/// applied job changed. Its parent and the jobs built on it are left out: they're one line of work.
+async fn overlaps(
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    applied: &JobState,
+    changed: &[String],
+) -> Vec<(&'static str, String)> {
+    let mut warnings = Vec::new();
+    let Ok(jobs) = store.list() else {
+        return warnings;
+    };
+    for other in jobs {
+        if other.id == applied.id
+            || other.base_job.as_deref() == Some(applied.id.as_str())
+            || applied.base_job.as_deref() == Some(other.id.as_str())
+            || matches!(other.status, JobStatus::Applied | JobStatus::Discarded)
+            || readonly(store, &other)
+        {
+            continue;
+        }
+        let mut shared = std::collections::BTreeSet::new();
+        // What it has changed: its branch against its base.
+        let branch = format!("refs/heads/{}", other.branch);
+        let tip = git
+            .run(
+                root,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &branch,
+                ],
+            )
+            .await;
+        if let Ok(tip) = tip
+            && let Ok(paths) = git.changed_paths(root, &other.base_sha, tip.trim()).await
+        {
+            shared.extend(paths.into_iter().filter(|p| changed.contains(p)));
+        }
+        // Still going: what it may change, its write_scope.
+        if other.status.is_live()
+            && let Ok(order) = store.load_order(&other.id)
+            && let Ok(scope) = crate::tools::guard::scope_set(&order.write_scope)
+        {
+            shared.extend(
+                changed
+                    .iter()
+                    .filter(|p| scope.is_match(p.as_str()))
+                    .cloned(),
+            );
+        }
+        if !shared.is_empty() {
+            let files: Vec<String> = shared.into_iter().collect();
+            warnings.push((
+                "scope_overlap",
+                format!(
+                    "job {} ({}) {} {}: it may not apply cleanly after this one",
+                    other.id,
+                    other.status.as_str(),
+                    if other.status.is_live() {
+                        "may change"
+                    } else {
+                        "changes"
+                    },
+                    files.join(", ")
+                ),
+            ));
+        }
+    }
+    warnings
+}
+
 fn readonly(store: &JobStore, state: &JobState) -> bool {
     store
         .load_order(&state.id)
