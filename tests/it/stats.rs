@@ -2,7 +2,9 @@ use chrono::{DateTime, Duration, Utc};
 use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::JobState;
 use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
-use orkestr8r::stats::{GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Scoreboard};
+use orkestr8r::stats::{
+    GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Scoreboard, money,
+};
 use serde_json::json;
 
 use crate::support::cli::run_cli;
@@ -714,4 +716,13 @@ fn reports_with_no_duration_are_left_out_of_the_average() {
 
     assert_eq!(board.rows[0].n, 2);
     assert_eq!(board.rows[0].avg_minutes, Some(10.0));
+}
+
+#[test]
+fn a_cost_under_a_cent_still_shows() {
+    // A cheap cloud model's job often costs a fraction of a cent (dogfooding v0.2: $0.0033); two
+    // decimals showed it as $0.00 in `ork stats`.
+    assert_eq!(money(0.0033), "$0.0033");
+    assert_eq!(money(0.0195), "$0.02");
+    assert_eq!(money(1.234), "$1.23");
 }

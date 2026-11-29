@@ -387,3 +387,14 @@ async fn a_patch_applies_with_autocrlf() {
     let calc = read(&ws, "src/calc.rs");
     assert!(calc.contains("Sum"), "{calc:?}");
 }
+
+#[tokio::test]
+async fn a_patch_apply_says_how_many_files_in_plain_words() {
+    let (ws, _server) = workspace(adds_sum()).await;
+    let (job, _) = run(&ws, &[]).await;
+
+    let out = run_cli(&["apply", &job, "--patch"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert!(out.stdout.contains("(1 file);"), "{}", out.stdout);
+}

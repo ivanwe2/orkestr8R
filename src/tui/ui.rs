@@ -34,7 +34,7 @@ use ratatui::widgets::{
 use crate::events::short_count;
 use crate::orders::JobStatus;
 use crate::skill::{Agent, Installed};
-use crate::stats::{JobStats, Mark, ModelStats, Place};
+use crate::stats::{JobStats, Mark, ModelStats, Place, money};
 use crate::tui::app::{App, JobView, Pager, PagerKind, Screen, Tone, label};
 use crate::tui::commands::Palette;
 use crate::tui::picker::{self, Picker};
@@ -641,15 +641,6 @@ fn ledger_row<'a>(t: &Theme, name: Span<'a>, place: Span<'a>, stats: &ModelStats
             .map_or("–".into(), |s| format!("{s:.0}"))),
         num(stats.cost.map_or("–".into(), money)),
     ])
-}
-
-/// $0.0042, $1.23.
-pub fn money(dollars: f64) -> String {
-    if dollars < 0.01 {
-        format!("${dollars:.4}")
-    } else {
-        format!("${dollars:.2}")
-    }
 }
 
 /// 222.5 → "00:03:42".

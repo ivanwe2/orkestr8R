@@ -397,8 +397,9 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
 
     match mode {
         "patch" => ctx.say(&format!(
-            "{id} laid onto your working tree as uncommitted changes ({} files); review them, then commit",
-            changed.len()
+            "{id} laid onto your working tree as uncommitted changes ({} file{}); review them, then commit",
+            changed.len(),
+            if changed.len() == 1 { "" } else { "s" }
         )),
         _ => ctx.say(&format!(
             "{id} {} into {current} ({})",

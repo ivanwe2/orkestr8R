@@ -13,6 +13,16 @@ use crate::events::{EventLine, OrkEvent};
 use crate::jobs::JobState;
 use crate::orders::{JobStatus, Order, OrderMode, Report};
 
+/// A cost in US dollars: $1.23, and four decimals under a cent ($0.0033), where a cheap cloud
+/// model's jobs often are. Two decimals would show them all as $0.00.
+pub fn money(dollars: f64) -> String {
+    if dollars < 0.01 {
+        format!("${dollars:.4}")
+    } else {
+        format!("${dollars:.2}")
+    }
+}
+
 /// Where a server runs: on your own machines, or a provider's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {

@@ -60,6 +60,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | `/run` in the TUI: write and start an order from the dashboard | Needs runs that don't block the TUI and survive quitting it (#27, #21). The chief starting orders is the main path. | not filed |
 | `ork allow CMD [--repo]` | Only if editing `ork.json` turns out to be a real hurdle. | not filed |
 | `ork refresh JOB`: merge your branch into a stale job branch, re-run its checks (a job that passed couldn't apply after `main` moved: a doc conflict, dogfooding v0.2) | Common once several jobs run in the background. Conflicts could go back to the grunt as a small order on `--base JOB`. | #75 |
+| `ork run … --role A --role B`: the same order on several roles at once, apply the best, discard the rest (picking a cloud model, dogfooding v0.2, took four runs, four reviews and three discards by hand) | The quickest way to fill the scoreboard with comparable jobs, and to try a new model on real orders. Open: a job group, `scope_overlap` between siblings, a budget per job or per group. | #80 |
 
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead
 run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33), a

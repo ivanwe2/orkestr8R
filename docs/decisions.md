@@ -27,6 +27,21 @@ What building v0.2 (T06–T14) settled or changed:
   explore and ran out of 50 turns before its tests. An order that names the functions, the lines to read and the tests
   finished in ~40 turns. Every one still needed review fixes, all small.
 
+Releasing v0.2.0 (T16, [docs/dogfood/v0.2.md](dogfood/v0.2.md)):
+
+- **The GPU box stays at one slot** (Ivan). `max_concurrent` keeps a local server's default, 1;
+  measuring `--parallel 2/4` waits until more than one local job at a time is worth the VRAM.
+- **Cloud models come from OpenRouter, picked by running them.** Three cheap Chinese coding models
+  (DeepSeek V4.1 Flash, GLM-5.3, Qwen4 Max) and the local grunt ran the same real order side by
+  side. All passed, for $0.035 in all; GLM-5.3 wrote the best tests for about a cent. One order
+  doesn't rank models; the scoreboard will, as real orders come in. Comparing them by hand was
+  enough work to be worth a command (#80).
+- **Costs under a cent show four decimals** in `ork stats`, as the dashboard already did: a cheap
+  model's jobs are mostly under a cent.
+- **Not done at the release:** a fresh Claude Code session, given only the skill, delegating two
+  orders in the background (the last "done when"). Every step of it was done separately, from this
+  session.
+
 ## 2026-11-28
 
 - **v0.2 is "several models, in the background"** (Ivan): background jobs, a model per order, a

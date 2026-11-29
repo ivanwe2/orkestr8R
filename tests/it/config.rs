@@ -645,3 +645,98 @@ fn secret_patterns_add_up_and_only_your_file_makes_exceptions() {
     assert!(secrets.is_secret("vault/keys.json"));
     assert!(!secrets.is_secret("fixtures/.env"), "your exception stands");
 }
+
+#[test]
+fn merge_nests_objects_and_keeps_the_bases_other_keys_at_every_level() {
+    let mut base = json!({
+        "roles": { "grunt": { "model": "qwen", "server": "box" }, "keep": true },
+        "defaults": { "max_turns": 5 },
+        "user": "zed"
+    });
+    let overlay = json!({
+        "roles": { "grunt": { "model": "gpt", "extra_body": { "top_k": 20 } }, "other": 2 },
+        "defaults": { "max_repairs": 3 }
+    });
+
+    config::merge(&mut base, overlay);
+
+    assert_eq!(
+        base,
+        json!({
+            "roles": {
+                "grunt": { "model": "gpt", "server": "box", "extra_body": { "top_k": 20 } },
+                "keep": true,
+                "other": 2
+            },
+            "defaults": { "max_turns": 5, "max_repairs": 3 },
+            "user": "zed"
+        })
+    );
+}
+
+#[test]
+fn merge_replaces_a_scalar_with_the_overlays_scalar() {
+    let mut base = json!({ "model": "qwen", "defaults": { "max_turns": 5 } });
+    let overlay = json!({ "model": "gpt", "defaults": { "max_turns": 9 } });
+
+    config::merge(&mut base, overlay);
+
+    assert_eq!(
+        base,
+        json!({ "model": "gpt", "defaults": { "max_turns": 9 } })
+    );
+}
+
+#[test]
+fn merge_replaces_an_array_instead_of_concatenating() {
+    let mut base = json!({ "allow_commands": ["cargo build", "cargo test"], "keep": 1 });
+    let overlay = json!({ "allow_commands": ["npm test"] });
+
+    config::merge(&mut base, overlay);
+
+    assert_eq!(base, json!({ "allow_commands": ["npm test"], "keep": 1 }));
+}
+
+#[test]
+fn merge_replaces_mismatched_types_in_both_directions() {
+    let mut base = json!({ "a": "scalar", "b": { "nested": true } });
+
+    let overlay = json!({ "a": { "now": "an object" } });
+    config::merge(&mut base, overlay);
+    assert_eq!(
+        base,
+        json!({ "a": { "now": "an object" }, "b": { "nested": true } })
+    );
+
+    let overlay = json!({ "b": "scalar now" });
+    config::merge(&mut base, overlay);
+    assert_eq!(
+        base,
+        json!({ "a": { "now": "an object" }, "b": "scalar now" })
+    );
+}
+
+#[test]
+fn merge_overwrites_with_null_and_keeps_the_key() {
+    let mut base = json!({ "model": "qwen", "defaults": { "max_turns": 5 } });
+    let overlay = json!({ "model": null, "defaults": { "max_turns": null } });
+
+    config::merge(&mut base, overlay);
+
+    assert_eq!(
+        base,
+        json!({ "model": null, "defaults": { "max_turns": null } })
+    );
+}
+
+#[test]
+fn merge_leaves_the_base_alone_when_the_overlay_is_empty() {
+    let mut base = json!({ "roles": { "grunt": { "model": "qwen" } }, "user": "zed" });
+
+    config::merge(&mut base, json!({}));
+
+    assert_eq!(
+        base,
+        json!({ "roles": { "grunt": { "model": "qwen" } }, "user": "zed" })
+    );
+}
