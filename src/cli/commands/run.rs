@@ -12,7 +12,7 @@ use crate::cli::{CliContext, CommandResult};
 use crate::config;
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
-use crate::jobs::{Base, JobStore};
+use crate::jobs::{Base, JobState, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{self, JobStatus, Order, OrderMode, Report};
 use crate::process::detach::{self, Detached};
@@ -43,9 +43,11 @@ pub struct RunArgs {
     /// An investigation: no writing tools; the answer comes back in the summary
     #[arg(long)]
     pub readonly: bool,
-    /// The role that runs it, a name in the config's roles (default: grunt); `ork models` lists them
-    #[arg(long)]
-    pub role: Option<String>,
+    /// The role that runs it, a name in the config's roles (default: grunt); `ork models` lists
+    /// them. Repeat it to run the same order on several roles side by side, one job each, in the
+    /// background (a comparison: apply the best, discard the rest)
+    #[arg(long = "role")]
+    pub roles: Vec<String>,
     /// What kind of work it is, for the scoreboard: test, fix, feature, refactor, docs, chore,
     /// investigate
     #[arg(long)]
@@ -98,13 +100,22 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             ));
         }
     }
-    let role_name = order.role_name().to_string();
-    if !config.roles.contains_key(&role_name) {
-        let roles: Vec<&str> = config.roles.keys().map(String::as_str).collect();
-        problems.push(format!(
-            "role: \"{role_name}\" isn't in roles ({})",
-            roles.join(", ")
-        ));
+    // One role, or several (`--role A --role B`): the same order on each, side by side (#80).
+    let roles: Vec<String> = if args.roles.len() > 1 {
+        args.roles.clone()
+    } else {
+        vec![order.role_name().to_string()]
+    };
+    for (i, role_name) in roles.iter().enumerate() {
+        if roles[..i].contains(role_name) {
+            problems.push(format!("role: \"{role_name}\" is given twice"));
+        } else if !config.roles.contains_key(role_name) {
+            let known: Vec<&str> = config.roles.keys().map(String::as_str).collect();
+            problems.push(format!(
+                "role: \"{role_name}\" isn't in roles ({})",
+                known.join(", ")
+            ));
+        }
     }
     // A check that can't start would only show up after the whole run: find its program now,
     // the way the run will (PATH, PATHEXT on Windows).
@@ -131,7 +142,10 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     if !problems.is_empty() {
         bail!("the order has problems:\n  {}", problems.join("\n  "));
     }
-    let (client, _) = ModelClient::for_role(config, &role_name, &ctx.env)?;
+    let mut clients = Vec::new();
+    for role_name in &roles {
+        clients.push(ModelClient::for_role(config, role_name, &ctx.env)?.0);
+    }
 
     // 3. The job and its worktree, from HEAD.
     let mut warnings: Vec<(&str, String)> = loaded
@@ -172,6 +186,18 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             (tip, Base::Job, Some(parent.to_string()))
         }
     };
+    if roles.len() > 1 {
+        let group = Group {
+            order: &order,
+            roles: &roles,
+            clients: &clients,
+            base: &base,
+            base_kind,
+            base_job: base_job.as_deref(),
+        };
+        return run_group(ctx, &git, &root, &store, group, warnings).await;
+    }
+    let (role_name, client) = (&roles[0], &clients[0]);
     let job = store.create_on(
         &order,
         &base,
@@ -338,7 +364,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     if args.readonly {
         order.mode = OrderMode::Readonly;
     }
-    if let Some(role) = &args.role {
+    if let [role] = args.roles.as_slice() {
         order.role = Some(role.clone());
     }
     if let Some(kind) = &args.kind {
@@ -405,15 +431,134 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
     }
 }
 
-/// Starts the worker for job `id` and returns its `queued` result. The worker gets exactly this
-/// command's environment (with `ORK_CONFIG` made absolute: it runs from the repo root), and its
-/// output goes to the job's `worker.log`.
+/// Starts the worker for job `id` and returns its `queued` result.
 fn detach(
     ctx: &CliContext,
     store: &JobStore,
     id: &str,
     root: &Path,
 ) -> anyhow::Result<CommandResult> {
+    start_worker(ctx, store, id, root)?;
+    ctx.say(&format!(
+        "{id} queued in the background · ork watch {id} · ork wait {id} · ork cancel {id}"
+    ));
+    let mut result = CommandResult::new(JobStatus::Queued.as_str(), crate::cli::exit::OK)
+        .with_data(json!({ "state": store.load(id)? }));
+    result.job = Some(id.to_string());
+    Ok(result)
+}
+
+/// What `ork run` with several roles shares between its jobs: one order, one base.
+struct Group<'a> {
+    order: &'a Order,
+    roles: &'a [String],
+    clients: &'a [ModelClient],
+    base: &'a str,
+    base_kind: Base,
+    base_job: Option<&'a str>,
+}
+
+/// `ork run` with several roles (#80): one job per role, the same order on the same base, side
+/// by side in the background. They share a group, the first job's id: siblings don't warn about
+/// each other's files, and the scoreboard counts the ones that lost to an applied sibling as
+/// compared, not rejected. Every worktree is made before any worker starts, so a failure leaves
+/// no half group running.
+async fn run_group(
+    ctx: &CliContext,
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    group: Group<'_>,
+    warnings: Vec<(&'static str, String)>,
+) -> anyhow::Result<CommandResult> {
+    let mut jobs: Vec<JobState> = Vec::new();
+    for (role_name, client) in group.roles.iter().zip(group.clients) {
+        let mut order = group.order.clone();
+        order.role = Some(role_name.clone());
+        let job = store.create_on(
+            &order,
+            group.base,
+            group.base_kind,
+            group.base_job,
+            Some((client.model(), client.server_name())),
+        )?;
+        let made = git
+            .worktree_add(root, &store.worktree_path(&job.id), &job.branch, group.base)
+            .await;
+        jobs.push(job);
+        if let Err(err) = made {
+            let reason = format!("{err:#}");
+            for job in &jobs {
+                store.set_status(&job.id, JobStatus::Error, Some(reason.clone()))?;
+            }
+            return Err(err);
+        }
+    }
+    let id = jobs[0].id.clone();
+    for job in &mut jobs {
+        *job = store.set_group(&job.id, &id)?;
+    }
+    if let Some(dir) = crate::queue::state_dir(&ctx.env) {
+        let _ = crate::jobs::remember_repo(&dir, root);
+    }
+
+    // `start` for each job, to the caller and to its events.jsonl; the warnings to each file, and
+    // once to the caller.
+    for ((job, role_name), client) in jobs.iter().zip(group.roles).zip(group.clients) {
+        let file = FileSink::new(store.paths(&job.id).events);
+        let start = OrkEvent::Start {
+            command: "run".into(),
+            job: Some(job.id.clone()),
+            branch: Some(job.branch.clone()),
+            worktree: Some(job.worktree.clone()),
+            role: Some(role_name.clone()),
+            model: Some(client.model().into()),
+            server: Some(client.server_name().into()),
+            base: Some(match group.base_kind {
+                Base::Head => "head".to_string(),
+                Base::Worktree => "worktree".to_string(),
+                Base::Job => group.base_job.unwrap_or_default().to_string(),
+            }),
+        };
+        ctx.emit(start.clone());
+        file.emit(&start);
+        for (code, message) in &warnings {
+            file.emit(&OrkEvent::Warning {
+                code: (*code).into(),
+                message: message.clone(),
+            });
+        }
+    }
+    for (code, message) in warnings {
+        ctx.emit(OrkEvent::Warning {
+            code: code.into(),
+            message,
+        });
+    }
+
+    for job in &jobs {
+        start_worker(ctx, store, &job.id, root)?;
+    }
+    let ids: Vec<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
+    ctx.say(&format!(
+        "{} jobs side by side, one per role ({}), group {id} · ork wait {}",
+        jobs.len(),
+        group.roles.join(", "),
+        ids.join(" ")
+    ));
+    let states = jobs
+        .iter()
+        .map(|job| store.load(&job.id))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(
+        CommandResult::new(JobStatus::Queued.as_str(), crate::cli::exit::OK)
+            .with_data(json!({ "group": id, "jobs": states })),
+    )
+}
+
+/// Starts the worker for job `id`: it gets exactly this command's environment (with `ORK_CONFIG`
+/// made absolute: it runs from the repo root), and its output goes to the job's `worker.log`.
+fn start_worker(ctx: &CliContext, store: &JobStore, id: &str, root: &Path) -> anyhow::Result<()> {
     let mut env = ctx.env.clone();
     if let Some(path) = env.get("ORK_CONFIG").map(PathBuf::from)
         && path.is_relative()
@@ -448,11 +593,5 @@ fn detach(
             bail!(reason);
         }
     }
-    ctx.say(&format!(
-        "{id} queued in the background · ork watch {id} · ork wait {id} · ork cancel {id}"
-    ));
-    let mut result = CommandResult::new(JobStatus::Queued.as_str(), crate::cli::exit::OK)
-        .with_data(json!({ "state": store.load(id)? }));
-    result.job = Some(id.to_string());
-    Ok(result)
+    Ok(())
 }

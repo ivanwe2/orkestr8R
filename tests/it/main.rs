@@ -6,6 +6,7 @@ mod ask;
 mod background;
 mod cargo_target;
 mod checks;
+mod compare;
 mod config;
 mod doctor;
 mod follow;

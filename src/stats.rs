@@ -409,6 +409,15 @@ impl Scoreboard {
         // key → kind (None = all kinds) → the jobs that count.
         let mut groups: BTreeMap<String, BTreeMap<Option<String>, Vec<&JobRecord>>> =
             BTreeMap::new();
+        // Comparisons (`ork run` with several roles) that one sibling won: the others were
+        // discarded because only one can land, not because they were wrong, so they're left out of
+        // `applied`. (Group ids are job ids, unique per repo; with `--all`, two repos' groups
+        // could share one, rarely.)
+        let won: std::collections::BTreeSet<&str> = jobs
+            .iter()
+            .filter(|job| job.state.status == JobStatus::Applied)
+            .filter_map(|job| job.state.group.as_deref())
+            .collect();
         for job in jobs {
             let job_kind = job_kind(job);
             if let Some(kind) = kind
@@ -431,7 +440,7 @@ impl Scoreboard {
                 if group.is_empty() {
                     continue;
                 }
-                rows.push(score_row(&key, row_kind, &group));
+                rows.push(score_row(&key, row_kind, &group, &won));
             }
         }
         Scoreboard { rows }
@@ -485,7 +494,12 @@ fn job_kind(job: &JobRecord) -> &str {
 }
 
 /// The row for one group of jobs.
-fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow {
+fn score_row(
+    key: &str,
+    kind: Option<String>,
+    group: &[&JobRecord],
+    won: &std::collections::BTreeSet<&str>,
+) -> ScoreRow {
     let mut n = 0u32;
     let mut first_try = 0u32;
     let mut passed = 0u32;
@@ -537,6 +551,9 @@ fn score_row(key: &str, kind: Option<String>, group: &[&JobRecord]) -> ScoreRow 
         {
             match state.status {
                 JobStatus::Applied => applied += 1,
+                // A sibling that lost the comparison isn't a rejection.
+                JobStatus::Discarded if state.group.as_deref().is_some_and(|g| won.contains(g)) => {
+                }
                 JobStatus::Discarded => discarded += 1,
                 _ => {}
             }
