@@ -73,7 +73,8 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
 - `--role NAME`: which model runs it, a role from `ork models` (default `grunt`). Use a bigger or
-  paid role for harder orders, a small one for trivial ones.
+  paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows how each
+  model has done on that kind of order here (first-try and pass rates, how often you applied it).
 - `--kind KIND`: `test`, `fix`, `feature`, `refactor`, `docs`, `chore` or `investigate`; it feeds
   the scoreboard that compares models per kind, so set it.
 - `--base JOB`: build on another job's work (the next step of a change, before the first is
@@ -89,14 +90,27 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 `ork run … --json` prints one JSON event per line on stdout. The first line is `start` (with the
 `job` id); the last line is always `result`. Progress for people goes to stderr.
 
-A run takes minutes, often 5–20. If your shell tool has a time limit, use `ork run … --detach
---json`: it returns at once, its `result` has the job id (`job`) and status `queued`, and the job
-runs in the background. Keep working, then poll `ork status JOB --json` until its result's `status`
-isn't `queued` or `running`. That result is then the same one `ork run` would have returned. Or run
-`ork wait JOB --timeout 540 --json` instead of polling: it blocks until the job ends and returns
-that same result; while its `data.timed_out` is true the job is still going, so wait again. If the
-`ork` running it was killed (a closed terminal, a crash), `status` says `error` with a reason that
-starts `ork stopped` after 90 seconds without its heartbeat: stop polling and `ork discard` it.
+A run takes minutes, often 5–20. Run it in the background and keep working:
+
+1. `ork run … --detach --json` returns at once. Its `result` has the job id (`job`) and status
+   `queued`; the job runs in its own process, which outlives your shell call.
+2. Do something else: your own part of the change, or the next order.
+3. `ork wait JOB --timeout 540 --json` blocks until the job ends and returns the same result
+   `ork run` would have, exit code included. While its `data.timed_out` is true the job is still
+   going: run it again. If your shell tool can run a command in the background and tell you when it
+   ends, run `ork wait JOB --json` that way instead, with no timeout.
+
+Several orders can run at once: start each with `--detach`. Jobs on the same server take turns
+(a local server runs one at a time unless its `max_concurrent` says more), so `queued` can last a
+while; jobs on different servers (a local and a cloud role) run side by side. `ork wait A B --json`
+waits for all of them (`data.jobs`, the worst exit code); `--any` returns the first to end, with
+`data.waiting` for the rest. Orders that touch the same files conflict when applied: give them
+separate scopes, or build the second on the first with `--base JOB`.
+
+`ork status JOB --json` gives the same result without waiting. If the process running a job was
+killed (a closed terminal, a crash), `status` says `error` with a reason that starts `ork stopped`
+after 90 seconds without its heartbeat: `ork discard` it. `ork cancel JOB` stops a job you no
+longer want.
 
 ## Reading the result
 

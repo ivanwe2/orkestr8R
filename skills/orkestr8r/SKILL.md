@@ -23,4 +23,6 @@ without a check command.
 
 One goal per order, an explicit `--scope`, at least one `--check`.
 
+Long runs: `ork run … --detach --json`, keep working, then `ork wait JOB --timeout 540 --json`.
+
 Run `ork guide` for the commands, the order fields, long runs and how to read the report.

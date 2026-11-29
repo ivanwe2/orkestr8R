@@ -37,8 +37,10 @@
 > [!NOTE]
 > **v0.1.0 is out (November 2026):** the CLI, the dashboard and the skill, dogfooded on real work
 > ([docs/dogfood/v0.1.md](docs/dogfood/v0.1.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases). Next: v0.2, several models in the
-> background ([docs/plan-v0.2.md](docs/plan-v0.2.md)); every idea is in [docs/ideas.md](docs/ideas.md).
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases). **v0.2, several models in the
+> background, is on `main`** and being dogfooded before its release
+> ([docs/plan-v0.2.md](docs/plan-v0.2.md)). Part of it was written by orkestr8R itself, on a local
+> model. Every idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -91,6 +93,24 @@ ork run k7f2 · grunt qwen3-coder on box · .ork/worktrees/k7f2
 passed · 5 turns · 1 repair · 37.1k in / 947 out
 ```
 
+### Several models, in the background (v0.2, on `main`)
+
+- **Background jobs.** `ork run … --detach` returns at once; the job runs in its own process and
+  outlives the call. `ork wait JOB` (or `--any`, or `--timeout`) returns the run's result,
+  `ork watch JOB` follows it live, and `ork cancel JOB` stops it. No daemon.
+- **A model per order.** Roles name a model on any server, your GPU box or a cloud API:
+  `--role mercenary` for the hard ones. Each server has a queue (`max_concurrent`, one at a time for
+  a local GPU by default), shared by every repo on the machine.
+- **A scoreboard.** `ork stats` ranks each model per kind of order: how often it passes first try,
+  passes at all, gets applied; time, tokens, cost. It's how you learn which model to trust with what.
+- **Your uncommitted work.** A job started from a dirty checkout sees your work in progress (a
+  snapshot; your index and files untouched) and lands as uncommitted changes beside yours.
+- **Stacked orders** (`--base JOB`) build on a job before it's applied; overlapping jobs are
+  flagged when you apply.
+- **Worktrees that build.** `worktree.link` links `node_modules` or a venv into the job's worktree,
+  and `worktree.setup` runs `npm ci` first. The grunt's tools never read secret files (`.env`,
+  keys), and a token budget caps paid models.
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,
@@ -132,10 +152,12 @@ instead: `ork skill install claude`.
 | `ork doctor` | is everything in place? config, git, server, tool calling, commands |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…" --path FILE` | a quick read-only answer about files |
-| `ork run …` | run one order: worktree, grunt loop, checks, report |
+| `ork run …` | run one order: worktree, grunt loop, checks, report; `--detach` for the background, `--role` for the model |
+| `ork wait JOB…` · `ork watch JOB` · `ork cancel JOB` | block until jobs end; follow one live; stop one |
 | `ork jobs` · `ork status JOB` | every job; one job |
+| `ork stats` | the scoreboard: which model does which kind of order well |
 | `ork diff JOB` · `ork logs JOB` | the changes; the whole conversation with the model |
-| `ork apply JOB` · `ork discard JOB` | merge it into your branch; drop it |
+| `ork apply JOB` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes); drop it |
 | `ork guide` | the guide for AI agents |
 | `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |
@@ -147,13 +169,15 @@ Every command but `ork tui` takes `--json`: one event per line on stdout, the la
 
 Run `ork` in a repo and leave it open while your agent works in another terminal:
 
-- **jobs** as they run, a spinner on the running ones, each status as a coloured pill;
+- **jobs** as they run, a spinner on the running ones, each status as a coloured pill; queued ones
+  say which server they wait for and how many are ahead;
 - **models**: the live speed in big digits beside an LED meter, and a ledger of every model the
   repo's jobs used: calls, tokens in and out, tokens per second, cost, local or cloud;
 - **the selected job**: a clock, the turn-by-turn track (▮ a turn, red if a tool failed, ◆ finish,
   ✓ ✗ checks, ↻ a repair), how full the context is, and its events;
-- **keys** to diff, read the transcript, apply, squash or discard (changes ask first), and **`/`
-  commands** with suggestions: `/apply`, `/diff`, `/skill`, `/doctor`, `/theme`, `/help`, …
+- **keys** to diff, read the transcript, apply, squash, discard or cancel (changes ask first), and
+  **`/` commands** with suggestions: `/apply`, `/diff`, `/cancel`, `/stats`, `/skill`, `/doctor`,
+  `/theme`, `/help`, …
 
 The first time, it asks which coding agents you use and installs its skill for them. Dark and light
 themes in the brand's colours; `NO_COLOR` is respected.
@@ -184,8 +208,8 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 ## Stack
 
 Rust: one binary, `ork`, with tokio, reqwest and serde, and no LLM SDK or agent framework (the loop
-is ours, and the wire JSON stays visible). Next: MCP with the official Rust SDK (`rmcp`, v0.2) and a
-web UI in React + TypeScript (iteration 2).
+is ours, and the wire JSON stays visible). Next: MCP with the official Rust SDK (`rmcp`, v0.3) and a
+web UI in React + TypeScript, later.
 
 ## Contributing
 

@@ -2,6 +2,31 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-11-29
+
+What building v0.2 (T06–T14) settled or changed:
+
+- **The `unsafe` module was needed.** On Windows, `ork run --detach` stayed open until the worker
+  ended (14.4 s in the test) because the worker had inherited its stdout pipe. With
+  `src/process/no_inherit.rs` it returns in 1.3 s, proven by a test on Windows CI.
+- **The snapshot's temporary index lives in the git dir**, not `.ork/`: inside the working tree,
+  `git add -A` took the index in with the rest. `.ork/` is then taken out with `rm --cached`. An
+  `:(exclude).ork` pathspec doesn't work: git refuses one that names an ignored path. The same goes
+  for `commit_all` leaving out `worktree.link` paths.
+- **A job whose base isn't in your history lands its own commits only** (`cherry-pick --no-commit
+  base..tip`, as one commit), not `merge --squash`. Found in T11: a child of a squashed parent
+  conflicted, because the merge from the older common base brought the parent's work in twice.
+- **`worktree.link` checks the real path.** The canonical path must be inside the repo and outside
+  `.git`/`.ork`, and names Windows would rewrite (`.git.`, `a:b`) are refused. From a security
+  review: on Windows, `.git.` and `GIT~1` both open `.git`. A path the checkout lacks is skipped,
+  not refused (setup may install it).
+- **Watch reads the status before the file**, and moves its offset by what it read: a job that has
+  ended has written everything by then. Found reviewing the grunt's T08 code.
+- **Orders for the local grunt work when they're exact.** It ran three v0.2 orders. Two passed on
+  the first try: the scoreboard's numbers and `ork stats`. T08 (`watch`, `wait`) left it room to
+  explore and ran out of 50 turns before its tests. An order that names the functions, the lines to read and the tests
+  finished in ~40 turns. Every one still needed review fixes, all small.
+
 ## 2026-11-28
 
 - **v0.2 is "several models, in the background"** (Ivan): background jobs, a model per order, a
