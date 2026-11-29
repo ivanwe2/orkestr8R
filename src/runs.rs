@@ -239,7 +239,7 @@ impl BaseRun<'_> {
         // the job's files, and a later check of the job would reuse it (#83).
         let runner = CheckRunner::new(
             self.policy.clone(),
-            crate::process::ProcessRunner::new(crate::worktree::cargo_env(self.env, &dir)),
+            crate::worktree::job_runner(self.env, &dir, self.config),
             Duration::from_secs(self.config.defaults.check_timeout_seconds),
         );
         let cmd = cmd.to_string();

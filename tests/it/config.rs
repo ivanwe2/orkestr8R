@@ -172,6 +172,28 @@ fn every_problem_comes_with_its_path() {
 }
 
 #[test]
+fn the_command_limit_defaults_to_two() {
+    assert_eq!(OrkConfig::default().defaults.max_concurrent_commands, 2);
+}
+
+#[test]
+fn a_zero_command_limit_is_named_by_its_path() {
+    let config: OrkConfig = serde_json::from_value(json!({
+        "defaults": { "max_concurrent_commands": 0 }
+    }))
+    .unwrap();
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "defaults.max_concurrent_commands: must be more than 0"),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn a_zero_cost_budget_is_named_by_its_path() {
     let config: OrkConfig = serde_json::from_value(json!({
         "servers": { "box": { "url": "http://box/v1" } },

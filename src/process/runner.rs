@@ -80,16 +80,31 @@ pub struct ProcessResult {
     pub seconds: f64,
 }
 
+/// Machine-wide command slots: at most `max` of the jobs' commands run at once, over every repo,
+/// through the same OS file locks as the per-server queue.
+#[derive(Debug, Clone)]
+pub struct CommandSlots {
+    pub state_dir: PathBuf,
+    pub max: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProcessRunner {
     env: Env,
+    slots: Option<CommandSlots>,
 }
 
 impl ProcessRunner {
     /// `env` is where `ork` runs: the program is looked up on its PATH, and the allowed variables
     /// are copied from it.
     pub fn new(env: Env) -> Self {
-        Self { env }
+        Self { env, slots: None }
+    }
+
+    /// Wait for one of the machine's command slots before each run.
+    pub fn with_slots(mut self, slots: CommandSlots) -> Self {
+        self.slots = Some(slots);
+        self
     }
 
     pub fn env(&self) -> &Env {
@@ -128,6 +143,25 @@ impl ProcessRunner {
         spec: ProcessSpec,
         cancel: &CancellationToken,
     ) -> anyhow::Result<ProcessResult> {
+        // A machine-wide slot first: the wait isn't part of the command's seconds or its timeout.
+        // `_slot` (not `_`) holds the place until this run returns.
+        let _slot = match &self.slots {
+            Some(slots) => {
+                let queue = crate::queue::Queue::new(&slots.state_dir, "ork:commands");
+                Some(
+                    queue
+                        .acquire(
+                            slots.max,
+                            &crate::queue::ticket_name(&spec.cwd, "command"),
+                            cancel,
+                            |_ahead| {},
+                        )
+                        .await?
+                        .slot,
+                )
+            }
+            None => None,
+        };
         let started = Instant::now();
         let name = spec.argv.first().context("no command to run")?;
         let program = find(name, &self.env, &spec.cwd)
