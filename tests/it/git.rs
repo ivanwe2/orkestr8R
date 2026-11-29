@@ -332,6 +332,7 @@ fn the_job_store_keeps_state_order_and_report() {
         branch: first.branch.clone(),
         open_questions: vec![],
         reason: Some("max_turns".into()),
+        rechecked: false,
     };
     store.write_report(&first.id, &report).unwrap();
     assert_eq!(store.load_report(&first.id).unwrap(), Some(report));

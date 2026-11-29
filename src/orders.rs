@@ -231,4 +231,7 @@ pub struct Report {
     pub open_questions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Its checks were run again by `ork recheck` (maybe corrected): not the model's own verdict.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rechecked: bool,
 }

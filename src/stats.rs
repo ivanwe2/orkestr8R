@@ -531,19 +531,23 @@ fn score_row(
         }) else {
             continue;
         };
-        n += 1;
-        if report.status == JobStatus::Passed {
-            passed += 1;
-            if report.repairs_used == 0 {
-                first_try += 1;
+        // A rechecked report is the chief's verdict, not the model's first try: its cost and its
+        // landing still count, but not its pass, its time or its tokens.
+        if !report.rechecked {
+            n += 1;
+            if report.status == JobStatus::Passed {
+                passed += 1;
+                if report.repairs_used == 0 {
+                    first_try += 1;
+                }
             }
+            // Old reports have no duration (0): left out, not counted as instant.
+            if report.duration_s > 0.0 {
+                minutes += report.duration_s / 60.0;
+                timed += 1;
+            }
+            tokens += report.tokens.input + report.tokens.output;
         }
-        // Old reports have no duration (0): left out, not counted as instant.
-        if report.duration_s > 0.0 {
-            minutes += report.duration_s / 60.0;
-            timed += 1;
-        }
-        tokens += report.tokens.input + report.tokens.output;
         if job
             .order
             .as_ref()

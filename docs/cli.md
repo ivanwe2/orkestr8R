@@ -31,6 +31,8 @@ ork apply JOB [--squash | --patch] [--force]
 ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
+ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
+                                         the report and status follow, marked `rechecked`
 ork guide                                  the guide for AI agents (this file is the one for people)
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
@@ -47,7 +49,10 @@ have ended, status `ok`, `data.jobs: [{job, status, exit_code, report}]` and the
 (1 before 4 before 0); `--any` returns the first to end, with `data.waiting` (the ids still
 going). `--timeout SECONDS` (or Ctrl+C) returns the state so far with `data.timed_out: true`, exit
 0: wait again. An agent with a time limit on its shell runs `ork wait JOB --timeout 540 --json`
-in a loop instead of polling `ork status`.
+in a loop instead of polling `ork status`. **`ork recheck JOB`** runs a finished job's checks
+again in its worktree (the order's, or the corrected ones given with `--check`), updates its
+report and status, and marks the report `rechecked`, so the scoreboard doesn't count it as the
+model's first try.
 
 `ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
 order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,

@@ -99,6 +99,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         branch: format!("ork/{job}"),
         open_questions: vec![],
         reason: None,
+        rechecked: false,
     }
 }
 

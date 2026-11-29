@@ -54,6 +54,7 @@ fn report() -> Report {
         branch: "ork/k7f2".into(),
         open_questions: vec![],
         reason: None,
+        rechecked: false,
     }
 }
 
