@@ -173,7 +173,8 @@ impl RunService<'_> {
         // branch go now; the job's files (the report, the logs) stay.
         if readonly {
             let cleaned = async {
-                crate::worktree::remove(&git, store.root(), &worktree, &links).await?;
+                let cache = crate::worktree::cargo_target(self.env, &worktree);
+                crate::worktree::remove(&git, store.root(), &worktree, &links, cache).await?;
                 git.branch_delete(store.root(), &job.branch, true).await
             };
             if let Err(err) = cleaned.await {
@@ -245,7 +246,9 @@ impl BaseRun<'_> {
         let run = runner
             .run(std::slice::from_ref(&cmd), &dir, &Quiet, cancel)
             .await;
-        let _ = crate::worktree::remove(&self.git, &self.root, &dir, &base_links).await;
+        // The same cache its runner was given (this process, this env).
+        let cache = crate::worktree::cargo_target(self.env, &dir);
+        let _ = crate::worktree::remove(&self.git, &self.root, &dir, &base_links, cache).await;
         Ok(run?.passed())
     }
 }

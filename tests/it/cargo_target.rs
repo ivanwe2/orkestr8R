@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use orkestr8r::env::Env;
 use orkestr8r::process::ProcessRunner;
-use orkestr8r::worktree::{cargo_env, cargo_target};
+use orkestr8r::worktree::{cargo_env, cargo_target, record_cache, recorded_cache};
 use tempfile::TempDir;
 
 fn env_with_target(dir: &Path) -> Env {
@@ -97,6 +97,55 @@ fn commands_get_the_worktrees_dir_and_nothing_of_orks_own() {
         !vars.iter().any(|(name, _)| name.starts_with("ORK_")),
         "{vars:?}"
     );
+}
+
+#[test]
+fn the_record_finds_the_cache_whatever_the_removers_env_says() {
+    let (temp, shared, a, _b) = dirs();
+    let record = temp.path().join("cache");
+
+    record_cache(&record, &cargo_env(&env_with_target(&shared), &a)).unwrap();
+
+    assert_eq!(
+        recorded_cache(&record, &a),
+        cargo_target(&env_with_target(&shared), &a)
+    );
+}
+
+#[test]
+fn no_cargo_target_dir_records_nothing() {
+    let (temp, _shared, a, _b) = dirs();
+    let record = temp.path().join("cache");
+
+    record_cache(&record, &Env::default()).unwrap();
+
+    assert!(!record.exists());
+    assert_eq!(recorded_cache(&record, &a), None);
+}
+
+#[test]
+fn a_doctored_record_can_only_name_the_dir_the_cache_is_under() {
+    // A cloned repo could ship a `.ork/jobs/<id>/cache`: it may move the cache's parent, never
+    // make the removal hit anything but `<dir>/ork/<worktree>-<hash>`.
+    let (temp, _shared, a, _b) = dirs();
+    let record = temp.path().join("cache");
+    let elsewhere = temp.path().join("precious");
+
+    std::fs::write(&record, elsewhere.display().to_string()).unwrap();
+    let cache = recorded_cache(&record, &a).unwrap();
+    assert_eq!(cache.parent().unwrap(), elsewhere.join("ork"));
+    assert!(
+        cache
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("a1b2-")
+    );
+
+    for junk in ["", "relative/path", "   "] {
+        std::fs::write(&record, junk).unwrap();
+        assert_eq!(recorded_cache(&record, &a), None, "{junk:?}");
+    }
 }
 
 // Runs ork-testtool, which is only built with --features testtool.
@@ -191,10 +240,14 @@ mod e2e {
             got.display()
         );
 
-        // What cargo would have built there goes with the worktree; the shared dir stays.
+        // What cargo would have built there goes with the worktree; the shared dir stays. The
+        // discard comes from a shell without CARGO_TARGET_DIR (another terminal, the dashboard):
+        // the job's record says where the cache is.
         std::fs::create_dir_all(got.join("debug")).unwrap();
         std::fs::write(got.join("debug").join("it"), "a build").unwrap();
-        let out = run_cli(&["discard", &job, "--json"], &ws.repo, ws.env.clone()).await;
+        let mut elsewhere = ws.env.clone();
+        elsewhere.set("CARGO_TARGET_DIR", "");
+        let out = run_cli(&["discard", &job, "--json"], &ws.repo, elsewhere).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
         assert!(!got.exists(), "{} is still there", got.display());
         assert!(shared.exists());
