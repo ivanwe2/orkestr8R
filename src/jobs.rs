@@ -73,6 +73,10 @@ pub struct JobState {
     /// The job it builds on, when `base` is `Job`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_job: Option<String>,
+    /// Jobs made by one `ork run` with several roles (the same order, the same base) share a
+    /// group: the first job's id. Siblings are compared, not combined: one is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// What a job started from, which decides how it lands (`ork apply`).
@@ -197,6 +201,7 @@ impl JobStore {
             started_at: None,
             base: Some(base),
             base_job: base_job.map(str::to_string),
+            group: None,
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;
@@ -323,6 +328,14 @@ impl JobStore {
             .collect();
         jobs.sort_by_key(|job| std::cmp::Reverse(job.created_at));
         Ok(jobs)
+    }
+
+    /// Puts the job in `group` (see [`JobState::group`]).
+    pub fn set_group(&self, id: &str, group: &str) -> anyhow::Result<JobState> {
+        let mut state = self.load_raw(id)?;
+        state.group = Some(group.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)?;
+        Ok(state)
     }
 
     pub fn set_status(

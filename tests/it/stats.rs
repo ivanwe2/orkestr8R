@@ -259,6 +259,7 @@ fn job(
         started_at: None,
         base: None,
         base_job: None,
+        group: None,
     };
     let order = Some(Order {
         kind: kind.map(str::to_string),
@@ -725,4 +726,47 @@ fn a_cost_under_a_cent_still_shows() {
     assert_eq!(money(0.0033), "$0.0033");
     assert_eq!(money(0.0195), "$0.02");
     assert_eq!(money(1.234), "$1.23");
+}
+
+#[test]
+fn a_sibling_that_lost_to_an_applied_one_isnt_a_rejection() {
+    // A comparison (#80): only one of the group lands, so the others' discard isn't a verdict.
+    let in_group = |mut job: JobRecord, group: &str| {
+        job.state.group = Some(group.into());
+        job
+    };
+    let jobs = [
+        in_group(
+            job("qwen", None, JobStatus::Passed, 0, JobStatus::Applied),
+            "g1",
+        ),
+        in_group(
+            job("deepseek", None, JobStatus::Passed, 0, JobStatus::Discarded),
+            "g1",
+        ),
+        job("deepseek", None, JobStatus::Passed, 0, JobStatus::Applied),
+        // A group nobody won: its discards are rejections, as before.
+        in_group(
+            job("glm", None, JobStatus::Passed, 0, JobStatus::Discarded),
+            "g2",
+        ),
+    ];
+
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+
+    let applied = |model: &str| {
+        board
+            .rows
+            .iter()
+            .find(|row| row.key.starts_with(model) && row.kind.is_none())
+            .unwrap()
+            .applied
+    };
+    assert_eq!(applied("qwen"), Some(1.0));
+    assert_eq!(
+        applied("deepseek"),
+        Some(1.0),
+        "the lost sibling is left out"
+    );
+    assert_eq!(applied("glm"), Some(0.0));
 }

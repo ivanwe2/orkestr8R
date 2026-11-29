@@ -557,6 +557,8 @@ async fn overlaps(
         if other.id == applied.id
             || other.base_job.as_deref() == Some(applied.id.as_str())
             || applied.base_job.as_deref() == Some(other.id.as_str())
+            // Its siblings in a comparison change the same files by design: only one lands.
+            || (applied.group.is_some() && other.group == applied.group)
             || matches!(other.status, JobStatus::Applied | JobStatus::Discarded)
             || readonly(store, &other)
         {
