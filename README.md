@@ -112,6 +112,18 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
   and `worktree.setup` runs `npm ci` first. The grunt's tools never read secret files (`.env`,
   keys), and a token budget caps paid models.
 
+### On `main`, since v0.2.0
+
+- **Compare models on real work.** `ork run … --role grunt --role mercenary` runs the same order on
+  each, side by side, from one base: apply the best, `ork discard` the rest in one go. On the
+  scoreboard, a sibling that lost isn't counted as rejected.
+- **A dollar budget** for paid models (`--max-cost`, or `roles.<name>.max_cost`), and a warning for
+  config keys ork doesn't know, so a typo can't silently drop it.
+- **Checks you can trust with jobs in parallel.** Each worktree builds in its own cargo cache (a
+  shared `CARGO_TARGET_DIR` could run another job's build), and a check that fails on the base
+  commit too is flagged at its first failure, not after the job.
+- **A job's cost** in `ork jobs`, `ork status` and the line `ork run` ends with.
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,
