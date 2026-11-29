@@ -73,6 +73,9 @@ pub struct RoleConfig {
     /// Merged into every request body last: what a server spells its own way.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_body: Option<Value>,
+    /// A default dollar budget for this role's jobs; `None` = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<f64>,
 }
 
 impl Default for RoleConfig {
@@ -85,6 +88,7 @@ impl Default for RoleConfig {
             max_output_tokens: 8_192,
             thinking: None,
             extra_body: None,
+            max_cost: None,
         }
     }
 }
@@ -432,6 +436,11 @@ impl OrkConfig {
             );
             if role.temperature.is_nan() || role.temperature < 0.0 {
                 problems.push(format!("{path}.temperature: must be 0 or more"));
+            }
+            if let Some(max_cost) = role.max_cost
+                && (max_cost.is_nan() || max_cost <= 0.0)
+            {
+                problems.push(format!("{path}.max_cost: must be more than 0"));
             }
             match &role.extra_body {
                 None => {}

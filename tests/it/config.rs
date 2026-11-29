@@ -172,6 +172,26 @@ fn every_problem_comes_with_its_path() {
 }
 
 #[test]
+fn a_zero_cost_budget_is_named_by_its_path() {
+    let config: OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://box/v1" } },
+        "roles": {
+            "grunt": { "server": "box", "model": "qwen", "max_cost": 0 },
+        },
+    }))
+    .unwrap();
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "roles.grunt.max_cost: must be more than 0"),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn defaults_survive_a_file_with_only_servers_and_roles() {
     let setup = Setup::new();
     write_json(&setup.repo_file(), grunt_config("qwen"));

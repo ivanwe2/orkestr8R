@@ -41,8 +41,8 @@ pub const NUDGE_NO_TOOLS: &str = "Use a tool to make progress, or call finish.";
 /// The user message after a reply that hit `max_tokens`.
 pub const NUDGE_CUT_OFF: &str =
     "Your reply was cut off. Keep messages short; one tool call at a time.";
-/// The user message once a job has used 80% of its token budget.
-pub const NUDGE_BUDGET: &str = "You have used 80% of this job's token budget. Finish now: call finish with what you have, or with the question that blocks you.";
+/// The user message once a job has used 80% of its budget, in tokens or in dollars.
+pub const NUDGE_BUDGET: &str = "You have used 80% of this job's budget. Finish now: call finish with what you have, or with the question that blocks you.";
 
 /// The grunt called `finish`.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +109,8 @@ pub struct LoopSettings {
     pub context_tokens: u32,
     /// The whole job's budget, tokens in + out over every request; `None` = none.
     pub token_budget: Option<u64>,
+    /// The whole job's budget in US dollars, from the cost the server reports; `None` = none.
+    pub cost_budget: Option<f64>,
 }
 
 impl LoopSettings {
@@ -122,6 +124,7 @@ impl LoopSettings {
             max_tokens: role.max_output_tokens,
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
+            cost_budget: order.max_cost.or(role.max_cost),
         }
     }
 }
@@ -227,6 +230,24 @@ impl<'a> GruntLoop<'a> {
                         code: "token_budget".into(),
                         message: format!(
                             "{used} of {budget} tokens used: the grunt is told to finish"
+                        ),
+                    });
+                }
+            }
+            // The cost budget, the same way: the server reports what each reply cost (OpenRouter
+            // does; a local server reports nothing, so a local job never hits it).
+            if let Some(budget) = self.settings.cost_budget {
+                if tally.cost >= budget {
+                    self.push(&mut messages, turn, reply.to_message());
+                    return tally.end(LoopEnd::GaveUp, "max_cost");
+                }
+                if !budget_nudged && tally.cost * 5.0 >= budget * 4.0 {
+                    (budget_nudged, nudge_now) = (true, true);
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "cost_budget".into(),
+                        message: format!(
+                            "${:.4} of ${budget} spent: the grunt is told to finish",
+                            tally.cost
                         ),
                     });
                 }
@@ -360,6 +381,7 @@ impl<'a> GruntLoop<'a> {
     fn record_reply(&self, turn: u32, reply: &ModelReply, tally: &mut Tally) {
         tally.tokens_in += reply.tokens_in;
         tally.tokens_out += reply.tokens_out;
+        tally.cost += reply.cost.unwrap_or(0.0);
         self.events.emit(&OrkEvent::Call {
             turn,
             model: self.model.model().to_string(),
@@ -425,6 +447,7 @@ struct Tally {
     turns: u32,
     tokens_in: u64,
     tokens_out: u64,
+    cost: f64,
 }
 
 impl Tally {

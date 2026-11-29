@@ -47,6 +47,10 @@ pub struct Order {
     /// The job's token budget, tokens in + out over all its requests; `None` → the config's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
+    /// The job's budget in US dollars, from the cost the server reports per reply; `None` → the
+    /// role's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_cost: Option<f64>,
     /// Where it starts: `head`, `worktree` (a snapshot of the uncommitted work), or a job id to
     /// build on; `None` → `worktree` when the checkout has uncommitted changes, else `head`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,6 +137,11 @@ pub fn validate(order: &Order, root: &Path, policy: &CommandPolicy) -> Vec<Strin
     }
     if order.max_tokens == Some(0) {
         problems.push("max_tokens: must be more than 0".to_string());
+    }
+    if let Some(max_cost) = order.max_cost
+        && (max_cost.is_nan() || max_cost <= 0.0)
+    {
+        problems.push("max_cost: must be more than 0".to_string());
     }
     if let Some(kind) = &order.kind
         && !KINDS.contains(&kind.as_str())
