@@ -449,6 +449,116 @@ async fn discard_is_safe_to_repeat() {
     );
 }
 
+/// A repo with one commit and two `ork run`s of the same passing script in it: two jobs, one
+/// workspace. Returns their ids, in the order they ran.
+async fn two_passing_jobs() -> (Workspace, FakeModelServer, String, String) {
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call("edit_file", add_sum())
+            .tool_call("finish", json!({ "summary": "Added Sum" }))
+            .tool_call("edit_file", add_sum())
+            .tool_call("finish", json!({ "summary": "Added Sum" })),
+    )
+    .await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/calc.rs", CALC);
+    ws.commit("initial");
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let out = run_cli(
+            &[
+                "run",
+                "--goal",
+                "Add Sum to src/calc.rs",
+                "--scope",
+                "src/**",
+                "--check",
+                CHECK,
+                "--json",
+            ],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await;
+        assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+        ids.push(
+            json_lines(&out.stdout)[0]["job"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    let b = ids.pop().unwrap();
+    let a = ids.pop().unwrap();
+    (ws, server, a, b)
+}
+
+#[tokio::test]
+async fn discard_takes_several_jobs() {
+    let (ws, _server, a, b) = two_passing_jobs().await;
+
+    let (code, events, stderr) = ork(&ws, &["discard", &a, &b]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    assert_eq!(
+        events.last().unwrap()["data"]["jobs"],
+        json!([a, b]),
+        "both ids, in the order given"
+    );
+    let store = JobStore::new(&ws.repo);
+    for id in [&a, &b] {
+        assert_eq!(store.load(id).unwrap().status, JobStatus::Discarded);
+        assert!(
+            git(&ws.repo, &["branch", "--list", &format!("ork/{id}")])
+                .trim()
+                .is_empty(),
+            "{id}'s branch is gone"
+        );
+    }
+}
+
+#[tokio::test]
+async fn discard_checks_every_job_before_dropping_any() {
+    let (ws, _server, a, b) = two_passing_jobs().await;
+    let (code, _, stderr) = ork(&ws, &["apply", &a]).await;
+    assert_eq!(code, exit::OK, "{stderr}");
+
+    let (code, events, _) = ork(&ws, &["discard", &b, &a]).await;
+
+    assert_eq!(code, exit::ERROR);
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains(&a), "{error}");
+    let store = JobStore::new(&ws.repo);
+    assert_eq!(
+        store.load(&b).unwrap().status,
+        JobStatus::Passed,
+        "nothing was dropped"
+    );
+    assert!(
+        !git(&ws.repo, &["branch", "--list", &format!("ork/{b}")])
+            .trim()
+            .is_empty(),
+        "{b}'s branch is still there"
+    );
+
+    // An unknown id stops it too, before anything goes.
+    let (code, _, _) = ork(&ws, &["discard", &b, "zzzz"]).await;
+    assert_eq!(code, exit::ERROR);
+    assert_eq!(store.load(&b).unwrap().status, JobStatus::Passed);
+}
+
+#[tokio::test]
+async fn one_discard_still_says_which_job() {
+    let (ws, _server, a, _b) = two_passing_jobs().await;
+
+    let (code, events, stderr) = ork(&ws, &["discard", &a]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    let data = &events.last().unwrap()["data"];
+    assert_eq!(data["job"], json!(a));
+    assert_eq!(data["jobs"], json!([a]));
+}
+
 #[tokio::test]
 async fn an_unknown_job_is_an_error() {
     let (ws, _server, _) = passing_job().await;

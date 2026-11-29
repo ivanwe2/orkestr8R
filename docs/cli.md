@@ -28,7 +28,8 @@ ork diff JOB [--stat]                      the job's changes
 ork logs JOB                               the transcript: every message to and from the model
 ork apply JOB [--squash | --patch] [--force]
                                            land the job (a merge, one commit, or uncommitted changes), then clean up
-ork discard JOB                            drop the worktree and the branch (a job still going is cancelled first)
+ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
+                                           several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
 ork guide                                  the guide for AI agents (this file is the one for people)
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all

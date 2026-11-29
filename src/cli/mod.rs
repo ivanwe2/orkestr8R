@@ -68,7 +68,7 @@ pub enum Commands {
     /// Merge the job's branch into the current branch, then clean up
     Apply(commands::jobs::ApplyArgs),
     /// Drop the worktree and the branch
-    Discard(commands::jobs::JobArg),
+    Discard(commands::jobs::DiscardArgs),
     /// Stop a queued or running job (it ends as error, reason cancelled; its work is kept)
     Cancel(commands::jobs::JobArg),
     /// The guide for AI agents: when to delegate, the order, reading the report

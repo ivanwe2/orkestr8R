@@ -24,6 +24,13 @@ pub struct JobArg {
 }
 
 #[derive(Debug, Args)]
+pub struct DiscardArgs {
+    /// The job ids (as `ork jobs` lists them; `ork/<id>` works too)
+    #[arg(required = true)]
+    pub jobs: Vec<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct DiffArgs {
     /// The job id
     pub job: String,
@@ -430,13 +437,45 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
     })))
 }
 
-/// `ork discard JOB`: drop the worktree and the branch. Safe to repeat.
-pub async fn discard(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandResult> {
+/// `ork discard JOB…`: drop the worktrees and the branches. Safe to repeat.
+pub async fn discard(ctx: &CliContext, args: DiscardArgs) -> anyhow::Result<CommandResult> {
     let (git, root, store) = open(ctx).await?;
-    let id = job_id(&args.job);
+    // Every id first, before anything goes: an unknown or applied job stops the lot.
+    let mut ids: Vec<String> = Vec::new();
+    for job in &args.jobs {
+        let id = job_id(job);
+        let state = store.load(id)?;
+        if state.status == JobStatus::Applied {
+            bail!(
+                "job {} was applied already; there's nothing to discard",
+                state.id
+            );
+        }
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    for id in &ids {
+        discard_one(ctx, &git, &root, &store, id).await?;
+    }
+    let mut result = json!({ "jobs": ids });
+    if let [id] = ids.as_slice() {
+        result["job"] = json!(id);
+    }
+    Ok(CommandResult::ok_with(result))
+}
+
+/// Drops one job's worktree and branch, and marks it discarded.
+async fn discard_one(
+    ctx: &CliContext,
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    id: &str,
+) -> anyhow::Result<()> {
     // A job still going is stopped first: its worktree can't go from under a running grunt.
     if store.load(id)?.status.is_live() {
-        stop(ctx, &store, id).await?;
+        stop(ctx, store, id).await?;
     }
     let state = store.load(id)?;
     if state.status == JobStatus::Applied {
@@ -468,13 +507,13 @@ pub async fn discard(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRe
         // Its links first: removing the worktree must not walk into what they point to.
         let links = crate::worktree::load(&store.paths(&state.id).links);
         let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
-        crate::worktree::remove(&git, &root, &worktree, &links, cache).await?;
+        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
     }
     // Gone already is fine: discard is idempotent.
-    let _ = git.branch_delete(&root, &state.branch, true).await;
+    let _ = git.branch_delete(root, &state.branch, true).await;
     store.set_status(&state.id, JobStatus::Discarded, state.reason.clone())?;
     ctx.say(&format!("{} discarded", state.id));
-    Ok(CommandResult::ok_with(json!({ "job": state.id })))
+    Ok(())
 }
 
 /// `ork cancel JOB`: stop a queued or running job. It ends as `error`, reason `cancelled`, its
