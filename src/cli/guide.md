@@ -150,7 +150,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   changes land as uncommitted changes in your working tree, yours kept, for you to review and
   commit. It refuses, naming the files, when they've changed since the job started.
   `--force` applies a `failed_checks` or `gave_up` job.
-- `ork discard JOB`: drop the job's worktree and branch (a job still going is cancelled first).
+- `ork discard JOB…`: drop the job's worktree and branch (a job still going is cancelled first).
+  It takes several ids: the losers of a comparison go in one go. Every id is checked first, so a
+  bad one drops nothing.
 - `ork cancel JOB`: stop a queued or running job; it ends as `error`, reason `cancelled`.
 - `ork logs JOB`: the whole conversation with the model, for when something needs debugging.
 - `ork jobs`: every job, newest first. `ork status JOB`: one job.
