@@ -70,7 +70,8 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   Node repo's `npm run test` and `npm run lint`). No shell: no pipes, `&&` or redirects; the words
   are split as a shell would, so quote an argument with spaces (`git grep -q "## Usage" --
   README.md`). Prefer narrow, fast checks (one test project, not the whole suite): they run after
-  every attempt.
+  every attempt. Run each check once yourself before you send the order: one that can't run (a
+  typo, a flag in the wrong place) fails every attempt, whatever the grunt writes.
 - `--readonly` (`"mode": "readonly"`): an investigation. No writing tools; the answer comes back in
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
