@@ -1,6 +1,7 @@
 //! One order, start to finish: the grunt loop in the job's worktree, the checks on every
 //! `finish`, a commit of whatever came of it, and the report.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -12,15 +13,22 @@ use crate::checks::{CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
 use crate::env::Env;
 use crate::events::{EventLine, EventSink, OrkEvent};
+use crate::git::Git;
 use crate::grunt::{
     FinishCall, FinishHandler, FinishVerdict, GruntLoop, LoopEnd, LoopSettings, Transcript,
 };
 use crate::jobs::{JobState, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
+use crate::process::CommandPolicy;
 use crate::stats::JobStats;
 use crate::text;
 use crate::tools::{ToolContext, ToolRegistry};
+
+/// Appended to a repair message when the failing check fails on the base commit too.
+pub const FAILS_ON_BASE: &str = "This check fails the same way on the base commit, before your \
+changes. Unless the order asks you to fix it, the check itself may be broken: say so in the \
+open_questions of finish.";
 
 pub struct RunService<'a> {
     pub model: &'a ModelClient,
@@ -69,6 +77,16 @@ impl RunService<'_> {
                 .unwrap_or(self.config.defaults.max_repairs),
             repairs_used: 0,
             last: None,
+            base: HashMap::new(),
+            base_run: BaseRun {
+                git: ctx.git(),
+                root: store.root().to_path_buf(),
+                job_id: &job.id,
+                base_sha: &job.base_sha,
+                config: self.config,
+                policy: ctx.policy.clone(),
+                env: self.env,
+            },
         };
 
         let settings = LoopSettings::new(order, self.config, self.role);
@@ -104,49 +122,14 @@ impl RunService<'_> {
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
         };
 
-        // Failed checks: were they failing before the grunt touched anything? Run the failing one
-        // on the base commit, in a throwaway worktree. It costs time only when checks fail.
+        // Failed checks: were they failing before the grunt touched anything? The failing one was
+        // already run on the base commit at its first failure; use what was remembered.
         let mut failing_before = Vec::new();
         if status == JobStatus::FailedChecks
             && let Some(failure) = failure
+            && judge.base.get(&failure.cmd) == Some(&true)
         {
-            let dir = store.root().join(".ork").join("baseline").join(&job.id);
-            let baseline = async {
-                git.worktree_add_detached(store.root(), &dir, &job.base_sha)
-                    .await?;
-                // The same links as the job's, so the check finds what it found there.
-                let (base_links, _) =
-                    crate::worktree::make(store.root(), &dir, &self.config.worktree.link);
-                // Its own build cache, not the job's: the base commit's build there would be
-                // newer than the job's files, and a later check of the job would reuse it (#83).
-                let base_runner = CheckRunner::new(
-                    ctx.policy.clone(),
-                    crate::process::ProcessRunner::new(crate::worktree::cargo_env(self.env, &dir)),
-                    Duration::from_secs(self.config.defaults.check_timeout_seconds),
-                );
-                let run = base_runner
-                    .run(std::slice::from_ref(&failure.cmd), &dir, &Quiet, &cancel)
-                    .await;
-                let _ = crate::worktree::remove(&git, store.root(), &dir, &base_links).await;
-                run
-            };
-            match baseline.await {
-                Ok(run) if !run.passed() => {
-                    self.events.emit(&OrkEvent::Warning {
-                        code: "already_failing".into(),
-                        message: format!(
-                            "`{}` fails on the base commit too: the grunt didn't break it",
-                            failure.cmd
-                        ),
-                    });
-                    failing_before.push(failure.cmd.clone());
-                }
-                Ok(_) => {}
-                Err(err) => self.events.emit(&OrkEvent::Warning {
-                    code: "baseline_failed".into(),
-                    message: format!("couldn't run the check on the base commit: {err:#}"),
-                }),
-            }
+            failing_before.push(failure.cmd.clone());
         }
 
         let stats = counted.stats.lock().map(|s| s.clone()).unwrap_or_default();
@@ -229,6 +212,44 @@ impl EventSink for Counted<'_> {
     }
 }
 
+/// Runs one check on the job's base commit, in a throwaway worktree (`.ork/baseline/<id>`), and
+/// removes it afterwards. The same links as the job's, and its own build cache, so the check
+/// finds what it found in the job's worktree.
+struct BaseRun<'a> {
+    git: Git,
+    root: PathBuf,
+    job_id: &'a str,
+    base_sha: &'a str,
+    config: &'a OrkConfig,
+    policy: CommandPolicy,
+    env: &'a Env,
+}
+
+impl BaseRun<'_> {
+    /// `Ok(true)`: the check fails on the base too; `Ok(false)`: it passes there.
+    async fn run(&self, cmd: &str, cancel: &CancellationToken) -> anyhow::Result<bool> {
+        let dir = self.root.join(".ork").join("baseline").join(self.job_id);
+        self.git
+            .worktree_add_detached(&self.root, &dir, self.base_sha)
+            .await?;
+        // The same links as the job's, so the check finds what it found there.
+        let (base_links, _) = crate::worktree::make(&self.root, &dir, &self.config.worktree.link);
+        // Its own build cache, not the job's: the base commit's build there would be newer than
+        // the job's files, and a later check of the job would reuse it (#83).
+        let runner = CheckRunner::new(
+            self.policy.clone(),
+            crate::process::ProcessRunner::new(crate::worktree::cargo_env(self.env, &dir)),
+            Duration::from_secs(self.config.defaults.check_timeout_seconds),
+        );
+        let cmd = cmd.to_string();
+        let run = runner
+            .run(std::slice::from_ref(&cmd), &dir, &Quiet, cancel)
+            .await;
+        let _ = crate::worktree::remove(&self.git, &self.root, &dir, &base_links).await;
+        Ok(run?.passed())
+    }
+}
+
 /// The `on_finish` that runs the checks. Passing checks accept; failing ones reject with their
 /// output while repairs are left, which is all a repair turn is: a rejected `finish`. With no
 /// repairs left it accepts, and the failure goes into the report.
@@ -242,6 +263,10 @@ struct Judge<'a> {
     repairs_used: u32,
     /// The latest round of checks.
     last: Option<CheckRun>,
+    /// What the base-commit run found, per command: `true` when it fails there too. A command is
+    /// run on the base at most once per job.
+    base: HashMap<String, bool>,
+    base_run: BaseRun<'a>,
 }
 
 impl FinishHandler for Judge<'_> {
@@ -259,6 +284,38 @@ impl FinishHandler for Judge<'_> {
             // Cancelled: the loop sees the token and ends the run itself.
             Err(_) => return FinishVerdict::Accept,
         };
+        // The first time a command fails: run it on the base commit, right then, so a broken check
+        // shows at once. It's run at most once per job, and the result is remembered for the
+        // report.
+        let fails_on_base = if let Some(failure) = run.failure.as_ref() {
+            if let Some(fails) = self.base.get(&failure.cmd).copied() {
+                Some(fails)
+            } else {
+                let fails = match self.base_run.run(&failure.cmd, &self.cancel).await {
+                    Ok(passed) => !passed,
+                    Err(err) => {
+                        self.events.emit(&OrkEvent::Warning {
+                            code: "baseline_failed".into(),
+                            message: format!("couldn't run the check on the base commit: {err:#}"),
+                        });
+                        false
+                    }
+                };
+                self.base.insert(failure.cmd.clone(), fails);
+                if fails {
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "already_failing".into(),
+                        message: format!(
+                            "`{}` fails on the base commit too: the grunt didn't break it",
+                            failure.cmd
+                        ),
+                    });
+                }
+                Some(fails)
+            }
+        } else {
+            None
+        };
         let verdict = match &run.failure {
             None => FinishVerdict::Accept,
             Some(failure) if self.repairs_used < self.max_repairs => {
@@ -266,10 +323,14 @@ impl FinishHandler for Judge<'_> {
                 self.events.emit(&OrkEvent::Repair {
                     attempt: self.repairs_used,
                 });
-                FinishVerdict::Reject(format!(
+                let mut message = format!(
                     "Checks failed. {} exited {}:\n{}\nFix the problem, then call finish again.",
                     failure.cmd, failure.exit, failure.output
-                ))
+                );
+                if fails_on_base == Some(true) {
+                    message.push_str(&format!("\n\n{FAILS_ON_BASE}"));
+                }
+                FinishVerdict::Reject(message)
             }
             Some(_) => FinishVerdict::Accept,
         };
