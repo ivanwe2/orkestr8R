@@ -325,6 +325,9 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     yours (#83). The check on the base commit gets its own too. A job's first build compiles the
     dependencies; `"setup": ["cargo build --tests"]` does that before the job waits for a slot.
 - `defaults`: the limits an order doesn't set; `max_tokens` has no default.
+- A key ork doesn't know is ignored, with an `unknown_key` warning naming the file and the key's
+  full path (a typo like `max_cots` would otherwise mean no budget). Keys under
+  `roles.<name>.extra_body` are free-form and never warned about.
 
 ## MCP tools
 

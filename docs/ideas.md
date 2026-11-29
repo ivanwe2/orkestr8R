@@ -76,7 +76,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | `ork doctor` on Windows: a key set for the user after the agent started isn't in its environment | A hint: look in `HKCU\Environment`, say "open a new terminal". | #87 |
 | Try a model without editing the config (`ORK_CONFIG` replaces both files, so a one-off needs a full copy) | Maybe `ork run --model SERVER:MODEL`; or #80 takes care of most of it. Wait and see. | not filed |
 | `ork stats` minutes mix the model's time with the checks' (parallel jobs queue for one cargo lock) | Show the model's time apart from the checks'. Small, when the scoreboard grows. | not filed |
-| Warn about unknown config keys (a typo in `max_cost` means no budget, silently) | Warnings, not errors: an older ork must still read a newer config. "Did you mean" for near misses. | #88 |
+| Warn about unknown config keys (a typo in `max_cost` means no budget, silently) | Warnings, not errors: an older ork must still read a newer config. Built through ork (Qwen4 Max's, the best of four on an open order); "did you mean" for near misses is left. | #88 |
 
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead
 run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33), a

@@ -172,11 +172,20 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
     let mut repo_lists_commands = false;
     // Secret patterns add up over the files (a merge would let the repo's list replace yours).
     let mut secret_deny: Vec<String> = Vec::new();
+    let mut warnings = Vec::new();
     for (file, is_trusted) in &files {
         let text =
             std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
         let value: Value = serde_json::from_str(&text)
             .with_context(|| format!("{} is not valid JSON", file.display()))?;
+        // Keys ork doesn't know: a typo (`max_cots`) would silently drop a setting. One warning
+        // per key per file, before the merge, so it names the file the key came from. `extra_body`
+        // is free-form: serde consumes it whole, so nothing inside it is ever reported. A file
+        // with a value of the wrong type may stop early here; the merged deserialize below is the
+        // one that decides errors.
+        let _: Result<OrkConfig, _> = serde_ignored::deserialize(&value, |path| {
+            warnings.push(format!("unknown key {path} in {}: ignored", file.display()));
+        });
         for pattern in value["secrets"]["deny"].as_array().into_iter().flatten() {
             if let Some(pattern) = pattern.as_str()
                 && !secret_deny.iter().any(|p| p == pattern)
@@ -195,7 +204,7 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
         serde_json::from_value(merged).context("the config has a value of the wrong type")?;
     let trusted: OrkConfig = serde_json::from_value(trusted).unwrap_or_default();
     config.secrets.deny = secret_deny;
-    let warnings = drop_untrusted_keys(&mut config, &trusted);
+    warnings.extend(drop_untrusted_keys(&mut config, &trusted));
 
     // The commands a repo needs come from the repo: its own ork.json when that lists them, else
     // its build files (a Node repo's test and lint scripts, `cargo test`, …), added to the user
@@ -269,7 +278,9 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
 
 /// The warning code for one of `load`'s warnings, from the setting it names.
 pub fn warning_code(warning: &str) -> &'static str {
-    if warning.starts_with("secrets.allow") {
+    if warning.starts_with("unknown key ") {
+        "unknown_key"
+    } else if warning.starts_with("secrets.allow") {
         "allow_ignored"
     } else if warning.contains(".extra_body") {
         "extra_body_ignored"
