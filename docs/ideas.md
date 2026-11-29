@@ -14,9 +14,9 @@ they don't come back without it.
 
 | Idea | Assessment | Where |
 |---|---|---|
-| **A ranking of which model does which tasks at what level**, the "self-improving" part | Yes. The data mostly exists: every job records model, turns, repairs, checks, time, tokens, cost, and whether the chief applied or discarded the work. A scoreboard first, routing suggestions next, automatic routing last. It's the harness learning which model to trust with what (the models don't change). Needs volume (show n; nothing under ~10 jobs per cell), a task kind the chief sets on the order, and at least two models. Escalation stays a fixed rule (docs/swarm.md). | #50, v0.2 T13 (plan-v0.2) |
-| **Several endpoints for tasks** (OpenRouter, the local box, another Qwen), so the orchestrator delegates to many | Half there: the config holds several servers and roles; v0.1 always uses `grunt`. Needs a role or tier per order (the tiers in docs/swarm.md: goblin, grunt, mercenary) and background jobs to run them at once. | #49, v0.2 T01 (plan-v0.2) |
-| **Parallel execution** | Worth it, but one GPU splits its speed across jobs unless the server has parallel slots, so it's about scheduling: a queue with per-server limits, stacked orders, overlap warnings. | #51, v0.2 T09 + T11 (plan-v0.2) |
+| **A ranking of which model does which tasks at what level**, the "self-improving" part | Yes. The data mostly exists: every job records model, turns, repairs, checks, time, tokens, cost, and whether the chief applied or discarded the work. A scoreboard first, routing suggestions next, automatic routing last. It's the harness learning which model to trust with what (the models don't change). Needs volume (show n; nothing under ~10 jobs per cell), a task kind the chief sets on the order, and at least two models. Escalation stays a fixed rule (docs/swarm.md). | shipped in v0.2: `ork stats`, `/stats` (#50, T13) |
+| **Several endpoints for tasks** (OpenRouter, the local box, another Qwen), so the orchestrator delegates to many | Half there: the config holds several servers and roles; v0.1 always uses `grunt`. Needs a role or tier per order (the tiers in docs/swarm.md: goblin, grunt, mercenary) and background jobs to run them at once. | shipped in v0.2: `--role` per order, roles on any server (#49, T01) |
+| **Parallel execution** | Worth it, but one GPU splits its speed across jobs unless the server has parallel slots, so it's about scheduling: a queue with per-server limits, stacked orders, overlap warnings. | shipped in v0.2: background jobs, the per-server queue, `--base JOB`, overlap warnings (#51, T06–T11) |
 | **Is "harness" the right word?** ("harness delegator"?) | Decided: "a delegation harness"; see [Naming](#naming) below. | done: README, vision, repo description |
 
 ### 2026-11-26
@@ -38,12 +38,12 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 
 | Its suggestion | Assessment | Where |
 |---|---|---|
-| Start from the uncommitted working tree; apply onto a dirty tree | The top one. Its plan had two holes: `git stash create` skips untracked files (the new code you want tests for), so snapshot with a temporary index; and apply must lay on the job's own diff, not merge a branch built on the snapshot. | #47, v0.2 T10 (plan-v0.2) |
+| Start from the uncommitted working tree; apply onto a dirty tree | The top one. Its plan had two holes: `git stash create` skips untracked files (the new code you want tests for), so snapshot with a temporary index; and apply must lay on the job's own diff, not merge a branch built on the snapshot. | shipped in v0.2: a dirty checkout starts from a snapshot, lands as uncommitted changes (#47, T10) |
 | The allow-list as a one-liner for the human (`ork allow`); doctor reading `package.json` | Mostly fixed: a repo's commands now come from its build files (#39). The refusal already names the command and lists what's allowed. `ork allow CMD --repo` maybe later: editing `ork.json` is meant to be the human's control. | #39 (done) |
 | Test the checks before spending model time | Running every check first doubles check time on every job. Instead: resolve the check programs up front (cheap), and on failure re-run the checks on the base commit to tell "already failing" from "the grunt broke it"; `--baseline` opt-in. | done (#45): the program check and the base-commit re-run; `--baseline` not built until needed |
-| Worktree setup: link `node_modules` and `.env`, run setup commands | Real (it works today only because worktrees sit inside the repo). Linking `.env` hands secrets to the model, so the guard must refuse secret files first. | #48, v0.2 T05 + T12 (plan-v0.2) |
-| `ork wait JOB… [--any] [--timeout]` | Fine; part of v0.2's background jobs. Claude Code's background shells already notify. | v0.2 T08 (plan-v0.2) |
-| A queue with per-server concurrency; stacked orders (`--base JOB`); overlap warnings | Agreed, after background jobs. | #51, v0.2 T09 + T11 |
+| Worktree setup: link `node_modules` and `.env`, run setup commands | Real (it works today only because worktrees sit inside the repo). Linking `.env` hands secrets to the model, so the guard must refuse secret files first. | shipped in v0.2: `worktree.link`, `worktree.setup`, the secret-file guard (#48, T05, T12) |
+| `ork wait JOB… [--any] [--timeout]` | Fine; part of v0.2's background jobs. Claude Code's background shells already notify. | shipped in v0.2 (T08) |
+| A queue with per-server concurrency; stacked orders (`--base JOB`); overlap warnings | Agreed, after background jobs. | shipped in v0.2 (#51, T09, T11) |
 | Wall time and tool-call counts in the report; `files_read` for read-only | Yes, cheap. | done (#40) |
 | Tell the grunt to describe the code, not its comments; cite line numbers | Yes, a prompt change. | done (#44) |
 | A short file tree up front | It exists, but only two levels deep, which is why it guessed `Pages.ts`. Fill the 200-entry budget instead. | done (#43) |
@@ -62,8 +62,8 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | `ork refresh JOB`: merge your branch into a stale job branch, re-run its checks (a job that passed couldn't apply after `main` moved: a doc conflict, dogfooding v0.2) | Common once several jobs run in the background. Conflicts could go back to the grunt as a small order on `--base JOB`. | #75 |
 
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead
-run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33, v0.2 T03), a
-token budget per order (#24, v0.2 T02), shrinking big tool arguments (#23, v0.2 T04), sandboxing
+run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33), a
+token budget per order (#24) and shrinking big tool arguments (#23), all shipped in v0.2, sandboxing
 (#20), Rust checks on Windows without MSVC (#19).
 
 ## Naming
