@@ -4,12 +4,13 @@ use orkestr8r::env::Env;
 use crate::support::cli::run_cli;
 
 #[tokio::test]
-async fn version_prints_ork_0_1_0() {
+async fn version_prints_the_package_version() {
     let out = run_cli(&["--version"], &std::env::temp_dir(), Env::default()).await;
 
     assert_eq!(out.code, exit::OK);
     assert!(
-        out.stdout.starts_with("ork 0.1.0"),
+        out.stdout
+            .starts_with(&format!("ork {}", env!("CARGO_PKG_VERSION"))),
         "stdout: {}",
         out.stdout
     );

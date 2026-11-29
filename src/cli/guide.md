@@ -67,8 +67,10 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 - `write_scope` (`--scope`): globs of the files it may change. Every other write is refused.
 - `checks` (`--check`): commands that must exit 0. Each must be allowed (`ork doctor` lists the
   commands: the repo's `ork.json` `allow_commands`, else the ones its build files imply, like a
-  Node repo's `npm run test` and `npm run lint`). No shell: no pipes, `&&` or redirects. Prefer narrow,
-  fast checks (one test project, not the whole suite): they run after every attempt.
+  Node repo's `npm run test` and `npm run lint`). No shell: no pipes, `&&` or redirects; the words
+  are split as a shell would, so quote an argument with spaces (`git grep -q "## Usage" --
+  README.md`). Prefer narrow, fast checks (one test project, not the whole suite): they run after
+  every attempt.
 - `--readonly` (`"mode": "readonly"`): an investigation. No writing tools; the answer comes back in
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
