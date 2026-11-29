@@ -35,12 +35,13 @@
 </p>
 
 > [!NOTE]
-> **v0.1.0 is out (November 2026):** the CLI, the dashboard and the skill, dogfooded on real work
-> ([docs/dogfood/v0.1.md](docs/dogfood/v0.1.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases). **v0.2, several models in the
-> background, is on `main`** and being dogfooded before its release
-> ([docs/plan-v0.2.md](docs/plan-v0.2.md)). Part of it was written by orkestr8R itself, on a local
-> model. Every idea is in [docs/ideas.md](docs/ideas.md).
+> **v0.2.0 is out (November 2026): several models, in the background.** Orders run as background
+> jobs that wait their turn on each server, can start from your uncommitted work or from another
+> job, and run on the model you choose per order, local or cloud; `ork stats` keeps the score.
+> Dogfooded on a local model and three cloud ones ([docs/dogfood/v0.2.md](docs/dogfood/v0.2.md));
+> part of it was written by orkestr8R itself. Downloads for Linux and Windows are on the
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases). Next: MCP (v0.3, #27). Every
+> idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -93,7 +94,7 @@ ork run k7f2 · grunt qwen3-coder on box · .ork/worktrees/k7f2
 passed · 5 turns · 1 repair · 37.1k in / 947 out
 ```
 
-### Several models, in the background (v0.2, on `main`)
+### Several models, in the background (v0.2)
 
 - **Background jobs.** `ork run … --detach` returns at once; the job runs in its own process and
   outlives the call. `ork wait JOB` (or `--any`, or `--timeout`) returns the run's result,

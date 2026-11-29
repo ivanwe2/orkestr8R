@@ -267,7 +267,7 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   },
   "roles": {
     "grunt": { "server": "box", "model": "qwen3-coder", "context_tokens": 65536, "thinking": false },
-    "mercenary": { "server": "router", "model": "deepseek/deepseek-v4" }
+    "mercenary": { "server": "router", "model": "z-ai/glm-5.3" }
   },
   "allow_commands": ["npm run test", "npm run lint"],
   "defaults": { "max_turns": 40, "max_repairs": 2, "max_minutes": 20, "max_tokens": 400000 }

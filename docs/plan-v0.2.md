@@ -37,7 +37,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T13 Scoreboard v1: `ork stats`
 - [x] T14 The TUI for background jobs
 - [x] T15 Guide, skill, README, decisions
-- [ ] T16 Dogfood and release v0.2.0
+- [x] T16 Dogfood and release v0.2.0
 
 ```mermaid
 flowchart LR
@@ -68,8 +68,9 @@ Every job adds to a scoreboard: which model passes which kind of order.
 **v0.2 is done when:**
 1. Every task is ticked and CI is green on Linux and Windows.
 2. The v0.2.0 GitHub release has `ork` binaries for Linux and Windows.
-3. On the GPU box with `max_concurrent` set: three detached orders queue and all finish; a grunt job
-   and an OpenRouter mercenary job run at the same time; `ork stats` shows both models.
+3. On the GPU box (one slot: `max_concurrent` left at 1, Ivan's choice in T16): three detached
+   orders queue and all finish; a grunt job and an OpenRouter mercenary job run at the same time;
+   `ork stats` shows both models.
 4. From Claude Code on Windows, `ork run --detach --json` returns at once and the job outlives the
    Bash call.
 5. An order from a dirty working tree passes and applies as uncommitted changes, with the
@@ -813,10 +814,11 @@ from `started_at`; small terminals.
 **Steps** (one at a time; ask before touching the GPU box):
 1. Install; `ork --version`.
 2. On the box: tokens per second per slot and in total at `--parallel 1/2/4`, with the context
-   each grunt needs. Set `max_concurrent` from it.
+   each grunt needs. Set `max_concurrent` from it. *(Skipped: the box stays at one slot for now.)*
 3. Three detached orders at once: they queue, and all finish.
 4. From Claude Code on Windows: `--detach` returns at once, and the job outlives the Bash call.
-5. A grunt and a mercenary in parallel; `ork stats`.
+5. A grunt and a mercenary in parallel; `ork stats`. *(Ran with three mercenaries on one order,
+   to pick one: docs/dogfood/v0.2.md.)*
 6. A test-writing order from uncommitted code; apply as a patch; the uncommitted work is intact.
 7. Thinking on vs off on the same order.
 8. Log everything in `docs/dogfood/v0.2.md`.

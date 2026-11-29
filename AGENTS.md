@@ -22,9 +22,8 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.1.0 is released (docs/plan-v0.1.md). v0.2 is built up to T15 (docs/plan-v0.2.md, tasks
-T01–T16, each specified to be done without asking); T16 is the dogfood on the GPU box and the
-release, with Ivan.**
+**v0.2.0 is released (docs/plan-v0.2.md; v0.1.0: docs/plan-v0.1.md). v0.3 (MCP, #27) has no plan
+yet: write it with Ivan before building.**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.
