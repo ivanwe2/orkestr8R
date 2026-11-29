@@ -42,6 +42,22 @@ Releasing v0.2.0 (T16, [docs/dogfood/v0.2.md](dogfood/v0.2.md)):
   orders in the background (the last "done when"). Every step of it was done separately, from this
   session.
 
+After v0.2.0 ([docs/dogfood/v0.3.md](dogfood/v0.3.md)):
+
+- **A build cache per worktree, not a shared one** (#83, Ivan: correctness over speed). With
+  `CARGO_TARGET_DIR` set, a worktree's commands build in `<it>/ork/<worktree>-<hash>`, removed with
+  the worktree. Sharing the dir let a check run another worktree's build: cargo names outputs by
+  workspace-relative paths and trusts mtimes. The price is a full dependency build per job; warm
+  it with `worktree.setup`. The other way (touch the sources under a lock) still raced with your
+  own builds. Several jobs now mean several builds at once; a limit on those is open (#91).
+- **A dollar budget, `max_cost`, per order and per role.** Tokens were the wrong unit for paid
+  models: cached input is nearly free, so a token budget stopped a $0.0064 job.
+- **Unknown config keys warn, never fail** (#88): an older ork must keep reading a newer config,
+  but a typo in a budget mustn't pass in silence.
+- **Exact orders for the scoreboard, and open ones too.** With every change named, four models
+  wrote the same code, and only price and time differed. On an open order, the passes differed in
+  quality, which `passed` can't see and only the review did.
+
 ## 2026-11-28
 
 - **v0.2 is "several models, in the background"** (Ivan): background jobs, a model per order, a

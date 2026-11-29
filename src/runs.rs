@@ -117,8 +117,14 @@ impl RunService<'_> {
                 // The same links as the job's, so the check finds what it found there.
                 let (base_links, _) =
                     crate::worktree::make(store.root(), &dir, &self.config.worktree.link);
-                let run = judge
-                    .runner
+                // Its own build cache, not the job's: the base commit's build there would be
+                // newer than the job's files, and a later check of the job would reuse it (#83).
+                let base_runner = CheckRunner::new(
+                    ctx.policy.clone(),
+                    crate::process::ProcessRunner::new(crate::worktree::cargo_env(self.env, &dir)),
+                    Duration::from_secs(self.config.defaults.check_timeout_seconds),
+                );
+                let run = base_runner
                     .run(std::slice::from_ref(&failure.cmd), &dir, &Quiet, &cancel)
                     .await;
                 let _ = crate::worktree::remove(&git, store.root(), &dir, &base_links).await;

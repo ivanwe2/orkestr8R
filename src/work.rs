@@ -149,7 +149,7 @@ async fn prepare(
     }
     let runner = CheckRunner::new(
         CommandPolicy::new(&config.allow_commands),
-        ProcessRunner::new(env.clone()),
+        ProcessRunner::new(crate::worktree::cargo_env(env, &worktree)),
         Duration::from_secs(config.defaults.check_timeout_seconds),
     );
     // The runner's own `check` events aren't wanted: these are `setup` events.
