@@ -54,6 +54,10 @@ After v0.2.0 ([docs/dogfood/v0.3.md](dogfood/v0.3.md)):
   models: cached input is nearly free, so a token budget stopped a $0.0064 job.
 - **Unknown config keys warn, never fail** (#88): an older ork must keep reading a newer config,
   but a typo in a budget mustn't pass in silence.
+- **v0.2.1 is the end of v0.2** (Ivan): the comparisons (`--role` several times, `ork discard`
+  several jobs), `max_cost`, `ork recheck`, what delegating saved, the command limit and the
+  build-cache fixes, released together before v0.3 is planned. The cloud roles got a 128k context
+  (`context_tokens`): with the grunt's 65k, DeepSeek reread stubbed files in circles (#99).
 - **Exact orders for the scoreboard, and open ones too.** With every change named, four models
   wrote the same code, and only price and time differed. On an open order, the passes differed in
   quality, which `passed` can't see and only the review did.
