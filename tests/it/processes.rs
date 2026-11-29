@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use orkestr8r::env::Env;
+use orkestr8r::process::runner::CommandSlots;
 use orkestr8r::process::{CommandPolicy, ProcessRunner, ProcessSpec, head_tail, split};
 use tokio_util::sync::CancellationToken;
 
@@ -196,6 +197,112 @@ async fn a_cancel_kills_it_and_is_an_error() {
 
     assert_eq!(err.to_string(), "cancelled");
     assert!(started.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test]
+async fn commands_wait_for_a_free_slot() {
+    let state = tempfile::TempDir::new().unwrap();
+    let runner = runner().with_slots(CommandSlots {
+        state_dir: state.path().to_path_buf(),
+        max: 1,
+    });
+    let cancel_a = CancellationToken::new();
+    let cancel_b = CancellationToken::new();
+    let started = Instant::now();
+
+    let (a, b) = tokio::join!(
+        runner.run(spec(&["sleep", "2"], Duration::from_secs(30)), &cancel_a),
+        runner.run(spec(&["sleep", "2"], Duration::from_secs(30)), &cancel_b),
+    );
+    let a = a.unwrap();
+    let b = b.unwrap();
+    let total = started.elapsed();
+
+    assert!(
+        total >= Duration::from_millis(3800),
+        "one slot: the second waited, {total:?}"
+    );
+    // Margins for slow process starts (Windows CI): the one that waited would show ~4 s if its
+    // wait were counted.
+    for result in [&a, &b] {
+        assert_eq!(result.exit_code, 0);
+        assert!(
+            result.seconds < total.as_secs_f64() - 1.0,
+            "the wait isn't counted: {} of {total:?}",
+            result.seconds
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_slots_run_two_commands_at_once() {
+    let state = tempfile::TempDir::new().unwrap();
+    let runner = runner().with_slots(CommandSlots {
+        state_dir: state.path().to_path_buf(),
+        max: 2,
+    });
+    let cancel_a = CancellationToken::new();
+    let cancel_b = CancellationToken::new();
+    let started = Instant::now();
+
+    let (a, b) = tokio::join!(
+        runner.run(spec(&["sleep", "2"], Duration::from_secs(30)), &cancel_a),
+        runner.run(spec(&["sleep", "2"], Duration::from_secs(30)), &cancel_b),
+    );
+
+    assert_eq!(a.unwrap().exit_code, 0);
+    assert_eq!(b.unwrap().exit_code, 0);
+    // One after the other would take 4 s or more.
+    assert!(
+        started.elapsed() < Duration::from_millis(3500),
+        "two slots: both ran at once, {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_while_waiting_gives_up() {
+    let state = tempfile::TempDir::new().unwrap();
+    let runner = runner().with_slots(CommandSlots {
+        state_dir: state.path().to_path_buf(),
+        max: 1,
+    });
+    let holder_cancel = CancellationToken::new();
+    let holder = {
+        let runner = runner.clone();
+        let cancel = holder_cancel.clone();
+        tokio::spawn(async move {
+            runner
+                .run(spec(&["sleep", "3"], Duration::from_secs(30)), &cancel)
+                .await
+        })
+    };
+    // Let the first command take the slot before the second asks for it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let waiter_cancel = CancellationToken::new();
+    let trigger = waiter_cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        trigger.cancel();
+    });
+    let started = Instant::now();
+
+    let err = runner
+        .run(
+            spec(&["sleep", "1"], Duration::from_secs(30)),
+            &waiter_cancel,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.to_string(), "cancelled");
+    assert!(
+        started.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        started.elapsed()
+    );
+    holder_cancel.cancel();
+    let _ = holder.await.unwrap();
 }
 
 #[tokio::test]

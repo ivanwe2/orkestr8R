@@ -82,7 +82,7 @@ impl ToolContext {
             guard,
             order: order.clone(),
             // Its own build cache: a shared CARGO_TARGET_DIR can run another worktree's build (#83).
-            runner: ProcessRunner::new(crate::worktree::cargo_env(env, root)),
+            runner: crate::worktree::job_runner(env, root, config),
             policy: CommandPolicy::new(&config.allow_commands),
             config: config.clone(),
             cancel,

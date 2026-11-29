@@ -95,6 +95,24 @@ pub fn cargo_env(env: &Env, worktree: &Path) -> Env {
     out
 }
 
+/// The runner for a job's commands (its setup, the grunt's `run` tool, the checks): the worktree's
+/// build cache, and one of the machine's command slots (`defaults.max_concurrent_commands`) when
+/// there's a state dir to keep them in.
+pub fn job_runner(
+    env: &Env,
+    worktree: &Path,
+    config: &crate::config::OrkConfig,
+) -> crate::process::ProcessRunner {
+    let runner = crate::process::ProcessRunner::new(cargo_env(env, worktree));
+    match crate::queue::state_dir(env) {
+        Some(state_dir) => runner.with_slots(crate::process::runner::CommandSlots {
+            state_dir,
+            max: config.defaults.max_concurrent_commands,
+        }),
+        None => runner,
+    }
+}
+
 /// One path made in a worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {

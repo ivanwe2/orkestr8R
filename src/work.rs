@@ -23,7 +23,7 @@ use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, Report};
-use crate::process::{CommandPolicy, ProcessRunner};
+use crate::process::CommandPolicy;
 use crate::queue::{self, Queue};
 use crate::runs::RunService;
 
@@ -152,7 +152,7 @@ async fn prepare(
     }
     let runner = CheckRunner::new(
         CommandPolicy::new(&config.allow_commands),
-        ProcessRunner::new(crate::worktree::cargo_env(env, &worktree)),
+        crate::worktree::job_runner(env, &worktree, config),
         Duration::from_secs(config.defaults.check_timeout_seconds),
     );
     // The runner's own `check` events aren't wanted: these are `setup` events.

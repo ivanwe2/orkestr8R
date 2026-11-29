@@ -106,6 +106,9 @@ pub struct DefaultsConfig {
     /// A job's token budget (tokens in + out over all its requests); `None` = no budget.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
+    /// How many of the jobs' commands (setup, the grunt's `run` tool, checks) run at once on this
+    /// machine, over every repo; each is often a build.
+    pub max_concurrent_commands: u32,
 }
 
 impl Default for DefaultsConfig {
@@ -118,6 +121,7 @@ impl Default for DefaultsConfig {
             check_timeout_seconds: 600,
             request_timeout_seconds: 600,
             max_tokens: None,
+            max_concurrent_commands: 2,
         }
     }
 }
@@ -513,6 +517,11 @@ impl OrkConfig {
             &mut problems,
             "defaults.request_timeout_seconds",
             d.request_timeout_seconds,
+        );
+        positive(
+            &mut problems,
+            "defaults.max_concurrent_commands",
+            d.max_concurrent_commands.into(),
         );
         // max_repairs may be 0: no repair turns.
 
