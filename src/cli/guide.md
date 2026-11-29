@@ -154,6 +154,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   It takes several ids: the losers of a comparison go in one go. Every id is checked first, so a
   bad one drops nothing.
 - `ork cancel JOB`: stop a queued or running job; it ends as `error`, reason `cancelled`.
+- `ork recheck JOB [--check "CMD"]`: when the job looks right but a check of yours was wrong (a
+  typo, a flag in the wrong place), run the corrected one in its worktree; the report and status
+  follow, marked `rechecked`.
 - `ork logs JOB`: the whole conversation with the model, for when something needs debugging.
 - `ork jobs`: every job, newest first. `ork status JOB`: one job.
 - `ork watch JOB`: the job's events live, until it ends.

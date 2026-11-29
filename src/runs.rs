@@ -165,6 +165,7 @@ impl RunService<'_> {
             branch: job.branch.clone(),
             open_questions: outcome.open_questions.clone(),
             reason: reason.clone(),
+            rechecked: false,
         };
         store.write_report(&job.id, &report)?;
         store.set_status(&job.id, status, reason)?;

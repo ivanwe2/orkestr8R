@@ -2,19 +2,22 @@
 //! with a job after `ork run`: read it, look at it, land it or drop it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use chrono::Utc;
 use clap::Args;
 use serde_json::{Value, json};
 
+use crate::checks::CheckRunner;
 use crate::cli::{CliContext, CommandResult, exit};
-use crate::events::OrkEvent;
+use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::grunt::short_args;
 use crate::jobs::{Base, JobState, JobStore};
 use crate::orders::{JobStatus, OrderMode};
-use crate::process::ProcessRunner;
+use crate::process::{CommandPolicy, ProcessRunner};
 use crate::text;
 
 #[derive(Debug, Args)]
@@ -28,6 +31,15 @@ pub struct DiscardArgs {
     /// The job ids (as `ork jobs` lists them; `ork/<id>` works too)
     #[arg(required = true)]
     pub jobs: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RecheckArgs {
+    /// The job id (as `ork jobs` lists it; `ork/<id>` works too)
+    pub job: String,
+    /// A check to run instead of the order's (repeat for more), e.g. a corrected one
+    #[arg(long = "check")]
+    pub checks: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -537,6 +549,80 @@ pub async fn cancel(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
     let state = stop(ctx, &store, id).await?;
     ctx.say(&format!("{id} cancelled"));
     Ok(CommandResult::ok_with(json!({ "job": id, "state": state })))
+}
+
+/// `ork recheck JOB [--check CMD]…`: run a finished job's checks again in its worktree (the
+/// order's, or the corrected ones given with `--check`), and update its report and status. The
+/// report is marked `rechecked`: the scoreboard doesn't count it as the model's first try.
+pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<CommandResult> {
+    let (_, _, store) = open(ctx).await?;
+    let id = job_id(&args.job);
+    let state = store.load(id)?;
+    if state.status.is_live() {
+        bail!("job {id} is still going: ork wait {id} first, then recheck it");
+    }
+    if matches!(state.status, JobStatus::Applied | JobStatus::Discarded) {
+        bail!(
+            "job {id} is {}: its worktree is gone, so its checks can't be run again",
+            state.status.as_str()
+        );
+    }
+    if store.load_order(id)?.mode == OrderMode::Readonly {
+        bail!("job {id} was read-only: it changed nothing, so there's nothing to recheck");
+    }
+    let report = store
+        .load_report(id)?
+        .with_context(|| format!("job {id} has no report; it can't be rechecked"))?;
+
+    let loaded = crate::config::load(&ctx.cwd, &ctx.env)?;
+    let config = &loaded.config;
+    let checks = if args.checks.is_empty() {
+        store.load_order(id)?.checks
+    } else {
+        args.checks.clone()
+    };
+    let policy = CommandPolicy::new(&config.allow_commands);
+    for cmd in &checks {
+        policy
+            .check(cmd)
+            .map_err(|refused| anyhow::anyhow!("check {cmd}: {refused}"))?;
+    }
+
+    let worktree = store.worktree_path(id);
+    let process = crate::worktree::job_runner(&ctx.env, &worktree, config);
+    let checks_runner = CheckRunner::new(
+        policy,
+        process,
+        Duration::from_secs(config.defaults.check_timeout_seconds),
+    );
+    let file: Arc<dyn EventSink> = Arc::new(FileSink::new(store.paths(id).events));
+    let events = CompositeSink(vec![ctx.events.clone(), file]);
+    let run = checks_runner
+        .run(&checks, &worktree, &events, &ctx.cancel)
+        .await?;
+
+    let status = if run.passed() {
+        JobStatus::Passed
+    } else {
+        JobStatus::FailedChecks
+    };
+    let reason = run
+        .failure
+        .as_ref()
+        .map(|failure| format!("{} exited {}", failure.cmd, failure.exit));
+    let mut report = report;
+    report.checks = run.results;
+    report.status = status;
+    report.reason = reason.clone();
+    report.failing_before.clear();
+    report.rechecked = true;
+    store.write_report(id, &report)?;
+    store.set_status(id, status, reason)?;
+    ctx.say(&format!("{id} rechecked: {}", status.as_str()));
+    let result = job_result(&store, id)?;
+    // The job's events end with its latest result, as after a run (ork watch, the dashboard).
+    FileSink::new(store.paths(id).events).emit(&result.clone().into_event());
+    Ok(result)
 }
 
 /// Asks a live job to stop and waits (up to 30 s) until it says it has.

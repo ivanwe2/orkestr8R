@@ -297,6 +297,7 @@ fn job(
         branch: "ork/k7f2".into(),
         open_questions: vec![],
         reason: None,
+        rechecked: false,
     });
     JobRecord {
         state,
@@ -396,6 +397,37 @@ fn applied_is_over_applied_and_discarded_only() {
     let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
     let all = &board.rows[0];
     assert_eq!(all.applied, Some(0.5));
+}
+
+#[test]
+fn a_rechecked_report_is_not_the_models_first_try() {
+    let mut rechecked = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    );
+    rechecked.report.as_mut().unwrap().rechecked = true;
+    rechecked.report.as_mut().unwrap().cost = Some(0.5);
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        rechecked,
+    ];
+    let board = Scoreboard::from_jobs(&jobs, GroupBy::Model, None);
+    let all = &board.rows[0];
+    assert_eq!(all.n, 1, "the rechecked one isn't the model's first try");
+    assert_eq!(all.passed, Some(1.0));
+    assert_eq!(all.first_try, Some(1.0));
+    assert_eq!(all.avg_minutes, Some(10.0));
+    assert_eq!(all.avg_tokens, Some(150.0));
+    assert_eq!(all.cost, Some(0.5), "its cost still counts");
 }
 
 #[test]

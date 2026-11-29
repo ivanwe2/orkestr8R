@@ -125,6 +125,87 @@ async fn status_gives_back_what_the_run_returned() {
     assert_eq!(result["data"]["state"]["branch"], format!("ork/{job}"));
 }
 
+/// A job whose check fails: the grunt does nothing but finish, and the check looks for
+/// `NotThere`, which isn't in the file.
+async fn failing_job() -> (Workspace, FakeModelServer, String) {
+    one_job(
+        Script::new().tool_call("finish", json!({ "summary": "Done" })),
+        &[
+            "--check",
+            "git grep --untracked -q NotThere -- src/calc.rs",
+            "--max-repairs",
+            "0",
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn recheck_with_a_corrected_check_passes_a_job() {
+    let (ws, _server, job) = failing_job().await;
+    let store = JobStore::new(&ws.repo);
+    assert_eq!(store.load(&job).unwrap().status, JobStatus::FailedChecks);
+
+    let (code, events, _) = ork(
+        &ws,
+        &[
+            "recheck",
+            &job,
+            "--check",
+            "git grep --untracked -q one -- src/calc.rs",
+        ],
+    )
+    .await;
+
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+    let result = events.last().unwrap();
+    assert_eq!(result["status"], "passed");
+    let report = store.load_report(&job).unwrap().unwrap();
+    assert!(report.rechecked);
+    assert_eq!(report.status, JobStatus::Passed);
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(
+        report.checks[0].cmd,
+        "git grep --untracked -q one -- src/calc.rs"
+    );
+    assert_eq!(store.load(&job).unwrap().status, JobStatus::Passed);
+}
+
+#[tokio::test]
+async fn recheck_refuses_an_applied_job() {
+    let (ws, _server, job) = passing_job().await;
+    let (code, events, _) = ork(&ws, &["apply", &job]).await;
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+
+    let (code, events, _) = ork(&ws, &["recheck", &job]).await;
+
+    assert_eq!(code, exit::ERROR);
+    assert_eq!(events.last().unwrap()["status"], "error");
+}
+
+#[tokio::test]
+async fn recheck_with_the_orders_checks_keeps_a_failure() {
+    let (ws, _server, job) = failing_job().await;
+
+    let (code, events, _) = ork(&ws, &["recheck", &job]).await;
+
+    assert_eq!(code, exit::CHECKS_FAILED, "{}", events.last().unwrap());
+    let result = events.last().unwrap();
+    assert_eq!(result["status"], "failed_checks");
+    let report = store_report(&ws, &job);
+    assert!(report.rechecked);
+    assert_eq!(report.status, JobStatus::FailedChecks);
+    assert_eq!(store_load(&ws, &job), JobStatus::FailedChecks);
+}
+
+fn store_report(ws: &Workspace, job: &str) -> orkestr8r::orders::Report {
+    JobStore::new(&ws.repo).load_report(job).unwrap().unwrap()
+}
+
+fn store_load(ws: &Workspace, job: &str) -> JobStatus {
+    JobStore::new(&ws.repo).load(job).unwrap().status
+}
+
 #[tokio::test]
 async fn status_of_a_running_job_shows_its_last_event() {
     let (ws, _server, _) = passing_job().await;
