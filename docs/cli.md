@@ -201,6 +201,10 @@ examples below leave `ts` out after the first two.
   when neither does). At 80% the grunt gets one message telling it to finish (a `token_budget`
   warning); at the budget the run stops before that reply's calls run: `gave_up`, reason
   `max_tokens`, exit 4.
+- **`max_cost`** (`--max-cost`): the job's budget in US dollars, from the cost the server reports per
+  request (OpenRouter does; a local server reports none, so it never stops a local job). The order's
+  wins over the role's `max_cost`. At 80% the grunt gets one message telling it to finish (a
+  `cost_budget` warning); at the budget the run stops: `gave_up`, reason `max_cost`, exit 4.
 - **`role`** (`--role`): the role that runs it, a name in the config's `roles`; `grunt` when left
   out. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
   fast), grunt (the big local model) and mercenary (a paid cloud model) are suggested names, not
@@ -288,6 +292,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     default. OpenRouter gets `reasoning: {enabled: true}` / `{effort: "none"}` (models whose
     reasoning is mandatory reject `none`); llama.cpp, llama-swap, vLLM and SGLang get
     `chat_template_kwargs: {enable_thinking}`.
+  - `max_cost`: a default dollar budget for this role's jobs, for paid roles; the order's
+    `max_cost` wins over it.
   - `extra_body`: an object merged into every request last, for what a server spells its own way
     (not `model`, `messages`, `tools`, `tool_choice` or `stream`). Only your own file (or `ORK_CONFIG`) sets
     it: it's sent with your API key, so a repo's `ork.json` can't (it's dropped with a warning).

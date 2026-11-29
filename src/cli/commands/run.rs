@@ -59,6 +59,9 @@ pub struct RunArgs {
     /// The job's token budget: tokens in + out over all its requests
     #[arg(long)]
     pub max_tokens: Option<u64>,
+    /// The job's budget in US dollars, from the cost the server reports per request
+    #[arg(long)]
+    pub max_cost: Option<f64>,
     /// Run it in the background: print the job id and return at once (ork watch, ork wait,
     /// ork cancel)
     #[arg(long)]
@@ -348,6 +351,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     order.max_repairs = args.max_repairs.or(order.max_repairs);
     order.max_minutes = args.max_minutes.or(order.max_minutes);
     order.max_tokens = args.max_tokens.or(order.max_tokens);
+    order.max_cost = args.max_cost.or(order.max_cost);
     Ok(order)
 }
 

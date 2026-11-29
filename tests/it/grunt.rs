@@ -88,6 +88,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         max_tokens: 512,
         context_tokens: options.context_tokens,
         token_budget: options.order.max_tokens,
+        cost_budget: options.order.max_cost,
     };
     let mut grunt = GruntLoop::new(
         &client,
@@ -539,4 +540,88 @@ fn the_orders_budget_wins_over_the_configs() {
         None,
         "no budget, no limit"
     );
+}
+
+/// Each fake reply reports a cost of $0.01: 0.01, 0.02 (80% of 0.025), 0.03 (over).
+#[tokio::test]
+async fn the_cost_budget_nudges_at_80_percent_then_stops() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("finish", finish("never reached"))
+        .cost(0.01);
+    let options = Options {
+        order: Order {
+            max_cost: Some(0.025),
+            ..order()
+        },
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::GaveUp);
+    assert_eq!(run.outcome.reason.as_deref(), Some("max_cost"));
+    assert_eq!(run.server.requests().len(), 3);
+    let nudges = |request: usize| {
+        run.messages(request)
+            .iter()
+            .filter(|m| m["role"] == "user" && m["content"] == grunt::NUDGE_BUDGET)
+            .count()
+    };
+    assert_eq!(
+        (nudges(1), nudges(2)),
+        (0, 1),
+        "once, after the turn that crossed 80%"
+    );
+    let warnings = run
+        .events
+        .iter()
+        .filter(|e| matches!(e, OrkEvent::Warning { code, .. } if code == "cost_budget"))
+        .count();
+    assert_eq!(warnings, 1);
+    let tools_run = run
+        .events
+        .iter()
+        .filter(|e| matches!(e, OrkEvent::Tool { .. }))
+        .count();
+    assert_eq!(tools_run, 2, "the third reply's call didn't run");
+}
+
+#[test]
+fn the_orders_cost_budget_wins_over_the_roles() {
+    let role = orkestr8r::config::RoleConfig {
+        max_cost: Some(1.0),
+        ..Default::default()
+    };
+    let budget = |order: &Order| LoopSettings::new(order, &OrkConfig::default(), &role).cost_budget;
+
+    assert_eq!(
+        budget(&Order {
+            max_cost: Some(0.5),
+            ..order()
+        }),
+        Some(0.5)
+    );
+    assert_eq!(budget(&order()), Some(1.0));
+}
+
+/// A local server reports no cost, so the budget never stops the job.
+#[tokio::test]
+async fn a_server_without_costs_never_hits_the_cost_budget() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("finish", finish("done"));
+    let options = Options {
+        order: Order {
+            max_cost: Some(0.001),
+            ..order()
+        },
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
 }

@@ -72,10 +72,11 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | **Checks ran another worktree's build** when jobs shared `CARGO_TARGET_DIR` (#82's four runs) | A bug: cargo names outputs by workspace-relative paths and trusts mtimes. A target dir per job is correct; the shared cache is the trade-off. To decide with Ivan. | #83 |
 | Run a failing check on the base at its first failure, not at the end (a broken check of mine cost four models their repairs) | Cheap: the run happens anyway when a check fails, only earlier. Tell the grunt, warn the chief at once. | #85 |
 | `ork recheck JOB --check CMD`: re-run a finished job's checks, corrected; keep the chief's mistakes out of the scoreboard | Four right jobs counted as failures after a bad order. Fits with #75's refresh. | #86 |
-| A dollar budget (`max_cost`) per order and per role, instead of tokens, for paid roles (DeepSeek hit a 600k-token budget at $0.0064: cached input is nearly free) | Yes: dollars are what to protect. Being built through ork, by four models at once. | feat/max-cost |
+| A dollar budget (`max_cost`) per order and per role, instead of tokens, for paid roles (DeepSeek hit a 600k-token budget at $0.0064: cached input is nearly free) | Yes: dollars are what to protect. Built through ork: four models, the same order, all passed; DeepSeek's applied. | shipped after v0.2.0 |
 | `ork doctor` on Windows: a key set for the user after the agent started isn't in its environment | A hint: look in `HKCU\Environment`, say "open a new terminal". | #87 |
 | Try a model without editing the config (`ORK_CONFIG` replaces both files, so a one-off needs a full copy) | Maybe `ork run --model SERVER:MODEL`; or #80 takes care of most of it. Wait and see. | not filed |
 | `ork stats` minutes mix the model's time with the checks' (parallel jobs queue for one cargo lock) | Show the model's time apart from the checks'. Small, when the scoreboard grows. | not filed |
+| Warn about unknown config keys (a typo in `max_cost` means no budget, silently) | Warnings, not errors: an older ork must still read a newer config. "Did you mean" for near misses. | #88 |
 
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead
 run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33), a
