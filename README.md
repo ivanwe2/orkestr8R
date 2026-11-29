@@ -35,13 +35,13 @@
 </p>
 
 > [!NOTE]
-> **v0.2.0 is out (November 2026): several models, in the background.** Orders run as background
-> jobs that wait their turn on each server, can start from your uncommitted work or from another
-> job, and run on the model you choose per order, local or cloud; `ork stats` keeps the score.
-> Dogfooded on a local model and three cloud ones ([docs/dogfood/v0.2.md](docs/dogfood/v0.2.md));
-> part of it was written by orkestr8R itself. Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases). Next: MCP (v0.3, #27). Every
-> idea is in [docs/ideas.md](docs/ideas.md).
+> **v0.2.1 is out (November 2026): compare models on real work, and checks you can trust with
+> jobs in parallel.** On top of v0.2.0 (several models, in the background): the same order on
+> several roles side by side, a dollar budget, `ork recheck`, what delegating saved you, and a
+> fix for checks that could run another job's build. Most of it was written by a local model and
+> three cloud ones through ork itself ([docs/dogfood/v0.3.md](docs/dogfood/v0.3.md)). Downloads
+> for Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases).
+> Next: MCP (v0.3, #27). Every idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -112,7 +112,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
   and `worktree.setup` runs `npm ci` first. The grunt's tools never read secret files (`.env`,
   keys), and a token budget caps paid models.
 
-### On `main`, since v0.2.0
+### Comparing models, a dollar budget, checks you can trust (v0.2.1)
 
 - **Compare models on real work.** `ork run … --role grunt --role mercenary` runs the same order on
   each, side by side, from one base: apply the best, `ork discard` the rest in one go. On the
@@ -122,7 +122,13 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 - **Checks you can trust with jobs in parallel.** Each worktree builds in its own cargo cache (a
   shared `CARGO_TARGET_DIR` could run another job's build), and a check that fails on the base
   commit too is flagged at its first failure, not after the job.
-- **A job's cost** in `ork jobs`, `ork status` and the line `ork run` ends with.
+- **A job's cost** in `ork jobs`, `ork status` and the line `ork run` ends with, and **what
+  delegating saved you**: `ork stats` estimates the applied jobs' tokens of work against your own
+  orders and reports (in dollars with your `chief` prices); the dashboard shows `≈ 4.2M saved`.
+- **`ork recheck JOB [--check CMD]`**: when a job was right but your check wasn't, run the
+  corrected one in its worktree; the scoreboard keeps your verdict apart from the model's.
+- **A limit on builds at once** (`defaults.max_concurrent_commands`, default 2), so parallel jobs
+  can't each start a build and run a laptop out of memory.
 
 ## Quickstart
 
