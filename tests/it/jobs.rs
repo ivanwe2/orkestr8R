@@ -84,6 +84,34 @@ async fn jobs_lists_newest_first() {
 }
 
 #[tokio::test]
+async fn jobs_and_status_show_the_cost_when_the_server_reported_one() {
+    let (ws, _server, job) = one_job(
+        Script::new()
+            .tool_call("edit_file", add_sum())
+            .tool_call("finish", json!({ "summary": "Added Sum" }))
+            .cost(0.0011),
+        &[],
+    )
+    .await;
+
+    let table = run_cli(&["jobs"], &ws.repo, ws.env.clone()).await.stdout;
+    assert!(table.contains("$0.0022"), "{table}");
+
+    let status = run_cli(&["status", &job], &ws.repo, ws.env.clone())
+        .await
+        .stdout;
+    assert!(status.contains("$0.0022"), "{status}");
+}
+
+#[tokio::test]
+async fn jobs_shows_no_cost_for_a_local_server() {
+    let (ws, _server, _) = passing_job().await;
+
+    let table = run_cli(&["jobs"], &ws.repo, ws.env.clone()).await.stdout;
+    assert!(!table.contains('$'), "{table}");
+}
+
+#[tokio::test]
 async fn status_gives_back_what_the_run_returned() {
     let (ws, _server, job) = passing_job().await;
 

@@ -68,19 +68,26 @@ pub async fn jobs(ctx: &CliContext) -> anyhow::Result<CommandResult> {
         ctx.say("no jobs yet (ork run starts one)");
     }
     for job in &jobs {
-        let files = match store.load_report(&job.id) {
-            Ok(Some(report)) => match report.files_changed.len() {
+        let report = store.load_report(&job.id).ok().flatten();
+        let files = match &report {
+            Some(report) => match report.files_changed.len() {
                 1 => "1 file".to_string(),
                 n => format!("{n} files"),
             },
-            _ => "-".to_string(),
+            None => "-".to_string(),
         };
+        let cost = report
+            .as_ref()
+            .and_then(|report| report.cost)
+            .map(crate::stats::money)
+            .unwrap_or_default();
         ctx.say(&format!(
-            "{}  {:<13}  {:>4}  {:>8}  {}",
+            "{}  {:<13}  {:>4}  {:>8}  {:>7}  {}",
             job.id,
             job.status.as_str(),
             age(job),
             files,
+            cost,
             text::ellipsize(job.goal.lines().next().unwrap_or_default(), 60)
         ));
     }
@@ -118,10 +125,14 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
         if !report.summary.is_empty() {
             ctx.say(&report.summary);
         }
-        ctx.say(&format!(
+        let mut line = format!(
             "{} turns · {} repairs · {} in / {} out",
             report.turns, report.repairs_used, report.tokens.input, report.tokens.output
-        ));
+        );
+        if let Some(cost) = report.cost {
+            line += &format!(" · {}", crate::stats::money(cost));
+        }
+        ctx.say(&line);
     }
 
     Ok(result)
