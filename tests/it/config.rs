@@ -629,6 +629,95 @@ fn only_your_own_files_set_extra_body() {
 }
 
 #[test]
+fn an_unknown_role_key_warns_with_the_file_and_the_full_path() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["grunt"]["max_cots"] = json!(5.0);
+    write_json(&setup.user_file(), user);
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    assert!(
+        loaded.warnings[0].contains("roles.grunt.max_cots"),
+        "{:?}",
+        loaded.warnings
+    );
+    assert!(
+        loaded.warnings[0].contains(&setup.user_file().display().to_string()),
+        "{:?}",
+        loaded.warnings
+    );
+    assert_eq!(config::warning_code(&loaded.warnings[0]), "unknown_key");
+}
+
+#[test]
+fn an_unknown_top_level_key_names_the_file_it_came_from() {
+    let setup = Setup::new();
+    write_json(&setup.user_file(), grunt_config("qwen"));
+    write_json(
+        &setup.repo_file(),
+        json!({ "defualts": { "max_turns": 5 } }),
+    );
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    assert!(
+        loaded.warnings[0].contains("defualts"),
+        "{:?}",
+        loaded.warnings
+    );
+    assert!(
+        loaded.warnings[0].contains(&setup.repo_file().display().to_string()),
+        "{:?}",
+        loaded.warnings
+    );
+    assert_eq!(config::warning_code(&loaded.warnings[0]), "unknown_key");
+}
+
+#[test]
+fn extra_body_keys_and_role_names_are_never_unknown() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["grunt"]["extra_body"] =
+        json!({ "top_k": 20, "chat_template_kwargs": { "x": 1 } });
+    user["roles"]["anything"] = json!({ "server": "box", "model": "other" });
+    write_json(&setup.user_file(), user);
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
+#[test]
+fn a_config_with_only_known_keys_gives_no_unknown_key_warnings() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["grunt"]["max_cost"] = json!(2.5);
+    user["defaults"] = json!({ "max_turns": 10, "max_tokens": 100000 });
+    user["secrets"] = json!({ "deny": ["*.secret"], "allow": ["fixtures/.env"] });
+    user["worktree"] = json!({ "link": ["node_modules"], "setup": ["npm ci"] });
+    user["allow_commands"] = json!(["npm ci"]);
+    write_json(&setup.user_file(), user);
+    write_json(
+        &setup.repo_file(),
+        json!({ "defaults": { "max_repairs": 3 } }),
+    );
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert!(
+        !loaded
+            .warnings
+            .iter()
+            .any(|w| config::warning_code(w) == "unknown_key"),
+        "{:?}",
+        loaded.warnings
+    );
+}
+
+#[test]
 fn secret_patterns_add_up_and_only_your_file_makes_exceptions() {
     let setup = Setup::new();
     let mut user = grunt_config("qwen");
@@ -759,4 +848,19 @@ fn merge_leaves_the_base_alone_when_the_overlay_is_empty() {
         base,
         json!({ "roles": { "grunt": { "model": "qwen" } }, "user": "zed" })
     );
+}
+
+#[test]
+fn a_typo_of_extra_body_itself_is_unknown() {
+    // `extra_body`'s contents are free-form, but the key isn't: a filter on the path (`contains
+    // ".extra_body"`) would hide exactly this typo.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["grunt"]["extra_bodyy"] = json!({ "top_k": 20 });
+    write_json(&setup.user_file(), user);
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    assert!(loaded.warnings[0].contains("roles.grunt.extra_bodyy"));
 }
