@@ -319,6 +319,9 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     checks; each gives a `setup` event; one that fails ends the job as `error`
     (`setup: npm ci exited 1`) before any model request. Timeout: `check_timeout_seconds`.
 - `defaults`: the limits an order doesn't set; `max_tokens` has no default.
+- A key ork doesn't know is ignored, with an `unknown_key` warning naming the file and the key's
+  full path (a typo like `max_cots` would otherwise mean no budget). Keys under
+  `roles.<name>.extra_body` are free-form and never warned about.
 
 ## MCP tools
 
