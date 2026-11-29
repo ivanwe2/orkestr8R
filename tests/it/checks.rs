@@ -5,7 +5,7 @@ use orkestr8r::git::Git;
 use orkestr8r::jobs::{JobState, JobStore};
 use orkestr8r::orders::{FileChange, JobStatus, Order, OrderMode, Report};
 use orkestr8r::process::ProcessRunner;
-use orkestr8r::runs::RunService;
+use orkestr8r::runs::{FAILS_ON_BASE, RunService};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -105,6 +105,18 @@ fn check_exits(events: &[OrkEvent]) -> Vec<String> {
         .collect()
 }
 
+fn already_failing_count(events: &[OrkEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                OrkEvent::Warning { code, .. } if code == "already_failing"
+            )
+        })
+        .count()
+}
+
 #[tokio::test]
 async fn a_failing_check_becomes_a_repair_turn() {
     let script = Script::new()
@@ -137,8 +149,11 @@ async fn a_failing_check_becomes_a_repair_turn() {
         feedback.starts_with(&format!("Checks failed. {CHECK} exited 1:\n")),
         "{feedback}"
     );
+    // the check fails on the base commit too, so the note is appended
     assert!(
-        feedback.ends_with("Fix the problem, then call finish again."),
+        feedback.ends_with(&format!(
+            "Fix the problem, then call finish again.\n\n{FAILS_ON_BASE}"
+        )),
         "{feedback}"
     );
 }
@@ -315,14 +330,8 @@ async fn a_check_that_failed_before_the_job_is_said_so() {
 
     assert_eq!(run.report.status, JobStatus::FailedChecks);
     assert_eq!(run.report.failing_before, [CHECK]);
-    assert!(
-        run.events.iter().any(|e| matches!(
-            e,
-            OrkEvent::Warning { code, .. } if code == "already_failing"
-        )),
-        "{:?}",
-        run.events
-    );
+    // no repair turn (max_repairs 0), but the warning still comes, once
+    assert_eq!(already_failing_count(&run.events), 1, "{:?}", run.events);
     // the baseline's own check run isn't on the job's track, and its worktree is gone
     assert_eq!(check_exits(&run.events), ["check 1"]);
     assert!(
@@ -353,4 +362,91 @@ async fn a_check_the_grunt_broke_isnt_blamed_on_the_base() {
 
     assert_eq!(run.report.status, JobStatus::FailedChecks);
     assert!(run.report.failing_before.is_empty(), "{:?}", run.report);
+    // the check passes on the base: the grunt broke it, and it's not blamed on the base
+    assert_eq!(already_failing_count(&run.events), 0, "{:?}", run.events);
+}
+
+#[tokio::test]
+async fn a_check_failing_on_the_base_is_said_at_its_first_failure() {
+    // The grunt changes nothing: the check fails on the base commit too.
+    let script = Script::new()
+        .tool_call("finish", json!({ "summary": "Done" }))
+        .tool_call("edit_file", add_sum())
+        .tool_call("finish", json!({ "summary": "Added Sum" }));
+
+    let run = run_job(script, order()).await;
+
+    assert_eq!(run.report.status, JobStatus::Passed, "{:?}", run.report);
+    // the warning is there exactly once, and before the first repair
+    assert_eq!(already_failing_count(&run.events), 1, "{:?}", run.events);
+    let warning = run
+        .events
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                OrkEvent::Warning { code, .. } if code == "already_failing"
+            )
+        })
+        .unwrap();
+    let repair = run
+        .events
+        .iter()
+        .position(|e| matches!(e, OrkEvent::Repair { .. }))
+        .unwrap();
+    assert!(warning < repair, "{:?}", run.events);
+    // the repair message carries the note that the check fails on the base too
+    let second = run.server.requests()[1].to_string();
+    assert!(second.contains(FAILS_ON_BASE), "{second}");
+    // it passed in the end: nothing is failing before
+    assert!(run.report.failing_before.is_empty(), "{:?}", run.report);
+}
+
+#[tokio::test]
+async fn a_check_that_keeps_failing_runs_on_the_base_once() {
+    // Three finishes, nothing changed: the check fails every time, on the base too.
+    let script = Script::new()
+        .tool_call("finish", json!({ "summary": "Done" }))
+        .tool_call("finish", json!({ "summary": "Still done" }))
+        .tool_call("finish", json!({ "summary": "Really done" }));
+    let order = Order {
+        max_repairs: Some(2),
+        ..order()
+    };
+
+    let run = run_job(script, order).await;
+
+    assert_eq!(run.report.status, JobStatus::FailedChecks);
+    // the base run happens at the first failure only, and the warning comes once
+    assert_eq!(already_failing_count(&run.events), 1, "{:?}", run.events);
+    assert_eq!(run.report.failing_before, [CHECK]);
+}
+
+#[tokio::test]
+async fn a_check_the_grunt_broke_gets_no_base_note() {
+    // `one` is there on the base commit; the grunt renames it away, then back.
+    let script = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "pub fn one()", "new": "pub fn two()" }),
+        )
+        .tool_call("finish", json!({ "summary": "Renamed" }))
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "pub fn two()", "new": "pub fn one()" }),
+        )
+        .tool_call("finish", json!({ "summary": "Renamed back" }));
+    let order = Order {
+        checks: vec!["git grep --untracked -q one -- src/calc.rs".into()],
+        max_repairs: Some(1),
+        ..order()
+    };
+
+    let run = run_job(script, order).await;
+
+    assert_eq!(run.report.status, JobStatus::Passed, "{:?}", run.report);
+    // the check passes on the base: no note about it in any request
+    for request in run.server.requests() {
+        assert!(!request.to_string().contains(FAILS_ON_BASE));
+    }
 }
