@@ -96,6 +96,16 @@ impl Script {
         self
     }
 
+    /// Every reply in the script reports `usage.cost` = `dollars`, as OpenRouter does.
+    pub fn cost(mut self, dollars: f64) -> Self {
+        for step in &mut self.steps {
+            if let Step::Json(value) = step {
+                value["usage"]["cost"] = json!(dollars);
+            }
+        }
+        self
+    }
+
     fn call(&mut self, name: &str, arguments: String) -> Value {
         self.calls += 1;
         json!({

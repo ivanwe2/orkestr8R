@@ -230,7 +230,7 @@ impl EventSink for CompositeSink {
 /// ork run k7f2 · grunt qwen-27b on box · .ork/worktrees/k7f2
 ///   t1  read_file src/calc.rs   ok  3ms   6.1k→212 tok  52 t/s
 ///   ✗ cargo test  exit 101  14.2s
-/// passed · 11 turns · 1 repair · 61.2k in / 4.8k out · 23 tool calls · 6m 40s
+/// passed · 11 turns · 1 repair · 61.2k in / 4.8k out · $0.0033 · 23 tool calls · 6m 40s
 /// ```
 ///
 /// A `call` is held back and printed on the line of the first tool (or finish) of its turn.
@@ -399,6 +399,9 @@ impl EventSink for HumanSink {
                         short_count(report.tokens.input),
                         short_count(report.tokens.output)
                     );
+                    if let Some(cost) = report.cost {
+                        line += &format!(" · {}", crate::stats::money(cost));
+                    }
                     if report.tool_calls > 0 {
                         line += &match report.tool_calls {
                             1 => " · 1 tool call".to_string(),

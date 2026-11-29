@@ -341,6 +341,52 @@ fn human_lines_put_the_call_on_its_first_tool_line() {
 }
 
 #[test]
+fn the_result_line_shows_the_cost_when_the_server_reported_one() {
+    let (out, captured) = SharedWriter::capture();
+    let sink = HumanSink::new(out);
+
+    sink.emit(&OrkEvent::Result {
+        status: "passed".into(),
+        exit_code: 0,
+        job: Some("k7f2".into()),
+        report: Some(Report {
+            cost: Some(0.0033),
+            ..report()
+        }),
+        data: None,
+        error: None,
+    });
+
+    assert!(
+        captured
+            .text()
+            .contains("61.2k in / 4.8k out · $0.0033 · 23 tool calls"),
+        "{}",
+        captured.text()
+    );
+}
+
+#[test]
+fn the_result_line_has_no_cost_without_one() {
+    let (out, captured) = SharedWriter::capture();
+    let sink = HumanSink::new(out);
+
+    sink.emit(&OrkEvent::Result {
+        status: "passed".into(),
+        exit_code: 0,
+        job: Some("k7f2".into()),
+        report: Some(Report {
+            cost: None,
+            ..report()
+        }),
+        data: None,
+        error: None,
+    });
+
+    assert!(!captured.text().contains('$'), "{}", captured.text());
+}
+
+#[test]
 fn the_file_sink_appends_one_line_per_event() {
     let dir = std::env::temp_dir().join(format!("ork-output-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
