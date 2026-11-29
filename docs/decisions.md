@@ -4,6 +4,26 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-11-29
 
+v0.3, planned (docs/plan-v0.3.md), from Ivan's answers:
+
+- **In v0.3:**
+  - `ork mcp` with MCP Tasks;
+  - `ork init` registering the MCP server with the agents you pick and writing the delegation
+    rules;
+  - the escalation ladder;
+  - the eval;
+  - three leftovers from the dogfood: `ork refresh` (#75), the reread nudge (#99) and the Windows
+    doctor hint (#87).
+- **Claude Code first:** built and dogfooded with Claude Code, the only client with Tasks; plain
+  tools for the others, one smoke-tested.
+- **Six thin tools** (delegate, wait, result, apply, discard, ask); everything else stays on the
+  CLI. A task watches a background job; it isn't the job.
+- **Escalation is opt-in per order,** one rung by default, starting fresh from the same base with
+  the failed attempt's reason in its context. Never on a check that fails on the base, never on an
+  error.
+- **The eval runs in throwaway repos** with hidden checks, so every model gets the same work and
+  can't pass by editing the test it was shown.
+
 What building v0.2 (T06–T14) settled or changed:
 
 - **The `unsafe` module was needed.** On Windows, `ork run --detach` stayed open until the worker
