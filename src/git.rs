@@ -23,6 +23,11 @@ impl Git {
         Self { runner }
     }
 
+    /// The environment git (and whoever holds this) runs with.
+    pub fn env(&self) -> &crate::env::Env {
+        self.runner.env()
+    }
+
     /// `git ARGS` in `dir`; stdout on success, an error with the output otherwise.
     pub async fn run(&self, dir: &Path, args: &[&str]) -> anyhow::Result<String> {
         let output = self.output(dir, args).await?;

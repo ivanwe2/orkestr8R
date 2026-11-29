@@ -11,13 +11,59 @@
 //!   never walk through a link into your real directory.
 //! - The links are recorded in the job's `links.json`, so whoever removes the worktree later
 //!   (`apply`, `discard`, another process) knows them, whatever the config says by then.
+//! - **The build cache** (#83): with `CARGO_TARGET_DIR` set, each worktree builds in its own dir
+//!   under yours ([`cargo_env`]), removed with the worktree.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::env::Env;
 use crate::git::Git;
+
+/// Where [`cargo_env`] keeps your own `CARGO_TARGET_DIR`, so a job's env still knows it. ork's
+/// only: commands never get it (it isn't on the runner's pass list).
+const SHARED_TARGET: &str = "ORK_SHARED_CARGO_TARGET_DIR";
+
+/// The build cache for commands run in `worktree`: its own dir under your `CARGO_TARGET_DIR`,
+/// `<it>/ork/<worktree name>-<hash of its path>`. `None` when there's no `CARGO_TARGET_DIR`
+/// (cargo then builds in the worktree's own `target/`, which goes with it) or it's relative (cargo
+/// resolves that in the worktree too).
+///
+/// Why not share yours: cargo names its outputs by paths relative to the workspace, and trusts an
+/// output that is newer than the sources. Two worktrees of one repo sharing a target dir then run
+/// each other's builds: a worktree edited before another one's build reuses that build, so a check
+/// could test another job's code, or yours (#83).
+pub fn cargo_target(env: &Env, worktree: &Path) -> Option<PathBuf> {
+    let shared = env
+        .get(SHARED_TARGET)
+        .or_else(|| env.get("CARGO_TARGET_DIR"))
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())?;
+    let name = worktree.file_name()?.to_string_lossy().into_owned();
+    Some(
+        shared
+            .join("ork")
+            .join(format!("{name}-{}", crate::queue::repo_key(worktree))),
+    )
+}
+
+/// `env` for the commands run in `worktree` (its setup, the grunt's `run` tool, the checks):
+/// `CARGO_TARGET_DIR` set to [`cargo_target`]. The same from your env or a job's.
+pub fn cargo_env(env: &Env, worktree: &Path) -> Env {
+    let mut out = env.clone();
+    if let Some(dir) = cargo_target(env, worktree) {
+        if env.get(SHARED_TARGET).is_none()
+            && let Some(shared) = env.get("CARGO_TARGET_DIR")
+        {
+            out.set(SHARED_TARGET, shared);
+        }
+        out.set("CARGO_TARGET_DIR", dir.display().to_string());
+    }
+    out
+}
 
 /// One path made in a worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,8 +217,17 @@ pub fn save(file: &Path, links: &[Link]) -> anyhow::Result<()> {
         .with_context(|| format!("writing {}", file.display()))
 }
 
-/// Removes a worktree: its links first, then the worktree itself.
+/// Removes a worktree: its links first, then the worktree itself, then its build cache (it can
+/// be gigabytes, and it's no use to anyone else).
 pub async fn remove(git: &Git, root: &Path, worktree: &Path, links: &[Link]) -> anyhow::Result<()> {
     unlink(worktree, links);
-    git.worktree_remove(root, worktree).await
+    // Before the removal: the cache's name comes from the worktree's real path.
+    let target = cargo_target(git.env(), worktree);
+    git.worktree_remove(root, worktree).await?;
+    // Best effort: the work has landed or been dropped by now, and a file Windows still holds
+    // open shouldn't undo that. What's left is named after the worktree, under `ork/`.
+    if let Some(target) = target {
+        let _ = std::fs::remove_dir_all(target);
+    }
+    Ok(())
 }
