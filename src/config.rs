@@ -23,6 +23,18 @@ pub struct OrkConfig {
     pub secrets: SecretsConfig,
     /// What a job's worktree gets beyond git's files.
     pub worktree: WorktreeConfig,
+    /// The chief's prices (the model that delegates), for what delegating saved (`ork stats`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chief: Option<ChiefConfig>,
+}
+
+/// The chief's prices, in US dollars per million tokens, for what delegating saved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ChiefConfig {
+    /// US dollars per million input tokens
+    pub price_in: f64,
+    /// US dollars per million output tokens
+    pub price_out: f64,
 }
 
 /// `link`: untracked paths of your checkout a job's worktree needs (`node_modules`, `.venv`,
@@ -524,6 +536,15 @@ impl OrkConfig {
             d.max_concurrent_commands.into(),
         );
         // max_repairs may be 0: no repair turns.
+
+        if let Some(chief) = &self.chief {
+            if chief.price_in.is_nan() || chief.price_in < 0.0 {
+                problems.push("chief.price_in: must be 0 or more".into());
+            }
+            if chief.price_out.is_nan() || chief.price_out < 0.0 {
+                problems.push("chief.price_out: must be 0 or more".into());
+            }
+        }
 
         problems
     }

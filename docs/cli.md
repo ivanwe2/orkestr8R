@@ -20,7 +20,9 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
-                                           the scoreboard: per model (or role) and kind, how often its jobs pass and land
+                                           the scoreboard: per model (or role) and kind, how often its jobs pass and land;
+                                           and what delegating saved the chief (an estimate: the applied jobs' tokens against
+                                           its orders and reports, in dollars with the chief's prices)
 ork status JOB                             one job: status, the last event while running, the report when done
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
@@ -120,6 +122,8 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   lands as uncommitted changes;
 - jobs waiting for a slot show as `QUEUED` (`◌ n QUEUED` in the header) with `WAITING for a slot
   on SERVER · n ahead`; a job's clock runs from when it started, not while it waited;
+- `≈ 4.2M saved` in the header: the tokens of work the applied jobs did instead of you, the
+  chief (`ork stats` has the estimate in full, against your own tokens on them);
 - `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/cancel`, `/diff`,
   `/logs` (a job id or the start of one, else the selected job), `/stats` (the scoreboard),
   `/skill`, `/doctor`, `/models`, `/guide`,
@@ -342,6 +346,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   `max_concurrent_commands` (default 2) is how many of the jobs' commands (setup, the grunt's `run`
   tool, checks) run at once on this machine, over every repo, so parallel jobs don't run that many
   builds at once; set it in your user file.
+- `chief`: the chief's own model's prices, for what delegating saved (`ork stats`) only:
+  `{ "price_in": 5, "price_out": 25 }`, US dollars per million tokens.
 - A key ork doesn't know is ignored, with an `unknown_key` warning naming the file and the key's
   full path (a typo like `max_cots` would otherwise mean no budget). Keys under
   `roles.<name>.extra_body` are free-form and never warned about.

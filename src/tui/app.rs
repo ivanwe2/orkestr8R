@@ -86,6 +86,8 @@ pub struct ReportView {
     pub files: usize,
     pub summary: String,
     pub open_questions: Vec<String>,
+    /// The job's tokens of work, in + out: what an applied job did instead of the chief (#81).
+    pub work_tokens: u64,
 }
 
 impl JobView {
@@ -448,12 +450,24 @@ impl App {
                 .ok()
                 .flatten()
                 .map(|report| ReportView {
+                    work_tokens: report.tokens.input + report.tokens.output,
                     files: report.files_changed.len(),
                     summary: report.summary,
                     open_questions: report.open_questions,
                 });
         }
         cached
+    }
+
+    /// The tokens of work the applied jobs did instead of the chief: the header's "saved"
+    /// (`ork stats` has the estimate in full, against the chief's own tokens).
+    pub fn saved_tokens(&self) -> u64 {
+        self.jobs
+            .iter()
+            .filter(|job| job.state.status == JobStatus::Applied)
+            .filter_map(|job| job.report.as_ref())
+            .map(|report| report.work_tokens)
+            .sum()
     }
 
     /// Selects by position. The scroll goes back to the tail only when it's another job: a new

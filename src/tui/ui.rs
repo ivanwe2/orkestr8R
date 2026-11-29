@@ -204,6 +204,15 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     if running == 0 && yours == 0 && queued == 0 {
         left.push(Span::styled(" ○ IDLE ", t.fg(t.faint).add_modifier(bold)));
     }
+    // What delegating saved the chief: the applied jobs' tokens of work (an estimate: ork stats).
+    let saved = app.saved_tokens();
+    if saved > 0 {
+        left.push(Span::raw(" "));
+        left.push(Span::styled(
+            format!(" ≈ {} saved ", short_count(saved)),
+            t.pill_quiet(),
+        ));
+    }
 
     let right = match &app.setup.grunt {
         Some(grunt) => {
