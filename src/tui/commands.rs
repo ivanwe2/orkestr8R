@@ -27,6 +27,11 @@ pub const COMMANDS: &[SlashCommand] = &[
         about: "drop the job's worktree and branch",
     },
     SlashCommand {
+        name: "cancel",
+        args: "[job]",
+        about: "stop a queued or running job (its work stays on its branch)",
+    },
+    SlashCommand {
         name: "diff",
         args: "[job]",
         about: "the job's changes",

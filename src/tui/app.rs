@@ -14,7 +14,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::config::OrkConfig;
 use crate::events::{EventLine, EventSink, HumanSink};
 use crate::io::SharedWriter;
-use crate::jobs::{JobState, JobStore};
+use crate::jobs::{Base, JobState, JobStore};
 use crate::orders::{JobStatus, OrderMode};
 use crate::skill::{Agent, Installed, Target};
 use crate::stats::{JobStats, Ledger, Place};
@@ -89,11 +89,13 @@ pub struct ReportView {
 }
 
 impl JobView {
-    /// How long it ran: until now while it runs, until it finished after. Jobs from before
-    /// `finished_at` use their last event's time, or the busy time added up.
+    /// How long it ran, from when it started (time in the queue isn't the job's): until now while
+    /// it runs, until it finished after; 0 while it waits. Jobs from before `finished_at` use their
+    /// last event's time, or the busy time added up.
     pub fn seconds(&self, now: DateTime<Utc>) -> f64 {
-        let start = self.state.created_at;
+        let start = self.state.started_at.unwrap_or(self.state.created_at);
         let end = match self.state.status {
+            JobStatus::Queued => return 0.0,
             JobStatus::Running => Some(now),
             _ => self.state.finished_at.or(self.stats.last_ts),
         };
@@ -123,6 +125,9 @@ pub enum Action {
     Discard {
         job: String,
     },
+    Cancel {
+        job: String,
+    },
     Doctor,
     Models,
     Stats,
@@ -140,6 +145,7 @@ impl Action {
             Action::Diff { job } => vec!["diff".into(), job.clone()],
             Action::Logs { job } => vec!["logs".into(), job.clone()],
             Action::Discard { job } => vec!["discard".into(), job.clone()],
+            Action::Cancel { job } => vec!["cancel".into(), job.clone()],
             Action::Apply { job, .. } => vec!["apply".into(), job.clone()],
             Action::Doctor => vec!["doctor".into()],
             Action::Models => vec!["models".into()],
@@ -169,6 +175,7 @@ impl Action {
             Action::Logs { job } => format!("reading {job}'s transcript…"),
             Action::Apply { job, .. } => format!("applying {job}…"),
             Action::Discard { job } => format!("discarding {job}…"),
+            Action::Cancel { job } => format!("cancelling {job}…"),
             Action::Doctor => "checking the config, the server and tool calling…".into(),
             Action::Models => "reading the models…".into(),
             Action::Stats => "adding up the scoreboard…".into(),
@@ -434,7 +441,7 @@ impl App {
         }
         let cached = self.cache.get_mut(&state.id).expect("just cached");
         // The report comes once, when the run ends.
-        if cached.report.is_none() && state.status != JobStatus::Running {
+        if cached.report.is_none() && !state.status.is_live() {
             cached.report = self
                 .store
                 .load_report(&state.id)
@@ -579,6 +586,7 @@ impl App {
             KeyCode::Char('a') => return self.job_action(JobKey::Apply { squash: false }),
             KeyCode::Char('s') => return self.job_action(JobKey::Apply { squash: true }),
             KeyCode::Char('x') => return self.job_action(JobKey::Discard),
+            KeyCode::Char('c') => return self.job_action(JobKey::Cancel),
             _ => {}
         }
         None
@@ -590,6 +598,7 @@ impl App {
             "apply" => Some(JobKey::Apply { squash: false }),
             "squash" => Some(JobKey::Apply { squash: true }),
             "discard" => Some(JobKey::Discard),
+            "cancel" => Some(JobKey::Cancel),
             "diff" => Some(JobKey::Diff),
             "logs" => Some(JobKey::Logs),
             _ => None,
@@ -688,6 +697,8 @@ impl App {
         let status = job.state.status;
         let gone = matches!(status, JobStatus::Applied | JobStatus::Discarded);
         let readonly = job.readonly;
+        // Started from your uncommitted work: it lands as uncommitted changes, not a commit.
+        let from_worktree = job.state.base == Some(Base::Worktree);
         match key {
             JobKey::Diff | JobKey::Apply { .. } if readonly => self.say(
                 format!("{id} was read-only: it changed nothing; its answer is the summary (l for the transcript)"),
@@ -699,9 +710,18 @@ impl App {
             ),
             JobKey::Diff => return Some(Action::Diff { job: id }),
             JobKey::Logs => return Some(Action::Logs { job: id }),
+            JobKey::Apply { squash: true } if from_worktree && !status.is_live() && !gone => self
+                .say(
+                    format!(
+                        "{id} started from your working tree: it lands as uncommitted changes, not a commit (a applies it)"
+                    ),
+                    Tone::Info,
+                ),
             JobKey::Apply { squash } => match status {
                 JobStatus::Passed => {
-                    let how = if squash {
+                    let how = if from_worktree {
+                        "Lay its changes onto your working tree, uncommitted, for"
+                    } else if squash {
                         "Squash it into one commit on"
                     } else {
                         "Merge it into"
@@ -740,11 +760,33 @@ impl App {
                     self.say(format!("{id} was {} already", status.as_str()), Tone::Info)
                 }
             },
+            JobKey::Cancel => {
+                if status.is_live() {
+                    self.confirm = Some(Confirm {
+                        question: format!(
+                            "Cancel {id}? It stops ({}); its work so far stays on its branch.",
+                            status.as_str()
+                        ),
+                        action: Action::Cancel { job: id },
+                    });
+                } else {
+                    self.say(
+                        format!("{id} isn't running: it's {}", label(status)),
+                        Tone::Info,
+                    );
+                }
+            }
             JobKey::Discard => match status {
-                JobStatus::Running => self.say(
-                    format!("{id} is still running; let it finish first"),
-                    Tone::Info,
-                ),
+                // `ork discard` stops a job still going first.
+                JobStatus::Queued | JobStatus::Running => {
+                    self.confirm = Some(Confirm {
+                        question: format!(
+                            "{id} is still {}. Cancel and discard it? Its worktree and branch go; the logs stay.",
+                            status.as_str()
+                        ),
+                        action: Action::Discard { job: id },
+                    });
+                }
                 JobStatus::Applied | JobStatus::Discarded => {
                     self.say(format!("{id} was {} already", status.as_str()), Tone::Info)
                 }
@@ -807,7 +849,7 @@ impl App {
                     top: 0,
                 })
             }
-            Action::Apply { .. } | Action::Discard { .. } => {
+            Action::Apply { .. } | Action::Discard { .. } | Action::Cancel { .. } => {
                 let line = outcome.last_line();
                 self.say(line, Tone::Good);
             }
@@ -836,6 +878,7 @@ enum JobKey {
     Logs,
     Apply { squash: bool },
     Discard,
+    Cancel,
 }
 
 /// `failed_checks` → "failed checks".

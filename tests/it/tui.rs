@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use orkestr8r::config::{self, OrkConfig};
 use orkestr8r::env::Env;
 use orkestr8r::events::OrkEvent;
-use orkestr8r::jobs::JobStore;
+use orkestr8r::jobs::{Base, JobStore};
 use orkestr8r::orders::{FileChange, JobStatus, Order, Report, TokenCount};
 use orkestr8r::skill::{Agent, Installed, Target};
 use orkestr8r::tui::Ork;
@@ -171,7 +171,7 @@ fn jobs() -> Jobs {
 
     let running_state = store.create(&order("Add Sum to calc"), "abc123").unwrap();
     let running = running_state.id.clone();
-    store.start(&running).unwrap();
+    let started = store.start(&running).unwrap();
     write(
         &running,
         &[
@@ -187,7 +187,7 @@ fn jobs() -> Jobs {
         passed,
         failed,
         running,
-        now: running_state.created_at + Duration::seconds(222),
+        now: started.started_at.unwrap() + Duration::seconds(222),
     }
 }
 
@@ -290,10 +290,12 @@ fn keys_pick_a_job_and_ask_before_changing_anything() {
     let jobs = jobs();
     let mut app = app(&jobs);
 
-    // the running job: nothing to apply or discard yet
+    // the running job: nothing to apply yet; discarding it asks to cancel it first (T14)
     assert_eq!(app.on_key(key(KeyCode::Char('a'))), None);
     assert!(app.message.as_ref().unwrap().text.contains("still running"));
     assert_eq!(app.on_key(key(KeyCode::Char('x'))), None);
+    assert!(app.confirm.is_some());
+    assert_eq!(app.on_key(key(KeyCode::Char('n'))), None);
     assert!(app.confirm.is_none());
 
     // failed checks: applying means --force, and it asks
@@ -1023,7 +1025,7 @@ fn demo() -> (TempRepo, JobStore, DateTime<Utc>) {
         .create(&order("Rate limiting for the login endpoint"), "abc123")
         .unwrap();
     let running = running_state.id.clone();
-    store.start(&running).unwrap();
+    let started = store.start(&running).unwrap();
     let mut events = vec![
         local(1, 6100, 120, 51.0),
         tool(1, "read_file", "src/auth/login.ts", true),
@@ -1050,7 +1052,7 @@ fn demo() -> (TempRepo, JobStore, DateTime<Utc>) {
     events.push(local(9, 28400, 180, 45.0));
     write(&running, &events);
 
-    let now = running_state.created_at + Duration::seconds(252);
+    let now = started.started_at.unwrap() + Duration::seconds(252);
     (repo, store, now)
 }
 
@@ -1142,5 +1144,179 @@ fn slash_stats_shows_the_scoreboard_in_the_pager() {
     assert!(
         s.contains("SCOREBOARD") && s.contains("qwen38 @ box"),
         "{s}"
+    );
+}
+
+// --- background jobs (T14) ---------------------------------------------------------------------
+
+/// The fixture's jobs plus one waiting for a slot (the newest: first in the list).
+fn with_a_queued_job() -> (Jobs, String) {
+    let jobs = jobs();
+    let queued = jobs
+        .store
+        .create(
+            &Order {
+                goal: "Docs for the queue".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    let event = OrkEvent::Queued {
+        server: "box".into(),
+        ahead: 1,
+        max: 1,
+    };
+    std::fs::write(jobs.store.paths(&queued).events, event.to_line() + "\n").unwrap();
+    (jobs, queued)
+}
+
+#[test]
+fn a_queued_job_shows_what_it_waits_for() {
+    let (jobs, queued) = with_a_queued_job();
+    let mut app = app(&jobs);
+    app.on_key(key(KeyCode::Home));
+    assert_eq!(app.selected_job().unwrap().state.id, queued);
+
+    let s = screen(&app, 150, 40);
+
+    for text in [
+        "◌ 1 QUEUED",
+        "1 WORKING",
+        " QUEUED ",
+        "WAITING  for a slot on box · 1 ahead (max 1)",
+        "00:00:00",
+    ] {
+        assert!(s.contains(text), "{text:?} missing:\n{s}");
+    }
+    assert_eq!(
+        app.selected_job().unwrap().seconds(app.now),
+        0.0,
+        "not started"
+    );
+    // Small terminals still draw.
+    let _ = screen(&app, 40, 10);
+    let _ = screen(&app, 20, 5);
+}
+
+#[test]
+fn the_clock_runs_from_when_the_job_started() {
+    let jobs = jobs();
+    let app = app(&jobs);
+    let running = app.selected_job().unwrap();
+    assert_eq!(running.state.id, jobs.running);
+
+    assert_eq!(running.seconds(jobs.now).round(), 222.0);
+    assert!(screen(&app, 150, 40).contains("00:03:42"));
+}
+
+#[test]
+fn c_asks_then_cancels_a_running_job() {
+    let jobs = jobs();
+    let mut app = app(&jobs);
+
+    assert_eq!(app.on_key(key(KeyCode::Char('c'))), None);
+    let question = &app.confirm.as_ref().expect("a question first").question;
+    assert!(
+        question.starts_with(&format!("Cancel {}?", jobs.running)),
+        "{question}"
+    );
+    assert!(screen(&app, 150, 40).contains("Cancel"));
+
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('y'))),
+        Some(Action::Cancel {
+            job: jobs.running.clone()
+        })
+    );
+    assert_eq!(
+        Action::Cancel {
+            job: jobs.running.clone()
+        }
+        .args()
+        .unwrap(),
+        ["cancel", jobs.running.as_str()]
+    );
+}
+
+#[test]
+fn cancel_of_a_job_that_ended_says_so() {
+    let jobs = jobs();
+    let mut app = app(&jobs);
+    app.on_key(key(KeyCode::Char('/')));
+    typed(&mut app, &format!("cancel {}", jobs.passed));
+
+    assert_eq!(app.on_key(key(KeyCode::Enter)), None);
+    assert!(app.confirm.is_none());
+    let message = &app.message.as_ref().unwrap().text;
+    assert!(message.contains("isn't running"), "{message}");
+}
+
+#[test]
+fn slash_cancel_names_the_job() {
+    let (jobs, queued) = with_a_queued_job();
+    let mut app = app(&jobs);
+    app.on_key(key(KeyCode::Char('/')));
+    typed(&mut app, &format!("cancel {queued}"));
+    app.on_key(key(KeyCode::Enter));
+
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('y'))),
+        Some(Action::Cancel { job: queued })
+    );
+}
+
+#[test]
+fn x_on_a_running_job_asks_to_cancel_and_discard() {
+    let jobs = jobs();
+    let mut app = app(&jobs);
+
+    app.on_key(key(KeyCode::Char('x')));
+
+    let question = &app.confirm.as_ref().unwrap().question;
+    assert!(question.contains("Cancel and discard it?"), "{question}");
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('y'))),
+        Some(Action::Discard { job: jobs.running })
+    );
+}
+
+#[test]
+fn a_job_from_the_working_tree_lands_uncommitted() {
+    let jobs = jobs();
+    let id = jobs
+        .store
+        .create_on(
+            &Order {
+                goal: "Tests for my new file".into(),
+                ..Default::default()
+            },
+            "abc123",
+            Base::Worktree,
+            None,
+            None,
+        )
+        .unwrap()
+        .id;
+    jobs.store.start(&id).unwrap();
+    jobs.store.set_status(&id, JobStatus::Passed, None).unwrap();
+    let mut app = app(&jobs);
+    app.on_key(key(KeyCode::Home));
+    assert_eq!(app.selected_job().unwrap().state.id, id);
+
+    assert_eq!(app.on_key(key(KeyCode::Char('s'))), None);
+    assert!(app.confirm.is_none(), "no squash question");
+    let message = &app.message.as_ref().unwrap().text;
+    assert!(
+        message.contains("lands as uncommitted changes"),
+        "{message}"
+    );
+
+    app.on_key(key(KeyCode::Char('a')));
+    let question = &app.confirm.as_ref().unwrap().question;
+    assert!(
+        question.contains("onto your working tree, uncommitted"),
+        "{question}"
     );
 }

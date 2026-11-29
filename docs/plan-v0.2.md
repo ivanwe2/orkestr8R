@@ -35,7 +35,7 @@ The same rules as docs/plan-v0.1.md:
 - [x] T11 Stacked orders (`--base JOB`) and overlap warnings
 - [x] T12 Worktree setup: links and setup commands
 - [x] T13 Scoreboard v1: `ork stats`
-- [ ] T14 The TUI for background jobs
+- [x] T14 The TUI for background jobs
 - [ ] T15 Guide, skill, README, decisions
 - [ ] T16 Dogfood and release v0.2.0
 

@@ -109,9 +109,14 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 (stdin and stdout). `ork` alone opens it too. It reads the same job files as `ork jobs` and
 `ork status`, and its actions run the same commands as typed:
 
-- keys: `d` diff, `l` logs, `a`/`s` apply or squash, `x` discard (changes ask y/n first);
-- `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/diff`, `/logs`
-  (a job id or the start of one, else the selected job), `/skill`, `/doctor`, `/models`, `/guide`,
+- keys: `d` diff, `l` logs, `a`/`s` apply or squash, `x` discard (on a job still going: cancel and
+  discard), `c` cancel (changes ask y/n first). A job from your working tree has no squash: it
+  lands as uncommitted changes;
+- jobs waiting for a slot show as `QUEUED` (`◌ n QUEUED` in the header) with `WAITING for a slot
+  on SERVER · n ahead`; a job's clock runs from when it started, not while it waited;
+- `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/cancel`, `/diff`,
+  `/logs` (a job id or the start of one, else the selected job), `/stats` (the scoreboard),
+  `/skill`, `/doctor`, `/models`, `/guide`,
   `/theme [dark|light]`, `/help`, `/quit`. Tab completes; Enter runs the highlighted one;
 - the first time, when no agent has the skill, it asks which agents you use and runs
   `ork skill install` for the ones you pick (`/skill` asks again).
