@@ -1321,3 +1321,38 @@ fn a_job_from_the_working_tree_lands_uncommitted() {
         "{question}"
     );
 }
+
+#[test]
+fn the_header_counts_what_applied_jobs_saved_the_chief() {
+    // #81: an applied job's tokens of work, done by another model instead of the chief.
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let order = Order {
+        goal: "Tests for calc".into(),
+        ..Default::default()
+    };
+    let applied = store.create(&order, "abc123").unwrap().id;
+    let mut done = report(&applied, JobStatus::Passed, 1);
+    done.tokens = TokenCount {
+        input: 4_000_000,
+        output: 200_000,
+    };
+    store.write_report(&applied, &done).unwrap();
+    store
+        .set_status(&applied, JobStatus::Applied, None)
+        .unwrap();
+    // A discarded one saved nothing.
+    let discarded = store.create(&order, "abc123").unwrap().id;
+    store
+        .write_report(&discarded, &report(&discarded, JobStatus::Passed, 1))
+        .unwrap();
+    store
+        .set_status(&discarded, JobStatus::Discarded, None)
+        .unwrap();
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+
+    assert_eq!(app.saved_tokens(), 4_200_000);
+    let s = screen(&app, 150, 40);
+    assert!(s.contains("≈ 4.2M saved"), "{s}");
+}

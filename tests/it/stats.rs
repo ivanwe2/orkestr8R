@@ -1,9 +1,10 @@
 use chrono::{DateTime, Duration, Utc};
+use orkestr8r::config::ChiefConfig;
 use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::JobState;
 use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
 use orkestr8r::stats::{
-    GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Scoreboard, money,
+    GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Saved, Scoreboard, money, saved,
 };
 use serde_json::json;
 
@@ -801,4 +802,72 @@ fn a_sibling_that_lost_to_an_applied_one_isnt_a_rejection() {
         "the lost sibling is left out"
     );
     assert_eq!(applied("glm"), Some(0.0));
+}
+
+#[test]
+fn saved_counts_applied_jobs_only() {
+    let applied = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Applied,
+    );
+    let discarded = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Discarded,
+    );
+    let mut jobs = vec![applied, discarded];
+    for (job, (input, output)) in jobs.iter_mut().zip([(1000, 200), (5000, 500)]) {
+        job.report.as_mut().unwrap().tokens = TokenCount { input, output };
+    }
+
+    let saved = saved(&jobs, None);
+
+    assert_eq!(saved.jobs, 1);
+    assert_eq!(saved.tokens_in, 1000);
+    assert_eq!(saved.tokens_out, 200);
+    assert!(saved.chief_tokens > 0);
+    assert_eq!(saved.dollars, None);
+}
+
+#[test]
+fn saved_in_dollars_at_the_chiefs_prices() {
+    let mut job = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Applied,
+    );
+    job.report.as_mut().unwrap().tokens = TokenCount {
+        input: 1000,
+        output: 200,
+    };
+    let jobs = [job];
+    let chief = ChiefConfig {
+        price_in: 5.0,
+        price_out: 25.0,
+    };
+
+    let saved = saved(&jobs, Some(&chief));
+
+    let expected = (1000.0 * 5.0 + 200.0 * 25.0 - saved.chief_tokens as f64 * 5.0) / 1e6;
+    assert!((saved.dollars.unwrap() - expected).abs() < 1e-12);
+}
+
+#[test]
+fn no_applied_jobs_saved_nothing() {
+    let jobs = [job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Discarded,
+    )];
+
+    assert_eq!(saved(&jobs, None), Saved::default());
 }

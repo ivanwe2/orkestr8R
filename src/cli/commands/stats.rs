@@ -73,6 +73,16 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
     };
     let board = Scoreboard::from_jobs(&records, by, args.kind.as_deref());
 
+    // The config only gives the chief's prices; a config that fails to load means no prices, not
+    // an error.
+    let saved = crate::stats::saved(
+        &records,
+        crate::config::load(&ctx.cwd, &ctx.env)
+            .ok()
+            .as_ref()
+            .and_then(|loaded| loaded.config.chief.as_ref()),
+    );
+
     if board.rows.is_empty() {
         ctx.say("no finished jobs yet");
     } else {
@@ -128,6 +138,20 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
         }
     }
 
+    if saved.jobs > 0 {
+        let mut line = format!(
+            "saved ≈ {} tokens of work on {} applied {}, for ≈ {} of the chief's (its orders and the reports it read)",
+            tokens(Some((saved.tokens_in + saved.tokens_out) as f64)),
+            saved.jobs,
+            if saved.jobs == 1 { "job" } else { "jobs" },
+            tokens(Some(saved.chief_tokens as f64)),
+        );
+        if let Some(dollars) = saved.dollars {
+            line.push_str(&format!(" · ≈ ${dollars:.2} at the chief's prices"));
+        }
+        ctx.say(&line);
+    }
+
     Ok(CommandResult::ok_with(json!({
         "by": match args.by {
             By::Model => "model",
@@ -136,6 +160,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
         "kind": args.kind,
         "repos": repos.len(),
         "rows": board.rows,
+        "saved": saved,
     })))
 }
 

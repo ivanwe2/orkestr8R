@@ -214,6 +214,25 @@ fn a_zero_cost_budget_is_named_by_its_path() {
 }
 
 #[test]
+fn a_negative_chief_price_is_named_by_its_path() {
+    let config: OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://box/v1" } },
+        "roles": { "grunt": { "server": "box", "model": "qwen" } },
+        "chief": { "price_in": -1, "price_out": 25 },
+    }))
+    .unwrap();
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "chief.price_in: must be 0 or more"),
+        "{problems:?}"
+    );
+}
+
+#[test]
 fn defaults_survive_a_file_with_only_servers_and_roles() {
     let setup = Setup::new();
     write_json(&setup.repo_file(), grunt_config("qwen"));

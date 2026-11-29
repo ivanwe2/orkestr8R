@@ -14,7 +14,7 @@ they don't come back without it.
 
 | Idea | Assessment | Where |
 |---|---|---|
-| **A "tokens saved" counter for the chief** (the frontier model driving ork) | Worth it: it's the case for delegating, in numbers. It can only be an estimate, and must say so (`≈`): a job's tokens minus what the chief spent on it (the order it wrote, the report and diff it read; ork has that text, ≈ bytes / 4). At the chief's price (a `chief` price in the user config) it's dollars. Count applied jobs only, since a redone job saved nothing. In `ork stats` and the dashboard header. | #81 |
+| **A "tokens saved" counter for the chief** (the frontier model driving ork) | Worth it: it's the case for delegating, in numbers. It can only be an estimate, and must say so (`≈`): a job's tokens minus what the chief spent on it (the order it wrote, the report and diff it read; ork has that text, ≈ bytes / 4). At the chief's price (a `chief` price in the user config) it's dollars. Count applied jobs only, since a redone job saved nothing. In `ork stats` and the dashboard header. Built: `ork stats` (the estimate, and dollars with `chief` prices) and a `≈ N saved` pill on the dashboard. | #81 |
 | **A task's cost shown in ork** | Mostly there: in the report, the dashboard's job line and `ork stats`. Missing from `ork jobs`, `ork status` and the end of `ork run`. Small. | #82 |
 | **A couple of mercenaries, used side by side** | Yes: the bake-off showed three cheap cloud models doing real orders for cents. Keep sending real orders to several to fill the scoreboard; #80 makes it one command. | the user config (`mercenary`, `merc-deepseek`, `merc-qwen`), #80 |
 

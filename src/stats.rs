@@ -361,6 +361,58 @@ pub struct JobRecord {
     pub report: Option<Report>,
 }
 
+/// What delegating saved the chief, over the applied jobs: the tokens of work they did, against
+/// the chief's own tokens on them (the orders it wrote, the reports it read), and in dollars when
+/// the config gives the chief's prices. An estimate: the chief might have needed more or fewer
+/// tokens itself (it may have read more, or done less), and the tokens-from-bytes is rough.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Default)]
+pub struct Saved {
+    /// The applied jobs with a report.
+    pub jobs: u32,
+    /// Their work: the reports' input tokens added up.
+    pub tokens_in: u64,
+    /// Their work: the reports' output tokens added up.
+    pub tokens_out: u64,
+    /// The chief's tokens on them: the orders and the reports, in bytes over 4.
+    pub chief_tokens: u64,
+    /// The work at the chief's prices minus its orders and reports (all at the input price);
+    /// `None` without the chief's prices.
+    pub dollars: Option<f64>,
+}
+
+/// What delegating saved the chief, over the applied jobs with a report: a job that was redone
+/// saved nothing, so it doesn't count.
+/// The chief's tokens on one job: the order it wrote and the report it read, in bytes over 4 (a
+/// rough tokens-from-bytes; an order missing counts 0).
+pub fn chief_tokens(order: Option<&Order>, report: &Report) -> u64 {
+    let bytes = |text: Option<String>| text.map_or(0, |text| text.len() as u64);
+    (bytes(order.and_then(|order| serde_json::to_string(order).ok()))
+        + bytes(serde_json::to_string(report).ok()))
+        / 4
+}
+
+pub fn saved(jobs: &[JobRecord], chief: Option<&crate::config::ChiefConfig>) -> Saved {
+    let mut out = Saved::default();
+    for job in jobs {
+        let report = match (&job.state.status, &job.report) {
+            (JobStatus::Applied, Some(report)) => report,
+            _ => continue,
+        };
+        out.jobs += 1;
+        out.tokens_in += report.tokens.input;
+        out.tokens_out += report.tokens.output;
+        out.chief_tokens += chief_tokens(job.order.as_ref(), report);
+    }
+    if let Some(chief) = chief {
+        out.dollars = Some(
+            (out.tokens_in as f64 * chief.price_in + out.tokens_out as f64 * chief.price_out
+                - out.chief_tokens as f64 * chief.price_in)
+                / 1e6,
+        );
+    }
+    out
+}
+
 /// What the scoreboard groups jobs by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupBy {
