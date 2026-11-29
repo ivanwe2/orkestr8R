@@ -11,7 +11,7 @@ use crate::git::Git;
 use crate::jobs::{JobStore, known_repos};
 use crate::orders::KINDS;
 use crate::process::ProcessRunner;
-use crate::stats::{GroupBy, JobRecord, Scoreboard};
+use crate::stats::{GroupBy, JobRecord, Scoreboard, money};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum By {
@@ -118,7 +118,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
                 row.avg_minutes
                     .map_or("-".to_string(), |m| format!("{m:.1}")),
                 tokens(row.avg_tokens),
-                row.cost.map_or("-".to_string(), |c| format!("${c:.2}")),
+                row.cost.map_or("-".to_string(), money),
                 row.errors,
                 w = key_width
             ));
