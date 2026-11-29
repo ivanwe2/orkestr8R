@@ -319,7 +319,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     checks; each gives a `setup` event; one that fails ends the job as `error`
     (`setup: npm ci exited 1`) before any model request. Timeout: `check_timeout_seconds`.
   - The build cache: with `CARGO_TARGET_DIR` set (an absolute path), each worktree's commands
-    build in their own dir under it, `<it>/ork/<worktree>-<hash>`, removed with the worktree. A
+    build in their own dir under it, `<it>/ork/<worktree>-<hash>`, removed with the worktree (the
+    job records your dir in `.ork/jobs/<id>/cache`, so it's found from any shell). A
     shared one isn't safe: cargo names its outputs by paths relative to the workspace and trusts
     an output newer than the sources, so a job's check could run another worktree's build, or
     yours (#83). The check on the base commit gets its own too. A job's first build compiles the

@@ -12,7 +12,8 @@
 //! - The links are recorded in the job's `links.json`, so whoever removes the worktree later
 //!   (`apply`, `discard`, another process) knows them, whatever the config says by then.
 //! - **The build cache** (#83): with `CARGO_TARGET_DIR` set, each worktree builds in its own dir
-//!   under yours ([`cargo_env`]), removed with the worktree.
+//!   under yours ([`cargo_env`]), removed with the worktree. A job records yours in its `cache`
+//!   file when it starts, like the links, so it's found whatever the remover's environment says.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -36,18 +37,47 @@ const SHARED_TARGET: &str = "ORK_SHARED_CARGO_TARGET_DIR";
 /// each other's builds: a worktree edited before another one's build reuses that build, so a check
 /// could test another job's code, or yours (#83).
 pub fn cargo_target(env: &Env, worktree: &Path) -> Option<PathBuf> {
-    let shared = env
-        .get(SHARED_TARGET)
+    cache_under(&shared_target(env)?, worktree)
+}
+
+/// Your `CARGO_TARGET_DIR`, when it's absolute (from a job's env too).
+fn shared_target(env: &Env) -> Option<PathBuf> {
+    env.get(SHARED_TARGET)
         .or_else(|| env.get("CARGO_TARGET_DIR"))
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())?;
+        .filter(|dir| dir.is_absolute())
+}
+
+/// `<shared>/ork/<worktree name>-<hash of its path>`: always that shape, whoever names `shared`.
+fn cache_under(shared: &Path, worktree: &Path) -> Option<PathBuf> {
     let name = worktree.file_name()?.to_string_lossy().into_owned();
     Some(
         shared
             .join("ork")
             .join(format!("{name}-{}", crate::queue::repo_key(worktree))),
     )
+}
+
+/// Records your `CARGO_TARGET_DIR` in a job's `cache` file when the job starts, so whoever
+/// removes its worktree later (`apply`, `discard`, the dashboard, from another terminal) finds
+/// the cache, whatever their environment says. Nothing is written without one.
+pub fn record_cache(file: &Path, env: &Env) -> anyhow::Result<()> {
+    match shared_target(env) {
+        Some(shared) => std::fs::write(file, shared.display().to_string())
+            .with_context(|| format!("writing {}", file.display())),
+        None => Ok(()),
+    }
+}
+
+/// The build cache of `worktree` from a job's `cache` file: only the dir it's under comes from
+/// the file, so a doctored one can't point the removal anywhere but `<dir>/ork/<worktree>-<hash>`.
+pub fn recorded_cache(file: &Path, worktree: &Path) -> Option<PathBuf> {
+    let shared = PathBuf::from(std::fs::read_to_string(file).ok()?.trim());
+    if shared.as_os_str().is_empty() || !shared.is_absolute() {
+        return None;
+    }
+    cache_under(&shared, worktree)
 }
 
 /// `env` for the commands run in `worktree` (its setup, the grunt's `run` tool, the checks):
@@ -217,17 +247,22 @@ pub fn save(file: &Path, links: &[Link]) -> anyhow::Result<()> {
         .with_context(|| format!("writing {}", file.display()))
 }
 
-/// Removes a worktree: its links first, then the worktree itself, then its build cache (it can
-/// be gigabytes, and it's no use to anyone else).
-pub async fn remove(git: &Git, root: &Path, worktree: &Path, links: &[Link]) -> anyhow::Result<()> {
+/// Removes a worktree: its links first, then the worktree itself, then its build cache `cache`
+/// (it can be gigabytes, and it's no use to anyone else): [`recorded_cache`] for a job's, or
+/// [`cargo_target`] in the process that made it.
+pub async fn remove(
+    git: &Git,
+    root: &Path,
+    worktree: &Path,
+    links: &[Link],
+    cache: Option<PathBuf>,
+) -> anyhow::Result<()> {
     unlink(worktree, links);
-    // Before the removal: the cache's name comes from the worktree's real path.
-    let target = cargo_target(git.env(), worktree);
     git.worktree_remove(root, worktree).await?;
     // Best effort: the work has landed or been dropped by now, and a file Windows still holds
     // open shouldn't undo that. What's left is named after the worktree, under `ork/`.
-    if let Some(target) = target {
-        let _ = std::fs::remove_dir_all(target);
+    if let Some(cache) = cache {
+        let _ = std::fs::remove_dir_all(cache);
     }
     Ok(())
 }

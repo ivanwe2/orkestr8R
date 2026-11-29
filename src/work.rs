@@ -78,6 +78,9 @@ async fn run(
 
     // The worktree's extras first: links to your checkout's untracked directories, then the
     // setup commands. Before the slot: an `npm ci` needs no GPU, so it doesn't hold one.
+    // Where its build cache goes, recorded before anything builds: whoever removes the worktree
+    // later reads it, whatever their own CARGO_TARGET_DIR (#83).
+    crate::worktree::record_cache(&store.paths(id).cache, env)?;
     prepare(store, id, config, env, events, &token).await?;
 
     // Wait for a slot on the role's server, in turn: still `queued` while it waits. The slot is

@@ -102,6 +102,8 @@ pub struct JobPaths {
     pub cancel: PathBuf,
     /// The links and copies made in its worktree (`worktree.link`), for whoever removes it.
     pub links: PathBuf,
+    /// Your `CARGO_TARGET_DIR` when the job started: its build cache is under it (#83).
+    pub cache: PathBuf,
 }
 
 /// The jobs of one repository.
@@ -135,6 +137,7 @@ impl JobStore {
             heartbeat: dir.join("heartbeat"),
             cancel: dir.join("cancel"),
             links: dir.join("links.json"),
+            cache: dir.join("cache"),
             dir,
         }
     }
