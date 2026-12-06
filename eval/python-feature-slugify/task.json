@@ -1,0 +1,15 @@
+{
+  "name": "python-feature-slugify",
+  "kind": "feature",
+  "requires": ["python"],
+  "order": {
+    "goal": "Add slugify(text: str) -> str to textutil.py: lowercase; every run of characters that aren't a-z or 0-9 becomes one '-'; no '-' at either end. Done: python -m unittest test_textutil passes.",
+    "context": "Keep title_case as it is; the hidden tests import slugify from textutil.",
+    "paths": ["textutil.py", "test_textutil.py"],
+    "write_scope": ["textutil.py", "test_textutil.py"],
+    "checks": ["python -m unittest test_textutil"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["python -m unittest test_hidden"]
+}

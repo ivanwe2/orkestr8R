@@ -1,0 +1,14 @@
+{
+  "name": "python-fix-split-bill",
+  "kind": "fix",
+  "requires": ["python"],
+  "order": {
+    "goal": "Fix split_bill in money.py: the shares must add up to the total, the first shares getting one extra cent each (split_bill(1000, 3) is [334, 333, 333]). Done: python -m unittest test_money passes, with a test for that case.",
+    "paths": ["money.py", "test_money.py"],
+    "write_scope": ["money.py", "test_money.py"],
+    "checks": ["python -m unittest test_money"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["python -m unittest test_hidden"]
+}

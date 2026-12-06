@@ -1,0 +1,15 @@
+{
+  "name": "rust-refactor-shapes",
+  "kind": "refactor",
+  "requires": ["cargo"],
+  "order": {
+    "goal": "Refactor src/lib.rs: add `pub enum Shape { Circle { r: f64 }, Square { side: f64 }, Rect { w: f64, h: f64 } }` with `pub fn area(&self) -> f64`, and make `circle_area`, `square_area` and `rect_area` thin wrappers that build a Shape and call area. Keep their signatures and the existing tests. Done: `cargo test` passes.",
+    "context": "The hidden tests use `shapes::Shape` directly.",
+    "paths": ["src/lib.rs"],
+    "write_scope": ["src/**"],
+    "checks": ["cargo test"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["cargo test --test hidden"]
+}

@@ -174,3 +174,87 @@ async fn an_unknown_task_is_an_error() {
         "{error}"
     );
 }
+
+// --- the repo's own suite (v0.3 T06) -------------------------------------------------------------
+
+/// Runs each command in `dir` (no shell), with its own build directory; true when all exit 0.
+fn all_pass(commands: &[String], dir: &Path, target: &Path) -> Result<(), String> {
+    for cmd in commands {
+        let argv = orkestr8r::process::split(cmd).map_err(|e| format!("{cmd}: {e}"))?;
+        let exe = orkestr8r::process::find(&argv[0], &orkestr8r::env::Env::from_process(), dir)
+            .ok_or_else(|| format!("{cmd}: {} isn't on PATH", argv[0]))?;
+        let out = std::process::Command::new(exe)
+            .args(&argv[1..])
+            .current_dir(dir)
+            .env("CARGO_TARGET_DIR", target)
+            .output()
+            .map_err(|e| format!("{cmd}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "{cmd} exited {:?}:\n{}{}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every task in the repo's `eval/` is solvable and not already solved: with its `solution/` and
+/// `hidden/` copied over `repo/`, its checks and its hidden checks pass; with only `hidden/`, at
+/// least one fails. A task whose `requires` aren't on PATH is skipped (CI has them all).
+#[test]
+fn every_suite_task_passes_with_its_solution_and_not_without() {
+    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("eval");
+    if !suite.is_dir() {
+        return;
+    }
+    let tasks = orkestr8r::eval::load_suite(&suite, &[]).unwrap();
+    let env = orkestr8r::env::Env::from_process();
+    for task in &tasks {
+        let name = &task.task.name;
+        let missing = orkestr8r::eval::missing(&task.task, &env, &suite);
+        if !missing.is_empty() {
+            eprintln!("{name}: skipped, needs {}", missing.join(", "));
+            continue;
+        }
+        let order = &task.task.order;
+        assert!(!order.goal.is_empty(), "{name}: no goal");
+        assert!(!order.write_scope.is_empty(), "{name}: no write_scope");
+        assert!(!order.checks.is_empty(), "{name}: no checks");
+        assert!(
+            !task.task.verify.is_empty(),
+            "{name}: no hidden checks (verify)"
+        );
+        assert!(task.dir.join("solution").is_dir(), "{name}: no solution/");
+        let commands: Vec<String> = order
+            .checks
+            .iter()
+            .chain(&task.task.verify)
+            .cloned()
+            .collect();
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("target");
+
+        let bare = temp.path().join("bare");
+        copy_dir(&task.dir.join("repo"), &bare).unwrap();
+        if task.dir.join("hidden").is_dir() {
+            copy_dir(&task.dir.join("hidden"), &bare).unwrap();
+        }
+        assert!(
+            all_pass(&commands, &bare, &target).is_err(),
+            "{name}: everything passes without the solution: the task is already solved"
+        );
+
+        let solved = temp.path().join("solved");
+        copy_dir(&task.dir.join("repo"), &solved).unwrap();
+        copy_dir(&task.dir.join("solution"), &solved).unwrap();
+        if task.dir.join("hidden").is_dir() {
+            copy_dir(&task.dir.join("hidden"), &solved).unwrap();
+        }
+        if let Err(failure) = all_pass(&commands, &solved, &target) {
+            panic!("{name}: fails with its solution: {failure}");
+        }
+    }
+}

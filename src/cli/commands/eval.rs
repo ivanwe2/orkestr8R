@@ -39,6 +39,7 @@ pub async fn run(ctx: &CliContext, args: EvalArgs) -> anyhow::Result<CommandResu
     let tasks = eval::load_suite(&suite, &args.tasks)?;
     let started = chrono::Utc::now();
 
+    ctx.say(&header(&args.roles));
     let mut results: Vec<TaskResult> = Vec::new();
     for task in &tasks {
         ctx.note(&format!(
@@ -81,7 +82,6 @@ pub async fn run(ctx: &CliContext, args: EvalArgs) -> anyhow::Result<CommandResu
             format!("{:<24}", format!("{}/{} · {cost}", t["verified"], t["ran"]))
         }))
         .collect::<String>();
-    ctx.say(&header(&args.roles));
     ctx.say(total_line.trim_end());
 
     // The results file, next to the suite's tasks (git-ignored).

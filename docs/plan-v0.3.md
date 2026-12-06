@@ -32,7 +32,7 @@ The same rules as docs/plan-v0.2.md:
 - [x] T03 `ork init` sets up agents: MCP registration and delegation rules
 - [x] T04 The escalation ladder · explain
 - [x] T05 `ork eval`: the runner · explain
-- [ ] T06 The eval suite: the first tasks
+- [x] T06 The eval suite: the first tasks
 - [x] T07 `ork refresh JOB` (#75)
 - [x] T08 The reread nudge (#99) · explain
 - [x] T09 `ork doctor` on Windows: a key set for the user only (#87)

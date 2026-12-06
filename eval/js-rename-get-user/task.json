@@ -1,0 +1,15 @@
+{
+  "name": "js-rename-get-user",
+  "kind": "refactor",
+  "requires": ["node"],
+  "order": {
+    "goal": "Rename getUsr to getUser everywhere (src/users.js, src/report.js, src/index.js); behaviour unchanged. Done: node --test test/report.test.js passes.",
+    "context": "Keep the module exports and the visible test as they are; the hidden tests import getUser from src/users.js.",
+    "paths": ["src/users.js", "src/report.js", "src/index.js"],
+    "write_scope": ["src/**"],
+    "checks": ["node --test test/report.test.js"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["node --test test/hidden.test.js"]
+}

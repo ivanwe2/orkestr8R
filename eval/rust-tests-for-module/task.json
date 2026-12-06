@@ -1,0 +1,15 @@
+{
+  "name": "rust-tests-for-module",
+  "kind": "test",
+  "requires": ["cargo"],
+  "order": {
+    "goal": "Write tests for `parse_pairs` (src/lib.rs) in tests/parse.rs: two pairs, spaces trimmed, an empty segment skipped, a value that contains '=' kept whole, a segment without '=' skipped. Done: `cargo test --test parse` passes.",
+    "context": "Don't change src/lib.rs; the tests go in tests/parse.rs and use `parsekv::parse_pairs`.",
+    "paths": ["src/lib.rs"],
+    "write_scope": ["tests/**"],
+    "checks": ["cargo test --test parse"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["cargo test --test parse", "cargo test --test enough"]
+}

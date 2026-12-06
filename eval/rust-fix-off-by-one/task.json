@@ -1,0 +1,15 @@
+{
+  "name": "rust-fix-off-by-one",
+  "kind": "fix",
+  "requires": ["cargo"],
+  "order": {
+    "goal": "Fix `chunks` in src/lib.rs: it drops the last, shorter chunk. `chunks(&[1, 2, 3, 4, 5], 2)` must give `[[1, 2], [3, 4], [5]]`. Done: `cargo test` passes, with a test for that case.",
+    "context": "Keep the signature and the existing test.",
+    "paths": ["src/lib.rs"],
+    "write_scope": ["src/**", "tests/**"],
+    "checks": ["cargo test"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["cargo test --test hidden"]
+}

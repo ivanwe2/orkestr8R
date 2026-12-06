@@ -113,7 +113,9 @@ pub fn allowed(task: &EvalTask) -> Vec<String> {
     allow
 }
 
-/// Copies `from` into `to`, recursively (`to` is created).
+/// Copies `from` into `to`, recursively (`to` is created). Every copied file gets the current
+/// time: Windows keeps the source's, and a file older than the last build (a `hidden/` file over a
+/// source file, a solution) would look unchanged to cargo, which would skip compiling it.
 pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
@@ -123,6 +125,10 @@ pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
             copy_dir(&entry.path(), &target)?;
         } else {
             std::fs::copy(entry.path(), &target)?;
+            std::fs::File::options()
+                .write(true)
+                .open(&target)?
+                .set_modified(std::time::SystemTime::now())?;
         }
     }
     Ok(())
