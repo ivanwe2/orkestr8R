@@ -75,6 +75,8 @@ pub enum Commands {
     Recheck(commands::jobs::RecheckArgs),
     /// Bring a stale job up to date (merge your branch into it), then run its checks again
     Refresh(commands::jobs::RefreshArgs),
+    /// Run a suite of tasks on several roles in throwaway repos, judged by hidden checks: a table
+    Eval(commands::eval::EvalArgs),
     /// The guide for AI agents: when to delegate, the order, reading the report
     Guide,
     /// The skill that teaches your agent to delegate: install it for Claude Code, OpenCode, …
@@ -205,6 +207,9 @@ pub async fn run(
         Commands::Cancel(args) => complete(&ctx, commands::jobs::cancel(&ctx, args)).await,
         Commands::Recheck(args) => complete(&ctx, commands::jobs::recheck(&ctx, args)).await,
         Commands::Refresh(args) => complete(&ctx, commands::jobs::refresh(&ctx, args)).await,
+        // Boxed: its future holds a whole run, a wait and the checks, and an arm this big would
+        // make every command's future as big (a debug build overflows a test thread's stack).
+        Commands::Eval(args) => complete(&ctx, Box::pin(commands::eval::run(&ctx, args))).await,
         Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
         Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
         Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,

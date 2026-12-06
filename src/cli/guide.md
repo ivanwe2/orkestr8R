@@ -197,6 +197,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   `ork wait` follows the climb and returns the last job's result, with `data.escalated`. Use it
   for orders worth a paid retry; never on `error`.
 - `ork guide`: this text.
+- `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
+  hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
   `ork_discard`, `ork_ask`), for agents that work through tools; people register it once
   (`ork init --agent claude`, or codex, gemini, opencode). `ork_wait` returns within 50 s: call it again while

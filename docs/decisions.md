@@ -4,6 +4,18 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-06
 
+`ork eval` (v0.3 T05):
+
+- **A task's config is yours plus its commands, outside its repo:** the throwaway repo has no
+  ork.json, so loading the config there gives the user file (or `ORK_CONFIG`) and nothing of the
+  repo `ork eval` runs in; the task's `checks` and `verify` are added as `allow_commands`, and
+  the result goes to a file beside the repo, passed as `ORK_CONFIG`. The model never sees it.
+- **The jobs run through `ork run`'s own code** (`run::run` with `--detach`, then `follow::wait`),
+  in a quiet context, as the MCP tools do; `ORK_EVAL` keeps the throwaway repos out of the list
+  `ork stats --all` reads.
+- **The exit code is 0 when the eval ran,** whatever the cells say: a failed cell is a result, not
+  an error.
+
 `ork init --agent` (v0.3 T03):
 
 - **The server is registered as `ork`** in every agent (the plan's name), checked against each

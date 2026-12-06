@@ -42,6 +42,9 @@ ork refresh JOB [--onto REF]              bring a stale job up to date: merge yo
                                          in its worktree, then run its checks again; a conflict changes nothing
 ork guide                                  the guide for AI agents (this file is the one for people)
 ork mcp                                    the MCP server over stdio: agents start it to delegate through tools (MCP tools below)
+ork eval [--suite DIR] --role A [--role B…] [--task NAME…] [--keep]
+                                           a suite of tasks on several roles, each in a throwaway repo, judged by hidden
+                                           checks; a table (a row per task, a column per role) and a results file (The eval below)
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
@@ -368,6 +371,35 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 - A key ork doesn't know is ignored, with an `unknown_key` warning naming the file and the key's
   full path (a typo like `max_cots` would otherwise mean no budget). Keys under
   `roles.<name>.extra_body` are free-form and never warned about.
+
+## The eval
+
+`ork eval` runs a suite of tasks on several roles and judges them by checks the models never see:
+the scoreboard's controlled experiment (`ork stats` counts real work, where every order differs).
+
+```
+eval/                  (the suite; --suite DIR for another)
+  <task>/
+    task.json          { "name", "kind", "requires": ["cargo"], "order": { … }, "verify": ["cargo test --test hidden"] }
+    repo/              the fixture project
+    hidden/            copied into each job's worktree after the job ended, before `verify`
+  results/             one JSON file per run (git-ignored)
+```
+
+- Each task gets a throwaway git repo: `repo/` copied, one commit. The order runs on every role
+  side by side (a comparison group) from that commit, with the same budget. Its config is yours
+  (the user file, or `ORK_CONFIG`; nothing from the repo you're in), with exactly the task's
+  `checks` and `verify` allowed.
+- When every job has ended, `hidden/` goes into each finished worktree and `verify` runs there with
+  the job's own runner. `verified`: every hidden check passed (no `verify`: the job passed).
+- A task whose `requires` aren't on PATH is skipped, and the table says why.
+- The cells: `✓ 3.1m $0.01` (verified), `✗ verify` (passed its checks, not the hidden ones), or the
+  job's status. The total row: verified out of the tasks that ran, and the summed cost.
+- `result.data`: `tasks[]` (`task`, `kind`, `skipped`, `cells[]`: `role`, `job`, `status`,
+  `verified`, `turns`, `minutes`, `tokens_in`, `tokens_out`, `cost`), `totals[]`, `results_file`.
+- The throwaway repos (and the jobs' build caches) are removed at the end, unless `--keep`. Their
+  jobs never reach `ork stats`. Ctrl+C cancels the jobs still going and writes what there is.
+- What it can't tell: one run per cell is noise, and a small suite ranks roughly.
 
 ## MCP tools
 

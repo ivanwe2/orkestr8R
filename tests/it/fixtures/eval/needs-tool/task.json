@@ -1,0 +1,11 @@
+{
+  "name": "needs-tool",
+  "kind": "docs",
+  "requires": ["definitely-not-a-tool-9z"],
+  "order": {
+    "goal": "Add a line to README.md.",
+    "write_scope": ["README.md"],
+    "checks": ["git grep -q fixture -- README.md"]
+  },
+  "verify": []
+}

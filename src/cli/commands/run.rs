@@ -208,7 +208,10 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         base_job.as_deref(),
         Some((client.model(), client.server_name())),
     )?;
-    if let Some(dir) = crate::queue::state_dir(&ctx.env) {
+    // The throwaway repos of `ork eval` stay out of the list `ork stats --all` reads.
+    if let Some(dir) =
+        crate::queue::state_dir(&ctx.env).filter(|_| ctx.env.get("ORK_EVAL").is_none())
+    {
         let _ = crate::jobs::remember_repo(&dir, &root);
     }
     if let Err(err) = git
@@ -509,7 +512,10 @@ async fn run_group(
     for job in &mut jobs {
         *job = store.set_group(&job.id, &id)?;
     }
-    if let Some(dir) = crate::queue::state_dir(&ctx.env) {
+    // The throwaway repos of `ork eval` stay out of the list `ork stats --all` reads.
+    if let Some(dir) =
+        crate::queue::state_dir(&ctx.env).filter(|_| ctx.env.get("ORK_EVAL").is_none())
+    {
         let _ = crate::jobs::remember_repo(&dir, root);
     }
 
