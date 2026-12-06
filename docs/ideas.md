@@ -10,6 +10,12 @@ they don't come back without it.
 
 ## From Ivan
 
+### 2026-12-06
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **ork picks the role itself**, not the chief: local while the box is up, the cloud twin when it is down or busy, both for a ranking | Worth discussing. A pool of roles in the config and `--role auto`: skip a server that is down, prefer a free slot, weigh the scoreboard per `kind` within a `max_cost`; the escalation ladder (T04) then climbs from there. Today the chief juggles roles, box state and the memory limit by hand. | #115 |
+
 ### 2026-11-29
 
 | Idea | Assessment | Where |
@@ -128,5 +134,5 @@ crates.io, modelcontextprotocol.io, code.claude.com/docs/en/mcp.md, each client'
   So short waits plus background jobs, never one 20-minute call.
 - **Registration** (for `ork init` / `ork skill`-style setup): Claude Code `claude mcp add -s user ork
   -- ork mcp` or `.mcp.json` `{"mcpServers": {"ork": {"command": "ork", "args": ["mcp"]}}}`;
-  OpenCode `opencode.json` `mcp.servers.ork` (`type: local`, `command: ["ork", "mcp"]`); Codex
+  OpenCode `opencode.json` `mcp.ork` (`type: local`, `command: ["ork", "mcp"]`; checked 2026-12-06, there's no `servers` level); Codex
   `~/.codex/config.toml` `[mcp_servers.ork]`; Gemini CLI `settings.json` `mcpServers.ork`.

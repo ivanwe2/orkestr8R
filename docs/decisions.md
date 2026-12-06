@@ -4,6 +4,22 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-06
 
+`ork init --agent` (v0.3 T03):
+
+- **The server is registered as `ork`** in every agent (the plan's name), checked against each
+  client's docs on 2026-12-06: Claude Code `claude mcp add -s user ork -- ork mcp` when `claude`
+  is on PATH, else the repo's `.mcp.json`; Codex `[mcp_servers.ork]` in `$CODEX_HOME/config.toml`;
+  Gemini CLI `mcpServers.ork` in `~/.gemini/settings.json`; OpenCode `mcp.ork` in the repo's
+  `opencode.json`.
+- **Never through a link a repo ships.** A cloned repo could make `CLAUDE.md` or
+  `AGENTS.md.ork-backup` a link to a file of yours: a repo file (or a directory on its way) that
+  is a link is refused, and a linked backup is replaced, not written through. The agents' own
+  files in your home may be links (dotfiles often are).
+- **No picker yet:** `--agent` names the agents. `ork skill install`'s picker needs a terminal;
+  agents run `ork init` without one.
+- **`ork doctor`'s `agents` check never fails:** which agents are "found" depends on the machine,
+  so it informs, with a hint naming the ones to register.
+
 The escalation ladder (v0.3 T04):
 
 - **A check failing on the base doesn't hold a climb back,** against the plan. The plan said not
