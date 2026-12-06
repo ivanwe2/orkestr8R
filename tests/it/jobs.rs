@@ -198,6 +198,77 @@ async fn recheck_with_the_orders_checks_keeps_a_failure() {
     assert_eq!(store_load(&ws, &job), JobStatus::FailedChecks);
 }
 
+#[tokio::test]
+async fn refresh_merges_your_branch_and_runs_the_checks_again() {
+    let (ws, _server, job) = passing_job().await;
+    ws.write("README.md", "news\n");
+    ws.commit("news");
+    let head = git(&ws.repo, &["rev-parse", "HEAD"]).trim().to_string();
+
+    let (code, events, _) = ork(&ws, &["refresh", &job]).await;
+
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+    assert_eq!(events.last().unwrap()["status"], "passed");
+    assert_eq!(
+        git(&ws.repo, &["show", &format!("ork/{job}:README.md")]),
+        "news\n"
+    );
+    let store = JobStore::new(&ws.repo);
+    assert_eq!(store.load(&job).unwrap().base_sha, head);
+    let report = store.load_report(&job).unwrap().unwrap();
+    let files: Vec<&str> = report
+        .files_changed
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(files.contains(&"src/calc.rs"), "{files:?}");
+    assert!(!files.contains(&"README.md"), "{files:?}");
+}
+
+#[tokio::test]
+async fn refresh_with_a_conflict_changes_nothing() {
+    let (ws, _server, job) = passing_job().await;
+    let tip = git(&ws.repo, &["rev-parse", &format!("ork/{job}")])
+        .trim()
+        .to_string();
+    // Both sides edit the same lines (one() and Sum's body), so the merge conflicts; an edit on
+    // only one side would merge cleanly.
+    ws.write(
+        "src/calc.rs",
+        "pub fn one() -> i32 {\n    2\n}\n\npub fn Sum(a: i32, b: i32) -> i32 { a - b }\n",
+    );
+    ws.commit("my own change");
+
+    let (code, events, _) = ork(&ws, &["refresh", &job]).await;
+
+    assert_eq!(code, exit::ERROR);
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains("src/calc.rs"), "{error}");
+    assert_eq!(
+        git(&ws.repo, &["rev-parse", &format!("ork/{job}")]).trim(),
+        tip
+    );
+    let worktree = JobStore::new(&ws.repo).worktree_path(&job);
+    let merge_head = std::process::Command::new("git")
+        .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        .current_dir(&worktree)
+        .output()
+        .unwrap();
+    assert!(!merge_head.status.success(), "no merge left in progress");
+}
+
+#[tokio::test]
+async fn refresh_refuses_an_applied_job() {
+    let (ws, _server, job) = passing_job().await;
+    let (code, events, _) = ork(&ws, &["apply", &job]).await;
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+
+    let (code, events, _) = ork(&ws, &["refresh", &job]).await;
+
+    assert_eq!(code, exit::ERROR);
+    assert_eq!(events.last().unwrap()["status"], "error");
+}
+
 fn store_report(ws: &Workspace, job: &str) -> orkestr8r::orders::Report {
     JobStore::new(&ws.repo).load_report(job).unwrap().unwrap()
 }

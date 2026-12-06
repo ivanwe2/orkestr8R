@@ -35,6 +35,8 @@ ork discard JOB…                           drop the worktrees and the branches
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
 ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
                                          the report and status follow, marked `rechecked`
+ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
+                                         in its worktree, then run its checks again; a conflict changes nothing
 ork guide                                  the guide for AI agents (this file is the one for people)
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path

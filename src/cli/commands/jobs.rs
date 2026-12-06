@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::checks::CheckRunner;
 use crate::cli::{CliContext, CommandResult, exit};
+use crate::config::OrkConfig;
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::grunt::short_args;
@@ -40,6 +41,15 @@ pub struct RecheckArgs {
     /// A check to run instead of the order's (repeat for more), e.g. a corrected one
     #[arg(long = "check")]
     pub checks: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RefreshArgs {
+    /// The job id (as `ork jobs` lists it; `ork/<id>` works too)
+    pub job: String,
+    /// The branch or commit to merge into the job's branch (default: the branch your checkout is on)
+    #[arg(long)]
+    pub onto: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -390,7 +400,10 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
         let message = format!("ork({id}): {}", text::ellipsize(goal, 72));
         let squash = if git.is_ancestor(&root, &base, "HEAD").await? {
             git.merge(&root, &state.branch, args.squash, &message)
-                .await?;
+                .await
+                .map_err(|err| {
+                    err.context(format!("ork refresh {id} brings the job up to date first"))
+                })?;
             args.squash
         } else {
             // Only its own commits: a merge from the older common base would bring in work that
@@ -570,10 +583,6 @@ pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<Comm
     if store.load_order(id)?.mode == OrderMode::Readonly {
         bail!("job {id} was read-only: it changed nothing, so there's nothing to recheck");
     }
-    let report = store
-        .load_report(id)?
-        .with_context(|| format!("job {id} has no report; it can't be rechecked"))?;
-
     let loaded = crate::config::load(&ctx.cwd, &ctx.env)?;
     let config = &loaded.config;
     let checks = if args.checks.is_empty() {
@@ -581,8 +590,25 @@ pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<Comm
     } else {
         args.checks.clone()
     };
+    run_checks_again(ctx, &store, id, &checks, config, true).await
+}
+
+/// Runs `checks` in the job's worktree and lands the outcome: the report (marked `rechecked` when
+/// asked), the status, and the result appended to events.jsonl. `recheck` and `refresh` both end
+/// here, once their checks list is decided.
+async fn run_checks_again(
+    ctx: &CliContext,
+    store: &JobStore,
+    id: &str,
+    checks: &[String],
+    config: &OrkConfig,
+    rechecked: bool,
+) -> anyhow::Result<CommandResult> {
+    let report = store
+        .load_report(id)?
+        .with_context(|| format!("job {id} has no report; it can't be rechecked"))?;
     let policy = CommandPolicy::new(&config.allow_commands);
-    for cmd in &checks {
+    for cmd in checks {
         policy
             .check(cmd)
             .map_err(|refused| anyhow::anyhow!("check {cmd}: {refused}"))?;
@@ -598,7 +624,7 @@ pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<Comm
     let file: Arc<dyn EventSink> = Arc::new(FileSink::new(store.paths(id).events));
     let events = CompositeSink(vec![ctx.events.clone(), file]);
     let run = checks_runner
-        .run(&checks, &worktree, &events, &ctx.cancel)
+        .run(checks, &worktree, &events, &ctx.cancel)
         .await?;
 
     let status = if run.passed() {
@@ -615,14 +641,100 @@ pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<Comm
     report.status = status;
     report.reason = reason.clone();
     report.failing_before.clear();
-    report.rechecked = true;
+    report.rechecked = rechecked;
     store.write_report(id, &report)?;
     store.set_status(id, status, reason)?;
     ctx.say(&format!("{id} rechecked: {}", status.as_str()));
-    let result = job_result(&store, id)?;
+    let result = job_result(store, id)?;
     // The job's events end with its latest result, as after a run (ork watch, the dashboard).
     FileSink::new(store.paths(id).events).emit(&result.clone().into_event());
     Ok(result)
+}
+
+/// `ork refresh JOB [--onto REF]`: bring a stale job up to date by merging your branch (or `--onto`)
+/// into its branch in its worktree, then run its checks again. On a conflict nothing changes.
+pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<CommandResult> {
+    let (git, root, store) = open(ctx).await?;
+    let id = job_id(&args.job);
+    let state = store.load(id)?;
+    if state.status.is_live() {
+        bail!("job {id} is still going: ork wait {id} first, then refresh it");
+    }
+    if matches!(state.status, JobStatus::Applied | JobStatus::Discarded) {
+        bail!(
+            "job {id} is {}: its worktree is gone, so it can't be refreshed",
+            state.status.as_str()
+        );
+    }
+    if store.load_order(id)?.mode == OrderMode::Readonly {
+        bail!("job {id} was read-only: it changed nothing, so there's nothing to refresh");
+    }
+    store
+        .load_report(id)?
+        .with_context(|| format!("job {id} has no report; it can't be refreshed"))?;
+    if starts_from_worktree(&store, &state) {
+        bail!("job {id} started from your uncommitted work: apply it with --patch instead");
+    }
+
+    let onto = match &args.onto {
+        Some(onto) => onto.clone(),
+        None => {
+            let current = git.current_branch(&root).await?;
+            if current == "HEAD" {
+                bail!("your checkout is detached: say which branch, --onto REF");
+            }
+            current
+        }
+    };
+    // Resolve it to a commit first: an unknown ref is an error naming it, before anything moves.
+    let rev = format!("{onto}^{{commit}}");
+    let onto_sha = git
+        .run(&root, &["rev-parse", "--verify", "--end-of-options", &rev])
+        .await
+        .with_context(|| format!("unknown ref {onto}"))?
+        .trim()
+        .to_string();
+
+    let worktree = store.worktree_path(id);
+    let message = format!("ork({id}): merge {onto}");
+    if let Err(err) = git.merge(&worktree, &onto_sha, false, &message).await {
+        // Name the files both sides changed: git's own merge output only says "fix conflicts".
+        let ours = git
+            .changed_paths(&root, &state.base_sha, &state.branch)
+            .await
+            .unwrap_or_default();
+        let theirs = git
+            .changed_paths(&root, &state.base_sha, &onto_sha)
+            .await
+            .unwrap_or_default();
+        let both: Vec<&str> = ours
+            .iter()
+            .filter(|path| theirs.contains(path))
+            .map(String::as_str)
+            .collect();
+        let named = if both.is_empty() {
+            String::new()
+        } else {
+            format!(" in {}", both.join(", "))
+        };
+        return Err(err.context(format!(
+            "conflicted files{named}: nothing changed; to have a model resolve the conflict, ork run --base {id}"
+        )));
+    }
+
+    // The job now sits on what it was merged with: `ork diff` shows only its own changes.
+    let state = store.set_base_sha(id, &onto_sha)?;
+    let mut report = store
+        .load_report(id)?
+        .with_context(|| format!("job {id} has no report; it can't be refreshed"))?;
+    report.files_changed = git.num_stat(&root, &onto_sha, &state.branch).await?;
+    store.write_report(id, &report)?;
+
+    let loaded = crate::config::load(&ctx.cwd, &ctx.env)?;
+    let config = &loaded.config;
+    let order = store.load_order(id)?;
+    ctx.say(&format!("{id} refreshed onto {onto}"));
+    run_checks_again(ctx, &store, id, &order.checks, config, false).await
 }
 
 /// Asks a live job to stop and waits (up to 30 s) until it says it has.

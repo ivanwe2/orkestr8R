@@ -338,6 +338,15 @@ impl JobStore {
         Ok(state)
     }
 
+    /// Points the job's base at `sha` (after `ork refresh` merged newer work into its branch), so
+    /// `ork diff` shows only the job's own changes on top of what it was merged with.
+    pub fn set_base_sha(&self, id: &str, sha: &str) -> anyhow::Result<JobState> {
+        let mut state = self.load_raw(id)?;
+        state.base_sha = sha.to_string();
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)?;
+        Ok(state)
+    }
+
     pub fn set_status(
         &self,
         id: &str,

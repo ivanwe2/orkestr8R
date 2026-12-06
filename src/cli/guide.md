@@ -157,6 +157,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork recheck JOB [--check "CMD"]`: when the job looks right but a check of yours was wrong (a
   typo, a flag in the wrong place), run the corrected one in its worktree; the report and status
   follow, marked `rechecked`.
+- `ork refresh JOB`: when `ork apply` hits a conflict because your branch moved on, merge it into
+  the job and run its checks again; a conflict there changes nothing, and `ork run --base JOB` can
+  have a model resolve it.
 - `ork logs JOB`: the whole conversation with the model, for when something needs debugging.
 - `ork jobs`: every job, newest first. `ork status JOB`: one job.
 - `ork watch JOB`: the job's events live, until it ends.

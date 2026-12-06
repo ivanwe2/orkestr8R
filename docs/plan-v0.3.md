@@ -33,7 +33,7 @@ The same rules as docs/plan-v0.2.md:
 - [ ] T04 The escalation ladder · explain
 - [ ] T05 `ork eval`: the runner · explain
 - [ ] T06 The eval suite: the first tasks
-- [ ] T07 `ork refresh JOB` (#75)
+- [x] T07 `ork refresh JOB` (#75)
 - [x] T08 The reread nudge (#99) · explain
 - [x] T09 `ork doctor` on Windows: a key set for the user only (#87)
 - [ ] T10 Guide, skill, README, decisions
