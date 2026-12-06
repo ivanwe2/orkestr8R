@@ -31,7 +31,7 @@ The same rules as docs/plan-v0.2.md:
 - [ ] T02 MCP Tasks for `ork_delegate` (Claude Code) · explain
 - [x] T03 `ork init` sets up agents: MCP registration and delegation rules
 - [x] T04 The escalation ladder · explain
-- [ ] T05 `ork eval`: the runner · explain
+- [x] T05 `ork eval`: the runner · explain
 - [ ] T06 The eval suite: the first tasks
 - [x] T07 `ork refresh JOB` (#75)
 - [x] T08 The reread nudge (#99) · explain

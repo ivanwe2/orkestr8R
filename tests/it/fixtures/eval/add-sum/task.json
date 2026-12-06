@@ -1,0 +1,15 @@
+{
+  "name": "add-sum",
+  "kind": "feature",
+  "requires": ["git"],
+  "order": {
+    "goal": "Add pub fn Sum(a: i32, b: i32) -> i32 to src/calc.rs; it returns a + b.",
+    "write_scope": ["src/**"],
+    "checks": ["git grep --untracked -q Sum -- src/calc.rs"],
+    "max_turns": 10
+  },
+  "verify": [
+    "git grep --untracked -q HIDDEN -- hidden_marker.txt",
+    "git grep --untracked -q -F \"a + b\" -- src/calc.rs"
+  ]
+}

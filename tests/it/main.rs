@@ -11,6 +11,7 @@ mod compare;
 mod config;
 mod doctor;
 mod escalation;
+mod eval;
 mod follow;
 mod git;
 mod grunt;

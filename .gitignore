@@ -2,3 +2,5 @@
 # orkestr8R jobs and worktrees (also added to .git/info/exclude by ork init)
 .ork/
 /target-win
+# ork eval's results (one JSON file per run)
+eval/results/
