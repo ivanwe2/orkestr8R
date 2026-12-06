@@ -130,6 +130,24 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 - **A limit on builds at once** (`defaults.max_concurrent_commands`, default 2), so parallel jobs
   can't each start a build and run a laptop out of memory.
 
+### Your agent delegates through MCP; models climb a ladder; an eval ranks them (v0.3)
+
+- **`ork mcp`**: ork as an MCP server with six tools (`ork_delegate`, `ork_wait`, `ork_result`,
+  `ork_apply`, `ork_discard`, `ork_ask`), thin adapters over the same code as the CLI. With MCP
+  Tasks (Claude Code), `ork_delegate` returns a task that completes with the result when the job
+  ends: the agent keeps working, no polling loop.
+- **`ork init --agent claude`** (or `codex`, `gemini`, `opencode`) registers `ork mcp` with your
+  agent, writes short delegation rules into CLAUDE.md or AGENTS.md, and installs the skill; each
+  file backed up first, a rerun changes nothing, never through a link a repo ships. `ork doctor`
+  shows which agents have it.
+- **The escalation ladder**: an order with `--escalate` that fails starts again, fresh from the same
+  base, on the role's `escalate_to` (the grunt's mercenary, say); `ork wait` follows the climb.
+- **`ork eval`**: a suite of tasks (`eval/`, eight to start) on several roles, each in a throwaway
+  repo, judged by hidden checks the models never see: a table, a column per role.
+- **`ork refresh JOB`** brings a stale job up to date and runs its checks again; a nudge when the
+  grunt rereads files trimmed from its context; `ork doctor` says when a key is set for the Windows
+  user only.
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,
@@ -156,6 +174,9 @@ vLLM, LM Studio), and either Rust or a release binary.
      --check "cargo test --test time"
    ```
 5. **Land it.** `ork diff k7f2` to look, then `ork apply k7f2` (or `ork discard k7f2`).
+6. **Let your agent delegate.** `ork init --agent claude` (or `codex`, `gemini`, `opencode`)
+   registers ork's MCP tools with it and writes the delegation rules into the repo's CLAUDE.md or
+   AGENTS.md. Start the agent: it delegates through `ork_delegate` and applies what passes.
 
 **Then run `ork` in the repo.** The first time, it asks which coding agents you use (Claude Code,
 OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills`) and installs its skill for them,
@@ -177,6 +198,9 @@ instead: `ork skill install claude`.
 | `ork stats` | the scoreboard: which model does which kind of order well |
 | `ork diff JOB` · `ork logs JOB` | the changes; the whole conversation with the model |
 | `ork apply JOB` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes); drop it |
+| `ork refresh JOB` · `ork recheck JOB` | bring a stale job up to date; run its checks again |
+| `ork eval --role A --role B` | the eval suite on several roles, judged by hidden checks: a table |
+| `ork mcp` | the MCP server agents start (six tools; MCP Tasks for `ork_delegate`) |
 | `ork guide` | the guide for AI agents |
 | `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |

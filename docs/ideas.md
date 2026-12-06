@@ -8,6 +8,12 @@ decision goes to docs/decisions.md; when it's planned, to a plan file.
 **Adding one:** a line under its source, with the date. Rejected ideas stay, with the reason, so
 they don't come back without it.
 
+## Shipped in v0.3
+
+`ork mcp` with MCP Tasks (T01, T02), `ork init --agent` (T03), the escalation ladder (T04), `ork eval`
+and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the doctor's Windows key hint
+(#87). The entries below that name them are history.
+
 ## From Ivan
 
 ### 2026-12-06
