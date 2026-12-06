@@ -207,15 +207,24 @@ pub async fn run(
         Commands::Cancel(args) => complete(&ctx, commands::jobs::cancel(&ctx, args)).await,
         Commands::Recheck(args) => complete(&ctx, commands::jobs::recheck(&ctx, args)).await,
         Commands::Refresh(args) => complete(&ctx, commands::jobs::refresh(&ctx, args)).await,
-        // Boxed: its future holds a whole run, a wait and the checks, and an arm this big would
-        // make every command's future as big (a debug build overflows a test thread's stack).
-        Commands::Eval(args) => complete(&ctx, Box::pin(commands::eval::run(&ctx, args))).await,
+        Commands::Eval(args) => complete(&ctx, eval_boxed(&ctx, args)).await,
         Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
         Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
         Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,
         Commands::Mcp => complete(&ctx, commands::mcp::run(&ctx)).await,
         Commands::Work(args) => complete(&ctx, commands::work::run(&ctx, args)).await,
     }
+}
+
+/// `ork eval`'s future, made on the heap in a frame of its own. It holds a whole run, a wait and
+/// the checks; built inline, a debug build reserves room for it in this `match`'s frame, so every
+/// command (a background worker too) needs the stack for it.
+#[inline(never)]
+fn eval_boxed(
+    ctx: &CliContext,
+    args: commands::eval::EvalArgs,
+) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<CommandResult>> + Send + '_>> {
+    Box::pin(commands::eval::run(ctx, args))
 }
 
 /// Runs one command handler and ends the command: exactly one `result` event, last, whatever the

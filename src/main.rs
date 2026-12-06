@@ -4,8 +4,28 @@ use orkestr8r::cli::{self, CliIo};
 use orkestr8r::env::Env;
 use tokio_util::sync::CancellationToken;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+/// The stack ork runs on, on every OS. An async fn's future holds the state of each of its await
+/// points, and a debug build lays the branches of a big `match` out side by side: Windows gives
+/// the main thread only 1 MiB, which a background worker overflowed (Linux gives 8 MiB).
+const STACK: usize = 8 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    let ork = std::thread::Builder::new()
+        .name("ork".into())
+        .stack_size(STACK)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(STACK)
+                .build()
+                .expect("the async runtime starts")
+                .block_on(run())
+        })
+        .expect("the main thread starts");
+    ork.join().unwrap_or(ExitCode::from(1))
+}
+
+async fn run() -> ExitCode {
     // Ctrl+C cancels the token; everything long-running watches it and winds down.
     let cancel = CancellationToken::new();
     let on_ctrl_c = cancel.clone();
