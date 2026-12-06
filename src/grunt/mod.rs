@@ -19,6 +19,7 @@ pub mod guards;
 pub mod prompts;
 pub mod transcript;
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::time::Duration;
 
@@ -43,6 +44,8 @@ pub const NUDGE_CUT_OFF: &str =
     "Your reply was cut off. Keep messages short; one tool call at a time.";
 /// The user message once a job has used 80% of its budget, in tokens or in dollars.
 pub const NUDGE_BUDGET: &str = "You have used 80% of this job's budget. Finish now: call finish with what you have, or with the question that blocks you.";
+/// The user message once the grunt has reread files whose output was trimmed from the history.
+pub const NUDGE_REREAD: &str = "You have read these files before; their old output was trimmed from the history to fit the context. Don't read them again in full: write your change now, and read only the few lines you need.";
 
 /// The grunt called `finish`.
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +181,11 @@ impl<'a> GruntLoop<'a> {
         let mut last_prompt_tokens = 0;
         // The token budget's nudge goes out once, at the start of the turn after it's earned.
         let (mut budget_nudged, mut nudge_now) = (false, false);
+        // The reread nudge works the same way: once per job, after the second reread of a file
+        // whose output was stubbed.
+        let mut stubbed_paths: HashSet<String> = HashSet::new();
+        let mut rereads = 0u32;
+        let (mut reread_nudged, mut reread_now) = (false, false);
 
         for turn in 1..=self.settings.max_turns {
             tally.turns = turn;
@@ -185,8 +193,13 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_BUDGET));
                 nudge_now = false;
             }
+            if reread_now {
+                self.push(&mut messages, turn, WireMessage::user(NUDGE_REREAD));
+                reread_now = false;
+            }
             // The last reply said how big the prompt was; make room before sending more.
             let shrunk = keeper.shrink(&mut messages, last_prompt_tokens);
+            stubbed_paths.extend(shrunk.stubbed_reads.iter().cloned());
             if shrunk.any() {
                 self.events.emit(&OrkEvent::Warning {
                     code: "context_stubbed".into(),
@@ -338,6 +351,23 @@ impl<'a> GruntLoop<'a> {
                     }
                 };
                 let repeat = guards.good_call(&call.name, &args);
+                // A read of a file whose output was stubbed: after the second one, nudge once.
+                if call.name == "read_file"
+                    && let Some(path) = args["path"].as_str()
+                    && stubbed_paths.contains(path)
+                {
+                    rereads += 1;
+                    if rereads >= 2 && !reread_nudged {
+                        reread_nudged = true;
+                        reread_now = true;
+                        self.events.emit(&OrkEvent::Warning {
+                            code: "reread_nudge".into(),
+                            message: format!(
+                                "the grunt read {path} again after its output was trimmed: it's told to write"
+                            ),
+                        });
+                    }
+                }
 
                 let started = std::time::Instant::now();
                 let result = tokio::select! {

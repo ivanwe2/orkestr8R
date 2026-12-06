@@ -32,12 +32,14 @@ const CHARS_PER_TOKEN: f64 = 3.5;
 pub const ARGUMENT_STUB_MARK: &str = "removed from the history to save context";
 
 /// What one `shrink` did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shrunk {
     /// Tool outputs replaced by a stub.
     pub outputs: usize,
     /// Long string arguments of old calls replaced by a stub.
     pub arguments: usize,
+    /// The `path` argument of each `read_file` call whose output this shrink stubbed.
+    pub stubbed_reads: Vec<String>,
 }
 
 impl Shrunk {
@@ -72,6 +74,17 @@ impl ContextKeeper {
             .flat_map(|m| m.tool_calls.iter().flatten())
             .map(|call| (call.id.clone(), call.function.name.clone()))
             .collect();
+        // Which path each `read_file` call read, to spot rereads of stubbed outputs later.
+        let read_paths: HashMap<String, String> = messages
+            .iter()
+            .flat_map(|m| m.tool_calls.iter().flatten())
+            .filter(|call| call.function.name == "read_file")
+            .filter_map(|call| {
+                let args = serde_json::from_str::<Value>(&call.function.arguments).ok()?;
+                let path = args["path"].as_str()?;
+                Some((call.id.clone(), path.to_string()))
+            })
+            .collect();
 
         let outputs = newest_protected(messages, |m| m.role == "tool");
         let calls = newest_protected(messages, |m| {
@@ -94,6 +107,13 @@ impl ContextKeeper {
                     .map_or("tool", String::as_str);
                 message.content = Some(stub(tool));
                 done.outputs += 1;
+                if let Some(path) = message
+                    .tool_call_id
+                    .as_ref()
+                    .and_then(|id| read_paths.get(id))
+                {
+                    done.stubbed_reads.push(path.clone());
+                }
             } else if calls.candidates.contains(&i) {
                 for call in message.tool_calls.iter_mut().flatten() {
                     let (arguments, stubbed) = shrink_arguments(&call.function.arguments);
