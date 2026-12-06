@@ -1,7 +1,7 @@
 //! T11: the loop's guards and the context keeper.
 
 use orkestr8r::events::OrkEvent;
-use orkestr8r::grunt::{AcceptAll, LoopEnd, REPEAT_NOTE};
+use orkestr8r::grunt::{AcceptAll, LoopEnd, NUDGE_REREAD, REPEAT_NOTE};
 use serde_json::{Value, json};
 
 use super::{Options, finish, run_loop};
@@ -202,6 +202,83 @@ async fn old_tool_outputs_are_stubbed_when_the_context_fills() {
     );
 }
 
+#[tokio::test]
+async fn rereading_stubbed_files_gets_one_nudge() {
+    let reads = [
+        json!({ "path": "src/calc.rs" }),
+        json!({ "path": "README.md" }),
+        json!({ "path": "README.md", "start": 1 }),
+        json!({ "path": "README.md", "end": 1 }),
+        json!({ "path": "README.md", "start": 1, "end": 1 }),
+        json!({ "path": "src/calc.rs" }),
+        json!({ "path": "src/calc.rs" }),
+    ];
+    let mut script = Script::new();
+    for args in reads {
+        script = script.tool_call("read_file", args);
+    }
+    let script = script.tool_call("finish", finish("done"));
+    let options = Options {
+        context_tokens: 120,
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let nudges = warning_codes(&run.events)
+        .iter()
+        .filter(|code| *code == "reread_nudge")
+        .count();
+    assert_eq!(nudges, 1, "one nudge per job");
+    let requests = run.server.requests();
+    let sent: usize = requests
+        .iter()
+        .map(|request| {
+            request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["role"] == "user" && m["content"] == NUDGE_REREAD)
+                .count()
+        })
+        .sum();
+    assert_eq!(sent, 1, "the nudge goes out once");
+    assert!(
+        run.messages(requests.len() - 1)
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"] == NUDGE_REREAD),
+        "it went out before the finish turn"
+    );
+}
+
+#[tokio::test]
+async fn rereading_a_file_never_stubbed_gets_no_nudge() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("finish", finish("done"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    assert!(
+        !warning_codes(&run.events)
+            .iter()
+            .any(|code| code == "reread_nudge")
+    );
+    for request in run.server.requests() {
+        assert!(
+            !request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["content"] == NUDGE_REREAD)
+        );
+    }
+}
+
 mod context_keeper {
     use orkestr8r::grunt::ContextKeeper;
     use orkestr8r::model::{WireFunctionCall, WireMessage, WireToolCall};
@@ -277,6 +354,22 @@ mod context_keeper {
 
         assert_eq!(shrunk.outputs, 1);
         assert_eq!(contents(&messages)[1].len(), 100);
+    }
+
+    #[test]
+    fn stubbed_read_outputs_report_their_paths() {
+        let mut messages = conversation(&[1000; 6]);
+        for message in messages.iter_mut() {
+            for call in message.tool_calls.iter_mut().flatten() {
+                call.function.name = "read_file".into();
+                call.function.arguments = serde_json::json!({ "path": "src/a.rs" }).to_string();
+            }
+        }
+
+        let shrunk = ContextKeeper::new(1000).shrink(&mut messages, 900);
+
+        assert_eq!(shrunk.outputs, 2);
+        assert_eq!(shrunk.stubbed_reads, ["src/a.rs", "src/a.rs"]);
     }
 
     /// `n` turns that each wrote a file of `len` characters, with a short result.
