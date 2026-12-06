@@ -115,6 +115,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             &loaded.detected,
         ));
     }
+    checks.push(check_agents(ctx));
 
     for check in &checks {
         let mark = if check.ok { "✓" } else { "✗" };
@@ -280,6 +281,48 @@ async fn check_tool_calling(client: &ModelClient, temperature: f64, max_tokens: 
             };
             Check::fail("tool_calling", message, hint)
         }
+    }
+}
+
+fn check_agents(ctx: &CliContext) -> Check {
+    let repo = config::repo_root(&ctx.cwd).unwrap_or_else(|| ctx.cwd.clone());
+    let found: Vec<(crate::skill::Agent, bool)> =
+        crate::skill::targets(&ctx.env, &ctx.cwd, crate::skill::Scope::User, Some(&repo))
+            .map(|targets| {
+                targets
+                    .into_iter()
+                    .filter(|target| target.found)
+                    .filter_map(|target| {
+                        crate::agents::registered(target.agent, &ctx.env, &repo)
+                            .map(|registered| (target.agent, registered))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+    if found.is_empty() {
+        return Check::pass("agents", "none found on this machine");
+    }
+    let detail = found
+        .iter()
+        .map(|(agent, registered)| {
+            format!("{} {}", agent.id(), if *registered { "✓" } else { "✗" })
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let check = Check::pass("agents", detail);
+    let missing: Vec<&str> = found
+        .iter()
+        .filter(|(_, registered)| !*registered)
+        .map(|(agent, _)| agent.id())
+        .collect();
+    if missing.is_empty() {
+        check
+    } else {
+        check.with_hint(format!(
+            "ork init --agent {} registers ork mcp with them",
+            missing.join(" --agent ")
+        ))
     }
 }
 

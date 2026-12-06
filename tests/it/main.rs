@@ -2,6 +2,7 @@
 //! Each module is one area; acceptance commands filter by it:
 //! `cargo test --all-features --test it output::`.
 
+mod agents;
 mod ask;
 mod background;
 mod cargo_target;
@@ -14,6 +15,7 @@ mod follow;
 mod git;
 mod grunt;
 mod guide;
+mod init;
 mod jobs;
 mod mcp;
 mod model;

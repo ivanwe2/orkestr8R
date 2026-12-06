@@ -10,6 +10,9 @@ it. Change it in the same PR as the code.
 ```
 ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [--force]
                                            write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude
+ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
+                                           ork mcp with it, write the delegation rules into CLAUDE.md or AGENTS.md, install the
+                                           skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands)
 ork models [--test]                        which model does each role, on which server; --test sends a tiny request
 ork ask "QUESTION" --path FILE [--path …] [--role NAME]
@@ -48,6 +51,8 @@ ork                                        alone, in a terminal: the same as ork
 
 **`ork doctor`** also checks the role's server key: when the key variable isn't set in this
 environment it says so, and on Windows whether it's set for your user (then a new terminal sees it).
+It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, OpenCode) and whether
+`ork mcp` is registered with each; `ork init --agent NAME` registers it.
 
 **`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
 events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
@@ -140,7 +145,6 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 ### Planned
 
 ```
-ork init                                   (v0.2) also writes delegation rules for AGENTS.md / CLAUDE.md and MCP registration snippets
 ork models --set ROLE=SERVER/MODEL         (later) change a role's model
 ork models --server NAME --url URL [--key-env VAR] [--remove]
                                            (later) add, change or remove a server
@@ -369,8 +373,21 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 
 `ork mcp` serves the same commands as six MCP tools, over stdio (JSON-RPC 2.0: `initialize`,
 `tools/list`, `tools/call`). An agent starts it in its project, and every tool works on that repo.
-Register it as a stdio server, command `ork` with the argument `mcp`; for Claude Code:
-`claude mcp add orkestr8r -- ork mcp`. Six tools, because every tool's description costs the agent
+`ork init --agent claude` (or `codex`, `gemini`, `opencode`) registers it as `ork`, where each
+agent keeps its MCP servers:
+
+| Agent | Where |
+|---|---|
+| Claude Code | `claude mcp add -s user ork -- ork mcp` when `claude` is on PATH; else the repo's `.mcp.json`, `mcpServers.ork` |
+| Codex | `$CODEX_HOME/config.toml` (`~/.codex`), `[mcp_servers.ork]` |
+| Gemini CLI | `~/.gemini/settings.json`, `mcpServers.ork` |
+| OpenCode | the repo's `opencode.json`, `mcp.ork` (`type: local`) |
+
+Only ork's entry changes, after a backup (`<file>.ork-backup`); a file that doesn't parse is left
+alone, and ork prints the entry to add. It also writes a short delegation rules block between
+`<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code) or
+AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
+repo. Six tools, because every tool's description costs the agent
 context on every turn.
 
 | Tool | Arguments | Same as | Returns |

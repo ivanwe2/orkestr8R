@@ -1,0 +1,258 @@
+//! `ork init --agent` (v0.3 T03): registers `ork mcp` with each agent, writes the delegation rules
+//! and installs the skill; a backup before any change, and nothing changes on a rerun.
+
+use std::fs;
+use std::path::PathBuf;
+
+use orkestr8r::agents::{RULES_BEGIN, RULES_END};
+use orkestr8r::cli::exit;
+use orkestr8r::env::Env;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use crate::support::cli::run_cli;
+use crate::support::workspace::json_lines;
+
+/// A repo and a home of its own; PATH is an empty directory, so no agent's program is found
+/// (Claude Code falls back to the repo's `.mcp.json`).
+struct Setup {
+    dir: TempDir,
+    env: Env,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        for sub in ["repo/.git", "home", "bin"] {
+            fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        let home = dir.path().join("home").display().to_string();
+        let bin = dir.path().join("bin").display().to_string();
+        let env = Env::from_pairs([
+            ("HOME", home.as_str()),
+            ("USERPROFILE", home.as_str()),
+            ("PATH", bin.as_str()),
+        ]);
+        Self { dir, env }
+    }
+
+    fn repo(&self, rel: &str) -> PathBuf {
+        self.dir.path().join("repo").join(rel)
+    }
+
+    fn home(&self, rel: &str) -> PathBuf {
+        self.dir.path().join("home").join(rel)
+    }
+
+    async fn init(&self, args: &[&str]) -> (i32, Vec<Value>) {
+        let mut all = vec!["init"];
+        all.extend(args);
+        all.push("--json");
+        let out = run_cli(&all, &self.repo(""), self.env.clone()).await;
+        (out.code, json_lines(&out.stdout))
+    }
+}
+
+fn read_json(path: &PathBuf) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn changes(result: &Value, part: &str) -> Vec<String> {
+    result["data"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|agent| agent[part]["change"].as_str().map(String::from))
+        .collect()
+}
+
+const ALL: [&str; 8] = [
+    "--agent", "claude", "--agent", "codex", "--agent", "gemini", "--agent", "opencode",
+];
+
+#[tokio::test]
+async fn agents_are_set_up_then_left_alone_on_a_rerun() {
+    let setup = Setup::new();
+    fs::create_dir_all(setup.home(".gemini")).unwrap();
+    fs::write(setup.home(".gemini/settings.json"), r#"{"theme": "dark"}"#).unwrap();
+    fs::write(setup.repo("CLAUDE.md"), "# Notes\n").unwrap();
+
+    let (code, events) = setup.init(&ALL).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let result = events.last().unwrap();
+    // Claude Code, with no `claude` on PATH: the repo's .mcp.json.
+    let mcp = read_json(&setup.repo(".mcp.json"));
+    assert_eq!(
+        mcp["mcpServers"]["ork"],
+        json!({ "command": "ork", "args": ["mcp"] })
+    );
+    let codex = fs::read_to_string(setup.home(".codex/config.toml")).unwrap();
+    assert!(
+        codex.contains("[mcp_servers.ork]\ncommand = \"ork\"\nargs = [\"mcp\"]"),
+        "{codex}"
+    );
+    let gemini = read_json(&setup.home(".gemini/settings.json"));
+    assert_eq!(gemini["theme"], "dark", "other keys are kept");
+    assert_eq!(gemini["mcpServers"]["ork"]["args"], json!(["mcp"]));
+    assert_eq!(
+        read_json(&setup.home(".gemini/settings.json.ork-backup")),
+        json!({ "theme": "dark" }),
+        "a backup before the change"
+    );
+    let opencode = read_json(&setup.repo("opencode.json"));
+    assert_eq!(
+        opencode["mcp"]["ork"],
+        json!({ "type": "local", "command": ["ork", "mcp"] })
+    );
+    assert_eq!(
+        changes(result, "mcp"),
+        ["created", "created", "updated", "created"]
+    );
+    // The rules: CLAUDE.md for Claude Code (its own text kept), AGENTS.md for the others.
+    let claude_md = fs::read_to_string(setup.repo("CLAUDE.md")).unwrap();
+    assert!(
+        claude_md.starts_with("# Notes\n\n<!-- orkestr8r:begin -->"),
+        "{claude_md}"
+    );
+    assert!(claude_md.contains("ork_delegate"), "{claude_md}");
+    let agents_md = fs::read_to_string(setup.repo("AGENTS.md")).unwrap();
+    assert_eq!(agents_md.matches(RULES_BEGIN).count(), 1, "{agents_md}");
+    // The skill, for the user.
+    assert!(setup.home(".claude/skills/orkestr8r/SKILL.md").is_file());
+    assert!(
+        setup.home(".codex/skills/orkestr8r/SKILL.md").is_file()
+            || setup.home(".agents/skills/orkestr8r/SKILL.md").is_file()
+    );
+
+    // Again: nothing changes.
+    let (code, events) = setup.init(&ALL).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let result = events.last().unwrap();
+    for part in ["mcp", "rules", "skill"] {
+        let changed = changes(result, part);
+        assert!(!changed.is_empty(), "{part}: {result}");
+        assert!(
+            changed.iter().all(|c| c == "unchanged"),
+            "{part}: {changed:?}"
+        );
+    }
+    let again = fs::read_to_string(setup.repo("CLAUDE.md")).unwrap();
+    assert_eq!(again, claude_md);
+}
+
+#[tokio::test]
+async fn a_config_that_does_not_parse_is_left_alone_with_the_lines_to_add() {
+    let setup = Setup::new();
+    fs::write(setup.repo("opencode.json"), "{ not json").unwrap();
+
+    let (code, events) = setup.init(&["--agent", "opencode"]).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    assert_eq!(
+        fs::read_to_string(setup.repo("opencode.json")).unwrap(),
+        "{ not json"
+    );
+    assert!(!setup.repo("opencode.json.ork-backup").exists());
+    let warning = events
+        .iter()
+        .find(|e| e["code"] == "agent_config_unparsable")
+        .unwrap_or_else(|| panic!("no warning: {events:?}"));
+    let message = warning["message"].as_str().unwrap();
+    assert!(
+        message.contains("\"mcp\"") && message.contains("\"local\""),
+        "{message}"
+    );
+    assert_eq!(changes(events.last().unwrap(), "mcp"), ["left alone"]);
+}
+
+#[tokio::test]
+async fn the_rules_block_is_replaced_not_repeated() {
+    let setup = Setup::new();
+    fs::write(
+        setup.repo("AGENTS.md"),
+        format!("# Ours\n\n{RULES_BEGIN}\nold rules\n{RULES_END}\nafter\n"),
+    )
+    .unwrap();
+
+    let (code, events) = setup.init(&["--agent", "codex"]).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let text = fs::read_to_string(setup.repo("AGENTS.md")).unwrap();
+    assert!(text.starts_with("# Ours\n\n"), "{text}");
+    assert!(text.ends_with(&format!("{RULES_END}\nafter\n")), "{text}");
+    assert!(!text.contains("old rules"), "{text}");
+    assert_eq!(text.matches(RULES_BEGIN).count(), 1, "{text}");
+    assert!(setup.repo("AGENTS.md.ork-backup").is_file());
+}
+
+/// A repo could ship `AGENTS.md.ork-backup` as a link to a file of yours: the backup must replace
+/// the link, not write AGENTS.md's text through it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_backup_is_replaced_not_written_through() {
+    let setup = Setup::new();
+    let victim = setup.home("victim");
+    fs::write(&victim, "keep\n").unwrap();
+    fs::write(setup.repo("AGENTS.md"), "payload\n").unwrap();
+    std::os::unix::fs::symlink(&victim, setup.repo("AGENTS.md.ork-backup")).unwrap();
+
+    let (code, events) = setup.init(&["--agent", "codex"]).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep\n");
+    let backup = setup.repo("AGENTS.md.ork-backup");
+    assert!(
+        !fs::symlink_metadata(&backup)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "payload\n");
+}
+
+/// A repo's CLAUDE.md that links out is refused: ork doesn't write through links in a repo.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_rules_file_is_refused() {
+    let setup = Setup::new();
+    let victim = setup.home("victim");
+    fs::write(&victim, "keep\n").unwrap();
+    std::os::unix::fs::symlink(&victim, setup.repo("CLAUDE.md")).unwrap();
+
+    let (code, events) = setup.init(&["--agent", "claude"]).await;
+
+    assert_eq!(code, exit::ERROR, "{events:?}");
+    let error = events.last().unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("is a link"), "{error}");
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep\n");
+}
+
+#[tokio::test]
+async fn an_unknown_agent_changes_nothing() {
+    let setup = Setup::new();
+
+    let (code, events) = setup.init(&["--agent", "codex", "--agent", "cursor"]).await;
+
+    assert_eq!(code, exit::ERROR);
+    let error = events.last().unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("unknown agent \"cursor\""), "{error}");
+    assert!(!setup.repo("AGENTS.md").exists());
+    assert!(!setup.home(".codex").exists());
+}
+
+#[tokio::test]
+async fn init_needs_a_url_and_a_model_or_an_agent() {
+    let setup = Setup::new();
+
+    let (code, _) = setup.init(&[]).await;
+
+    assert_eq!(code, exit::ERROR);
+}

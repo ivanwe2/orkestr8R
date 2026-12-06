@@ -173,7 +173,10 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 ## Setup and the rest
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
-  `--key-env VAR` for an API key, which only the user file can name).
+  `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
+  (claude, codex, gemini, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
+  with it, writes short delegation rules into CLAUDE.md or AGENTS.md, installs the skill. Files are
+  backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off.
 - `ork models [--test]`: which model does each role, on which server; `--test` measures the speed.
@@ -196,7 +199,7 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork guide`: this text.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
   `ork_discard`, `ork_ask`), for agents that work through tools; people register it once
-  (`claude mcp add orkestr8r -- ork mcp`). `ork_wait` returns within 50 s: call it again while
+  (`ork init --agent claude`, or codex, gemini, opencode). `ork_wait` returns within 50 s: call it again while
   `data.timed_out`.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
   agent reads it: claude, opencode, codex, gemini, other. `ork skill list` shows where it is.

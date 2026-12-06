@@ -29,7 +29,7 @@ The same rules as docs/plan-v0.2.md:
 
 - [x] T01 `ork mcp`: the MCP server and its six tools · explain
 - [ ] T02 MCP Tasks for `ork_delegate` (Claude Code) · explain
-- [ ] T03 `ork init` sets up agents: MCP registration and delegation rules
+- [x] T03 `ork init` sets up agents: MCP registration and delegation rules
 - [x] T04 The escalation ladder · explain
 - [ ] T05 `ork eval`: the runner · explain
 - [ ] T06 The eval suite: the first tasks
@@ -261,7 +261,8 @@ pipe, or `ork mcp` as a child with `ORK_EXE`):
 and its rules file), `src/skill.rs` (reuse the agent list), tests, docs.
 
 **Details**
-- `ork init … --agent claude --agent codex …` (or the picker, as `ork skill install` has).
+- `ork init … --agent claude --agent codex …` (the picker wasn't built: agents run `ork init`
+  without a terminal; see docs/decisions.md).
 - Registration, per agent:
 
   | Agent | How |

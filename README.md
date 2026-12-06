@@ -167,7 +167,7 @@ instead: `ork skill install claude`.
 
 | | |
 |---|---|
-| `ork init` | write `ork.json`: the server, the model, the allowed commands |
+| `ork init` | write `ork.json`: the server, the model, the allowed commands; `--agent claude` (codex, gemini, opencode) registers `ork mcp` with your agent and writes the delegation rules |
 | `ork doctor` | is everything in place? config, git, server, tool calling, commands |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…" --path FILE` | a quick read-only answer about files |

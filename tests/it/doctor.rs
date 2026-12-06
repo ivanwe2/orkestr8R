@@ -33,7 +33,14 @@ async fn all_checks_pass() {
     let names: Vec<_> = checks.iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["config", "git", "server", "tool_calling", "commands"]
+        [
+            "config",
+            "git",
+            "server",
+            "tool_calling",
+            "commands",
+            "agents"
+        ]
     );
     assert!(checks.iter().all(|c| c["ok"] == true), "{checks:#?}");
     assert!(
@@ -107,7 +114,7 @@ async fn a_server_that_is_down_fails_server_and_tool_calling() {
     assert_eq!(check(&checks, "tool_calling")["ok"], false);
     assert_eq!(check(&checks, "config")["ok"], true);
     let result = json_lines(&out.stdout).pop().unwrap();
-    assert_eq!(result["error"], "2 of 5 checks failed");
+    assert_eq!(result["error"], "2 of 6 checks failed");
 }
 
 #[tokio::test]
@@ -144,6 +151,41 @@ async fn no_config_at_all_says_run_init() {
 }
 
 #[tokio::test]
+async fn the_agents_check_says_which_are_registered() {
+    let server = FakeModelServer::start(Script::new().text("pong")).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+
+    // a home with Codex's directory (no config.toml) and Gemini CLI registered
+    let home = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(home.path().join(".codex")).unwrap();
+    std::fs::create_dir_all(home.path().join(".gemini")).unwrap();
+    std::fs::write(
+        home.path().join(".gemini").join("settings.json"),
+        r#"{"mcpServers": {"ork": {"command": "ork", "args": ["mcp"]}}}"#,
+    )
+    .unwrap();
+    let home = home.path().display().to_string();
+    let env = Env::from_pairs(ws.env.iter().filter(|(name, _)| {
+        !["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"].contains(name)
+    }))
+    .with("HOME", &home)
+    .with("USERPROFILE", &home);
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, env).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let checks = checks(&out.stdout);
+    let agents = check(&checks, "agents");
+    assert_eq!(agents["ok"], true);
+    let detail = agents["detail"].as_str().unwrap();
+    assert!(detail.contains("codex ✗"), "{detail}");
+    assert!(detail.contains("gemini ✓"), "{detail}");
+    let hint = agents["hint"].as_str().unwrap();
+    assert!(hint.contains("--agent codex"), "{hint}");
+    assert!(!hint.contains("gemini"), "{hint}");
+}
+
+#[tokio::test]
 async fn doctor_prints_a_checklist_for_people() {
     let server = FakeModelServer::start(Script::new().text("pong")).await;
     let ws = Workspace::new(&server.base_url(), &["git status"]);
@@ -158,7 +200,7 @@ async fn doctor_prints_a_checklist_for_people() {
         "{}",
         out.stdout
     );
-    assert_eq!(out.stderr, "error: 1 of 5 checks failed\n");
+    assert_eq!(out.stderr, "error: 1 of 6 checks failed\n");
 }
 
 #[test]

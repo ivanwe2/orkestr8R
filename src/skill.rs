@@ -70,7 +70,7 @@ impl Agent {
     }
 
     /// The agent's program, looked for on PATH.
-    fn program(self) -> Option<&'static str> {
+    pub fn program(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("claude"),
             Agent::OpenCode => Some("opencode"),
@@ -188,7 +188,7 @@ pub fn install(path: &Path, repo: Option<&Path>) -> anyhow::Result<Change> {
 /// A repo's folders come with whatever was cloned, and a cloned `.claude/skills` (or the
 /// `SKILL.md` in it) could be a link into your home: writing through it would overwrite one of
 /// your files. So nothing below the root may be a link. Your own folders may be (dotfiles).
-fn no_links_below(root: &Path, path: &Path) -> anyhow::Result<()> {
+pub(crate) fn no_links_below(root: &Path, path: &Path) -> anyhow::Result<()> {
     let rel = path
         .strip_prefix(root)
         .with_context(|| format!("{} is outside {}", path.display(), root.display()))?;
@@ -217,7 +217,7 @@ fn installed(path: &Path) -> Installed {
     }
 }
 
-fn home(env: &Env) -> Option<PathBuf> {
+pub(crate) fn home(env: &Env) -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env.get(name)
         .or_else(|| env.get("HOME"))
@@ -232,7 +232,7 @@ fn set(env: &Env, name: &str) -> Option<PathBuf> {
 }
 
 /// The agent's own directory: there means it has run on this machine.
-fn config_dir(agent: Agent, env: &Env, home: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn config_dir(agent: Agent, env: &Env, home: Option<&Path>) -> Option<PathBuf> {
     match agent {
         Agent::Claude => set(env, "CLAUDE_CONFIG_DIR").or_else(|| Some(home?.join(".claude"))),
         Agent::OpenCode => set(env, "XDG_CONFIG_HOME")
