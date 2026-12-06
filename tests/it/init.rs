@@ -118,6 +118,9 @@ async fn agents_are_set_up_then_left_alone_on_a_rerun() {
     assert!(claude_md.contains("ork_delegate"), "{claude_md}");
     let agents_md = fs::read_to_string(setup.repo("AGENTS.md")).unwrap();
     assert_eq!(agents_md.matches(RULES_BEGIN).count(), 1, "{agents_md}");
+    // Gemini CLI reads GEMINI.md by default, not AGENTS.md.
+    let gemini_md = fs::read_to_string(setup.repo("GEMINI.md")).unwrap();
+    assert!(gemini_md.contains("ork_delegate"), "{gemini_md}");
     // The skill, for the user.
     assert!(setup.home(".claude/skills/orkestr8r/SKILL.md").is_file());
     assert!(

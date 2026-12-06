@@ -2,7 +2,7 @@
 //! the build and test commands its build files imply, and `.ork/` is kept out of git.
 //!
 //! With `--agent` (v0.3), it also sets up each agent named: registers `ork mcp` with it, writes the
-//! delegation rules into the repo's CLAUDE.md or AGENTS.md, and installs the skill. Every file is
+//! delegation rules into the repo's CLAUDE.md, GEMINI.md or AGENTS.md, and installs the skill. Every file is
 //! backed up before it changes, and a rerun changes nothing (`crate::agents`).
 
 use std::path::Path;
@@ -42,7 +42,7 @@ pub struct InitArgs {
     #[arg(long)]
     pub force: bool,
     /// Set up an agent for this repo: register `ork mcp` with it, write the delegation rules into
-    /// CLAUDE.md or AGENTS.md, install the skill (claude, codex, gemini, opencode, other; repeat
+    /// CLAUDE.md, GEMINI.md or AGENTS.md, install the skill (claude, codex, gemini, opencode, other; repeat
     /// for more). Without --url and --model, only this
     #[arg(long = "agent", value_name = "NAME")]
     pub agents: Vec<String>,

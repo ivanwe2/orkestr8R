@@ -11,7 +11,7 @@ it. Change it in the same PR as the code.
 ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [--force]
                                            write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
-                                           ork mcp with it, write the delegation rules into CLAUDE.md or AGENTS.md, install the
+                                           ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands)
 ork models [--test]                        which model does each role, on which server; --test sends a tiny request
@@ -417,7 +417,7 @@ agent keeps its MCP servers:
 
 Only ork's entry changes, after a backup (`<file>.ork-backup`); a file that doesn't parse is left
 alone, and ork prints the entry to add. It also writes a short delegation rules block between
-`<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code) or
+`<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
 repo. Six tools, because every tool's description costs the agent
 context on every turn.

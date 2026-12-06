@@ -39,6 +39,9 @@ MCP Tasks (v0.3 T02):
   `AGENTS.md.ork-backup` a link to a file of yours: a repo file (or a directory on its way) that
   is a link is refused, and a linked backup is replaced, not written through. The agents' own
   files in your home may be links (dotfiles often are).
+- **The rules go where each agent reads by default** (found in the v0.3 dogfood): CLAUDE.md for
+  Claude Code, GEMINI.md for Gemini CLI (it reads AGENTS.md only when `context.fileName` says so),
+  AGENTS.md for Codex and OpenCode.
 - **No picker yet:** `--agent` names the agents. `ork skill install`'s picker needs a terminal;
   agents run `ork init` without one.
 - **`ork doctor`'s `agents` check never fails:** which agents are "found" depends on the machine,

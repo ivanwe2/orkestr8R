@@ -195,7 +195,7 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
   `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
   (claude, codex, gemini, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
-  with it, writes short delegation rules into CLAUDE.md or AGENTS.md, installs the skill. Files are
+  with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md), installs the skill. Files are
   backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off.
