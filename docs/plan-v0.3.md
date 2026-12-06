@@ -35,7 +35,7 @@ The same rules as docs/plan-v0.2.md:
 - [ ] T06 The eval suite: the first tasks
 - [ ] T07 `ork refresh JOB` (#75)
 - [ ] T08 The reread nudge (#99) · explain
-- [ ] T09 `ork doctor` on Windows: a key set for the user only (#87)
+- [x] T09 `ork doctor` on Windows: a key set for the user only (#87)
 - [ ] T10 Guide, skill, README, decisions
 - [ ] T11 Dogfood and release v0.3.0
 

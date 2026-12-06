@@ -63,6 +63,23 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();
             checks.push(check_server(&client).await);
+            if let Some(var) = usable
+                .and_then(|config| config.servers.get(&role.server))
+                .and_then(|server| server.key_env.as_deref())
+                && !client.has_key()
+            {
+                let hint = if crate::user_env::user_has_var(var) {
+                    "set for your user, but not in this terminal: open a new one (or restart your agent)"
+                        .to_string()
+                } else {
+                    format!("set {var} to the server's API key, then open a new terminal")
+                };
+                checks.push(Check::fail(
+                    "key",
+                    format!("{var} isn't set in this environment"),
+                    hint,
+                ));
+            }
             checks
                 .push(check_tool_calling(&client, role.temperature, role.max_output_tokens).await);
         }
