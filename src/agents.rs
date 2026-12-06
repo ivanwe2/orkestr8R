@@ -321,10 +321,13 @@ pub fn register_in_file(registration: &Registration, repo: &Path) -> anyhow::Res
     }
 }
 
-/// The repo's rules file for `agent`: CLAUDE.md for Claude Code, AGENTS.md for the others.
+/// The repo's rules file for `agent`, the one it reads by default: CLAUDE.md for Claude Code,
+/// GEMINI.md for Gemini CLI (it reads AGENTS.md only when its `context.fileName` says so),
+/// AGENTS.md for the others.
 pub fn rules_file(agent: Agent, repo: &Path) -> PathBuf {
     repo.join(match agent {
         Agent::Claude => "CLAUDE.md",
+        Agent::Gemini => "GEMINI.md",
         _ => "AGENTS.md",
     })
 }

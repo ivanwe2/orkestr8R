@@ -137,7 +137,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
   Tasks (Claude Code), `ork_delegate` returns a task that completes with the result when the job
   ends: the agent keeps working, no polling loop.
 - **`ork init --agent claude`** (or `codex`, `gemini`, `opencode`) registers `ork mcp` with your
-  agent, writes short delegation rules into CLAUDE.md or AGENTS.md, and installs the skill; each
+  agent, writes short delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, and installs the skill; each
   file backed up first, a rerun changes nothing, never through a link a repo ships. `ork doctor`
   shows which agents have it.
 - **The escalation ladder**: an order with `--escalate` that fails starts again, fresh from the same
