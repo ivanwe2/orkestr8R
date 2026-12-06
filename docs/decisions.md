@@ -4,6 +4,18 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-06
 
+MCP Tasks (v0.3 T02):
+
+- **`call_tool` is ours; the router does the rest.** `#[tool_handler]` only writes the methods an
+  impl leaves out, so `ServerHandler` keeps `list_tools` from the router and gets its own
+  `call_tool`: `ork_delegate` from a client that declared Tasks becomes a task, every other call goes
+  to the router as before.
+- **A task is a future that runs `ork wait` on the job** (no timeout, following escalations), in
+  rmcp's `TaskManager`; `tasks/cancel` makes it run `ork cancel`. No TTL: rmcp's default of 5
+  minutes would fail most jobs. The poll hint is 5 s.
+- **A bad order is a plain error result, not a task:** the agent should see the problem at once,
+  not after polling.
+
 `ork eval` (v0.3 T05):
 
 - **A task's config is yours plus its commands, outside its repo:** the throwaway repo has no

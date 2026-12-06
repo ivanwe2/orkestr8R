@@ -201,7 +201,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
   `ork_discard`, `ork_ask`), for agents that work through tools; people register it once
-  (`ork init --agent claude`, or codex, gemini, opencode). `ork_wait` returns within 50 s: call it again while
+  (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
+  gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait` returns within 50 s: call it again while
   `data.timed_out`.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
   agent reads it: claude, opencode, codex, gemini, other. `ork skill list` shows where it is.
