@@ -288,14 +288,37 @@ impl JobStore {
         if !is_job_id(id) {
             bail!("{id:?} is not a job id (ork jobs lists them)");
         }
-        let path = self.paths(id).state;
-        if !path.is_file() {
+        let paths = self.paths(id);
+        let path = paths.state;
+        if !paths.dir.exists() {
             bail!("no job {id} (ork jobs lists them)");
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
-        let state: JobState = serde_json::from_str(&text)
-            .with_context(|| format!("{} is damaged", path.display()))?;
+        // #111: `write_atomic` replaces `state.json` with a rename, and on Docker Desktop's mounts of
+        // a Windows folder that rename leaves a moment with no file, or one a reader catches
+        // half-written. A reader in that window must not be told `no job <id>`, so the read is tried
+        // a few times before it gives up.
+        let mut last = read_state(&path);
+        for _ in 1..10 {
+            if last.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            last = read_state(&path);
+        }
+        let state = match last {
+            Ok(state) => state,
+            Err(StateRead::Missing) => bail!("no job {id} (ork jobs lists them)"),
+            Err(StateRead::Unreadable(error)) => {
+                return Err(
+                    anyhow::Error::new(error).context(format!("reading {}", path.display()))
+                );
+            }
+            Err(StateRead::Damaged(error)) => {
+                return Err(
+                    anyhow::Error::new(error).context(format!("{} is damaged", path.display()))
+                );
+            }
+        };
         let consistent = state.id == id
             && state.branch == format!("ork/{id}")
             && state.worktree == format!(".ork/worktrees/{id}")
@@ -434,4 +457,31 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
+}
+
+/// Why reading a `state.json` didn't give a state.
+enum StateRead {
+    /// No such file: either the job is unknown or [`write_atomic`] is mid-rename.
+    Missing,
+    /// The file is there but couldn't be read.
+    Unreadable(std::io::Error),
+    /// The file is there and readable, but not a `JobState`.
+    Damaged(serde_json::Error),
+}
+
+/// Reads and parses `path` as a [`JobState`], telling apart a missing file from an unreadable one and
+/// a damaged one.
+///
+/// The caller retries it (#111): [`write_atomic`] replaces the file with a rename, and on Docker
+/// Desktop's mounts of a Windows folder that rename leaves a moment with no file at all, or one a
+/// reader catches half-written. A reader in that window would otherwise be told the job is gone.
+fn read_state(path: &Path) -> Result<JobState, StateRead> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(StateRead::Missing);
+        }
+        Err(error) => return Err(StateRead::Unreadable(error)),
+    };
+    serde_json::from_slice(&bytes).map_err(StateRead::Damaged)
 }

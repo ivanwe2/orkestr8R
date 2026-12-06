@@ -896,3 +896,70 @@ async fn job_commands_work_from_inside_a_jobs_worktree() {
         "no nested .ork/ in the worktree"
     );
 }
+
+/// #111: `write_atomic` replaces `state.json` with a rename, and on Docker Desktop's mounts of a
+/// Windows folder that rename leaves a moment with no file. A reader in that window must not be told
+/// the job is gone.
+#[tokio::test]
+async fn loading_rides_out_a_state_file_being_replaced() {
+    let (ws, _server, id) = passing_job().await;
+    let store = JobStore::new(&ws.repo);
+    let path = store.paths(&id).state;
+    let bytes = std::fs::read(&path).unwrap();
+
+    let churner = {
+        let path = path.clone();
+        let bytes = bytes.clone();
+        std::thread::spawn(move || {
+            // A gap of 2 ms in every 10, like a slow rename (a real one is far shorter): the file
+            // is missing often enough to hit, never so long that 10 tries 20 ms apart all miss.
+            for _ in 0..100 {
+                std::fs::remove_file(&path).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                std::fs::write(&path, &bytes).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        })
+    };
+    for _ in 0..100 {
+        store
+            .load_raw(&id)
+            .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+    }
+    churner.join().unwrap();
+}
+
+/// The other half of #111: a reader can catch the file half-written, which doesn't parse.
+#[tokio::test]
+async fn a_half_written_state_file_is_retried() {
+    let (ws, _server, id) = passing_job().await;
+    let store = JobStore::new(&ws.repo);
+    let path = store.paths(&id).state;
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+
+    let restorer = {
+        let path = path.clone();
+        let bytes = bytes.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::write(&path, &bytes).unwrap();
+        })
+    };
+    store.load_raw(&id).unwrap();
+    restorer.join().unwrap();
+}
+
+/// An unknown job must not wait out the retries: it fails at once.
+#[tokio::test]
+async fn an_unknown_job_fails_at_once() {
+    let (ws, _server, _id) = passing_job().await;
+    let store = JobStore::new(&ws.repo);
+
+    let started = std::time::Instant::now();
+    let error = store.load_raw("zzzz").unwrap_err().to_string();
+    let took = started.elapsed();
+
+    assert!(error.contains("no job zzzz"), "{error}");
+    assert!(took < std::time::Duration::from_millis(100), "{took:?}");
+}
