@@ -188,6 +188,11 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
   worktree.
+- `--escalate` (`escalate: true` in the order): when the job fails its checks or gives up, ork
+  starts it again, fresh from the same base, on the role's `escalate_to` in the config (e.g. the
+  grunt's is a mercenary), once by default (`defaults.max_escalations`). Wait on the id you got:
+  `ork wait` follows the climb and returns the last job's result, with `data.escalated`. Use it
+  for orders worth a paid retry; never on `error`.
 - `ork guide`: this text.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
   `ork_discard`, `ork_ask`), for agents that work through tools; people register it once

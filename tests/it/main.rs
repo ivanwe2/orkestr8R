@@ -9,6 +9,7 @@ mod checks;
 mod compare;
 mod config;
 mod doctor;
+mod escalation;
 mod follow;
 mod git;
 mod grunt;

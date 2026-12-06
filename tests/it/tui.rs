@@ -217,6 +217,26 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 #[test]
+fn the_job_list_shows_the_escalation_ladder() {
+    let jobs = jobs();
+    jobs.store
+        .link_escalation(&jobs.failed, &jobs.passed)
+        .unwrap();
+    let app = app(&jobs);
+
+    let s = screen(&app, 150, 40);
+
+    assert!(
+        s.contains(&format!("→ {} Refactor the grep tool", jobs.passed)),
+        "{s}"
+    );
+    assert!(
+        s.contains(&format!("↑ {} Tests for text.rs", jobs.failed)),
+        "{s}"
+    );
+}
+
+#[test]
 fn the_screen_shows_the_jobs_the_models_and_the_running_job() {
     let jobs = jobs();
     let app = app(&jobs);

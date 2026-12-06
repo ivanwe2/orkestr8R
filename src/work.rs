@@ -24,6 +24,7 @@ use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, Report};
 use crate::process::CommandPolicy;
+use crate::process::detach::{self, Detached};
 use crate::queue::{self, Queue};
 use crate::runs::RunService;
 
@@ -196,6 +197,41 @@ fn ticker(store: JobStore, id: String, token: CancellationToken) -> AbortOnDrop 
             n = n.wrapping_add(1);
         }
     }))
+}
+
+/// Starts job `id`'s background worker, `ork __work ID`, cut off from the caller, in the repo root;
+/// its output goes to the job's `worker.log`. `env` is the worker's whole environment (an
+/// `ORK_CONFIG` in it must be absolute). Returns the `worker_in_job` warning, already in the job's
+/// events, when the worker couldn't leave the caller's job object.
+pub fn start_worker(store: &JobStore, id: &str, env: &Env) -> anyhow::Result<Option<OrkEvent>> {
+    let started = detach::ork_exe(env).and_then(|exe| {
+        detach::spawn_detached(
+            &exe,
+            &["__work".to_string(), id.to_string()],
+            store.root(),
+            env,
+            &store.paths(id).dir.join("worker.log"),
+        )
+    });
+    match started {
+        Ok(Detached::Free) => Ok(None),
+        Ok(Detached::InCallersJob) => {
+            let warning = OrkEvent::Warning {
+                code: "worker_in_job".into(),
+                message:
+                    "the worker couldn't leave this program's job object: if whatever started \
+                          ork closes it, the job stops too (then it reads as stopped)"
+                        .into(),
+            };
+            FileSink::new(store.paths(id).events).emit(&warning);
+            Ok(Some(warning))
+        }
+        Err(err) => {
+            let reason = format!("couldn't start the worker: {err:#}");
+            store.set_status(id, JobStatus::Error, Some(reason.clone()))?;
+            anyhow::bail!(reason);
+        }
+    }
 }
 
 /// passed → 0; failed_checks or gave_up → 4; error → 1.

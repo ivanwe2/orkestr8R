@@ -4,6 +4,20 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-06
 
+The escalation ladder (v0.3 T04):
+
+- **A check failing on the base doesn't hold a climb back,** against the plan. The plan said not
+  to climb when every failing check failed on the base too (#85: a broken check is the order's
+  fault). But most feature orders start with a check that fails on the base (the test or the grep
+  for the new code), so "failed on the base" can't tell a broken check from unfinished work, and
+  the rule would almost never let a feature order climb. A wrong climb costs one capped run of a
+  ladder the order opted into; the report's `failing_before` still tells the chief.
+- **The climb happens before the failed job's status is final:** the next rung is made and linked
+  between writing the report and the status, so whoever sees the job end also sees its
+  `escalated_to`. A waiter can't return the failure as if it were the end.
+- **`ork run` in the foreground follows the ladder** like `ork wait`, so `--escalate` gives the
+  last rung's result without a second command.
+
 `ork mcp` (v0.3 T01):
 
 - **rmcp 3.12.1**, checked against the research (3.12.0): the same API. Default features off

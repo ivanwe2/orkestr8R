@@ -88,6 +88,10 @@ pub struct RoleConfig {
     /// A default dollar budget for this role's jobs; `None` = none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_cost: Option<f64>,
+    /// The role a failed job of this role climbs to, when the order asks for it (escalate);
+    /// `None` = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escalate_to: Option<String>,
 }
 
 impl Default for RoleConfig {
@@ -101,6 +105,7 @@ impl Default for RoleConfig {
             thinking: None,
             extra_body: None,
             max_cost: None,
+            escalate_to: None,
         }
     }
 }
@@ -121,6 +126,8 @@ pub struct DefaultsConfig {
     /// How many of the jobs' commands (setup, the grunt's `run` tool, checks) run at once on this
     /// machine, over every repo; each is often a build.
     pub max_concurrent_commands: u32,
+    /// How many times one order may climb to the next role; 0 = never.
+    pub max_escalations: u32,
 }
 
 impl Default for DefaultsConfig {
@@ -134,6 +141,7 @@ impl Default for DefaultsConfig {
             request_timeout_seconds: 600,
             max_tokens: None,
             max_concurrent_commands: 2,
+            max_escalations: 1,
         }
     }
 }
@@ -468,6 +476,15 @@ impl OrkConfig {
                 && (max_cost.is_nan() || max_cost <= 0.0)
             {
                 problems.push(format!("{path}.max_cost: must be more than 0"));
+            }
+            if let Some(target) = &role.escalate_to {
+                if target == name {
+                    problems.push(format!(
+                        "{path}.escalate_to: a role can't escalate to itself"
+                    ));
+                } else if !self.roles.contains_key(target) {
+                    problems.push(format!("{path}.escalate_to: \"{target}\" is not in roles"));
+                }
             }
             match &role.extra_body {
                 None => {}

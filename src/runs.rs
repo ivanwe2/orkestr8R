@@ -168,6 +168,24 @@ impl RunService<'_> {
             rechecked: false,
         };
         store.write_report(&job.id, &report)?;
+        // The escalation ladder: the next rung exists and is linked before this job's status is
+        // final, so whoever sees this job end also sees where it went (`ork wait` follows it).
+        if let Err(err) = crate::escalation::climb(
+            store,
+            job,
+            order,
+            &report,
+            self.config,
+            self.env,
+            self.events,
+        )
+        .await
+        {
+            self.events.emit(&OrkEvent::Warning {
+                code: "escalation_failed".into(),
+                message: format!("couldn't start the next rung: {err:#}"),
+            });
+        }
         store.set_status(&job.id, status, reason)?;
 
         // A read-only job has nothing to apply: its answer is the report. The worktree and the

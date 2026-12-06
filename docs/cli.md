@@ -16,7 +16,7 @@ ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
-        [--max-tokens N] [--max-cost DOLLARS] [--base head|worktree|JOB] [--detach]
+        [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
@@ -185,6 +185,7 @@ examples below leave `ts` out after the first two.
 | `repair` | a repair turn starts |
 | `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
 | `slot` | got a slot after waiting: `server`, `waited_s` |
+| `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
@@ -219,6 +220,12 @@ examples below leave `ts` out after the first two.
   request (OpenRouter does; a local server reports none, so it never stops a local job). The order's
   wins over the role's `max_cost`. At 80% the grunt gets one message telling it to finish (a
   `cost_budget` warning); at the budget the run stops: `gave_up`, reason `max_cost`, exit 4.
+- **`escalate`** (`--escalate`): when the job ends `failed_checks` or `gave_up`, ork starts the same
+  order again from the same base, on the role's `escalate_to`, up to `defaults.max_escalations` times
+  (default 1). Never on `error` (infrastructure). The next job's context says how the attempt
+  ended and what it asked; its budget is its role's `max_cost`. `ork run` in the foreground, and
+  `ork wait` and `ork status` on the first job's id, follow the ladder to the last rung and end
+  with its result, with `data.escalated`: the ids it climbed through.
 - **`role`** (`--role`): the role that runs it, a name in the config's `roles`; `grunt` when left
   out. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
   fast), grunt (the big local model) and mercenary (a paid cloud model) are suggested names, not
@@ -315,6 +322,7 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     `chat_template_kwargs: {enable_thinking}`.
   - `max_cost`: a default dollar budget for this role's jobs, for paid roles; the order's
     `max_cost` wins over it.
+  - `escalate_to`: the role a failed job of this role climbs to when the order sets `escalate`.
   - `extra_body`: an object merged into every request last, for what a server spells its own way
     (not `model`, `messages`, `tools`, `tool_choice` or `stream`). Only your own file (or `ORK_CONFIG`) sets
     it: it's sent with your API key, so a repo's `ork.json` can't (it's dropped with a warning).
@@ -350,6 +358,7 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   `max_concurrent_commands` (default 2) is how many of the jobs' commands (setup, the grunt's `run`
   tool, checks) run at once on this machine, over every repo, so parallel jobs don't run that many
   builds at once; set it in your user file.
+  `max_escalations` (default 1) is how many times one order may climb to the next role; 0 = never.
 - `chief`: the chief's own model's prices, for what delegating saved (`ork stats`) only:
   `{ "price_in": 5, "price_out": 25 }`, US dollars per million tokens.
 - A key ork doesn't know is ignored, with an `unknown_key` warning naming the file and the key's
@@ -366,7 +375,7 @@ context on every turn.
 
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
-| `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
+| `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
 | `ork_wait` | `jobs[]`, `timeout_s` (default 45, at most 50), `any` | `ork wait … --timeout` | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again |
 | `ork_result` | `job`, `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
 | `ork_apply` | `job`, `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` | `apply`'s result |

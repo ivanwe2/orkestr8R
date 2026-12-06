@@ -28,6 +28,16 @@ pub struct WaitArgs {
     pub timeout: Option<u64>,
 }
 
+/// `data.escalated`: the jobs a job climbed through to reach this result (none: unchanged).
+pub fn with_escalated(mut result: CommandResult, climbed: &[String]) -> CommandResult {
+    if !climbed.is_empty()
+        && let Some(data) = result.data.as_mut()
+    {
+        data["escalated"] = json!(climbed);
+    }
+    result
+}
+
 /// `ork watch JOB`: the job's events as they happen, until the job ends.
 pub async fn watch(ctx: &CliContext, args: super::jobs::JobArg) -> anyhow::Result<CommandResult> {
     let (_, _, store) = open(ctx).await?;
@@ -106,10 +116,12 @@ pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandRes
         let mut live = Vec::new();
         let mut results = Vec::new();
         for id in &ids {
-            if store.load(id)?.status.is_live() {
+            // A job that escalated is waited for up its ladder: the last rung's result.
+            let (rung, climbed) = store.last_rung(id)?;
+            if store.load(&rung)?.status.is_live() {
                 live.push(*id);
             }
-            results.push(job_result(&store, id)?);
+            results.push(with_escalated(job_result(&store, &rung)?, &climbed));
         }
 
         if ids.len() == 1 && live.is_empty() {

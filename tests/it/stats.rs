@@ -261,6 +261,8 @@ fn job(
         base: None,
         base_job: None,
         group: None,
+        escalated_from: None,
+        escalated_to: None,
     };
     let order = Some(Order {
         kind: kind.map(str::to_string),

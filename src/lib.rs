@@ -7,6 +7,7 @@ pub mod checks;
 pub mod cli;
 pub mod config;
 pub mod env;
+pub mod escalation;
 pub mod events;
 pub mod git;
 pub mod grunt;

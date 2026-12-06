@@ -214,6 +214,64 @@ fn a_zero_cost_budget_is_named_by_its_path() {
 }
 
 #[test]
+fn escalate_to_must_name_another_role() {
+    let config: OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://box/v1" } },
+        "roles": {
+            "grunt": { "server": "box", "model": "qwen", "escalate_to": "merc" },
+            "merc": { "server": "box", "model": "opus" },
+        },
+    }))
+    .unwrap();
+
+    assert_eq!(
+        config.validate(),
+        Vec::<String>::new(),
+        "{:?}",
+        config.validate()
+    );
+
+    let config: OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://box/v1" } },
+        "roles": {
+            "grunt": { "server": "box", "model": "qwen", "escalate_to": "nobody" },
+        },
+    }))
+    .unwrap();
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "roles.grunt.escalate_to: \"nobody\" is not in roles"),
+        "{problems:?}"
+    );
+
+    let config: OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://box/v1" } },
+        "roles": {
+            "grunt": { "server": "box", "model": "qwen", "escalate_to": "grunt" },
+        },
+    }))
+    .unwrap();
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "roles.grunt.escalate_to: a role can't escalate to itself"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn escalations_default_to_one() {
+    assert_eq!(OrkConfig::default().defaults.max_escalations, 1);
+}
+
+#[test]
 fn a_negative_chief_price_is_named_by_its_path() {
     let config: OrkConfig = serde_json::from_value(json!({
         "servers": { "box": { "url": "http://box/v1" } },

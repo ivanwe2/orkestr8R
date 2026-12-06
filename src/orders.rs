@@ -51,6 +51,9 @@ pub struct Order {
     /// role's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_cost: Option<f64>,
+    /// When the job fails its checks or gives up, start it again on its role's escalate_to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub escalate: bool,
     /// Where it starts: `head`, `worktree` (a snapshot of the uncommitted work), or a job id to
     /// build on; `None` → `worktree` when the checkout has uncommitted changes, else `head`.
     #[serde(skip_serializing_if = "Option::is_none")]
