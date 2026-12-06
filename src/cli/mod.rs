@@ -73,6 +73,8 @@ pub enum Commands {
     Cancel(commands::jobs::JobArg),
     /// Run a finished job's checks again (or corrected ones) and update its report
     Recheck(commands::jobs::RecheckArgs),
+    /// Bring a stale job up to date (merge your branch into it), then run its checks again
+    Refresh(commands::jobs::RefreshArgs),
     /// The guide for AI agents: when to delegate, the order, reading the report
     Guide,
     /// The skill that teaches your agent to delegate: install it for Claude Code, OpenCode, …
@@ -200,6 +202,7 @@ pub async fn run(
         Commands::Discard(args) => complete(&ctx, commands::jobs::discard(&ctx, args)).await,
         Commands::Cancel(args) => complete(&ctx, commands::jobs::cancel(&ctx, args)).await,
         Commands::Recheck(args) => complete(&ctx, commands::jobs::recheck(&ctx, args)).await,
+        Commands::Refresh(args) => complete(&ctx, commands::jobs::refresh(&ctx, args)).await,
         Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
         Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
         Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,
