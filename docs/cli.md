@@ -38,6 +38,7 @@ ork recheck JOB [--check "CMD"]…          run a finished job's checks again in
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
                                          in its worktree, then run its checks again; a conflict changes nothing
 ork guide                                  the guide for AI agents (this file is the one for people)
+ork mcp                                    the MCP server over stdio: agents start it to delegate through tools (MCP tools below)
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
@@ -139,8 +140,6 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 ### Planned
 
 ```
-ork watch JOB                              (v0.2) follow a job's events live
-ork mcp                                    (v0.2) the MCP server over stdio
 ork init                                   (v0.2) also writes delegation rules for AGENTS.md / CLAUDE.md and MCP registration snippets
 ork models --set ROLE=SERVER/MODEL         (later) change a role's model
 ork models --server NAME --url URL [--key-env VAR] [--remove]
@@ -359,17 +358,28 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 
 ## MCP tools
 
-Thin adapters over the same core. Six tools, because every tool description costs the chief
+`ork mcp` serves the same commands as six MCP tools, over stdio (JSON-RPC 2.0: `initialize`,
+`tools/list`, `tools/call`). An agent starts it in its project, and every tool works on that repo.
+Register it as a stdio server, command `ork` with the argument `mcp`; for Claude Code:
+`claude mcp add orkestr8r -- ork mcp`. Six tools, because every tool's description costs the agent
 context on every turn.
 
-| Tool | Same as | Returns |
-|---|---|---|
-| `ork_delegate(order)` | `ork run --detach` | the job id; an MCP Task where the client supports Tasks |
-| `ork_wait(job, timeout_s ≤ 50)` | `ork status` while waiting | status, plus the report when done |
-| `ork_result(job, include_diff?, max_diff_lines?)` | `ork status` + `ork diff` | the report, optionally the diff |
-| `ork_apply(job, squash?)` | `ork apply` | the merge result |
-| `ork_discard(job)` | `ork discard` | ok |
-| `ork_ask(question, paths[])` | `ork ask` | a short answer |
+| Tool | Arguments | Same as | Returns |
+|---|---|---|---|
+| `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
+| `ork_wait` | `jobs[]`, `timeout_s` (default 45, at most 50), `any` | `ork wait … --timeout` | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again |
+| `ork_result` | `job`, `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
+| `ork_apply` | `job`, `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` | `apply`'s result |
+| `ork_discard` | `jobs[]` | `ork discard` | `discard`'s result |
+| `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
+
+- A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
+  the same as `structuredContent`.
+- A command error is a tool result with `isError: true` and the message in `error`, never a
+  protocol error, which clients hide from the agent. A job that failed its checks isn't an error:
+  its report says what happened.
+- `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default.
+- stdout carries only the protocol; messages for people go to stderr.
 
 ## For agents: the skill
 

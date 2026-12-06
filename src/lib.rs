@@ -12,6 +12,7 @@ pub mod git;
 pub mod grunt;
 pub mod io;
 pub mod jobs;
+pub mod mcp;
 pub mod model;
 pub mod orders;
 pub mod process;

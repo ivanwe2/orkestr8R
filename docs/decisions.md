@@ -2,6 +2,22 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-06
+
+`ork mcp` (v0.3 T01):
+
+- **rmcp 3.12.1**, checked against the research (3.12.0): the same API. Default features off
+  (`server`, `macros`, `transport-io`), which also leaves chrono out; `schemars` comes through
+  rmcp's re-export, with no direct dependency. The tests use rmcp's own client (`client`,
+  `transport-child-process`, dev only).
+- **A tool runs the command's own function through `cli::settle`**, the half of `complete` that
+  turns errors and panics into a `CommandResult`, in a `CliContext` with `--json` whose output is
+  captured and dropped. So a tool and its command can't differ, errors included.
+- **The tool's result is the command's `result` JSON**, as text and as `structuredContent`;
+  `isError` when its status is `error`. A job that failed its checks is a normal result.
+- **`ork_delegate` fills an `Order`** (the compiler checks the field names) and passes it as the
+  stdin of `ork run -`, with `--detach` always on.
+
 ## 2026-11-29
 
 v0.3, planned (docs/plan-v0.3.md), from Ivan's answers:

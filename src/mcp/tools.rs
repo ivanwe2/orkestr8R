@@ -1,0 +1,326 @@
+//! The six tools. Each one builds the arguments of an ork command and calls the command's own
+//! function, in a context that captures its output; the command's `result` is the tool's result.
+//!
+//! `#[tool_router]` collects the `#[tool]` methods of the impl block into a router: their names,
+//! their doc comments as descriptions, and the JSON Schema of their `Parameters<T>`, which
+//! `schemars` derives from the argument struct. `#[tool_handler]` then answers `tools/list` and
+//! `tools/call` from that router.
+
+use std::path::PathBuf;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::CallToolResult;
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::cli::commands::{ask, follow, jobs, run};
+use crate::cli::{CliContext, CliIo, CommandResult, settle};
+use crate::env::Env;
+use crate::orders::{Order, OrderMode};
+
+/// Codex gives a tool call 60 s by default: a wait returns well before that.
+const MAX_WAIT_S: u64 = 50;
+const DEFAULT_WAIT_S: u64 = 45;
+const DEFAULT_DIFF_LINES: usize = 300;
+
+/// The server: where it was started (the agent's project) and how to start a command there.
+#[derive(Clone)]
+pub struct OrkServer {
+    cwd: PathBuf,
+    env: Env,
+    cancel: CancellationToken,
+    tool_router: ToolRouter<Self>,
+}
+
+impl OrkServer {
+    pub fn new(cwd: PathBuf, env: Env, cancel: CancellationToken) -> Self {
+        Self {
+            cwd,
+            env,
+            cancel,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// A context like the CLI's with `--json`, whose output goes into memory and is dropped: the
+    /// result is all the tool returns. `stdin` is what `ork run -` reads.
+    fn context(&self, stdin: Option<&str>) -> CliContext {
+        let (mut io, _stdout, _stderr) = CliIo::capture();
+        if let Some(text) = stdin {
+            io = io.with_stdin(text);
+        }
+        CliContext::new(
+            io,
+            self.cwd.clone(),
+            self.env.clone(),
+            self.cancel.child_token(),
+            true,
+        )
+    }
+}
+
+/// The command's `result`, as JSON text and as structured content. A command error is a tool
+/// error the agent reads (`isError`), never a protocol error, which clients hide.
+fn tool_result(result: CommandResult) -> CallToolResult {
+    let error = result.status == "error";
+    let value = serde_json::to_value(result.into_event()).unwrap_or(Value::Null);
+    if error {
+        CallToolResult::structured_error(value)
+    } else {
+        CallToolResult::structured(value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Write,
+    Readonly,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DelegateArgs {
+    /// What to do, and what done looks like
+    pub goal: String,
+    /// Constraints and conventions; name the functions, files and tests
+    pub context: Option<String>,
+    /// Files to show the grunt up front
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Globs of the files it may change, e.g. "src/**" (required to write)
+    #[serde(default)]
+    pub write_scope: Vec<String>,
+    /// Commands that prove the work is done, e.g. "cargo test" (at least one to write)
+    #[serde(default)]
+    pub checks: Vec<String>,
+    /// write (default), or readonly: an investigation whose answer comes back in the summary
+    pub mode: Option<Mode>,
+    /// test, fix, feature, refactor, docs, chore or investigate
+    pub kind: Option<String>,
+    /// The role that runs it (default: grunt)
+    pub role: Option<String>,
+    /// Several roles: the same order on each, side by side; apply the best, discard the rest
+    #[serde(default)]
+    pub roles: Vec<String>,
+    /// head, worktree (your uncommitted work), or a job id to build on
+    pub base: Option<String>,
+    /// The job's budget in US dollars (paid roles)
+    pub max_cost: Option<f64>,
+    pub max_turns: Option<u32>,
+    pub max_minutes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WaitArgs {
+    /// The job ids
+    pub jobs: Vec<String>,
+    /// Return after this many seconds with the jobs as they are (default 45, at most 50)
+    pub timeout_s: Option<u64>,
+    /// Return as soon as one of the jobs has ended
+    #[serde(default)]
+    pub any: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ResultArgs {
+    /// The job id
+    pub job: String,
+    /// Add the job's diff
+    #[serde(default)]
+    pub include_diff: bool,
+    /// At most this many lines of the diff (default 300)
+    pub max_diff_lines: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplyMode {
+    Merge,
+    Squash,
+    Patch,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApplyArgs {
+    /// The job id
+    pub job: String,
+    /// merge (a merge commit), squash (one commit) or patch (uncommitted changes); left out: how
+    /// the job started (patch for a job from your uncommitted work, else merge)
+    pub mode: Option<ApplyMode>,
+    /// Apply a job whose checks failed or that gave up
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DiscardArgs {
+    /// The job ids
+    pub jobs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AskArgs {
+    /// The question
+    pub question: String,
+    /// The files it's about
+    pub paths: Vec<String>,
+    /// The role that answers (default: grunt)
+    pub role: Option<String>,
+}
+
+#[tool_router]
+impl OrkServer {
+    /// Delegate a coding order: it runs in the background in its own worktree and returns the job
+    /// id (several roles: a comparison). Then ork_wait. `ork guide` says how to write an order.
+    #[tool]
+    async fn ork_delegate(&self, Parameters(args): Parameters<DelegateArgs>) -> CallToolResult {
+        let order = Order {
+            goal: args.goal,
+            context: args.context,
+            paths: args.paths,
+            write_scope: args.write_scope,
+            checks: args.checks,
+            mode: match args.mode {
+                Some(Mode::Readonly) => OrderMode::Readonly,
+                _ => OrderMode::Write,
+            },
+            kind: args.kind,
+            max_cost: args.max_cost,
+            max_turns: args.max_turns,
+            max_minutes: args.max_minutes,
+            ..Order::default()
+        };
+        let stdin = serde_json::to_string(&order).unwrap_or_default();
+        let run_args = run::RunArgs {
+            order: Some(PathBuf::from("-")),
+            goal: None,
+            context: None,
+            paths: Vec::new(),
+            scope: Vec::new(),
+            checks: Vec::new(),
+            readonly: false,
+            roles: args.role.into_iter().chain(args.roles).collect(),
+            kind: None,
+            max_turns: None,
+            max_repairs: None,
+            max_minutes: None,
+            max_tokens: None,
+            max_cost: None,
+            // A tool call never waits for a job: ork_wait does, in short steps.
+            detach: true,
+            base: args.base,
+        };
+        let ctx = self.context(Some(&stdin));
+        tool_result(settle(&ctx, run::run(&ctx, run_args)).await)
+    }
+
+    /// Wait for jobs to end, at most timeout_s (45 by default, 50 at most); while they're still
+    /// going the result has data.timed_out: call it again.
+    #[tool]
+    async fn ork_wait(&self, Parameters(args): Parameters<WaitArgs>) -> CallToolResult {
+        let wait_args = follow::WaitArgs {
+            jobs: args.jobs,
+            any: args.any,
+            timeout: Some(args.timeout_s.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S)),
+        };
+        let ctx = self.context(None);
+        tool_result(settle(&ctx, follow::wait(&ctx, wait_args)).await)
+    }
+
+    /// A job's state and report, and its diff with include_diff.
+    #[tool]
+    async fn ork_result(&self, Parameters(args): Parameters<ResultArgs>) -> CallToolResult {
+        let ctx = self.context(None);
+        let result = settle(&ctx, async {
+            let mut result = jobs::status(
+                &ctx,
+                jobs::JobArg {
+                    job: args.job.clone(),
+                },
+            )
+            .await?;
+            if args.include_diff {
+                let diff = jobs::diff(
+                    &ctx,
+                    jobs::DiffArgs {
+                        job: args.job,
+                        stat: false,
+                    },
+                )
+                .await?;
+                let text = diff
+                    .data
+                    .as_ref()
+                    .and_then(|data| data["diff"].as_str())
+                    .unwrap_or_default();
+                let max = args.max_diff_lines.unwrap_or(DEFAULT_DIFF_LINES);
+                let data = result.data.get_or_insert_with(|| json!({}));
+                add_diff(data, text, max);
+            }
+            Ok(result)
+        })
+        .await;
+        tool_result(result)
+    }
+
+    /// Land a finished job on your branch (`ork apply`): a merge, one commit, or uncommitted
+    /// changes.
+    #[tool]
+    async fn ork_apply(&self, Parameters(args): Parameters<ApplyArgs>) -> CallToolResult {
+        let apply_args = jobs::ApplyArgs {
+            job: args.job,
+            squash: matches!(args.mode, Some(ApplyMode::Squash)),
+            patch: matches!(args.mode, Some(ApplyMode::Patch)),
+            force: args.force,
+        };
+        let ctx = self.context(None);
+        tool_result(settle(&ctx, jobs::apply(&ctx, apply_args)).await)
+    }
+
+    /// Drop jobs: their worktrees and branches (`ork discard`).
+    #[tool]
+    async fn ork_discard(&self, Parameters(args): Parameters<DiscardArgs>) -> CallToolResult {
+        let discard_args = jobs::DiscardArgs { jobs: args.jobs };
+        let ctx = self.context(None);
+        tool_result(settle(&ctx, jobs::discard(&ctx, discard_args)).await)
+    }
+
+    /// Ask the local model about files, read-only, instead of reading them yourself (`ork ask`).
+    #[tool]
+    async fn ork_ask(&self, Parameters(args): Parameters<AskArgs>) -> CallToolResult {
+        let ask_args = ask::AskArgs {
+            question: args.question,
+            paths: args.paths.into_iter().map(PathBuf::from).collect(),
+            role: args
+                .role
+                .unwrap_or_else(|| crate::orders::DEFAULT_ROLE.to_string()),
+        };
+        let ctx = self.context(None);
+        tool_result(settle(&ctx, ask::run(&ctx, ask_args)).await)
+    }
+}
+
+/// Puts the diff, or its first `max` lines, into `data.diff`; when it's cut, `data.diff_lines`
+/// says how long it was.
+fn add_diff(data: &mut Value, text: &str, max: usize) {
+    let lines = text.lines().count();
+    if lines <= max {
+        data["diff"] = json!(text);
+    } else {
+        let head: Vec<&str> = text.lines().take(max).collect();
+        data["diff"] = json!(format!("{}\n", head.join("\n")));
+        data["diff_lines"] = json!(lines);
+        data["diff_truncated"] = json!(true);
+    }
+}
+
+#[tool_handler(
+    router = self.tool_router,
+    name = "orkestr8r",
+    instructions = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Run `ork guide` for when to delegate and how to write an order."
+)]
+impl ServerHandler for OrkServer {}
