@@ -30,7 +30,7 @@ The same rules as docs/plan-v0.2.md:
 - [x] T01 `ork mcp`: the MCP server and its six tools · explain
 - [ ] T02 MCP Tasks for `ork_delegate` (Claude Code) · explain
 - [ ] T03 `ork init` sets up agents: MCP registration and delegation rules
-- [ ] T04 The escalation ladder · explain
+- [x] T04 The escalation ladder · explain
 - [ ] T05 `ork eval`: the runner · explain
 - [ ] T06 The eval suite: the first tasks
 - [x] T07 `ork refresh JOB` (#75)
@@ -300,7 +300,9 @@ and its rules file), `src/skill.rs` (reuse the agent list), tests, docs.
 **Details**
 - When a job with `escalate: true` ends, the worker decides whether it climbs. It climbs when:
   - it ended `failed_checks` or `gave_up`;
-  - **not** when every failing check is in `failing_before`, since that's the order's fault (#85);
+  - (built differently: the plan also said **not** when every failing check is in `failing_before`,
+    as the order's fault (#85). But most feature orders start with a check that fails on the base,
+    so that rule would almost never let one climb; it was dropped, see docs/decisions.md);
   - **not** on `error`, which is infrastructure;
   - its role has `escalate_to`;
   - fewer than `defaults.max_escalations` climbs have happened so far.
@@ -315,15 +317,16 @@ and its rules file), `src/skill.rs` (reuse the agent list), tests, docs.
 - `ork wait` and `ork status` on the old id follow `escalated_to` to the last rung (`data.escalated`).
 - The dashboard shows the climb.
 - **Explain:** why a fixed rule and not a guess, why a fresh start and not stacked work, and why
-  never on a base failure.
+  never on an error (and why a base failure doesn't hold it back, after all).
 
 **Tests** (fake servers for two roles):
 - a `gave_up` grunt job with `escalate` climbs to the mercenary, which passes; `ork wait` on the
   grunt's id returns the mercenary's result;
-- no climb without `escalate`, on `error`, on a check failing on the base, or past `max_escalations`;
+- no climb without `escalate`, on `error`, or past `max_escalations`; a check failing on the base
+  doesn't hold it back;
 - the context carries the reason.
 
-**Acceptance:** `cargo test --all-features --test it -- escalation:: run:: background::`
+**Acceptance:** `cargo test --all-features --test it -- escalation:: run:: background:: tui::`
 
 ## T05 · `ork eval`: the runner · explain
 

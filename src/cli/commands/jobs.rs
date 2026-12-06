@@ -128,11 +128,17 @@ pub async fn jobs(ctx: &CliContext) -> anyhow::Result<CommandResult> {
 /// exactly what the run would have returned.
 pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandResult> {
     let (_, _, store) = open(ctx).await?;
-    let id = job_id(&args.job);
+    let asked = job_id(&args.job);
+    // A job that escalated: the last rung's status, the way `ork wait` follows it.
+    let (rung, climbed) = store.last_rung(asked)?;
+    if !climbed.is_empty() {
+        ctx.say(&format!("{asked} escalated: {}", climbed.join(" → ")));
+    }
+    let id = rung.as_str();
     let state = store.load(id)?;
     let report = store.load_report(id)?;
 
-    let mut result = job_result(&store, id)?;
+    let mut result = super::follow::with_escalated(job_result(&store, id)?, &climbed);
     if state.status.is_live()
         && let Some(last) = last_event(&store, id)
     {

@@ -15,7 +15,6 @@ use crate::git::Git;
 use crate::jobs::{Base, JobState, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{self, JobStatus, Order, OrderMode, Report};
-use crate::process::detach::{self, Detached};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::work;
 
@@ -64,6 +63,10 @@ pub struct RunArgs {
     /// The job's budget in US dollars, from the cost the server reports per request
     #[arg(long)]
     pub max_cost: Option<f64>,
+    /// When the job fails its checks or gives up, run it again on its role's escalate_to (see
+    /// ork guide)
+    #[arg(long)]
+    pub escalate: bool,
     /// Run it in the background: print the job id and return at once (ork watch, ork wait,
     /// ork cancel)
     #[arg(long)]
@@ -242,7 +245,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
 
     // 5a. In the background: a worker process runs it (`ork __work`), and this returns now.
     if args.detach {
-        return detach(ctx, &store, &job.id, &root);
+        return detach(ctx, &store, &job.id);
     }
 
     // 5b. Here: the same path a background worker takes (src/work.rs), with the events also
@@ -251,11 +254,23 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         &store,
         &job.id,
         config,
-        &ctx.env,
+        &worker_env(ctx),
         Some(ctx.events.clone()),
         ctx.cancel.clone(),
     )
     .await;
+    // It failed and climbed the escalation ladder: the next rung runs in the background; wait
+    // for the last one, as `ork wait` on this job would.
+    let result = if store.load(&job.id)?.escalated_to.is_some() {
+        let args = super::follow::WaitArgs {
+            jobs: vec![job.id.clone()],
+            any: false,
+            timeout: None,
+        };
+        super::follow::wait(ctx, args).await?
+    } else {
+        result
+    };
     if let Some(report) = &result.report {
         print_summary(ctx, report, order.mode == OrderMode::Readonly);
     }
@@ -378,6 +393,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     order.max_minutes = args.max_minutes.or(order.max_minutes);
     order.max_tokens = args.max_tokens.or(order.max_tokens);
     order.max_cost = args.max_cost.or(order.max_cost);
+    order.escalate = args.escalate || order.escalate;
     Ok(order)
 }
 
@@ -432,13 +448,8 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
 }
 
 /// Starts the worker for job `id` and returns its `queued` result.
-fn detach(
-    ctx: &CliContext,
-    store: &JobStore,
-    id: &str,
-    root: &Path,
-) -> anyhow::Result<CommandResult> {
-    start_worker(ctx, store, id, root)?;
+fn detach(ctx: &CliContext, store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
+    start_worker(ctx, store, id)?;
     ctx.say(&format!(
         "{id} queued in the background · ork watch {id} · ork wait {id} · ork cancel {id}"
     ));
@@ -537,7 +548,7 @@ async fn run_group(
     }
 
     for job in &jobs {
-        start_worker(ctx, store, &job.id, root)?;
+        start_worker(ctx, store, &job.id)?;
     }
     let ids: Vec<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
     ctx.say(&format!(
@@ -556,42 +567,21 @@ async fn run_group(
     )
 }
 
-/// Starts the worker for job `id`: it gets exactly this command's environment (with `ORK_CONFIG`
-/// made absolute: it runs from the repo root), and its output goes to the job's `worker.log`.
-fn start_worker(ctx: &CliContext, store: &JobStore, id: &str, root: &Path) -> anyhow::Result<()> {
+/// Starts the worker for job `id` (see [`work::start_worker`]), with this command's environment.
+fn start_worker(ctx: &CliContext, store: &JobStore, id: &str) -> anyhow::Result<()> {
+    if let Some(warning) = work::start_worker(store, id, &worker_env(ctx))? {
+        ctx.emit(warning);
+    }
+    Ok(())
+}
+
+/// This command's environment, with `ORK_CONFIG` made absolute: a worker runs from the repo root.
+fn worker_env(ctx: &CliContext) -> crate::env::Env {
     let mut env = ctx.env.clone();
     if let Some(path) = env.get("ORK_CONFIG").map(PathBuf::from)
         && path.is_relative()
     {
         env.set("ORK_CONFIG", ctx.cwd.join(path).display().to_string());
     }
-    let started = detach::ork_exe(&env).and_then(|exe| {
-        detach::spawn_detached(
-            &exe,
-            &["__work".to_string(), id.to_string()],
-            root,
-            &env,
-            &store.paths(id).dir.join("worker.log"),
-        )
-    });
-    match started {
-        Ok(Detached::Free) => {}
-        Ok(Detached::InCallersJob) => {
-            let warning = OrkEvent::Warning {
-                code: "worker_in_job".into(),
-                message:
-                    "the worker couldn't leave this program's job object: if whatever started \
-                          ork closes it, the job stops too (then it reads as stopped)"
-                        .into(),
-            };
-            ctx.emit(warning.clone());
-            FileSink::new(store.paths(id).events).emit(&warning);
-        }
-        Err(err) => {
-            let reason = format!("couldn't start the worker: {err:#}");
-            store.set_status(id, JobStatus::Error, Some(reason.clone()))?;
-            bail!(reason);
-        }
-    }
-    Ok(())
+    env
 }

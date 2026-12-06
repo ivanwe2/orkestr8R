@@ -408,6 +408,30 @@ fn the_file_sink_appends_one_line_per_event() {
 }
 
 #[test]
+fn escalated_reads_as_one_line() {
+    let (out, captured) = SharedWriter::capture();
+    let sink = HumanSink::new(out);
+
+    let event = OrkEvent::Escalated {
+        from: "a1".into(),
+        to: "b2".into(),
+        role: "merc".into(),
+        reason: "gave_up: max_turns".into(),
+    };
+    sink.emit(&event);
+
+    assert_eq!(
+        captured.text(),
+        "  escalated to merc: job b2 (gave_up: max_turns)\n"
+    );
+    assert!(
+        event.to_line().contains(r#""event":"escalated""#),
+        "{}",
+        event.to_line()
+    );
+}
+
+#[test]
 fn human_lines_escape_control_characters_from_the_model() {
     let (out, captured) = SharedWriter::capture();
     let sink = HumanSink::new(out);

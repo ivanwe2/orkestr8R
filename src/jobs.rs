@@ -77,6 +77,12 @@ pub struct JobState {
     /// group: the first job's id. Siblings are compared, not combined: one is applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The job this one was started again from, after it failed (the escalation ladder).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_from: Option<String>,
+    /// The job started again from this one, on the next role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalated_to: Option<String>,
 }
 
 /// What a job started from, which decides how it lands (`ork apply`).
@@ -202,6 +208,8 @@ impl JobStore {
             base: Some(base),
             base_job: base_job.map(str::to_string),
             group: None,
+            escalated_from: None,
+            escalated_to: None,
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;
@@ -353,6 +361,22 @@ impl JobStore {
         Ok(jobs)
     }
 
+    /// The last rung of `id`'s escalation ladder (`id` itself when it never climbed), and the jobs
+    /// it climbed through after `id`, in order.
+    pub fn last_rung(&self, id: &str) -> anyhow::Result<(String, Vec<String>)> {
+        let mut climbed: Vec<String> = Vec::new();
+        let mut current = id.to_string();
+        while let Some(next) = self.load_raw(&current)?.escalated_to {
+            // Each link points at a newer job, but a hand-edited file could loop.
+            if next == id || climbed.contains(&next) || climbed.len() >= 100 {
+                break;
+            }
+            climbed.push(next.clone());
+            current = next;
+        }
+        Ok((current, climbed))
+    }
+
     /// Puts the job in `group` (see [`JobState::group`]).
     pub fn set_group(&self, id: &str, group: &str) -> anyhow::Result<JobState> {
         let mut state = self.load_raw(id)?;
@@ -368,6 +392,18 @@ impl JobStore {
         state.base_sha = sha.to_string();
         write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)?;
         Ok(state)
+    }
+
+    /// Links two jobs on the escalation ladder: `from`'s `escalated_to` becomes `to`, and `to`'s
+    /// `escalated_from` becomes `from` (see [`JobState::escalated_from`]).
+    pub fn link_escalation(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        let mut old = self.load_raw(from)?;
+        old.escalated_to = Some(to.to_string());
+        write_atomic(&self.paths(from).state, &serde_json::to_vec_pretty(&old)?)?;
+        let mut new = self.load_raw(to)?;
+        new.escalated_from = Some(from.to_string());
+        write_atomic(&self.paths(to).state, &serde_json::to_vec_pretty(&new)?)?;
+        Ok(())
     }
 
     pub fn set_status(

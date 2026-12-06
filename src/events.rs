@@ -94,6 +94,14 @@ pub enum OrkEvent {
         server: String,
         waited_s: f64,
     },
+    /// A failed job was started again on the next role (the escalation ladder); in both jobs'
+    /// events.
+    Escalated {
+        from: String,
+        to: String,
+        role: String,
+        reason: String,
+    },
     /// A `worktree.setup` command ran in the job's worktree, before the job started.
     Setup {
         cmd: String,
@@ -371,6 +379,9 @@ impl EventSink for HumanSink {
             OrkEvent::Slot { server, waited_s } => {
                 Some(format!("  slot on {server} after {waited_s:.1}s"))
             }
+            OrkEvent::Escalated {
+                to, role, reason, ..
+            } => Some(format!("  escalated to {role}: job {to} ({reason})")),
             OrkEvent::Setup {
                 cmd, exit, seconds, ..
             } => Some(if *exit == 0 {

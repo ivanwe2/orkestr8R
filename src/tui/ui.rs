@@ -277,6 +277,16 @@ fn status_color(t: &Theme, status: JobStatus) -> Color {
 
 /// The job's status as a solid label, nine wide inside. A read-only job that passed has
 /// answered: nothing waits on it.
+/// The escalation ladder in the job list: `→ b2 ` where a job climbed to, `↑ a1 ` where a rung came
+/// from.
+fn climb(job: &JobView) -> String {
+    match (&job.state.escalated_to, &job.state.escalated_from) {
+        (Some(to), _) => format!("→ {to} "),
+        (None, Some(from)) => format!("↑ {from} "),
+        (None, None) => String::new(),
+    }
+}
+
 fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool) -> Span<'a> {
     if readonly && status == JobStatus::Passed {
         return Span::styled(format!(" {:<9} ", "ANSWERED"), t.pill_quiet());
@@ -347,7 +357,10 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
                 Cell::from(status_pill(t, status, job.readonly)),
                 Cell::from(Span::styled(age(job, app), t.fg(t.muted))),
                 Cell::from(Span::styled(files, t.fg(t.muted))),
-                Cell::from(Span::styled(crate::text::clean(&goal), t.fg(text))),
+                Cell::from(Line::from(vec![
+                    Span::styled(climb(job), t.fg(t.amber)),
+                    Span::styled(crate::text::clean(&goal), t.fg(text)),
+                ])),
             ])
             // The selected row's colour goes under its cells, so the status pill keeps its
             // own (a highlight style would paint over it).

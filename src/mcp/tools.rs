@@ -110,6 +110,9 @@ pub struct DelegateArgs {
     pub base: Option<String>,
     /// The job's budget in US dollars (paid roles)
     pub max_cost: Option<f64>,
+    /// When it fails its checks or gives up, start it again on its role's escalate_to
+    #[serde(default)]
+    pub escalate: bool,
     pub max_turns: Option<u32>,
     pub max_minutes: Option<u32>,
 }
@@ -190,6 +193,7 @@ impl OrkServer {
             },
             kind: args.kind,
             max_cost: args.max_cost,
+            escalate: args.escalate,
             max_turns: args.max_turns,
             max_minutes: args.max_minutes,
             ..Order::default()
@@ -210,6 +214,8 @@ impl OrkServer {
             max_minutes: None,
             max_tokens: None,
             max_cost: None,
+            // The order carries it.
+            escalate: false,
             // A tool call never waits for a job: ork_wait does, in short steps.
             detach: true,
             base: args.base,
