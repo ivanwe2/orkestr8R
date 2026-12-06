@@ -81,6 +81,8 @@ pub enum Commands {
     Skill(commands::skill::SkillArgs),
     /// A live view of the jobs and the models, for people: tokens, speed, cost; diff, apply
     Tui,
+    /// The MCP server over stdio: agents start it to delegate through tools (not for people)
+    Mcp,
     /// The background worker `ork run --detach` starts (not for people)
     #[command(name = "__work", hide = true)]
     Work(commands::work::WorkArgs),
@@ -206,6 +208,7 @@ pub async fn run(
         Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
         Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
         Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,
+        Commands::Mcp => complete(&ctx, commands::mcp::run(&ctx)).await,
         Commands::Work(args) => complete(&ctx, commands::work::run(&ctx, args)).await,
     }
 }
@@ -221,9 +224,21 @@ pub async fn complete<F>(ctx: &CliContext, handler: F) -> i32
 where
     F: Future<Output = anyhow::Result<CommandResult>>,
 {
+    let result = settle(ctx, handler).await;
+    let code = result.exit_code;
+    ctx.emit(result.into_event());
+    code
+}
+
+/// Runs one command handler and turns whatever it did into its result, the way [`complete`] does,
+/// without emitting it: `ork mcp` returns it as the tool's result instead.
+pub async fn settle<F>(ctx: &CliContext, handler: F) -> CommandResult
+where
+    F: Future<Output = anyhow::Result<CommandResult>>,
+{
     // `catch_unwind` turns a panic inside the future into an `Err` instead of unwinding past us.
     // `AssertUnwindSafe` is our promise that nothing is left half-updated that we read afterwards.
-    let result = match AssertUnwindSafe(handler).catch_unwind().await {
+    match AssertUnwindSafe(handler).catch_unwind().await {
         Ok(Ok(result)) => result,
         Ok(Err(err)) => {
             if ctx.env.get("ORK_DEBUG") == Some("1") {
@@ -232,10 +247,7 @@ where
             CommandResult::error(format!("{err:#}"))
         }
         Err(panic) => CommandResult::error(format!("internal error: {}", panic_message(&*panic))),
-    };
-    let code = result.exit_code;
-    ctx.emit(result.into_event());
-    code
+    }
 }
 
 fn panic_message(panic: &(dyn Any + Send)) -> String {

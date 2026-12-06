@@ -14,6 +14,7 @@ mod git;
 mod grunt;
 mod guide;
 mod jobs;
+mod mcp;
 mod model;
 mod output;
 mod queue;

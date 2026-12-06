@@ -7,6 +7,7 @@ pub mod follow;
 pub mod guide;
 pub mod init;
 pub mod jobs;
+pub mod mcp;
 pub mod models;
 pub mod run;
 pub mod skill;

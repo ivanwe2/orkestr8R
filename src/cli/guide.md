@@ -189,6 +189,10 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   relative to where you are or to the repo root), with no tools and no
   worktree.
 - `ork guide`: this text.
+- `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
+  `ork_discard`, `ork_ask`), for agents that work through tools; people register it once
+  (`claude mcp add orkestr8r -- ork mcp`). `ork_wait` returns within 50 s: call it again while
+  `data.timed_out`.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
   agent reads it: claude, opencode, codex, gemini, other. `ork skill list` shows where it is.
   People do this once; you don't need to.

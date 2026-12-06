@@ -109,7 +109,7 @@ description say "a delegation harness".
 What `ork mcp` will build on, checked before v0.2 was planned (sources: the rmcp repo and
 crates.io, modelcontextprotocol.io, code.claude.com/docs/en/mcp.md, each client's docs):
 
-- **rmcp 3.12.0** (2026-11-26), Rust 1.88+, edition 2024. A stdio server needs the features
+- **rmcp 3.12.0** (2026-11-26; 3.12.1 on 2026-12-06, the same API, used by T01), Rust 1.88+, edition 2024. A stdio server needs the features
   `server`, `macros`, `transport-io` (stdio isn't a default feature); no HTTP crates. Tools:
   `#[tool_router]` + `#[tool]`, arguments as `Parameters<T>` (`T: Deserialize + JsonSchema`);
   `X.serve(stdio()).await?.waiting().await?`; logs to stderr.

@@ -27,7 +27,7 @@ The same rules as docs/plan-v0.2.md:
 
 ## Progress
 
-- [ ] T01 `ork mcp`: the MCP server and its six tools · explain
+- [x] T01 `ork mcp`: the MCP server and its six tools · explain
 - [ ] T02 MCP Tasks for `ork_delegate` (Claude Code) · explain
 - [ ] T03 `ork init` sets up agents: MCP registration and delegation rules
 - [ ] T04 The escalation ladder · explain
