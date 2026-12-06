@@ -1,0 +1,15 @@
+{
+  "name": "js-feature-stack-peek",
+  "kind": "feature",
+  "requires": ["node"],
+  "order": {
+    "goal": "Add peek() and a size getter to Stack in src/stack.js: peek returns the top item without removing it (undefined when empty); size is the number of items. Done: node --test test/stack.test.js passes, with a test for size.",
+    "context": "Keep push and pop as they are; the hidden tests require Stack from src/stack.js.",
+    "paths": ["src/stack.js", "test/stack.test.js"],
+    "write_scope": ["src/**", "test/**"],
+    "checks": ["node --test test/stack.test.js"],
+    "max_turns": 40,
+    "max_cost": 0.2
+  },
+  "verify": ["node --test test/hidden.test.js"]
+}

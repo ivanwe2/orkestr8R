@@ -1,0 +1,19 @@
+{
+  "name": "docs-usage-section",
+  "kind": "docs",
+  "requires": ["git"],
+  "order": {
+    "goal": "Add a ## Usage section to README.md: how to run csvtool.py, and each of its options (--input, --output, --verbose) with what it does, as csvtool.py defines them. Done: README.md has the section.",
+    "paths": ["README.md", "csvtool.py"],
+    "write_scope": ["README.md"],
+    "checks": ["git grep --no-index -q \"## Usage\" -- README.md"],
+    "max_turns": 30,
+    "max_cost": 0.1
+  },
+  "verify": [
+    "git grep --no-index -q -e --input -- README.md",
+    "git grep --no-index -q -e --output -- README.md",
+    "git grep --no-index -q -e --verbose -- README.md",
+    "git grep --no-index -q -i stdout -- README.md"
+  ]
+}
