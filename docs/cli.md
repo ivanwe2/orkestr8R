@@ -43,6 +43,9 @@ ork tui                                    a live view for people: jobs, the mod
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
+**`ork doctor`** also checks the role's server key: when the key variable isn't set in this
+environment it says so, and on Windows whether it's set for your user (then a new terminal sees it).
+
 **`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
 events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
 gives; Ctrl+C stops the watching, not the job (exit 0). **`ork wait JOB…`** blocks until the job

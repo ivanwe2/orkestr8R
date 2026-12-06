@@ -1,5 +1,6 @@
 use orkestr8r::cli::exit;
 use orkestr8r::env::Env;
+use orkestr8r::user_env::parse_reg_query;
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
@@ -158,6 +159,66 @@ async fn doctor_prints_a_checklist_for_people() {
         out.stdout
     );
     assert_eq!(out.stderr, "error: 1 of 5 checks failed\n");
+}
+
+#[test]
+fn parse_reg_query_finds_the_value() {
+    let out = "\r\nHKEY_CURRENT_USER\\Environment\r\n    OPENROUTER_API_KEY    REG_SZ    sk-or-v1-abc\r\n\r\n";
+    assert_eq!(
+        parse_reg_query(out, "openrouter_api_key").as_deref(),
+        Some("sk-or-v1-abc")
+    );
+    let expand = out.replace("REG_SZ", "REG_EXPAND_SZ");
+    assert_eq!(
+        parse_reg_query(&expand, "OPENROUTER_API_KEY").as_deref(),
+        Some("sk-or-v1-abc")
+    );
+    let spaces = out.replace("sk-or-v1-abc", "a b c");
+    assert_eq!(
+        parse_reg_query(&spaces, "OPENROUTER_API_KEY").as_deref(),
+        Some("a b c")
+    );
+}
+
+#[test]
+fn parse_reg_query_misses() {
+    let out = "\r\nHKEY_CURRENT_USER\\Environment\r\n    OPENROUTER_API_KEY    REG_SZ    sk-or-v1-abc\r\n\r\n";
+    assert_eq!(parse_reg_query(out, "OTHER_API_KEY"), None);
+    let empty = out.replace("sk-or-v1-abc", "");
+    assert_eq!(parse_reg_query(&empty, "OPENROUTER_API_KEY"), None);
+    let error = "ERROR: The system was unable to find the specified registry key or value.";
+    assert_eq!(parse_reg_query(error, "OPENROUTER_API_KEY"), None);
+}
+
+#[tokio::test]
+async fn doctor_names_a_missing_key() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url(), "key_env": "ORK_TEST_KEY_NOT_SET_9z" } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+    }));
+    // an environment without the key variable
+    let env = Env::from_pairs(
+        ws.env
+            .iter()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("ORK_TEST_KEY_NOT_SET_9z")),
+    );
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, env).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let checks = checks(&out.stdout);
+    let key = check(&checks, "key");
+    assert_eq!(key["ok"], false);
+    assert!(
+        key["detail"]
+            .as_str()
+            .unwrap()
+            .contains("ORK_TEST_KEY_NOT_SET_9z"),
+        "{key:#?}"
+    );
 }
 
 #[tokio::test]

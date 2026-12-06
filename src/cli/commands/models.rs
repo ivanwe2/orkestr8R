@@ -65,6 +65,9 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             .and_then(|s| s.key_env.as_deref())
         {
             Some(var) if client.has_key() => format!("key: {var} (set)"),
+            Some(var) if crate::user_env::user_has_var(var) => {
+                format!("key: {var} (NOT set here, but set for your user: open a new terminal)")
+            }
             Some(var) => format!("key: {var} (NOT set)"),
             None => "no key".to_string(),
         };
