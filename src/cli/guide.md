@@ -1,8 +1,8 @@
 # ork: the guide for AI agents
 
-orkestr8R (`ork`) runs coding work on a local model. You, the chief, write an order: a goal, the
-files it may change, and the commands that prove it's done. A local "grunt" does the work in its own
-git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to fix failures, and
+orkestr8R (`ork`) runs coding work on a local or a cheaper cloud model. You, the chief, write an
+order: a goal, the files it may change, and the commands that prove it's done. A "grunt" does the
+work in its own git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to fix failures, and
 reports back. Nothing reaches your branch until you run `ork apply`.
 
 ## When to delegate
@@ -29,6 +29,21 @@ The checks prove only what the tests test. Name the edge cases you care about in
 for tests of them), then still read the diff: a grunt's code can pass its own tests and be wrong.
 Say the repo's conventions too, e.g. "run `cargo fmt` before you call finish" when a check is
 `cargo fmt --check`.
+
+## With the MCP tools
+
+If you have the `ork_*` tools (people register them with `ork init --agent`), use them; the order's
+fields are the same as below.
+
+1. `ork_delegate` with the order (`goal`, `write_scope`, `checks`, …; `roles` for a comparison).
+   With MCP Tasks (Claude Code) you get a task that completes with the result when the job ends:
+   keep working meanwhile. Without them you get the job id: call `ork_wait` with it (it returns
+   within 50 s; call it again while `data.timed_out`).
+2. Read the report in the result. `ork_result` with `include_diff` shows the changes.
+3. `ork_apply`, or `ork_discard` (several ids at once: a comparison's losers).
+
+`ork_ask` answers a question about files, read-only. Everything else (`ork stats`, `ork refresh`,
+`ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
 
 ## An order
 
@@ -86,6 +101,11 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 - `--base JOB`: build on another job's work (the next step of a change, before the first is
   applied). Apply them in order: the parent first. Left out, a job starts from your working tree
   when it has uncommitted changes, else from HEAD (`--base head` to leave them out).
+- `--escalate` (`"escalate": true`): when the job fails its checks or gives up, ork starts it again,
+  fresh from the same base, on the role's `escalate_to` in the config (e.g. the grunt's is a
+  mercenary), once by default (`defaults.max_escalations`), with a note on how the attempt ended.
+  Wait on the id you got: `ork wait` follows the climb and returns the last job's result, with
+  `data.escalated`. Use it for orders worth a paid retry; it never climbs on `error`.
 - Limits: `max_turns` 40, `max_repairs` 2, `max_minutes` 20 unless the config or the order says
   otherwise. `max_tokens` (`--max-tokens N`): a token budget, in + out over every request; at 80%
   the grunt is told to finish, at the budget it stops (`gave_up`, `max_tokens`). Worth setting on
@@ -191,11 +211,6 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
   worktree.
-- `--escalate` (`escalate: true` in the order): when the job fails its checks or gives up, ork
-  starts it again, fresh from the same base, on the role's `escalate_to` in the config (e.g. the
-  grunt's is a mercenary), once by default (`defaults.max_escalations`). Wait on the id you got:
-  `ork wait` follows the climb and returns the last job's result, with `data.escalated`. Use it
-  for orders worth a paid retry; never on `error`.
 - `ork guide`: this text.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.

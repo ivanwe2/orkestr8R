@@ -22,10 +22,9 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.2.1 is released (docs/plan-v0.2.md; v0.1.0: docs/plan-v0.1.md). v0.3 is planned in
-docs/plan-v0.3.md (tasks T01–T11: `ork mcp` and Tasks, `ork init` for agents, the escalation
-ladder, the eval, and three leftovers), each specified to be done without asking; T11 is the
-dogfood and the release, with Ivan.**
+**v0.2.1 is released (docs/plan-v0.2.md; v0.1.0: docs/plan-v0.1.md). v0.3 (docs/plan-v0.3.md):
+T01–T10 are done (`ork mcp` and Tasks, `ork init --agent`, the escalation ladder, `ork eval` and
+its suite, and three leftovers); T11, the dogfood and the release, is with Ivan.**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.
