@@ -439,6 +439,19 @@ context on every turn.
 - `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default.
 - stdout carries only the protocol; messages for people go to stderr.
 
+**MCP Tasks.** The server advertises the `io.modelcontextprotocol/tasks` extension. A client that
+declares it (Claude Code does) gets a *task* for `ork_delegate` instead of a job id: the job is
+submitted as usual, and the client polls `tasks/get`.
+
+- `working` while the job is queued or running; `completed` when it ends, whatever its status (even
+  `failed_checks`: the agent reads the report), with `ork wait`'s result as the tool result. An
+  escalated job's task follows the climb and completes with the last rung's result.
+- A comparison (`roles[]`) is one task, completed when every sibling has ended.
+- `tasks/cancel` runs `ork cancel` on the job(s); the task ends `cancelled`.
+- No TTL: a job takes as long as it takes. A bad order is a plain error result, not a task.
+- The task only watches the job: if the MCP server goes away, the job runs on, and `ork wait` (the
+  CLI or a new server) still finds it.
+
 ## For agents: the skill
 
 `skills/orkestr8r/SKILL.md` says when to delegate (the rules in docs/iteration-1.md) and to run

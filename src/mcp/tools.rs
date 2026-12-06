@@ -3,16 +3,29 @@
 //!
 //! `#[tool_router]` collects the `#[tool]` methods of the impl block into a router: their names,
 //! their doc comments as descriptions, and the JSON Schema of their `Parameters<T>`, which
-//! `schemars` derives from the argument struct. `#[tool_handler]` then answers `tools/list` and
-//! `tools/call` from that router.
+//! `schemars` derives from the argument struct. `#[tool_handler]` then answers `tools/list` from
+//! that router; `tools/call` is ours, for MCP Tasks.
+//!
+//! **MCP Tasks** (the `io.modelcontextprotocol/tasks` extension, v0.3 T02): a client that supports
+//! them gets a *task* for `ork_delegate` instead of a job id. It polls `tasks/get`, and the task
+//! completes with `ork wait`'s result when the job ends, so the agent needs no `ork_wait` loop.
+//! The task only watches the job: the job is a background job like any other, so if this server
+//! dies, the CLI (or a new server) still finds it.
 
 use std::path::PathBuf;
 
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, CreateTaskResult,
+    GetTaskParams, GetTaskResult, Implementation, ServerCapabilities, ServerConfig,
+    UpdateTaskParams,
+};
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use rmcp::service::{RequestContext, RoleServer};
+use rmcp::task_manager::{TaskExit, TaskManager, TaskOptions};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -26,6 +39,10 @@ use crate::orders::{Order, OrderMode};
 const MAX_WAIT_S: u64 = 50;
 const DEFAULT_WAIT_S: u64 = 45;
 const DEFAULT_DIFF_LINES: usize = 300;
+/// How often a client should poll a task: a job takes minutes.
+const TASK_POLL_MS: u64 = 5_000;
+
+const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Run `ork guide` for when to delegate and how to write an order.";
 
 /// The server: where it was started (the agent's project) and how to start a command there.
 #[derive(Clone)]
@@ -34,6 +51,8 @@ pub struct OrkServer {
     env: Env,
     cancel: CancellationToken,
     tool_router: ToolRouter<Self>,
+    /// The tasks this server made (MCP Tasks); they live as long as it does.
+    tasks: TaskManager,
 }
 
 impl OrkServer {
@@ -43,6 +62,7 @@ impl OrkServer {
             env,
             cancel,
             tool_router: Self::tool_router(),
+            tasks: TaskManager::new(),
         }
     }
 
@@ -181,47 +201,7 @@ impl OrkServer {
     /// id (several roles: a comparison). Then ork_wait. `ork guide` says how to write an order.
     #[tool]
     async fn ork_delegate(&self, Parameters(args): Parameters<DelegateArgs>) -> CallToolResult {
-        let order = Order {
-            goal: args.goal,
-            context: args.context,
-            paths: args.paths,
-            write_scope: args.write_scope,
-            checks: args.checks,
-            mode: match args.mode {
-                Some(Mode::Readonly) => OrderMode::Readonly,
-                _ => OrderMode::Write,
-            },
-            kind: args.kind,
-            max_cost: args.max_cost,
-            escalate: args.escalate,
-            max_turns: args.max_turns,
-            max_minutes: args.max_minutes,
-            ..Order::default()
-        };
-        let stdin = serde_json::to_string(&order).unwrap_or_default();
-        let run_args = run::RunArgs {
-            order: Some(PathBuf::from("-")),
-            goal: None,
-            context: None,
-            paths: Vec::new(),
-            scope: Vec::new(),
-            checks: Vec::new(),
-            readonly: false,
-            roles: args.role.into_iter().chain(args.roles).collect(),
-            kind: None,
-            max_turns: None,
-            max_repairs: None,
-            max_minutes: None,
-            max_tokens: None,
-            max_cost: None,
-            // The order carries it.
-            escalate: false,
-            // A tool call never waits for a job: ork_wait does, in short steps.
-            detach: true,
-            base: args.base,
-        };
-        let ctx = self.context(Some(&stdin));
-        tool_result(settle(&ctx, run::run(&ctx, run_args)).await)
+        tool_result(self.delegate(args).await)
     }
 
     /// Wait for jobs to end, at most timeout_s (45 by default, 50 at most); while they're still
@@ -310,6 +290,107 @@ impl OrkServer {
     }
 }
 
+impl OrkServer {
+    /// `ork run - --detach` with the order the arguments make (several roles: a comparison).
+    async fn delegate(&self, args: DelegateArgs) -> CommandResult {
+        let order = Order {
+            goal: args.goal,
+            context: args.context,
+            paths: args.paths,
+            write_scope: args.write_scope,
+            checks: args.checks,
+            mode: match args.mode {
+                Some(Mode::Readonly) => OrderMode::Readonly,
+                _ => OrderMode::Write,
+            },
+            kind: args.kind,
+            max_cost: args.max_cost,
+            escalate: args.escalate,
+            max_turns: args.max_turns,
+            max_minutes: args.max_minutes,
+            ..Order::default()
+        };
+        let stdin = serde_json::to_string(&order).unwrap_or_default();
+        let run_args = run::RunArgs {
+            order: Some(PathBuf::from("-")),
+            goal: None,
+            context: None,
+            paths: Vec::new(),
+            scope: Vec::new(),
+            checks: Vec::new(),
+            readonly: false,
+            roles: args.role.into_iter().chain(args.roles).collect(),
+            kind: None,
+            max_turns: None,
+            max_repairs: None,
+            max_minutes: None,
+            max_tokens: None,
+            max_cost: None,
+            // The order carries it.
+            escalate: false,
+            // A tool call never waits for a job: ork_wait does, in short steps.
+            detach: true,
+            base: args.base,
+        };
+        let ctx = self.context(Some(&stdin));
+        settle(&ctx, run::run(&ctx, run_args)).await
+    }
+
+    /// With MCP Tasks: the job is submitted as usual, and the answer is a task that watches it. The
+    /// task completes with `ork wait`'s result whatever the job's status (the agent reads the
+    /// report), follows an escalation to the last rung, and `tasks/cancel` runs `ork cancel`. A
+    /// comparison is one task, done when every sibling has ended. TTL: none (rmcp's default of 5
+    /// minutes would fail most real jobs).
+    async fn delegate_as_task(&self, args: DelegateArgs) -> CallToolResponse {
+        let started = self.delegate(args).await;
+        if started.status == "error" {
+            return tool_result(started).into();
+        }
+        let ids = started_jobs(&started);
+        let server = self.clone();
+        let options = TaskOptions::new()
+            .with_ttl_ms(None)
+            .with_poll_interval_ms(TASK_POLL_MS);
+        let task = self.tasks.spawn(options, move |task| {
+            Box::pin(async move {
+                let ctx = server.context(None);
+                let wait = follow::WaitArgs {
+                    jobs: ids.clone(),
+                    any: false,
+                    timeout: None,
+                };
+                tokio::select! {
+                    _ = task.cancelled() => {
+                        for job in ids {
+                            settle(&ctx, jobs::cancel(&ctx, jobs::JobArg { job })).await;
+                        }
+                        Err(TaskExit::Cancelled)
+                    }
+                    result = settle(&ctx, follow::wait(&ctx, wait)) => Ok(tool_result(result)),
+                }
+            })
+        });
+        CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+}
+
+/// The jobs `ork run` started: one (`job`), or a comparison's (`data.jobs[].id`).
+fn started_jobs(result: &CommandResult) -> Vec<String> {
+    match &result.job {
+        Some(id) => vec![id.clone()],
+        None => result
+            .data
+            .as_ref()
+            .and_then(|data| data["jobs"].as_array())
+            .map(|jobs| {
+                jobs.iter()
+                    .filter_map(|job| job["id"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
 /// Puts the diff, or its first `max` lines, into `data.diff`; when it's cut, `data.diff_lines`
 /// says how long it was.
 fn add_diff(data: &mut Value, text: &str, max: usize) {
@@ -324,9 +405,63 @@ fn add_diff(data: &mut Value, text: &str, max: usize) {
     }
 }
 
-#[tool_handler(
-    router = self.tool_router,
-    name = "orkestr8r",
-    instructions = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Run `ork guide` for when to delegate and how to write an order."
-)]
-impl ServerHandler for OrkServer {}
+// `#[tool_handler]` writes only what's missing here: `list_tools` and `get_tool`, from the router.
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for OrkServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tasks()
+                .build(),
+        )
+        .with_server_info(Implementation::new("orkestr8r", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    /// `ork_delegate` from a client that supports MCP Tasks becomes a task; every other call goes
+    /// to the router as before.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let tasks = context
+            .client_capabilities()
+            .is_some_and(|caps| caps.supports_tasks());
+        if request.name == "ork_delegate" && tasks {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: DelegateArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.delegate_as_task(args).await);
+        }
+        self.tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, ErrorData> {
+        Ok(GetTaskResult::new(self.tasks.get_task(&request.task_id)?))
+    }
+
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.tasks
+            .update_task(&request.task_id, request.input_responses)
+    }
+
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        self.tasks.cancel_task(&request.task_id)
+    }
+}

@@ -264,3 +264,162 @@ async fn ork_mcp_speaks_mcp_on_stdio() {
 
     client.cancel().await.unwrap();
 }
+
+// --- MCP Tasks (v0.3 T02) ------------------------------------------------------------------------
+
+type TasksClient = RunningService<RoleClient, rmcp::model::ClientConfig>;
+
+/// A client that declares the Tasks extension, connected to the server at the workspace.
+async fn connect_with_tasks(ws: &Workspace) -> TasksClient {
+    use rmcp::model::{ClientCapabilities, ClientConfig, Implementation};
+    let (server_end, client_end) = tokio::io::duplex(1 << 20);
+    let server = OrkServer::new(ws.repo.clone(), ws.env.clone(), CancellationToken::new());
+    tokio::spawn(async move {
+        if let Ok(running) = server.serve(server_end).await {
+            let _ = running.waiting().await;
+        }
+    });
+    let config = ClientConfig::new(
+        ClientCapabilities::builder().enable_tasks().build(),
+        Implementation::from_build_env(),
+    );
+    config.serve(client_end).await.expect("the client connects")
+}
+
+async fn delegate_once(client: &TasksClient, args: Value) -> rmcp::model::CallToolResponse {
+    let params = CallToolRequestParams::new("ork_delegate")
+        .with_arguments(args.as_object().unwrap().clone());
+    client.call_tool_once(params).await.expect("a response")
+}
+
+/// Polls `tasks/get` until the task is terminal; panics after `seconds`.
+async fn settled(client: &TasksClient, id: &str, seconds: u64) -> rmcp::model::DetailedTask {
+    use rmcp::model::GetTaskParams;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let info = client
+            .peer()
+            .get_task(GetTaskParams::new(id.to_string()))
+            .await
+            .unwrap();
+        if info.task.status().is_terminal() {
+            return info.task;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "task {id} didn't settle"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_tasks_a_delegated_job_is_a_task_that_completes_with_its_result() {
+    use rmcp::model::{CallToolResponse, CallToolResult, TaskPayload};
+    let server = FakeModelServer::start(adds_sum()).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+
+    let created = match delegate_once(&client, order()).await {
+        CallToolResponse::Task(created) => created,
+        other => panic!("expected a task, got {other:?}"),
+    };
+    assert_eq!(
+        created.task.ttl_ms, None,
+        "no TTL: a job takes as long as it takes"
+    );
+
+    let task = settled(&client, &created.task.task_id, 60).await;
+
+    let TaskPayload::Completed { result } = task.payload else {
+        panic!("expected a completed task, got {:?}", task.payload);
+    };
+    let result: CallToolResult = serde_json::from_value(Value::Object(result)).unwrap();
+    let content = result.structured_content.expect("structured content");
+    assert_eq!(content["status"], "passed", "{content}");
+    let calc = std::fs::read_to_string(ws.repo.join("src/calc.rs")).unwrap();
+    assert!(!calc.contains("Sum"), "the task waits; it doesn't apply");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_task_cancels_the_job() {
+    use rmcp::model::{CallToolResponse, CancelTaskParams, TaskStatus};
+    let slow = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .delay(30_000)
+        .tool_call("finish", json!({ "summary": "never reached" }));
+    let server = FakeModelServer::start(slow).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+    let created = match delegate_once(&client, order()).await {
+        CallToolResponse::Task(created) => created,
+        other => panic!("expected a task, got {other:?}"),
+    };
+
+    client
+        .peer()
+        .cancel_task(CancelTaskParams::new(created.task.task_id.clone()))
+        .await
+        .unwrap();
+    let task = settled(&client, &created.task.task_id, 20).await;
+
+    assert_eq!(task.status(), TaskStatus::Cancelled);
+    // The job got `ork cancel`: it ends as error, reason cancelled.
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let job = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the job")
+        .id;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let state = store.load(&job).unwrap();
+        if !state.status.is_live() {
+            assert_eq!(state.reason.as_deref(), Some("cancelled"), "{state:?}");
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "job {job} still {:?}",
+            state.status
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn with_tasks_a_bad_order_is_an_error_result_not_a_task() {
+    use rmcp::model::CallToolResponse;
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+
+    let response = delegate_once(&client, json!({ "goal": "Add Sum" })).await;
+
+    let CallToolResponse::Complete(result) = response else {
+        panic!("expected a plain result, got {response:?}");
+    };
+    assert_eq!(result.is_error, Some(true));
+    let content = result.structured_content.unwrap();
+    assert!(
+        content["error"].as_str().unwrap().contains("checks"),
+        "{content}"
+    );
+}
+
+#[tokio::test]
+async fn the_server_says_it_has_tasks() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+
+    let info = client.peer_info().expect("the server's info");
+
+    assert!(
+        info.capabilities.supports_tasks(),
+        "{:?}",
+        info.capabilities
+    );
+}

@@ -189,42 +189,45 @@ pub async fn run(
         };
     };
     let ctx = CliContext::new(io, cwd, env, cancel, cli.json);
-    match command {
-        Commands::Init(args) => complete(&ctx, commands::init::run(&ctx, args)).await,
-        Commands::Doctor(args) => complete(&ctx, commands::doctor::run(&ctx, args)).await,
-        Commands::Models(args) => complete(&ctx, commands::models::run(&ctx, args)).await,
-        Commands::Ask(args) => complete(&ctx, commands::ask::run(&ctx, args)).await,
-        Commands::Run(args) => complete(&ctx, commands::run::run(&ctx, args)).await,
-        Commands::Jobs => complete(&ctx, commands::jobs::jobs(&ctx)).await,
-        Commands::Stats(args) => complete(&ctx, commands::stats::run(&ctx, args)).await,
-        Commands::Status(args) => complete(&ctx, commands::jobs::status(&ctx, args)).await,
-        Commands::Watch(args) => complete(&ctx, commands::follow::watch(&ctx, args)).await,
-        Commands::Wait(args) => complete(&ctx, commands::follow::wait(&ctx, args)).await,
-        Commands::Diff(args) => complete(&ctx, commands::jobs::diff(&ctx, args)).await,
-        Commands::Logs(args) => complete(&ctx, commands::jobs::logs(&ctx, args)).await,
-        Commands::Apply(args) => complete(&ctx, commands::jobs::apply(&ctx, args)).await,
-        Commands::Discard(args) => complete(&ctx, commands::jobs::discard(&ctx, args)).await,
-        Commands::Cancel(args) => complete(&ctx, commands::jobs::cancel(&ctx, args)).await,
-        Commands::Recheck(args) => complete(&ctx, commands::jobs::recheck(&ctx, args)).await,
-        Commands::Refresh(args) => complete(&ctx, commands::jobs::refresh(&ctx, args)).await,
-        Commands::Eval(args) => complete(&ctx, eval_boxed(&ctx, args)).await,
-        Commands::Guide => complete(&ctx, commands::guide::run(&ctx)).await,
-        Commands::Skill(args) => complete(&ctx, commands::skill::run(&ctx, args)).await,
-        Commands::Tui => complete(&ctx, commands::tui::run(&ctx)).await,
-        Commands::Mcp => complete(&ctx, commands::mcp::run(&ctx)).await,
-        Commands::Work(args) => complete(&ctx, commands::work::run(&ctx, args)).await,
-    }
+    let handler = dispatch(&ctx, command);
+    complete(&ctx, handler).await
 }
 
-/// `ork eval`'s future, made on the heap in a frame of its own. It holds a whole run, a wait and
-/// the checks; built inline, a debug build reserves room for it in this `match`'s frame, so every
-/// command (a background worker too) needs the stack for it.
+/// A command's handler, boxed.
+type Handler<'a> =
+    std::pin::Pin<Box<dyn Future<Output = anyhow::Result<CommandResult>> + Send + 'a>>;
+
+/// The command's future, made on the heap by a plain function. A debug build lays the arms of a
+/// `match` out side by side, each with its future: done inside `run`, they'd all sit in its state
+/// machine for the whole command, and a big one (`ork eval`, `ork mcp`) overflowed a thread's
+/// stack. Here the frame is gone before anything is awaited.
 #[inline(never)]
-fn eval_boxed(
-    ctx: &CliContext,
-    args: commands::eval::EvalArgs,
-) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<CommandResult>> + Send + '_>> {
-    Box::pin(commands::eval::run(ctx, args))
+fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
+    match command {
+        Commands::Init(args) => Box::pin(commands::init::run(ctx, args)),
+        Commands::Doctor(args) => Box::pin(commands::doctor::run(ctx, args)),
+        Commands::Models(args) => Box::pin(commands::models::run(ctx, args)),
+        Commands::Ask(args) => Box::pin(commands::ask::run(ctx, args)),
+        Commands::Run(args) => Box::pin(commands::run::run(ctx, args)),
+        Commands::Jobs => Box::pin(commands::jobs::jobs(ctx)),
+        Commands::Stats(args) => Box::pin(commands::stats::run(ctx, args)),
+        Commands::Status(args) => Box::pin(commands::jobs::status(ctx, args)),
+        Commands::Watch(args) => Box::pin(commands::follow::watch(ctx, args)),
+        Commands::Wait(args) => Box::pin(commands::follow::wait(ctx, args)),
+        Commands::Diff(args) => Box::pin(commands::jobs::diff(ctx, args)),
+        Commands::Logs(args) => Box::pin(commands::jobs::logs(ctx, args)),
+        Commands::Apply(args) => Box::pin(commands::jobs::apply(ctx, args)),
+        Commands::Discard(args) => Box::pin(commands::jobs::discard(ctx, args)),
+        Commands::Cancel(args) => Box::pin(commands::jobs::cancel(ctx, args)),
+        Commands::Recheck(args) => Box::pin(commands::jobs::recheck(ctx, args)),
+        Commands::Refresh(args) => Box::pin(commands::jobs::refresh(ctx, args)),
+        Commands::Eval(args) => Box::pin(commands::eval::run(ctx, args)),
+        Commands::Guide => Box::pin(commands::guide::run(ctx)),
+        Commands::Skill(args) => Box::pin(commands::skill::run(ctx, args)),
+        Commands::Tui => Box::pin(commands::tui::run(ctx)),
+        Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
+        Commands::Work(args) => Box::pin(commands::work::run(ctx, args)),
+    }
 }
 
 /// Runs one command handler and ends the command: exactly one `result` event, last, whatever the
