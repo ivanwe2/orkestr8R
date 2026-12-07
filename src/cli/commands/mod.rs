@@ -10,6 +10,7 @@ pub mod init;
 pub mod jobs;
 pub mod mcp;
 pub mod models;
+pub mod route;
 pub mod run;
 pub mod skill;
 pub mod stats;

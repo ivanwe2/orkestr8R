@@ -963,3 +963,57 @@ fn a_typo_of_extra_body_itself_is_unknown() {
     assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
     assert!(loaded.warnings[0].contains("roles.grunt.extra_bodyy"));
 }
+
+#[test]
+fn only_your_own_files_set_the_routing_pool() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["routing"] = json!({ "pool": ["grunt"] });
+    write_json(&setup.user_file(), user);
+    // A cloned repo sending your orders somewhere else.
+    write_json(&setup.repo_file(), json!({ "routing": { "pool": [] } }));
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.config.routing.pool, vec!["grunt".to_string()]);
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("routing.pool")),
+        "{:?}",
+        loaded.warnings
+    );
+    assert_eq!(config::warning_code(&loaded.warnings[0]), "routing_ignored");
+}
+
+#[test]
+fn the_pool_names_roles_once() {
+    let mut config: orkestr8r::config::OrkConfig =
+        serde_json::from_value(grunt_config("qwen")).unwrap();
+    config.routing.pool = vec![
+        "grunt".into(),
+        "nobody".into(),
+        "grunt".into(),
+        "auto".into(),
+    ];
+
+    let problems = config.validate();
+
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("\"nobody\" is not in roles")),
+        "{problems:?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("\"grunt\" is given twice")),
+        "{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("\"auto\" isn't a role")),
+        "{problems:?}"
+    );
+}

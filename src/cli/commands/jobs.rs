@@ -153,6 +153,12 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
         age(&state)
     ));
     ctx.say(&state.goal);
+    if let Some(routed) = &state.routed {
+        ctx.say(&format!(
+            "routed to {}: {routed}",
+            state.role.as_deref().unwrap_or_default()
+        ));
+    }
     if let Some(reason) = &state.reason {
         ctx.say(&format!("reason: {reason}"));
     }
