@@ -312,7 +312,15 @@ pub async fn climb_target(
 /// The finished jobs of `repo` (when given) and of every repo that has run a job on this machine
 /// (`jobs::known_repos`), each repo once: what [`decide`] judges the roles by. A repo that can't
 /// be read is skipped, not an error.
-pub fn known_records(env: &Env, repo: Option<&std::path::Path>) -> Vec<crate::stats::JobRecord> {
+///
+/// Only jobs ork made count: a repo whose git tracks files under `.ork/` could ship job records
+/// (fake failures to rule out your local model and send your orders to a paid one), so such a
+/// repo's records are skipped. `.ork/` is only excluded from git's untracked files; a commit can
+/// still carry it.
+pub async fn known_records(
+    env: &Env,
+    repo: Option<&std::path::Path>,
+) -> Vec<crate::stats::JobRecord> {
     let mut repos: Vec<std::path::PathBuf> = Vec::new();
     if let Some(repo) = repo.filter(|repo| repo.is_dir()) {
         repos.push(repo.to_path_buf());
@@ -324,8 +332,13 @@ pub fn known_records(env: &Env, repo: Option<&std::path::Path>) -> Vec<crate::st
             }
         }
     }
+    let git = crate::git::Git::new(crate::process::ProcessRunner::new(env.clone()));
     let mut records = Vec::new();
     for repo in &repos {
+        match git.run(repo, &["ls-files", "--", ".ork"]).await {
+            Ok(tracked) if tracked.trim().is_empty() => {}
+            _ => continue, // it ships .ork files, or git can't say: not trusted
+        }
         let store = crate::jobs::JobStore::new(repo);
         let Ok(jobs) = store.list() else {
             continue;

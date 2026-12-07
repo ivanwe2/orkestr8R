@@ -40,7 +40,7 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         config,
         &ctx.env,
         args.kind.as_deref(),
-        &routing::known_records(&ctx.env, root.as_deref()),
+        &routing::known_records(&ctx.env, root.as_deref()).await,
     )
     .await;
     for (code, message) in &decision.warnings {

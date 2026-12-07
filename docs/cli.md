@@ -362,7 +362,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 4. Your record overrides the price: a role with `routing.min_jobs` (10) or more finished jobs of the
    order's `kind` and a pass rate under `routing.min_pass_rate` (0.5) is skipped for that kind
    (`record: 3/12 passed on test`), unless that would leave no role that is up (a
-   `routing_record_ignored` warning).
+   `routing_record_ignored` warning). Only jobs ork made count: a repo whose git tracks files under
+   `.ork/` is left out, since a commit could carry made-up records.
 5. When every role that is up is busy, the order waits for the cheapest of them. When none is up,
    it's an error that says why for each, and no job is made.
 

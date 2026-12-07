@@ -123,7 +123,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             config,
             &ctx.env,
             order.kind.as_deref(),
-            &crate::routing::known_records(&ctx.env, Some(&root)),
+            &crate::routing::known_records(&ctx.env, Some(&root)).await,
         )
         .await;
         routing_warnings = decision.warnings;

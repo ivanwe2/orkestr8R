@@ -514,3 +514,27 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// Only jobs ork made count: a repo that commits files under `.ork/` could ship fake failures to
+/// rule out your local model, so its records are skipped (a security review finding).
+#[tokio::test]
+async fn a_repo_that_ships_job_records_is_not_counted() {
+    let repo = crate::support::temp_repo::TempRepo::new();
+    let state = TempDir::new().unwrap();
+    let env = Env::from_process().with("ORK_STATE_DIR", state.path().display().to_string());
+    let order = orkestr8r::orders::Order {
+        goal: "g".into(),
+        kind: Some("test".into()),
+        ..Default::default()
+    };
+    // A base commit is hex, or the store reads the job as damaged.
+    JobStore::new(&repo.path).create(&order, "abc").unwrap();
+
+    let ours = routing::known_records(&env, Some(&repo.path)).await;
+    assert_eq!(ours.len(), 1, "a job ork made counts");
+
+    repo.git(&["add", "-f", ".ork"]);
+    repo.git(&["commit", "-q", "-m", "ship some job records"]);
+    let shipped = routing::known_records(&env, Some(&repo.path)).await;
+    assert!(shipped.is_empty(), "records a commit carries don't count");
+}
