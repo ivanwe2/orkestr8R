@@ -8,6 +8,13 @@ decision goes to docs/decisions.md; when it's planned, to a plan file.
 **Adding one:** a line under its source, with the date. Rejected ideas stay, with the reason, so
 they don't come back without it.
 
+## Planned for v0.4 (docs/plan-v0.4.md)
+
+Routing (#115, T01–T05), the 500 about a broken tool call (#121, T06), `--wait` for a comparison
+(#109, T07), refusing a check that can't start (#130, T08), backups out of git (#125), refresh
+naming the conflicts (#128), apply saying what landed (#129) (T09), and OpenCode as the client
+without Tasks (#124, T11).
+
 ## Shipped in v0.3
 
 `ork mcp` with MCP Tasks (T01, T02), `ork init --agent` (T03), the escalation ladder (T04), `ork eval`
@@ -21,7 +28,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | Idea | Assessment | Where |
 |---|---|---|
 | **Keep `ork init --agent`'s `.ork-backup` files out of git** (from the dogfood) | Small: add `*.ork-backup` to `.git/info/exclude` when a backup is written inside the repo. | #125 |
-| **ork picks the role itself**, not the chief: local while the box is up, the cloud twin when it is down or busy, both for a ranking | Worth discussing. A pool of roles in the config and `--role auto`: skip a server that is down, prefer a free slot, weigh the scoreboard per `kind` within a `max_cost`; the escalation ladder (T04) then climbs from there. Today the chief juggles roles, box state and the memory limit by hand. | #115 |
+| **ork picks the role itself**, not the chief: local while the box is up, the cloud twin when it is down or busy, both for a ranking | Planned: v0.4 T01–T05 (the pool, benchmarks and prices, climbing by strength). Ranking is by real applied work, not a synthetic suite (Ivan, 2026-12-07). The original assessment: worth discussing. A pool of roles in the config and `--role auto`: skip a server that is down, prefer a free slot, weigh the scoreboard per `kind` within a `max_cost`; the escalation ladder (T04) then climbs from there. Today the chief juggles roles, box state and the memory limit by hand. | #115 |
 
 ### 2026-11-29
 
@@ -116,6 +123,30 @@ hands it orders; it picks the model, checks the result, reports back).
 
 **Decided 2026-11-27** (Ivan: "update the readme and description"): README, vision and the repo
 description say "a delegation harness".
+
+## Model benchmarks, for v0.4 (research, 2026-12-07)
+
+Ivan: rank models with official benchmarks and real applied work, not synthetic tasks. Checked
+against the live APIs:
+- **OpenRouter `GET /api/v1/benchmarks`** (any OpenRouter key; 30 requests a minute, 500 a day):
+  one endpoint for three sources, keyed by `model_permaslug` (dated, e.g.
+  `qwen/qwen4-35b-a3b-20261203`; map through `/api/v1/models`' `canonical_slug`). The
+  `citation` must be shown with the data.
+  - **Artificial Analysis** (`source=artificial-analysis&task_type=intelligence`): the
+    Intelligence Index, 0–100, and domain indexes. Its coding and agentic indexes are always null:
+    Artificial Analysis stopped publishing them. 76 models on 2026-12-07, both Qwen4s included
+    (Max 43, 35B A3B 25; DeepSeek V4.1 Flash 32, GLM-5.3 32).
+  - **Design Arena** (`task_type=coding`): Elo from votes on generated UIs. No Qwen4 yet, and not
+    our kind of work.
+  - **OpenRouter's own evals:** tau-bench (agents with tools, the closest to ork's work) and GPQA.
+    Last run 2026-11-17, so no Qwen4.
+- **Hugging Face** (`/api/datasets/{id}/leaderboard`, e.g. SWE-bench Verified; `evalResults` on a
+  model): scores come from model cards and submissions, mostly self-reported, and patchy.
+- **Aider's polyglot leaderboard** (a YAML file in its repo): not refreshed for the current models.
+- **Artificial Analysis' own API:** a free key, 100 requests a day, with the same indexes.
+
+So v0.4 reads one number, the Intelligence Index via OpenRouter, as a prior. The v0.3 dogfood shows
+its limit: on exact orders the 35B (25) did as well as Max (43).
 
 ## MCP, for v0.3 (research, 2026-11-28)
 

@@ -2,6 +2,24 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-08
+
+v0.4, planned (docs/plan-v0.4.md), from Ivan's answers:
+- **The theme is "ork picks the model"** (#115): an order with no role, or `role: auto`, goes to
+  the cheapest role in `routing.pool` that is up and free. A local server is free, so the local
+  model comes first. A fixed rule, logged with what it skipped and why, like the escalation ladder.
+- **When the local model is busy or off, the cloud** (Ivan): the cloud twin takes the order instead
+  of it waiting.
+- **No role means auto** (Ivan): the guide asks agents to name a role or `auto`; when they leave it
+  out, ork routes. Without a pool, auto is `grunt`, as before.
+- **Public benchmarks as the prior, applied work as the evidence; no synthetic eval tasks** (Ivan:
+  "i dont think wasting time for this should be something we do"). The prior is Artificial
+  Analysis' Intelligence Index through OpenRouter's `/api/v1/benchmarks`, the only index that
+  already covers new models (both Qwen4s). A role failing a kind in your own jobs (10+ jobs, under
+  half passed) is skipped for that kind. `ork eval` stays as built.
+- **A climb goes up in strength, not down a list:** the cheapest role that is up and stronger than
+  the failed one, so a local model and its cloud twin count as one rung.
+
 ## 2026-12-07
 
 - **v0.3.0 is released** (Ivan): everything in docs/plan-v0.3.md (`ork mcp` and MCP Tasks, `ork init
