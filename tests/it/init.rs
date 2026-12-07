@@ -259,3 +259,41 @@ async fn init_needs_a_url_and_a_model_or_an_agent() {
 
     assert_eq!(code, exit::ERROR);
 }
+
+/// A backup written inside the repo is kept out of git (`*.ork-backup` in `.git/info/exclude`), so a
+/// `git add -A` doesn't pick it up.
+#[tokio::test]
+async fn backups_in_the_repo_are_kept_out_of_git() {
+    let repo = crate::support::temp_repo::TempRepo::new();
+    let home = tempfile::TempDir::new().unwrap();
+    let env = Env::from_pairs([
+        ("HOME", home.path().display().to_string()),
+        ("USERPROFILE", home.path().display().to_string()),
+        ("PATH", std::env::var("PATH").unwrap_or_default()),
+    ]);
+    repo.write("AGENTS.md", "# Ours\n");
+    repo.commit("our agents file");
+
+    let out = run_cli(
+        &["init", "--agent", "codex", "--json"],
+        &repo.path,
+        env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(repo.path.join("AGENTS.md.ork-backup").is_file());
+    let exclude = fs::read_to_string(repo.path.join(".git/info/exclude")).unwrap();
+    assert!(
+        exclude.lines().any(|line| line == "*.ork-backup"),
+        "{exclude}"
+    );
+    let status = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&repo.path)
+        .output()
+        .unwrap();
+    let status = String::from_utf8_lossy(&status.stdout).into_owned();
+    assert!(!status.contains("ork-backup"), "{status}");
+    assert!(status.contains("AGENTS.md"), "{status}");
+}
