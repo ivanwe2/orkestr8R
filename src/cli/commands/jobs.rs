@@ -457,12 +457,15 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
             &commit[..commit.len().min(10)]
         )),
     }
-    // `commit`: the new commit, or for a patch the job's own tip (what was laid on).
+    // `commit`: the new commit, or null when it landed uncommitted (a patch); `job_tip`: the job's
+    // own last commit, on ork's branch; `landed`: `commit` or `uncommitted`.
     Ok(CommandResult::ok_with(json!({
         "job": id,
         "branch": current,
         "mode": mode,
-        "commit": commit,
+        "commit": if mode == "patch" { Value::Null } else { Value::String(commit) },
+        "job_tip": tip,
+        "landed": if mode == "patch" { "uncommitted" } else { "commit" },
         "squash": mode == "squash",
         "files": changed,
     })))

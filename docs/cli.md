@@ -106,8 +106,9 @@ work. `ork apply` lands it the way it started:
   refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
   laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
   kept. Review them, then commit.
-- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `branch`, `commit` (the new commit;
-  for a patch the job's own tip), `squash`, `files`.
+- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `landed` (`commit` or `uncommitted`),
+  `branch`, `commit` (the new commit; `null` when it landed uncommitted), `job_tip` (the job's own
+  last commit, on ork's branch), `squash`, `files`.
 
 **Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
 new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
