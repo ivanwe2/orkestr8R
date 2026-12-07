@@ -160,7 +160,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   order, more context or a better `--path` often fixes it; or apply it anyway with `--force` and
   finish it yourself.
 - `gave_up`: the reason says why. `no_tool_calls` or `malformed_tool_calls` usually means the model
-  or its chat template (`ork doctor`); `max_turns`, `max_minutes`, `max_tokens` or `max_cost` means
+  or its chat template (`ork doctor`), or a `max_output_tokens` too small for its tool calls (the
+  server then can't parse them: `bad_tool_call` warnings); `max_turns`, `max_minutes`, `max_tokens` or `max_cost` means
   the order was too big.
 - `error`: the run itself failed (server down, git trouble); the `error` field says what.
 
