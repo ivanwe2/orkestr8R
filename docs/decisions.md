@@ -2,6 +2,15 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-07
+
+- **v0.3.0 is released** (Ivan): everything in docs/plan-v0.3.md (`ork mcp` and MCP Tasks, `ork init
+  --agent`, the escalation ladder, `ork eval` and its suite, `ork refresh`, the reread nudge, the
+  doctor's Windows hint), the fixes found while building it (#111, #121 filed, #123), and the
+  dogfood: a fresh Claude Code session delegated through MCP Tasks unprompted. Step 3 (a client
+  without Tasks) couldn't run: Gemini CLI's individual sign-in is gone and Codex isn't installed
+  (#124).
+
 ## 2026-12-06
 
 MCP Tasks (v0.3 T02):

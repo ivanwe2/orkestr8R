@@ -35,13 +35,15 @@
 </p>
 
 > [!NOTE]
-> **v0.2.1 is out (November 2026): compare models on real work, and checks you can trust with
-> jobs in parallel.** On top of v0.2.0 (several models, in the background): the same order on
-> several roles side by side, a dollar budget, `ork recheck`, what delegating saved you, and a
-> fix for checks that could run another job's build. Most of it was written by a local model and
-> three cloud ones through ork itself ([docs/dogfood/v0.3.md](docs/dogfood/v0.3.md)). Downloads
-> for Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases).
-> Next: MCP (v0.3, #27). Every idea is in [docs/ideas.md](docs/ideas.md).
+> **v0.3.0 is out (December 2026): your agent delegates through MCP.** `ork init --agent claude`
+> registers ork's MCP tools with Claude Code (or Codex, Gemini CLI, OpenCode) and writes the
+> delegation rules; with MCP Tasks, a delegated job comes back by itself when it ends. Also the
+> escalation ladder, `ork eval` with a first suite, and `ork refresh`. A fresh Claude Code
+> session, given only that setup, delegated two orders to a local model and applied them. Much of
+> it was written by a local Qwen and its cloud twin through ork itself
+> ([docs/dogfood/v0.3.md](docs/dogfood/v0.3.md)). Downloads for Linux and Windows are on the
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases). Every idea is in
+> [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 

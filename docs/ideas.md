@@ -20,6 +20,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **Keep `ork init --agent`'s `.ork-backup` files out of git** (from the dogfood) | Small: add `*.ork-backup` to `.git/info/exclude` when a backup is written inside the repo. | #125 |
 | **ork picks the role itself**, not the chief: local while the box is up, the cloud twin when it is down or busy, both for a ranking | Worth discussing. A pool of roles in the config and `--role auto`: skip a server that is down, prefer a free slot, weigh the scoreboard per `kind` within a `max_cost`; the escalation ladder (T04) then climbs from there. Today the chief juggles roles, box state and the memory limit by hand. | #115 |
 
 ### 2026-11-29
