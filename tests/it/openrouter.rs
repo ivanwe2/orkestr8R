@@ -1,100 +1,16 @@
 //! The OpenRouter catalog (v0.4 T01): prices and the Intelligence Index, cached for a day, and what
 //! they say about each role.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-use axum::Router;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
 use orkestr8r::openrouter::Catalog;
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 use crate::support::cli::run_cli;
+use crate::support::fake_openrouter::{CITATION, FakeOpenRouter};
 use crate::support::workspace::{Workspace, json_lines};
-
-const CITATION: &str =
-    "Source: Artificial Analysis (artificialanalysis.ai) via OpenRouter (openrouter.ai/rankings).";
-
-#[derive(Default)]
-struct Hits {
-    models: AtomicUsize,
-    benchmarks: AtomicUsize,
-    /// The `Authorization` header of the last /benchmarks request.
-    auth: std::sync::Mutex<Option<String>>,
-}
-
-struct FakeOpenRouter {
-    url: String,
-    hits: Arc<Hits>,
-}
-
-impl FakeOpenRouter {
-    /// Serves /models and /benchmarks, or answers 500 to both when `fail`.
-    async fn start(fail: bool) -> Self {
-        let hits = Arc::new(Hits::default());
-        let app = Router::new()
-            .route("/api/v1/models", get(models))
-            .route("/api/v1/benchmarks", get(benchmarks))
-            .with_state((hits.clone(), fail));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self {
-            url: format!("http://{addr}/api/v1"),
-            hits,
-        }
-    }
-
-    fn models(&self) -> usize {
-        self.hits.models.load(Ordering::SeqCst)
-    }
-
-    fn benchmarks(&self) -> usize {
-        self.hits.benchmarks.load(Ordering::SeqCst)
-    }
-}
-
-async fn models(State((hits, fail)): State<(Arc<Hits>, bool)>) -> Response {
-    hits.models.fetch_add(1, Ordering::SeqCst);
-    if fail {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    axum::Json(json!({ "data": [
-        { "id": "qwen/qwen4-35b-a3b", "canonical_slug": "qwen/qwen4-35b-a3b-20261203",
-          "pricing": { "prompt": "0.0000001", "completion": "0.0000008" } },
-        { "id": "qwen/qwen4-max", "pricing": { "prompt": "0.000001", "completion": "0.000005" } },
-    ]}))
-    .into_response()
-}
-
-async fn benchmarks(State((hits, fail)): State<(Arc<Hits>, bool)>, headers: HeaderMap) -> Response {
-    hits.benchmarks.fetch_add(1, Ordering::SeqCst);
-    *hits.auth.lock().unwrap() = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    if fail {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-    axum::Json(json!({
-        "data": [
-            { "model_permaslug": "qwen/qwen4-35b-a3b-20261203", "intelligence_index": 25 },
-            { "model_permaslug": "qwen/qwen4-max-20260901", "intelligence_index": 30 },
-            { "model_permaslug": "qwen/qwen4-max-20261115", "intelligence_index": 43 },
-            // Not a date after the name: another model, never the max's row.
-            { "model_permaslug": "qwen/qwen4-max-preview-20261001", "intelligence_index": 99 },
-        ],
-        "meta": { "as_of": "2026-12-07T12:00:32Z", "citation": CITATION },
-    }))
-    .into_response()
-}
 
 /// A local grunt with a benchmark, a local role without one, and two roles on OpenRouter.
 fn config_json() -> Value {

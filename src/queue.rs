@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::ServerConfig;
@@ -111,7 +112,7 @@ pub struct Queue {
 }
 
 /// Whether a server could start a job now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Free {
     /// A slot is free and nobody is ahead.
     pub free: bool,

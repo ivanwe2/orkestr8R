@@ -40,6 +40,8 @@ ork recheck JOB [--check "CMD"]…          run a finished job's checks again in
                                          the report and status follow, marked `rechecked`
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
                                          in its worktree, then run its checks again; a conflict changes nothing
+ork route [--kind KIND]                    where an order with no role would go now (routing.pool), and why;
+                                           creates nothing
 ork guide                                  the guide for AI agents (this file is the one for people)
 ork mcp                                    the MCP server over stdio: agents start it to delegate through tools (MCP tools below)
 ork eval [--suite DIR] --role A [--role B…] [--task NAME…] [--keep]
@@ -194,6 +196,7 @@ examples below leave `ts` out after the first two.
 | `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
 | `slot` | got a slot after waiting: `server`, `waited_s` |
 | `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
+| `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
@@ -234,8 +237,9 @@ examples below leave `ts` out after the first two.
   ended and what it asked; its budget is its role's `max_cost`. `ork run` in the foreground, and
   `ork wait` and `ork status` on the first job's id, follow the ladder to the last rung and end
   with its result, with `data.escalated`: the ids it climbed through.
-- **`role`** (`--role`): the role that runs it, a name in the config's `roles`; `grunt` when left
-  out. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
+- **`role`** (`--role`): the role that runs it, a name in the config's `roles`, or `auto`. Left
+  out (or `auto`), with a `routing.pool` in the config, ork picks it (Routing, below); with no
+  pool, `grunt`. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
   fast), grunt (the big local model) and mercenary (a paid cloud model) are suggested names, not
   built in. The job's `state.json` records the role and the model and server it resolved to, and the
   report says `role`.
@@ -337,6 +341,29 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     (not `model`, `messages`, `tools`, `tool_choice` or `stream`). Only your own file (or `ORK_CONFIG`) sets
     it: it's sent with your API key, so a repo's `ork.json` can't (it's dropped with a warning).
 - `allow_commands`: what checks and the grunt may run (see The order).
+
+**Routing** (`routing.pool`, v0.4). An order with no role, or `role: auto` (`--role auto`, or an
+`ork_delegate` without `role`), goes to a role from the pool, by a fixed rule:
+1. Of the pool's roles, those that are **up**: a cloud role when its `key_env` is set (never
+   probed); a local one when its server answers `GET /models` within 2 s and lists the model.
+2. Of those, the ones that are **free**: a server with no limit always is; one with a limit when a
+   slot is free and no job waits for it.
+3. The **cheapest** of those: a local server's roles cost nothing, a cloud role a typical job at
+   its OpenRouter price (Strength and price, below); ties go to the stronger model, then to the
+   pool's order. So the local model takes the order when it's idle, and the cheapest cloud role
+   when it's busy or off.
+4. When every role that is up is busy, the order waits for the cheapest of them. When none is up,
+   it's an error that says why for each, and no job is made.
+
+The pick goes in a `routed` event (after `start`), the human line (`routed to twin: the cheapest
+free role (~$0.02 a job); grunt busy (1 running, 0 waiting)`), the job's `state.json`
+(`routed`: the reason) and `ork status`. Routing to a server with a limit writes a claim in the
+state dir (`queue/v1/<server>/claims/`) that the job's worker holds until it has its slot, so two
+orders routed at once don't both take the local model. `ork route [--kind KIND]` shows the pool as
+routing sees it now, and the pick, without making a job; `result.data`: `pick`, `reason`,
+`roles[]` (`role`, `up`, `detail`, `queue`, `price`, `strength`, `skipped`). Only your own file
+sets `routing.pool` (a repo's is dropped with `routing_ignored`): it decides where your orders
+go, paid roles included. A comparison (`--role A --role B`) and `ork ask` aren't routed.
 
 **Strength and price** (`ork models`). When a role is on OpenRouter or has a `benchmark`, ork
 fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intelligence Index

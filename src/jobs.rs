@@ -83,6 +83,9 @@ pub struct JobState {
     /// The job started again from this one, on the next role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalated_to: Option<String>,
+    /// Why routing picked its role (v0.4); `None` when the order named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed: Option<String>,
 }
 
 /// What a job started from, which decides how it lands (`ork apply`).
@@ -210,6 +213,7 @@ impl JobStore {
             group: None,
             escalated_from: None,
             escalated_to: None,
+            routed: None,
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;
@@ -387,6 +391,13 @@ impl JobStore {
 
     /// Points the job's base at `sha` (after `ork refresh` merged newer work into its branch), so
     /// `ork diff` shows only the job's own changes on top of what it was merged with.
+    /// Records why routing picked the job's role.
+    pub fn set_routed(&self, id: &str, reason: &str) -> anyhow::Result<()> {
+        let mut state = self.load_raw(id)?;
+        state.routed = Some(reason.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
+    }
+
     pub fn set_base_sha(&self, id: &str, sha: &str) -> anyhow::Result<JobState> {
         let mut state = self.load_raw(id)?;
         state.base_sha = sha.to_string();
