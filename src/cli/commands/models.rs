@@ -1,4 +1,5 @@
-//! `ork models`: which model does each role, on which server; `--test` sends each a tiny request.
+//! `ork models`: which model does each role, on which server, how strong and what a job costs;
+//! `--test` sends each a tiny request.
 
 use clap::Args;
 use serde::Serialize;
@@ -6,13 +7,18 @@ use serde_json::json;
 
 use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
+use crate::events::OrkEvent;
 use crate::model::{ChatRequest, ModelClient, WireMessage};
+use crate::openrouter::{Catalog, RoleFacts};
 
 #[derive(Debug, Args)]
 pub struct ModelsArgs {
     /// Send each role's model a tiny request and report the speed
     #[arg(long)]
     pub test: bool,
+    /// Fetch the benchmarks and prices from OpenRouter now, not from the day's cache
+    #[arg(long)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +32,9 @@ struct RoleLine {
     key_set: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<bool>,
+    /// Its strength (the Intelligence Index), the price of a typical job, the benchmark row.
+    #[serde(flatten)]
+    facts: RoleFacts,
     #[serde(skip_serializing_if = "Option::is_none")]
     test: Option<TestResult>,
 }
@@ -48,6 +57,15 @@ struct TestResult {
 pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandResult> {
     let loaded = load_config(ctx)?;
     let config = &loaded.config;
+    let catalog = Catalog::load(&ctx.env, config, args.refresh).await;
+    for message in catalog.warnings {
+        ctx.emit(OrkEvent::Warning {
+            code: "openrouter_stale".into(),
+            message,
+        });
+    }
+    let catalog = catalog.catalog;
+    let strengths = catalog.benchmarks.is_some();
     let mut lines = Vec::new();
 
     for name in config.roles.keys() {
@@ -84,6 +102,20 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             Some(false) => human += "  thinking off",
             None => {}
         }
+        let facts = catalog.facts(config, role);
+        if strengths {
+            match facts.strength {
+                Some(strength) => human += &format!("  strength {strength:.0}"),
+                None => human += "  strength -",
+            }
+        }
+        if let Some(price) = facts.price {
+            human += &if price == 0.0 {
+                "  free".to_string()
+            } else {
+                format!("  ~{}/job", crate::stats::money(price))
+            };
+        }
         match &test {
             Some(TestResult {
                 ok: true,
@@ -104,6 +136,11 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             _ => {}
         }
         ctx.say(&human);
+        if strengths && facts.strength.is_none() && role.benchmark.is_none() {
+            ctx.note(&format!(
+                "  set roles.{name}.benchmark to an OpenRouter model id for its strength"
+            ));
+        }
 
         lines.push(RoleLine {
             role: name.clone(),
@@ -113,6 +150,7 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             model: role.model.clone(),
             key_set: client.has_key(),
             thinking: role.thinking,
+            facts,
             test,
         });
     }
@@ -142,7 +180,26 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             "default": default,
         }));
     }
-    let data = json!({ "roles": lines, "servers": servers });
+    // The scores' source, as OpenRouter's terms ask.
+    let benchmarks = catalog.benchmarks.as_ref().map(|b| {
+        ctx.say(&format!(
+            "strength: the Intelligence Index{}. {}",
+            b.as_of
+                .as_deref()
+                .map(|d| format!(" as of {}", d.get(..10).unwrap_or(d)))
+                .unwrap_or_default(),
+            b.citation.as_deref().unwrap_or("Source: OpenRouter.")
+        ));
+        json!({ "as_of": b.as_of, "citation": b.citation, "fetched_at": b.fetched_at })
+    });
+    if catalog.prices.is_some() {
+        ctx.say(&format!(
+            "~/job: a typical job ({}k tokens in, {}k out) at the OpenRouter price",
+            crate::openrouter::TYPICAL_TOKENS_IN / 1000.0,
+            crate::openrouter::TYPICAL_TOKENS_OUT / 1000.0
+        ));
+    }
+    let data = json!({ "roles": lines, "servers": servers, "benchmarks": benchmarks });
     Ok(if failed == 0 {
         CommandResult::ok_with(data)
     } else {
