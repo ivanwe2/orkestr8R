@@ -292,3 +292,158 @@ fn the_next_order_tells_of_the_attempt_and_drops_the_budget() {
         )
     );
 }
+
+// --- v0.4 T05: climbing by strength ---------------------------------------------------------
+
+use crate::support::fake_openrouter::FakeOpenRouter;
+
+/// Three local roles in a pool: `grunt` and `twin` score 25 (the 35B), `max` 43; each on its own
+/// fake server (`max_url` overrides max's, to have it down). `grunt` gets `grunt_extra`'s keys.
+async fn pool_workspace(
+    grunt: Script,
+    twin: Script,
+    max: Script,
+    grunt_extra: Value,
+    max_down: bool,
+) -> (
+    Workspace,
+    Vec<FakeModelServer>,
+    FakeOpenRouter,
+    orkestr8r::env::Env,
+) {
+    let servers = vec![
+        FakeModelServer::with_models(grunt, &["small"]).await,
+        FakeModelServer::with_models(twin, &["small-twin"]).await,
+        FakeModelServer::with_models(max, &["big"]).await,
+    ];
+    let prices = FakeOpenRouter::start(false).await;
+    let mut grunt_role =
+        json!({ "server": "box", "model": "small", "benchmark": "qwen/qwen4-35b-a3b" });
+    for (key, value) in grunt_extra.as_object().unwrap() {
+        grunt_role[key] = value.clone();
+    }
+    let max_url = if max_down {
+        "http://127.0.0.1:1/v1".to_string()
+    } else {
+        servers[2].base_url()
+    };
+    let ws = Workspace::with_config(json!({
+        "servers": {
+            "box": { "url": servers[0].base_url() },
+            "box2": { "url": servers[1].base_url() },
+            "box3": { "url": max_url },
+        },
+        "roles": {
+            "grunt": grunt_role,
+            "twin": { "server": "box2", "model": "small-twin", "benchmark": "qwen/qwen4-35b-a3b" },
+            "max": { "server": "box3", "model": "big", "benchmark": "qwen/qwen4-max" },
+        },
+        "routing": { "pool": ["grunt", "twin", "max"] },
+        "allow_commands": ["git grep"],
+    }));
+    ws.write("src/calc.rs", CALC);
+    ws.commit("initial");
+    let env = ws
+        .env
+        .clone()
+        .with("ORK_OPENROUTER_URL", prices.url.clone())
+        .with("OPENROUTER_API_KEY", "k");
+    (ws, servers, prices, env)
+}
+
+fn escalated(stdout: &str) -> Option<Value> {
+    json_lines(stdout)
+        .into_iter()
+        .find(|e| e["event"] == "escalated")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_a_pool_a_failed_job_climbs_past_its_twin_to_a_stronger_role() {
+    let (ws, _servers, _prices, env) =
+        pool_workspace(lazy(), passing(), passing(), json!({}), false).await;
+
+    let out = run_cli(&run_args(&["--escalate", "--role", "grunt"]), &ws.repo, env).await;
+
+    assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    let climb = escalated(&out.stdout).unwrap_or_else(|| panic!("no climb: {}", out.stdout));
+    assert_eq!(climb["role"], "max", "the twin is as strong: not a rung");
+    assert!(
+        climb["reason"]
+            .as_str()
+            .unwrap()
+            .contains("stronger: 25 → 43"),
+        "{climb}"
+    );
+    assert_eq!(json_lines(&out.stdout).last().unwrap()["status"], "passed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn escalate_to_wins_over_strength() {
+    let (ws, _servers, _prices, env) = pool_workspace(
+        lazy(),
+        passing(),
+        passing(),
+        json!({ "escalate_to": "twin" }),
+        false,
+    )
+    .await;
+
+    let out = run_cli(&run_args(&["--escalate", "--role", "grunt"]), &ws.repo, env).await;
+
+    assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    assert_eq!(escalated(&out.stdout).unwrap()["role"], "twin");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_role_with_no_strength_climbs_only_by_escalate_to() {
+    let (ws, _servers, _prices, env) = pool_workspace(
+        lazy(),
+        passing(),
+        passing(),
+        json!({ "benchmark": null }),
+        false,
+    )
+    .await;
+
+    let out = run_cli(&run_args(&["--escalate", "--role", "grunt"]), &ws.repo, env).await;
+
+    assert_eq!(
+        out.code,
+        exit::CHECKS_FAILED,
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(escalated(&out.stdout).is_none(), "{}", out.stdout);
+    assert!(
+        json_lines(&out.stdout)
+            .iter()
+            .any(|e| e["code"] == "no_climb"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_stronger_up_means_no_climb() {
+    let (ws, _servers, _prices, env) =
+        pool_workspace(lazy(), passing(), passing(), json!({}), true).await;
+
+    let out = run_cli(&run_args(&["--escalate", "--role", "grunt"]), &ws.repo, env).await;
+
+    assert_eq!(
+        out.code,
+        exit::CHECKS_FAILED,
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(escalated(&out.stdout).is_none(), "{}", out.stdout);
+    assert!(
+        json_lines(&out.stdout)
+            .iter()
+            .any(|e| e["code"] == "no_climb"),
+        "{}",
+        out.stdout
+    );
+}

@@ -205,6 +205,53 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
     }
 }
 
+/// Where a failed job of `failed` climbs when its role has no `escalate_to` (v0.4 T05): the
+/// cheapest role in the pool that is up and stronger than `failed` by the Intelligence Index, ties
+/// to the stronger, then the pool's order. A step in strength, not the next name in a list: a local
+/// model and its cloud twin score the same, so the twin isn't a rung. Free doesn't matter: a climb
+/// waits for its slot if it has to. `None` when `failed` has no strength or nothing stronger is
+/// up. Returns the role and the two strengths.
+pub async fn climb_target(
+    config: &OrkConfig,
+    env: &Env,
+    failed: &str,
+) -> Option<(String, f64, f64)> {
+    let catalog = Catalog::load(env, config, false).await.catalog;
+    let strength = |name: &str| {
+        config
+            .roles
+            .get(name)
+            .and_then(|role| catalog.facts(config, role).strength)
+    };
+    let from = strength(failed)?;
+    let stronger: Vec<String> = config
+        .routing
+        .pool
+        .iter()
+        .filter(|name| strength(name).is_some_and(|s| s > from))
+        .cloned()
+        .collect();
+    let up = probe_all(config, &stronger, env).await;
+    let price = |name: &str| {
+        config
+            .roles
+            .get(name)
+            .and_then(|role| catalog.facts(config, role).price)
+            .unwrap_or(f64::INFINITY)
+    };
+    // `stronger` is in pool order, and the sort is stable: ties keep it.
+    let mut candidates: Vec<&String> = stronger.iter().filter(|name| up[*name].up).collect();
+    candidates.sort_by(|a, b| {
+        price(a).total_cmp(&price(b)).then(
+            strength(b)
+                .unwrap_or(0.0)
+                .total_cmp(&strength(a).unwrap_or(0.0)),
+        )
+    });
+    let to = candidates.first()?;
+    Some(((*to).clone(), from, strength(to)?))
+}
+
 /// Marks the role's server as taken by job `id` until its worker holds the claim (`queue`).
 /// Nothing to do for a server with no limit.
 pub fn claim(
