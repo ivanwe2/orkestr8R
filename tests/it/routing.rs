@@ -201,7 +201,7 @@ async fn an_idle_local_model_is_picked_first() {
     let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
     let pool = pool(&server.base_url(), true).await;
 
-    let decision = routing::decide(&pool.config, &pool.env, None).await;
+    let decision = routing::decide(&pool.config, &pool.env, None, &[]).await;
 
     let routed = decision.pick.expect("a pick");
     assert_eq!(routed.role, "grunt");
@@ -219,7 +219,7 @@ async fn a_busy_local_model_sends_the_order_to_the_cheapest_cloud_role() {
         .await
         .unwrap();
 
-    let decision = routing::decide(&pool.config, &pool.env, None).await;
+    let decision = routing::decide(&pool.config, &pool.env, None, &[]).await;
 
     let routed = decision.pick.expect("a pick");
     assert_eq!(routed.role, "twin", "{routed:?}");
@@ -233,7 +233,7 @@ async fn a_busy_local_model_sends_the_order_to_the_cheapest_cloud_role() {
 async fn a_local_model_that_is_down_sends_it_to_the_cloud() {
     let pool = pool("http://127.0.0.1:1/v1", true).await;
 
-    let routed = routing::decide(&pool.config, &pool.env, None)
+    let routed = routing::decide(&pool.config, &pool.env, None, &[])
         .await
         .pick
         .expect("a pick");
@@ -250,7 +250,7 @@ async fn a_local_model_that_is_down_sends_it_to_the_cloud() {
 async fn nothing_up_is_an_error_that_says_why() {
     let pool = pool("http://127.0.0.1:1/v1", false).await;
 
-    let decision = routing::decide(&pool.config, &pool.env, None).await;
+    let decision = routing::decide(&pool.config, &pool.env, None, &[]).await;
 
     assert!(decision.pick.is_none());
     let error = decision.error.unwrap();
@@ -272,7 +272,7 @@ async fn a_claim_sends_the_next_order_elsewhere() {
     // An order routed to the local model a moment ago, whose worker hasn't got its slot yet.
     routing::claim(&pool.config, "grunt", &pool.env, pool.state.path(), "abcd").unwrap();
 
-    let routed = routing::decide(&pool.config, &pool.env, None)
+    let routed = routing::decide(&pool.config, &pool.env, None, &[])
         .await
         .pick
         .expect("a pick");
@@ -291,7 +291,7 @@ async fn when_every_role_up_is_busy_it_waits_for_the_cheapest() {
         .await
         .unwrap();
 
-    let routed = routing::decide(&pool.config, &pool.env, None)
+    let routed = routing::decide(&pool.config, &pool.env, None, &[])
         .await
         .pick
         .expect("a pick");
@@ -299,6 +299,77 @@ async fn when_every_role_up_is_busy_it_waits_for_the_cheapest() {
     assert_eq!(routed.role, "grunt");
     assert!(routed.reason.contains("busy"), "{}", routed.reason);
     drop(slot);
+}
+
+// --- T04: your own record on the kind ---------------------------------------------------------
+
+use orkestr8r::orders::JobStatus;
+
+/// A finished job of `kind` on `role`, with the report's `status`.
+fn record(role: &str, kind: &str, status: JobStatus) -> orkestr8r::stats::JobRecord {
+    let mut job = crate::stats::job("m", Some(kind), status, 0, status);
+    job.state.role = Some(role.to_string());
+    job
+}
+
+#[tokio::test]
+async fn a_role_that_keeps_failing_a_kind_is_skipped_for_it() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let pool = pool(&server.base_url(), true).await;
+    let mut records: Vec<orkestr8r::stats::JobRecord> = (0..3)
+        .map(|_| record("grunt", "test", JobStatus::Passed))
+        .collect();
+    records.extend((0..9).map(|_| record("grunt", "test", JobStatus::FailedChecks)));
+
+    let decision = routing::decide(&pool.config, &pool.env, Some("test"), &records).await;
+
+    let routed = decision.pick.expect("a pick");
+    assert_eq!(routed.role, "twin", "{routed:?}");
+    assert_eq!(why(&routed, "grunt"), "record: 3/12 passed on test");
+
+    // Another kind: the record says nothing about it.
+    let decision = routing::decide(&pool.config, &pool.env, Some("docs"), &records).await;
+    assert_eq!(decision.pick.expect("a pick").role, "grunt");
+}
+
+#[tokio::test]
+async fn nine_jobs_are_too_few_to_skip_a_role() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let pool = pool(&server.base_url(), true).await;
+    let records: Vec<orkestr8r::stats::JobRecord> = (0..9)
+        .map(|_| record("grunt", "test", JobStatus::FailedChecks))
+        .collect();
+
+    let decision = routing::decide(&pool.config, &pool.env, Some("test"), &records).await;
+
+    assert_eq!(decision.pick.expect("a pick").role, "grunt");
+}
+
+#[tokio::test]
+async fn a_poor_record_on_every_role_up_is_ignored_with_a_warning() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let mut pool = pool(&server.base_url(), true).await;
+    pool.config.routing.pool = vec!["grunt".into(), "twin".into()];
+    let records: Vec<orkestr8r::stats::JobRecord> = (0..12)
+        .flat_map(|_| {
+            [
+                record("grunt", "test", JobStatus::FailedChecks),
+                record("twin", "test", JobStatus::FailedChecks),
+            ]
+        })
+        .collect();
+
+    let decision = routing::decide(&pool.config, &pool.env, Some("test"), &records).await;
+
+    assert_eq!(decision.pick.expect("a pick").role, "grunt");
+    assert!(
+        decision
+            .warnings
+            .iter()
+            .any(|(code, _)| *code == "routing_record_ignored"),
+        "{:?}",
+        decision.warnings
+    );
 }
 
 fn passing_script() -> Script {

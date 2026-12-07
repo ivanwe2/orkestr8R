@@ -25,7 +25,7 @@ use crate::config::{OrkConfig, ServerConfig};
 use crate::env::Env;
 use crate::openrouter::Catalog;
 use crate::queue::{self, Free, Queue};
-use crate::stats::{Place, money};
+use crate::stats::{GroupBy, Place, Scoreboard, money};
 
 /// The role name that asks for routing; an order with no role asks for it too.
 pub const AUTO: &str = "auto";
@@ -66,6 +66,10 @@ pub struct Seen {
     /// Why it wasn't picked; `None` for the pick.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
+    /// Its own record on the order's kind (`3/12 passed on test`); `None` without a kind or
+    /// without finished jobs of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
 }
 
 impl Seen {
@@ -81,13 +85,21 @@ pub struct Decision {
     pub pick: Option<Routed>,
     pub error: Option<String>,
     pub roles: Vec<Seen>,
-    /// From fetching the benchmarks and prices (`openrouter_stale`).
-    pub warnings: Vec<String>,
+    /// Things people should know: a warning code and its message (fetching the benchmarks and
+    /// prices, `openrouter_stale`; a record ignored, `routing_record_ignored`).
+    pub warnings: Vec<(&'static str, String)>,
 }
 
 /// Picks a role from `routing.pool` for an order of `kind` (T04 uses it). Asks each role's
 /// server whether it's up (local ones only), reads its queue, and the day's prices and strengths.
-pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decision {
+/// `records` are the finished jobs (`known_records`): a role's own record on `kind` can rule it
+/// out.
+pub async fn decide(
+    config: &OrkConfig,
+    env: &Env,
+    kind: Option<&str>,
+    records: &[crate::stats::JobRecord],
+) -> Decision {
     let pool = &config.routing.pool;
     let catalog = Catalog::load(env, config, false).await;
     let up = probe_all(config, pool, env).await;
@@ -111,9 +123,50 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
                 price: facts.price,
                 strength: facts.strength,
                 skipped: None,
+                record: None,
             }
         })
         .collect();
+
+    // Your own record (T04): a role that keeps failing this kind of order is skipped for it.
+    let mut ruled_out: Vec<bool> = vec![false; roles.len()];
+    let mut warnings: Vec<(&'static str, String)> = catalog
+        .warnings
+        .into_iter()
+        .map(|w| ("openrouter_stale", w))
+        .collect();
+    if let Some(kind) = kind {
+        let board = Scoreboard::from_jobs(records, GroupBy::Role, Some(kind));
+        for (i, seen) in roles.iter_mut().enumerate() {
+            let Some(row) = board
+                .rows
+                .iter()
+                .find(|row| row.key == seen.role && row.kind.as_deref() == Some(kind))
+            else {
+                continue;
+            };
+            seen.record = Some(format!(
+                "{}/{} passed on {kind}",
+                (row.passed.unwrap_or(1.0) * row.n as f64).round() as u32,
+                row.n
+            ));
+            if row.n >= config.routing.min_jobs
+                && row.passed.unwrap_or(1.0) < config.routing.min_pass_rate
+            {
+                ruled_out[i] = true;
+            }
+        }
+        // Skipping them all would leave nothing: the record is ignored, and said so.
+        let any_up = roles.iter().any(|s| s.up);
+        let any_left = roles.iter().enumerate().any(|(i, s)| s.up && !ruled_out[i]);
+        if any_up && !any_left {
+            ruled_out.fill(false);
+            warnings.push((
+                "routing_record_ignored",
+                format!("every role that is up has a poor record on {kind}; picked by price"),
+            ));
+        }
+    }
 
     // The order of preference: price (unknown last), then strength (unknown last), then the pool.
     let mut order: Vec<usize> = (0..roles.len()).collect();
@@ -128,12 +181,14 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
     let picked = order
         .iter()
         .copied()
+        .filter(|&i| !ruled_out[i])
         .find(|&i| roles[i].free())
         .map(|i| (i, true))
         .or_else(|| {
             order
                 .iter()
                 .copied()
+                .filter(|&i| !ruled_out[i])
                 .find(|&i| roles[i].up)
                 .map(|i| (i, false))
         });
@@ -147,7 +202,7 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
             pick: None,
             error: Some(format!("no role in routing.pool is up: {}", why.join(", "))),
             roles,
-            warnings: catalog.warnings,
+            warnings,
         };
     };
 
@@ -158,6 +213,8 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
         }
         seen.skipped = Some(if !seen.up {
             format!("not up ({})", seen.detail)
+        } else if ruled_out[i] {
+            format!("record: {}", seen.record.as_deref().unwrap_or_default())
         } else if let Some(q) = seen.queue.filter(|q| !q.free) {
             format!("busy ({} running, {} waiting)", q.running, q.waiting)
         } else if seen.price.unwrap_or(f64::INFINITY) > chosen.price.unwrap_or(f64::INFINITY) {
@@ -201,7 +258,7 @@ pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decis
         }),
         error: None,
         roles,
-        warnings: catalog.warnings,
+        warnings,
     }
 }
 
@@ -250,6 +307,38 @@ pub async fn climb_target(
     });
     let to = candidates.first()?;
     Some(((*to).clone(), from, strength(to)?))
+}
+
+/// The finished jobs of `repo` (when given) and of every repo that has run a job on this machine
+/// (`jobs::known_repos`), each repo once: what [`decide`] judges the roles by. A repo that can't
+/// be read is skipped, not an error.
+pub fn known_records(env: &Env, repo: Option<&std::path::Path>) -> Vec<crate::stats::JobRecord> {
+    let mut repos: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(repo) = repo.filter(|repo| repo.is_dir()) {
+        repos.push(repo.to_path_buf());
+    }
+    if let Some(state_dir) = queue::state_dir(env) {
+        for repo in crate::jobs::known_repos(&state_dir) {
+            if repo.is_dir() && !repos.iter().any(|r| r == &repo) {
+                repos.push(repo);
+            }
+        }
+    }
+    let mut records = Vec::new();
+    for repo in &repos {
+        let store = crate::jobs::JobStore::new(repo);
+        let Ok(jobs) = store.list() else {
+            continue;
+        };
+        for job in jobs {
+            records.push(crate::stats::JobRecord {
+                order: store.load_order(&job.id).ok(),
+                report: store.load_report(&job.id).ok().flatten(),
+                state: job,
+            });
+        }
+    }
+    records
 }
 
 /// Marks the role's server as taken by job `id` until its worker holds the claim (`queue`).

@@ -31,11 +31,26 @@ pub struct OrkConfig {
 }
 
 /// Routing (v0.4): the roles ork picks from for an order that names none.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoutingConfig {
     /// Role names. Empty: an order with no role runs on `grunt`, as before.
     pub pool: Vec<String>,
+    /// A role with at least this many finished jobs of a kind (T04) is judged on them: a pass rate
+    /// under [`Self::min_pass_rate`] over them skips the role for that kind of order.
+    pub min_jobs: u32,
+    /// ...and a pass rate under this, over them, is skipped for that kind.
+    pub min_pass_rate: f64,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            pool: vec![],
+            min_jobs: 10,
+            min_pass_rate: 0.5,
+        }
+    }
 }
 
 /// The chief's prices, in US dollars per million tokens, for what delegating saved.
@@ -480,6 +495,9 @@ impl OrkConfig {
             } else if self.routing.pool[..i].contains(name) {
                 problems.push(format!("routing.pool: \"{name}\" is given twice"));
             }
+        }
+        if !(0.0..=1.0).contains(&self.routing.min_pass_rate) {
+            problems.push("routing.min_pass_rate: must be between 0 and 1".into());
         }
         for (name, role) in &self.roles {
             let path = format!("roles.{name}");

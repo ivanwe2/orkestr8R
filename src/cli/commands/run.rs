@@ -119,7 +119,13 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let mut routed = None;
     let mut routing_warnings = Vec::new();
     if routing_wanted && !config.routing.pool.is_empty() && problems.is_empty() {
-        let decision = crate::routing::decide(config, &ctx.env, order.kind.as_deref()).await;
+        let decision = crate::routing::decide(
+            config,
+            &ctx.env,
+            order.kind.as_deref(),
+            &crate::routing::known_records(&ctx.env, Some(&root)),
+        )
+        .await;
         routing_warnings = decision.warnings;
         match decision.pick {
             Some(pick) => {
@@ -196,11 +202,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .iter()
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
-    warnings.extend(
-        routing_warnings
-            .into_iter()
-            .map(|w| ("openrouter_stale", w)),
-    );
+    warnings.extend(routing_warnings);
     git.add_exclude(&root, ".ork/").await?;
     let head = git
         .head_sha(&root)
