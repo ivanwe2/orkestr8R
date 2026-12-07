@@ -25,6 +25,12 @@ fn config(local_url: &str) -> OrkConfig {
     .unwrap()
 }
 
+/// A refused connection: at once on Linux; on Windows, connecting to a closed port is retried for
+/// about two seconds, so the probe's timeout ends it first.
+fn refused(detail: &str) -> bool {
+    detail == "doesn't answer" || detail == "no answer in 2 s"
+}
+
 fn roles(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| n.to_string()).collect()
 }
@@ -60,7 +66,7 @@ async fn a_local_server_that_is_down_is_not_up() {
     let config = config("http://127.0.0.1:1/v1");
     let up = routing::probe_all(&config, &roles(&["grunt"]), &Env::default()).await;
     assert!(!up["grunt"].up);
-    assert_eq!(up["grunt"].detail, "doesn't answer");
+    assert!(refused(&up["grunt"].detail), "{:?}", up["grunt"]);
 }
 
 #[tokio::test]
