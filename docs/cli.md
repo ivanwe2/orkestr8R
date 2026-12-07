@@ -19,7 +19,7 @@ ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
-        [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach]
+        [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
@@ -247,9 +247,11 @@ examples below leave `ts` out after the first two.
   compare them. One job per role on one base (a snapshot is taken once), all in the background
   (`--detach` is implied): a `start` for each, then one `result`, status `queued`, with
   `data.jobs` (their states) and `data.group` (the first job's id, in each one's `group`). Wait
-  for them with `ork wait A B`, apply the best, discard the rest. Siblings give no `scope_overlap`
-  warning about each other, and on the scoreboard one discarded after a sibling was applied isn't
-  counted as rejected. A role given twice, or one not in `roles`, is a problem with the order.
+  for them with `ork wait A B`, apply the best, discard the rest. With `--wait` (and `--timeout S`),
+  `ork run` waits for them itself and ends with `ork wait`'s result (one `result` line, the
+  `start`s before it). Siblings give no `scope_overlap` warning about each other, and on the
+  scoreboard one discarded after a sibling was applied isn't counted as rejected. A role given
+  twice, or one not in `roles`, is a problem with the order.
 - **`kind`** (`--kind`): what kind of work it is, for the scoreboard (v0.2): `test`, `fix`, `feature`,
   `refactor`, `docs`, `chore` or `investigate` (a read-only order's default). Never sent to the model.
 - The limits are optional; the config's defaults fill them in.

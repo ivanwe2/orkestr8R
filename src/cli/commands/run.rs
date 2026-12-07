@@ -71,6 +71,12 @@ pub struct RunArgs {
     /// ork cancel)
     #[arg(long)]
     pub detach: bool,
+    /// With several roles: wait for every job of the comparison and end with ork wait's result
+    #[arg(long)]
+    pub wait: bool,
+    /// With --wait: give up after this many seconds and return the current state
+    #[arg(long, value_name = "SECONDS")]
+    pub timeout: Option<u64>,
     /// Where it starts: head (the last commit), worktree (a snapshot of your uncommitted work), or
     /// a job id to build on its work; left out: worktree when the checkout has uncommitted
     /// changes, else head
@@ -167,6 +173,15 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             Ok(_) => {}
         }
     }
+    if args.wait && args.roles.len() <= 1 {
+        problems.push(
+            "--wait is for several roles (--role A --role B): with one role, ork run already waits unless --detach"
+                .to_string(),
+        );
+    }
+    if args.timeout.is_some() && !args.wait {
+        problems.push("--timeout goes with --wait".to_string());
+    }
     if !problems.is_empty() {
         bail!("the order has problems:\n  {}", problems.join("\n  "));
     }
@@ -227,6 +242,8 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             base: &base,
             base_kind,
             base_job: base_job.as_deref(),
+            wait: args.wait,
+            timeout: args.timeout,
         };
         return run_group(ctx, &git, &root, &store, group, warnings).await;
     }
@@ -515,6 +532,8 @@ struct Group<'a> {
     base: &'a str,
     base_kind: Base,
     base_job: Option<&'a str>,
+    wait: bool,
+    timeout: Option<u64>,
 }
 
 /// `ork run` with several roles (#80): one job per role, the same order on the same base, side
@@ -608,6 +627,14 @@ async fn run_group(
         group.roles.join(", "),
         ids.join(" ")
     ));
+    if group.wait {
+        let args = super::follow::WaitArgs {
+            jobs: ids.iter().map(|id| id.to_string()).collect(),
+            any: false,
+            timeout: group.timeout,
+        };
+        return super::follow::wait(ctx, args).await;
+    }
     let states = jobs
         .iter()
         .map(|job| store.load(&job.id))

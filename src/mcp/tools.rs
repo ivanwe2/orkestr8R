@@ -330,6 +330,8 @@ impl OrkServer {
             escalate: false,
             // A tool call never waits for a job: ork_wait does, in short steps.
             detach: true,
+            wait: false,
+            timeout: None,
             base: args.base,
         };
         let ctx = self.context(Some(&stdin));
