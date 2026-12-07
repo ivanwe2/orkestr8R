@@ -106,8 +106,9 @@ work. `ork apply` lands it the way it started:
   refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
   laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
   kept. Review them, then commit.
-- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `branch`, `commit` (the new commit;
-  for a patch the job's own tip), `squash`, `files`.
+- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `landed` (`commit` or `uncommitted`),
+  `branch`, `commit` (the new commit; `null` when it landed uncommitted), `job_tip` (the job's own
+  last commit, on ork's branch), `squash`, `files`.
 
 **Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
 new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
@@ -432,8 +433,8 @@ agent keeps its MCP servers:
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers.ork` |
 | OpenCode | the repo's `opencode.json`, `mcp.ork` (`type: local`) |
 
-Only ork's entry changes, after a backup (`<file>.ork-backup`); a file that doesn't parse is left
-alone, and ork prints the entry to add. It also writes a short delegation rules block between
+Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the repo is kept out of
+git with a line in `.git/info/exclude`); a file that doesn't parse is left alone, and ork prints the entry to add. It also writes a short delegation rules block between
 `<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
 repo. Six tools, because every tool's description costs the agent

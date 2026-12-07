@@ -13,6 +13,21 @@ use anyhow::{Context, bail};
 use crate::orders::FileChange;
 use crate::process::{ProcessRunner, find};
 
+/// A merge that stopped on conflicts (and was undone): the files git couldn't merge, and its output.
+#[derive(Debug)]
+pub struct MergeConflict {
+    pub files: Vec<String>,
+    pub output: String,
+}
+
+impl std::fmt::Display for MergeConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "merge conflict: {}", self.output)
+    }
+}
+
+impl std::error::Error for MergeConflict {}
+
 #[derive(Debug, Clone)]
 pub struct Git {
     runner: ProcessRunner,
@@ -288,12 +303,14 @@ impl Git {
                 .output(root, &["merge", "--squash", "--end-of-options", branch])
                 .await?;
             if !merged.status.success() {
+                let files = self.conflicted(root).await;
                 // A squash merge leaves no MERGE_HEAD, so `merge --abort` can't undo it.
                 let _ = self.run(root, &["reset", "--merge"]).await;
-                bail!(
-                    "merge conflict: {}",
-                    combined(&merged.stdout, &merged.stderr).trim()
-                );
+                return Err(MergeConflict {
+                    files,
+                    output: combined(&merged.stdout, &merged.stderr).trim().to_string(),
+                }
+                .into());
             }
             self.run(root, &["commit", "-q", "-m", message]).await?;
         } else {
@@ -312,14 +329,30 @@ impl Git {
                 )
                 .await?;
             if !merged.status.success() {
+                let files = self.conflicted(root).await;
                 let _ = self.run(root, &["merge", "--abort"]).await;
-                bail!(
-                    "merge conflict: {}",
-                    combined(&merged.stdout, &merged.stderr).trim()
-                );
+                return Err(MergeConflict {
+                    files,
+                    output: combined(&merged.stdout, &merged.stderr).trim().to_string(),
+                }
+                .into());
             }
         }
         Ok(())
+    }
+
+    /// The files git couldn't merge, from `git diff --name-only --diff-filter=U` in `root`.
+    async fn conflicted(&self, root: &Path) -> Vec<String> {
+        self.run(root, &["diff", "--name-only", "--diff-filter=U"])
+            .await
+            .map(|out| {
+                out.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub async fn worktree_remove(&self, root: &Path, path: &Path) -> anyhow::Result<()> {

@@ -160,6 +160,7 @@ async fn setup_agents(ctx: &CliContext, picked: &[Agent], root: &Path) -> anyhow
     let claude = crate::process::find("claude", &ctx.env, root).is_some();
     let skills = skill::targets(&ctx.env, &ctx.cwd, Scope::User, Some(root))?;
     let mut out = Vec::new();
+    let mut backup_in_repo = false;
     for &agent in picked {
         let mut entry = json!({ "agent": agent.id() });
 
@@ -179,6 +180,9 @@ async fn setup_agents(ctx: &CliContext, picked: &[Agent], root: &Path) -> anyhow
                 };
                 match agents::register_in_file(&registration, root)? {
                     Registered::File(change) => {
+                        if change == agents::Change::Updated && path.starts_with(root) {
+                            backup_in_repo = true;
+                        }
                         let change = change_word(change);
                         ctx.say(&format!(
                             "{}: ork mcp {change} in {}",
@@ -203,7 +207,11 @@ async fn setup_agents(ctx: &CliContext, picked: &[Agent], root: &Path) -> anyhow
         }
 
         let rules = agents::rules_file(agent, root);
-        let change = change_word(agents::write_rules(&rules, root)?);
+        let written = agents::write_rules(&rules, root)?;
+        if written == agents::Change::Updated {
+            backup_in_repo = true;
+        }
+        let change = change_word(written);
         ctx.say(&format!(
             "{}: rules {change} in {}",
             agent.id(),
@@ -222,6 +230,12 @@ async fn setup_agents(ctx: &CliContext, picked: &[Agent], root: &Path) -> anyhow
             entry["skill"] = json!({ "path": target.path, "change": change.as_str() });
         }
         out.push(entry);
+    }
+    // Best effort: a repo without git (or git not on PATH) just doesn't get the line.
+    if backup_in_repo {
+        let _ = Git::new(ProcessRunner::new(ctx.env.clone()))
+            .add_exclude(root, "*.ork-backup")
+            .await;
     }
     Ok(Value::Array(out))
 }

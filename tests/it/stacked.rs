@@ -114,6 +114,8 @@ async fn the_parent_lands_first_then_the_child() {
     let (code, events, _) = ork(&ws, &["apply", &child]).await;
     assert_eq!(code, exit::OK, "{events:?}");
     assert_eq!(events.last().unwrap()["data"]["mode"], "merge");
+    assert_eq!(events.last().unwrap()["data"]["landed"], "commit");
+    assert!(events.last().unwrap()["data"]["commit"].is_string());
 
     let calc = read(&ws);
     assert!(calc.contains("Sum") && calc.contains("Mul"), "{calc}");
