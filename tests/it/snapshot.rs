@@ -200,6 +200,9 @@ async fn a_job_from_your_working_tree_lands_as_uncommitted_changes() {
     let data = &events.last().unwrap()["data"];
     assert_eq!(data["mode"], "patch");
     assert_eq!(data["files"], json!(["src/calc.rs"]));
+    assert!(data["commit"].is_null(), "{data}");
+    assert_eq!(data["landed"], "uncommitted");
+    assert_eq!(data["job_tip"].as_str().map(str::len), Some(40), "{data}");
     assert_eq!(
         read(&ws, "src/calc.rs"),
         format!("// mine\n{CALC}").replace(

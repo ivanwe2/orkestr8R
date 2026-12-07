@@ -11,7 +11,7 @@ they don't come back without it.
 ## Planned for v0.4 (docs/plan-v0.4.md)
 
 Routing (#115, T01–T05), the 500 about a broken tool call (#121, T06), `--wait` for a comparison
-(#109, T07), refusing a check that can't start (#130, T08), backups out of git (#125), refresh
+(#109, T07), refusing a check that can't start (#130, T08: already built since #57, closed), backups out of git (#125), refresh
 naming the conflicts (#128), apply saying what landed (#129) (T09), and OpenCode as the client
 without Tasks (#124, T11).
 

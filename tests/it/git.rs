@@ -193,6 +193,51 @@ async fn a_conflict_aborts_and_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_conflict_names_only_the_files_git_could_not_merge() {
+    for squash in [false, true] {
+        let repo = TempRepo::with_files(&[
+            ("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n"),
+            ("notes.txt", "a\nb\nc\nd\ne\nf\ng\n"),
+        ]);
+        let git = new_git();
+        let base = git.head_sha(&repo.path).await.unwrap();
+        let worktree = repo.path.join(".ork/worktrees/ab23");
+        git.worktree_add(&repo.path, &worktree, "ork/ab23", &base)
+            .await
+            .unwrap();
+
+        std::fs::write(
+            worktree.join("src/calc.rs"),
+            "pub fn one() -> i32 {\n    2\n}\n",
+        )
+        .unwrap();
+        std::fs::write(worktree.join("notes.txt"), "A\nb\nc\nd\ne\nf\ng\n").unwrap();
+        git.commit_all(&worktree, "on the branch", &[])
+            .await
+            .unwrap();
+
+        repo.write("src/calc.rs", "pub fn one() -> i32 {\n    3\n}\n");
+        repo.write("notes.txt", "a\nb\nc\nd\ne\nf\nG\n");
+        repo.commit("on main");
+
+        let err = git
+            .merge(&repo.path, "ork/ab23", squash, "ork(ab23)")
+            .await
+            .unwrap_err();
+
+        let conflict = err
+            .downcast_ref::<orkestr8r::git::MergeConflict>()
+            .expect("a MergeConflict");
+        assert_eq!(
+            conflict.files,
+            vec!["src/calc.rs".to_string()],
+            "squash={squash}"
+        );
+        assert!(git.is_clean(&repo.path).await.unwrap(), "squash={squash}");
+    }
+}
+
+#[tokio::test]
 async fn removing_the_worktree_and_the_branch() {
     let (repo, git, _, worktree) = repo_with_worktree("ab23").await;
     std::fs::write(worktree.join("dirty.txt"), "uncommitted\n").unwrap();

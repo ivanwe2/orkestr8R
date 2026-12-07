@@ -457,12 +457,15 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
             &commit[..commit.len().min(10)]
         )),
     }
-    // `commit`: the new commit, or for a patch the job's own tip (what was laid on).
+    // `commit`: the new commit, or null when it landed uncommitted (a patch); `job_tip`: the job's
+    // own last commit, on ork's branch; `landed`: `commit` or `uncommitted`.
     Ok(CommandResult::ok_with(json!({
         "job": id,
         "branch": current,
         "mode": mode,
-        "commit": commit,
+        "commit": if mode == "patch" { Value::Null } else { Value::String(commit) },
+        "job_tip": tip,
+        "landed": if mode == "patch" { "uncommitted" } else { "commit" },
         "squash": mode == "squash",
         "files": changed,
     })))
@@ -704,24 +707,15 @@ pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<Comm
     let worktree = store.worktree_path(id);
     let message = format!("ork({id}): merge {onto}");
     if let Err(err) = git.merge(&worktree, &onto_sha, false, &message).await {
-        // Name the files both sides changed: git's own merge output only says "fix conflicts".
-        let ours = git
-            .changed_paths(&root, &state.base_sha, &state.branch)
-            .await
+        // Name the files git couldn't merge: its own output only says "fix conflicts".
+        let files: Vec<String> = err
+            .downcast_ref::<crate::git::MergeConflict>()
+            .map(|c| c.files.clone())
             .unwrap_or_default();
-        let theirs = git
-            .changed_paths(&root, &state.base_sha, &onto_sha)
-            .await
-            .unwrap_or_default();
-        let both: Vec<&str> = ours
-            .iter()
-            .filter(|path| theirs.contains(path))
-            .map(String::as_str)
-            .collect();
-        let named = if both.is_empty() {
+        let named = if files.is_empty() {
             String::new()
         } else {
-            format!(" in {}", both.join(", "))
+            format!(" in {}", files.join(", "))
         };
         return Err(err.context(format!(
             "conflicted files{named}: nothing changed; to have a model resolve the conflict, ork run --base {id}"
