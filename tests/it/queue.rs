@@ -270,3 +270,77 @@ async fn two_runs_on_one_local_server_take_turns() {
     let call = kinds.iter().position(|k| *k == "call").unwrap();
     assert!(queued < slot && slot < call, "{kinds:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_slot_or_a_waiting_job_makes_a_server_busy() {
+    let state = TempDir::new().unwrap();
+    let queue = quick(state.path());
+    assert_eq!(
+        queue.is_free(1),
+        queue::Free {
+            free: true,
+            running: 0,
+            waiting: 0
+        }
+    );
+
+    let holder = queue
+        .acquire(1, "001-r-a", &CancellationToken::new(), |_| {})
+        .await
+        .unwrap();
+    let path = state.path().to_path_buf();
+    let cancel = CancellationToken::new();
+    let waiter_cancel = cancel.clone();
+    let waiter = tokio::spawn(async move {
+        quick(&path)
+            .acquire(1, "002-r-b", &waiter_cancel, |_| {})
+            .await
+            .is_ok()
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let busy = queue.is_free(1);
+    assert_eq!((busy.free, busy.running, busy.waiting), (false, 1, 1));
+    // With two slots, one is free, but someone is ahead: still not free.
+    assert!(!queue.is_free(2).free);
+
+    cancel.cancel();
+    let _ = waiter.await;
+    drop(holder);
+    assert!(queue.is_free(1).free);
+}
+
+#[tokio::test]
+async fn a_claim_makes_a_server_busy_until_its_job_takes_a_slot() {
+    let state = TempDir::new().unwrap();
+    let mut queue = quick(state.path());
+
+    queue.claim("r-a").unwrap();
+    let claimed = queue.is_free(1);
+    assert_eq!((claimed.free, claimed.waiting), (false, 1));
+
+    // The worker holds it: it counts however old it is.
+    let held = queue.hold_claim("r-a").expect("the claim is there to hold");
+    queue.claim_grace = Duration::ZERO;
+    assert!(!queue.is_free(1).free);
+
+    // Dropped once the job has its slot: the claim is gone.
+    drop(held);
+    assert!(queue.is_free(1).free);
+    assert!(!server_dir(state.path()).join("claims").join("r-a").exists());
+    assert!(
+        queue.hold_claim("r-a").is_none(),
+        "nothing to hold any more"
+    );
+}
+
+#[test]
+fn a_claim_nobody_holds_goes_stale() {
+    let state = TempDir::new().unwrap();
+    let mut queue = quick(state.path());
+    queue.claim("r-a").unwrap();
+    queue.claim_grace = Duration::ZERO;
+
+    assert!(queue.is_free(1).free, "a worker that never came");
+    assert!(!server_dir(state.path()).join("claims").join("r-a").exists());
+}

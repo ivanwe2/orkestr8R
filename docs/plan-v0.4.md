@@ -31,7 +31,7 @@ The same rules as docs/plan-v0.3.md:
 ## Progress
 
 - [x] T01 Benchmarks and prices from OpenRouter, cached; `ork models` shows them · explain
-- [ ] T02 Is a role up, is it free: the probe and the claim · explain
+- [x] T02 Is a role up, is it free: the probe and the claim · explain
 - [ ] T03 Routing: `role: auto`, the pool, `ork route` · explain
 - [ ] T04 Your record overrides: skip a role that keeps failing a kind
 - [ ] T05 Climbing by strength · explain
@@ -187,10 +187,12 @@ T06–T09 don't depend on routing and can go alongside T01 and T02.
   - a server with no limit (`queue::limit` is `None`) is always free;
   - one with a limit is free when one of its slots can be locked now (then released), no live
     ticket waits, and no live claim is held.
-- **The claim:** routing to a limited server writes `queue/v1/<server>/claims/<repo>-<job>` and
-  locks it. The job removes it when it gets its slot or ends. A claim nobody holds that is older
-  than 30 s is stale and removed. So two orders routed in the same second don't both see the local
-  model free: the second goes to the cloud.
+- **The claim:** routing to a limited server writes `queue/v1/<server>/claims/<repo>-<job>`. The
+  job's worker locks it from its start, through its worktree and `worktree.setup`, until it has its
+  slot, then removes it. A claim nobody holds counts for 30 s (the worker's start-up), then it's
+  stale and removed. So two orders routed in the same second don't both see the local model free:
+  the second goes to the cloud. (Built so in T02: the plan had `ork run` hold the lock, but a
+  detached `ork run` exits at once.)
 
 ### Routing (T03, T04, T05)
 
@@ -268,8 +270,8 @@ T03 adds the pick), `src/work.rs` (drop the claim at the slot), tests.
 **Details**
 - `Queue::is_free(max) -> Free { free: bool, running: u32, waiting: u32 }`: try each slot and
   release it, count live tickets and live claims.
-- `Queue::claim(ticket) -> Claim` (a locked file; dropped = released) and the stale rule. The
-  worker removes its claim once `acquire` returns, and on any end.
+- `Queue::claim(name)` writes it; `Queue::hold_claim(name) -> Option<Claim>` is the worker's lock,
+  removed when dropped (once `acquire` returns, or on any end); the stale rule (`claim_grace`).
 - `probe(config, role) -> Up { up: bool, detail: String }`, one `GET /models` per server, 2 s.
 - **Explain:** why a lock you take and drop is an honest "free now" and still a race, and how the
   claim closes the race between routing and the slot.
