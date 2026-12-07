@@ -335,7 +335,8 @@ pub async fn known_records(
     let git = crate::git::Git::new(crate::process::ProcessRunner::new(env.clone()));
     let mut records = Vec::new();
     for repo in &repos {
-        match git.run(repo, &["ls-files", "--", ".ork"]).await {
+        // Any case: on Windows and macOS a committed `.ORK/` is read as `.ork/`.
+        match git.run(repo, &["ls-files", "--", ":(icase).ork"]).await {
             Ok(tracked) if tracked.trim().is_empty() => {}
             _ => continue, // it ships .ork files, or git can't say: not trusted
         }
