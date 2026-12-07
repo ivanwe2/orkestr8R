@@ -433,8 +433,8 @@ agent keeps its MCP servers:
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers.ork` |
 | OpenCode | the repo's `opencode.json`, `mcp.ork` (`type: local`) |
 
-Only ork's entry changes, after a backup (`<file>.ork-backup`); a file that doesn't parse is left
-alone, and ork prints the entry to add. It also writes a short delegation rules block between
+Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the repo is kept out of
+git with a line in `.git/info/exclude`); a file that doesn't parse is left alone, and ork prints the entry to add. It also writes a short delegation rules block between
 `<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
 repo. Six tools, because every tool's description costs the agent

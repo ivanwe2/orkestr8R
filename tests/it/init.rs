@@ -270,6 +270,13 @@ async fn backups_in_the_repo_are_kept_out_of_git() {
         ("HOME", home.path().display().to_string()),
         ("USERPROFILE", home.path().display().to_string()),
         ("PATH", std::env::var("PATH").unwrap_or_default()),
+        // What git needs on Windows besides PATH.
+        (
+            "SYSTEMROOT",
+            std::env::var("SYSTEMROOT").unwrap_or_default(),
+        ),
+        ("TEMP", std::env::var("TEMP").unwrap_or_default()),
+        ("TMP", std::env::var("TMP").unwrap_or_default()),
     ]);
     repo.write("AGENTS.md", "# Ours\n");
     repo.commit("our agents file");

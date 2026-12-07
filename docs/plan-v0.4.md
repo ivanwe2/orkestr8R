@@ -37,8 +37,8 @@ The same rules as docs/plan-v0.3.md:
 - [ ] T05 Climbing by strength · explain
 - [ ] T06 A 500 about the model's own tool call is the model's failure (#121) · explain
 - [ ] T07 `ork run --role A --role B --wait` (#109)
-- [ ] T08 Refuse an order whose check can't start (#130)
-- [ ] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
+- [x] T08 Refuse an order whose check can't start (#130): already built, since #57
+- [x] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
 - [ ] T10 Guide, skill, README, decisions
 - [ ] T11 Dogfood and release v0.4.0
 
@@ -376,6 +376,12 @@ returns `timed_out`.
 **Acceptance:** `cargo test --all-features --test it -- run:: background::`
 
 ## T08 · Refuse an order whose check can't start (#130)
+
+**Already built, since #57 (v0.2):** `ork run`, and so `ork_delegate`, looks up each check's
+program and each `worktree.setup` command on PATH before anything is created
+(tests/it/run.rs). #130 is closed. The v0.3 friction behind it was different: `cargo` was on
+PATH, but the tests it ran needed python and node, which no PATH lookup can see; a job image with
+the common runtimes, or `worktree.setup`, is the way there. The spec below stays as written.
 
 **Branch** `feat/check-preflight` · **Depends on** - · **Who** any
 
