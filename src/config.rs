@@ -26,6 +26,16 @@ pub struct OrkConfig {
     /// The chief's prices (the model that delegates), for what delegating saved (`ork stats`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chief: Option<ChiefConfig>,
+    /// Where an order with no role (or `auto`) goes (`routing`).
+    pub routing: RoutingConfig,
+}
+
+/// Routing (v0.4): the roles ork picks from for an order that names none.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingConfig {
+    /// Role names. Empty: an order with no role runs on `grunt`, as before.
+    pub pool: Vec<String>,
 }
 
 /// The chief's prices, in US dollars per million tokens, for what delegating saved.
@@ -293,6 +303,15 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
             ));
         }
     }
+    // The pool decides where your orders go, paid roles included: only your own files set it.
+    if config.routing.pool != trusted.routing.pool {
+        config.routing.pool = trusted.routing.pool.clone();
+        warnings.push(
+            "routing.pool: the repo's ork.json can't set it (it decides where your orders go, paid \
+             roles included); put it in your user file"
+                .to_string(),
+        );
+    }
     // Exceptions to the secret files loosen a guard: only your own files make them.
     if config.secrets.allow != trusted.secrets.allow {
         config.secrets.allow = trusted.secrets.allow.clone();
@@ -311,6 +330,8 @@ pub fn warning_code(warning: &str) -> &'static str {
         "unknown_key"
     } else if warning.starts_with("secrets.allow") {
         "allow_ignored"
+    } else if warning.starts_with("routing.pool") {
+        "routing_ignored"
     } else if warning.contains(".extra_body") {
         "extra_body_ignored"
     } else {
@@ -450,6 +471,15 @@ impl OrkConfig {
             problems.push(
                 "roles.grunt: missing; it says which model does the work (run `ork init`)".into(),
             );
+        }
+        for (i, name) in self.routing.pool.iter().enumerate() {
+            if name == crate::routing::AUTO {
+                problems.push("routing.pool: \"auto\" isn't a role; name roles".into());
+            } else if !self.roles.contains_key(name) {
+                problems.push(format!("routing.pool: \"{name}\" is not in roles"));
+            } else if self.routing.pool[..i].contains(name) {
+                problems.push(format!("routing.pool: \"{name}\" is given twice"));
+            }
         }
         for (name, role) in &self.roles {
             let path = format!("roles.{name}");

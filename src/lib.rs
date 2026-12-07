@@ -21,6 +21,7 @@ pub mod openrouter;
 pub mod orders;
 pub mod process;
 pub mod queue;
+pub mod routing;
 pub mod runs;
 pub mod secrets;
 pub mod skill;

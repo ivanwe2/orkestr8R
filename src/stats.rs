@@ -321,7 +321,10 @@ impl JobStats {
                 });
             }
             OrkEvent::Slot { .. } => self.waiting = None,
-            OrkEvent::Start { .. } | OrkEvent::Setup { .. } | OrkEvent::Escalated { .. } => {}
+            OrkEvent::Start { .. }
+            | OrkEvent::Setup { .. }
+            | OrkEvent::Escalated { .. }
+            | OrkEvent::Routed { .. } => {}
         }
     }
 

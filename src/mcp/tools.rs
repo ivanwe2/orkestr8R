@@ -121,7 +121,7 @@ pub struct DelegateArgs {
     pub mode: Option<Mode>,
     /// test, fix, feature, refactor, docs, chore or investigate
     pub kind: Option<String>,
-    /// The role that runs it (default: grunt)
+    /// A role from the config, or "auto" (the default): ork picks one from routing.pool
     pub role: Option<String>,
     /// Several roles: the same order on each, side by side; apply the best, discard the rest
     #[serde(default)]

@@ -1,0 +1,345 @@
+//! Routing (v0.4): which role an order goes to when it names none, or names `auto`.
+//!
+//! **The rule**, fixed and readable like the escalation ladder: of the roles in `routing.pool`,
+//! the cheapest one that is up and free. A local server is free of charge, so a local model comes
+//! first; when it's busy or off, the next one by price, its cloud twin. Ties go to the stronger
+//! model (the Intelligence Index, `openrouter`), then to the pool's order. When every role that is
+//! up is busy, the order queues on the cheapest of them. Price before strength: a cheap model that
+//! isn't enough fails, and the ladder (`escalate`) climbs from there.
+//!
+//! Each role is asked two things:
+//!
+//! - **Up.** A cloud role is up when its key is set: probing a provider on every order would only
+//!   add a second to each. A local server is up when it answers `GET /models` within 2 seconds and
+//!   lists the role's model (llama-swap lists every model it can load). One probe per server.
+//! - **Free.** A server with no limit is always free. One with a limit is free when a slot can be
+//!   locked now and nobody is ahead: no waiting ticket, no claim (see `queue`).
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::config::{OrkConfig, ServerConfig};
+use crate::env::Env;
+use crate::openrouter::Catalog;
+use crate::queue::{self, Free, Queue};
+use crate::stats::{Place, money};
+
+/// The role name that asks for routing; an order with no role asks for it too.
+pub const AUTO: &str = "auto";
+
+/// Whether an order's role asks ork to pick: none, or `auto`.
+pub fn wants_routing(role: Option<&str>) -> bool {
+    role.is_none_or(|role| role == AUTO)
+}
+
+/// A role routing passed over, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Skipped {
+    pub role: String,
+    pub why: String,
+}
+
+/// Where an order goes, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Routed {
+    pub role: String,
+    pub reason: String,
+    pub skipped: Vec<Skipped>,
+}
+
+/// One role in the pool, as routing saw it (`ork route` shows them all).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Seen {
+    pub role: String,
+    pub up: bool,
+    pub detail: String,
+    /// `None`: its server has no limit, so it's always free.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Free>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f64>,
+    /// Why it wasn't picked; `None` for the pick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<String>,
+}
+
+impl Seen {
+    fn free(&self) -> bool {
+        self.up && self.queue.is_none_or(|q| q.free)
+    }
+}
+
+/// What routing decided, with what it saw.
+#[derive(Debug, Clone, Default)]
+pub struct Decision {
+    /// `None` when no role in the pool is up: `error` says so.
+    pub pick: Option<Routed>,
+    pub error: Option<String>,
+    pub roles: Vec<Seen>,
+    /// From fetching the benchmarks and prices (`openrouter_stale`).
+    pub warnings: Vec<String>,
+}
+
+/// Picks a role from `routing.pool` for an order of `kind` (T04 uses it). Asks each role's
+/// server whether it's up (local ones only), reads its queue, and the day's prices and strengths.
+pub async fn decide(config: &OrkConfig, env: &Env, _kind: Option<&str>) -> Decision {
+    let pool = &config.routing.pool;
+    let catalog = Catalog::load(env, config, false).await;
+    let up = probe_all(config, pool, env).await;
+    let mut roles: Vec<Seen> = pool
+        .iter()
+        .map(|name| {
+            let up = up
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| Up::no("not probed"));
+            let facts = config
+                .roles
+                .get(name)
+                .map(|role| catalog.catalog.facts(config, role))
+                .unwrap_or_default();
+            Seen {
+                role: name.clone(),
+                queue: if up.up { free(config, name, env) } else { None },
+                up: up.up,
+                detail: up.detail,
+                price: facts.price,
+                strength: facts.strength,
+                skipped: None,
+            }
+        })
+        .collect();
+
+    // The order of preference: price (unknown last), then strength (unknown last), then the pool.
+    let mut order: Vec<usize> = (0..roles.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&roles[a], &roles[b]);
+        let price = |s: &Seen| s.price.unwrap_or(f64::INFINITY);
+        let strength = |s: &Seen| s.strength.unwrap_or(f64::NEG_INFINITY);
+        price(a)
+            .total_cmp(&price(b))
+            .then(strength(b).total_cmp(&strength(a)))
+    });
+    let picked = order
+        .iter()
+        .copied()
+        .find(|&i| roles[i].free())
+        .map(|i| (i, true))
+        .or_else(|| {
+            order
+                .iter()
+                .copied()
+                .find(|&i| roles[i].up)
+                .map(|i| (i, false))
+        });
+
+    let Some((pick, free)) = picked else {
+        let why: Vec<String> = roles
+            .iter()
+            .map(|s| format!("{} ({})", s.role, s.detail))
+            .collect();
+        return Decision {
+            pick: None,
+            error: Some(format!("no role in routing.pool is up: {}", why.join(", "))),
+            roles,
+            warnings: catalog.warnings,
+        };
+    };
+
+    let chosen = roles[pick].clone();
+    for (i, seen) in roles.iter_mut().enumerate() {
+        if i == pick {
+            continue;
+        }
+        seen.skipped = Some(if !seen.up {
+            format!("not up ({})", seen.detail)
+        } else if let Some(q) = seen.queue.filter(|q| !q.free) {
+            format!("busy ({} running, {} waiting)", q.running, q.waiting)
+        } else if seen.price.unwrap_or(f64::INFINITY) > chosen.price.unwrap_or(f64::INFINITY) {
+            "pricier".to_string()
+        } else if seen.strength.unwrap_or(f64::NEG_INFINITY)
+            < chosen.strength.unwrap_or(f64::NEG_INFINITY)
+        {
+            "weaker".to_string()
+        } else {
+            "later in the pool".to_string()
+        });
+    }
+    let price = match chosen.price {
+        Some(0.0) => "no charge".to_string(),
+        Some(p) => format!("~{} a job", money(p)),
+        None => "price unknown".to_string(),
+    };
+    let strength = chosen
+        .strength
+        .map(|s| format!(", strength {s:.0}"))
+        .unwrap_or_default();
+    let reason = if free {
+        format!("the cheapest free role ({price}{strength})")
+    } else {
+        format!("every role that is up is busy: it waits for the cheapest ({price}{strength})")
+    };
+    let skipped = roles
+        .iter()
+        .filter_map(|s| {
+            Some(Skipped {
+                role: s.role.clone(),
+                why: s.skipped.clone()?,
+            })
+        })
+        .collect();
+    Decision {
+        pick: Some(Routed {
+            role: chosen.role,
+            reason,
+            skipped,
+        }),
+        error: None,
+        roles,
+        warnings: catalog.warnings,
+    }
+}
+
+/// Marks the role's server as taken by job `id` until its worker holds the claim (`queue`).
+/// Nothing to do for a server with no limit.
+pub fn claim(
+    config: &OrkConfig,
+    role: &str,
+    env: &Env,
+    repo: &std::path::Path,
+    id: &str,
+) -> anyhow::Result<()> {
+    let Some(server) = config
+        .roles
+        .get(role)
+        .and_then(|r| config.servers.get(&r.server))
+    else {
+        return Ok(());
+    };
+    if queue::limit(server).is_none() {
+        return Ok(());
+    }
+    let Some(state_dir) = queue::state_dir(env) else {
+        return Ok(());
+    };
+    Queue::new(&state_dir, &server.url).claim(&queue::claim_name(repo, id))
+}
+
+/// How long a local server has to answer.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Whether a role can take an order now, and why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Up {
+    pub up: bool,
+    pub detail: String,
+}
+
+impl Up {
+    fn yes(detail: impl Into<String>) -> Self {
+        Self {
+            up: true,
+            detail: detail.into(),
+        }
+    }
+
+    fn no(detail: impl Into<String>) -> Self {
+        Self {
+            up: false,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Each of `roles`: up or not. A local server is asked once, however many roles it serves.
+pub async fn probe_all(config: &OrkConfig, roles: &[String], env: &Env) -> BTreeMap<String, Up> {
+    // server name → the model ids it lists, or why it couldn't say.
+    let mut listed: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for name in roles {
+        let Some(role) = config.roles.get(name) else {
+            out.insert(name.clone(), Up::no("not in roles"));
+            continue;
+        };
+        let Some(server) = config.servers.get(&role.server) else {
+            out.insert(name.clone(), Up::no(format!("no server {}", role.server)));
+            continue;
+        };
+        if let Some(var) = server.key_env.as_deref()
+            && env.get(var).is_none_or(str::is_empty)
+        {
+            out.insert(name.clone(), Up::no(format!("{var} isn't set")));
+            continue;
+        }
+        if Place::of_url(&server.url) != Some(Place::Local) {
+            let detail = if server.key_env.is_some() {
+                "cloud, key set"
+            } else {
+                "cloud"
+            };
+            out.insert(name.clone(), Up::yes(detail));
+            continue;
+        }
+        if !listed.contains_key(&role.server) {
+            listed.insert(role.server.clone(), list_models(server, env).await);
+        }
+        let up = match &listed[&role.server] {
+            Ok(models) if models.iter().any(|m| m == &role.model) => {
+                Up::yes(format!("answers, has {}", role.model))
+            }
+            Ok(_) => Up::no(format!("answers, but doesn't list {}", role.model)),
+            Err(why) => Up::no(why.clone()),
+        };
+        out.insert(name.clone(), up);
+    }
+    out
+}
+
+/// Whether the role's server could start a job now; `None` when it has no limit (always free).
+pub fn free(config: &OrkConfig, role: &str, env: &Env) -> Option<Free> {
+    let server = config.servers.get(&config.roles.get(role)?.server)?;
+    let max = queue::limit(server)?;
+    let state_dir = queue::state_dir(env)?;
+    Some(Queue::new(&state_dir, &server.url).is_free(max))
+}
+
+/// The model ids a local server lists, or a short reason it couldn't.
+async fn list_models(server: &ServerConfig, env: &Env) -> Result<Vec<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(PROBE_TIMEOUT)
+        .build()
+        .map_err(|err| err.to_string())?;
+    let mut request = client.get(format!("{}/models", server.url.trim_end_matches('/')));
+    if let Some(key) = server.key_env.as_deref().and_then(|var| env.get(var)) {
+        request = request.bearer_auth(key);
+    }
+    let response = request.send().await.map_err(|err| {
+        if err.is_timeout() {
+            format!("no answer in {} s", PROBE_TIMEOUT.as_secs())
+        } else {
+            "doesn't answer".to_string()
+        }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("answers {status}"));
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| "answers, but not with a model list".to_string())?;
+    Ok(body["data"]
+        .as_array()
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|m| m["id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default())
+}

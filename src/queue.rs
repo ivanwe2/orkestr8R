@@ -5,6 +5,7 @@
 //! ```text
 //! <state dir>/queue/v1/<server key>/slot-0 … slot-<max-1>   a job holds one locked while it runs
 //! <state dir>/queue/v1/<server key>/wait/<ns>-<repo>-<job>  a job waiting, its ticket locked
+//! <state dir>/queue/v1/<server key>/claims/<repo>-<job>     a job routed here, not in line yet
 //! ```
 //!
 //! - **The locks make it safe.** A slot is taken by locking its file and freed by closing it, and
@@ -14,6 +15,11 @@
 //! - **The tickets make it fair.** A waiting job holds a lock on its ticket, named by the time it
 //!   arrived. Only the first live ticket in name order tries for a slot, so jobs are served in the
 //!   order they came, with no shared counter to keep in step.
+//! - **The claims close a gap for routing.** Routing picks a free server, but the job takes its
+//!   slot only after its worktree (and `worktree.setup`) is ready. A claim marks the server as
+//!   taken meanwhile: `ork run` writes it, the job's worker locks it until it has its slot, then
+//!   removes it. A claim nobody holds counts for `claim_grace` (the worker's start-up), then it's
+//!   stale.
 //! - A job holds its slot for its whole run, not per request: llama-server keeps each
 //!   conversation's prompt (its KV cache) in a slot, and more conversations than slots means
 //!   re-reading the whole prompt every turn.
@@ -23,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::ServerConfig;
@@ -31,6 +38,8 @@ use crate::stats::Place;
 
 /// A ticket younger than this that nobody holds is being made, not dead.
 const TICKET_GRACE: Duration = Duration::from_secs(5);
+/// A claim nobody holds counts this long: the time a worker takes to start and lock it.
+const CLAIM_GRACE: Duration = Duration::from_secs(30);
 
 /// How many jobs a server runs at once: its `max_concurrent`, else 1 for a local server (one GPU)
 /// and no limit for a cloud one.
@@ -98,6 +107,33 @@ pub struct Queue {
     dir: PathBuf,
     /// How often a waiting job looks again (tests make it short).
     pub interval: Duration,
+    /// How long a claim nobody holds still counts (tests make it short).
+    pub claim_grace: Duration,
+}
+
+/// Whether a server could start a job now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Free {
+    /// A slot is free and nobody is ahead.
+    pub free: bool,
+    /// Slots held: jobs running.
+    pub running: u32,
+    /// Jobs waiting for a slot, and jobs routed here that aren't in line yet.
+    pub waiting: u32,
+}
+
+/// A worker's hold on the claim routing wrote for its job; dropped, it removes the claim.
+pub struct Claim {
+    file: Option<File>,
+    path: PathBuf,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        // Closed first: Windows won't remove a file that's still open.
+        drop(self.file.take());
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// A slot, held until dropped.
@@ -120,7 +156,84 @@ impl Queue {
                 .join("v1")
                 .join(server_key(server_url)),
             interval: Duration::from_millis(500),
+            claim_grace: CLAIM_GRACE,
         }
+    }
+
+    /// Whether one of `max` slots is free now with nobody ahead: each slot is locked and let go
+    /// at once. An honest "free now" that can be stale a moment later, which is why routing
+    /// writes a claim.
+    pub fn is_free(&self, max: u32) -> Free {
+        let mut running = 0;
+        for i in 0..max {
+            let path = self.dir.join(format!("slot-{i}"));
+            let free = OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .map(|file| file.try_lock().is_ok())
+                .unwrap_or(true); // never made: never held
+            if !free {
+                running += 1;
+            }
+        }
+        // "~" sorts after every ticket name (they start with digits): count them all.
+        let waiting = self.live_ahead(&self.dir.join("wait"), "~") + self.live_claims();
+        Free {
+            free: running < max && waiting == 0,
+            running,
+            waiting,
+        }
+    }
+
+    /// Marks the server as taken by a job routed to it (`claim_name`), until its worker holds the
+    /// claim, or for `claim_grace`.
+    pub fn claim(&self, name: &str) -> anyhow::Result<()> {
+        let dir = self.dir.join("claims");
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let path = dir.join(name);
+        std::fs::write(&path, b"").with_context(|| format!("writing {}", path.display()))
+    }
+
+    /// The worker's hold on its claim, if routing wrote one: locked until dropped, then removed.
+    pub fn hold_claim(&self, name: &str) -> Option<Claim> {
+        let path = self.dir.join("claims").join(name);
+        let file = OpenOptions::new().write(true).open(&path).ok()?;
+        file.try_lock().ok()?;
+        Some(Claim {
+            file: Some(file),
+            path,
+        })
+    }
+
+    /// The claims that still count: held, or younger than `claim_grace`. Stale ones are removed.
+    fn live_claims(&self) -> u32 {
+        let dir = self.dir.join("claims");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return 0;
+        };
+        let mut live = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file) = OpenOptions::new().write(true).open(&path) else {
+                continue; // gone already
+            };
+            if file.try_lock().is_err() {
+                live += 1; // a worker holds it
+                continue;
+            }
+            let age = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .unwrap_or_default();
+            if age < self.claim_grace {
+                live += 1; // its worker is starting
+            } else {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        live
     }
 
     /// Waits for one of `max` slots, in turn behind the jobs that came first. `ticket` names this
@@ -231,6 +344,11 @@ impl Queue {
         }
         live
     }
+}
+
+/// A claim's name: the repo and the job.
+pub fn claim_name(repo: &Path, job: &str) -> String {
+    format!("{}-{job}", repo_key(repo))
 }
 
 /// A ticket's name: the time it was made (ns, zero-padded so names sort by time), the repo and

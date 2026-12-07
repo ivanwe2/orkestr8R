@@ -77,6 +77,8 @@ pub enum Commands {
     Refresh(commands::jobs::RefreshArgs),
     /// Run a suite of tasks on several roles in throwaway repos, judged by hidden checks: a table
     Eval(commands::eval::EvalArgs),
+    /// Where an order with no role would go now (routing.pool), and why; creates nothing
+    Route(commands::route::RouteArgs),
     /// The guide for AI agents: when to delegate, the order, reading the report
     Guide,
     /// The skill that teaches your agent to delegate: install it for Claude Code, OpenCode, …
@@ -222,6 +224,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Recheck(args) => Box::pin(commands::jobs::recheck(ctx, args)),
         Commands::Refresh(args) => Box::pin(commands::jobs::refresh(ctx, args)),
         Commands::Eval(args) => Box::pin(commands::eval::run(ctx, args)),
+        Commands::Route(args) => Box::pin(commands::route::run(ctx, args)),
         Commands::Guide => Box::pin(commands::guide::run(ctx)),
         Commands::Skill(args) => Box::pin(commands::skill::run(ctx, args)),
         Commands::Tui => Box::pin(commands::tui::run(ctx)),

@@ -42,8 +42,8 @@ pub struct RunArgs {
     /// An investigation: no writing tools; the answer comes back in the summary
     #[arg(long)]
     pub readonly: bool,
-    /// The role that runs it, a name in the config's roles (default: grunt); `ork models` lists
-    /// them. Repeat it to run the same order on several roles side by side, one job each, in the
+    /// The role that runs it, a name in the config's roles (`ork models` lists them), or `auto`:
+    /// with no --role, ork picks from routing.pool (`ork route`), else grunt. Repeat it to run the same order on several roles side by side, one job each, in the
     /// background (a comparison: apply the best, discard the rest)
     #[arg(long = "role")]
     pub roles: Vec<String>,
@@ -109,6 +109,29 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             ));
         }
     }
+    // Routed (v0.4): no role, or `auto`, and a pool in the config: ork picks the role, once the
+    // order itself is sound. With no pool, `auto` is the default role, as before.
+    let routing_wanted =
+        args.roles.len() <= 1 && crate::routing::wants_routing(order.role.as_deref());
+    if routing_wanted && config.routing.pool.is_empty() {
+        order.role = None;
+    }
+    let mut routed = None;
+    let mut routing_warnings = Vec::new();
+    if routing_wanted && !config.routing.pool.is_empty() && problems.is_empty() {
+        let decision = crate::routing::decide(config, &ctx.env, order.kind.as_deref()).await;
+        routing_warnings = decision.warnings;
+        match decision.pick {
+            Some(pick) => {
+                order.role = Some(pick.role.clone());
+                routed = Some(pick);
+            }
+            None => bail!(
+                "{}; name a role (--role) or try again later",
+                decision.error.unwrap_or_default()
+            ),
+        }
+    }
     // One role, or several (`--role A --role B`): the same order on each, side by side (#80).
     let roles: Vec<String> = if args.roles.len() > 1 {
         args.roles.clone()
@@ -116,7 +139,9 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         vec![order.role_name().to_string()]
     };
     for (i, role_name) in roles.iter().enumerate() {
-        if roles[..i].contains(role_name) {
+        if role_name == crate::routing::AUTO {
+            // Not routed yet: the order has other problems, reported below.
+        } else if roles[..i].contains(role_name) {
             problems.push(format!("role: \"{role_name}\" is given twice"));
         } else if !config.roles.contains_key(role_name) {
             let known: Vec<&str> = config.roles.keys().map(String::as_str).collect();
@@ -171,6 +196,11 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .iter()
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
+    warnings.extend(
+        routing_warnings
+            .into_iter()
+            .map(|w| ("openrouter_stale", w)),
+    );
     git.add_exclude(&root, ".ork/").await?;
     let head = git
         .head_sha(&root)
@@ -231,6 +261,14 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     {
         let _ = crate::jobs::remember_repo(&dir, &root);
     }
+    // Routed: the reason goes in the job's state, and a claim marks the server as taken until
+    // the job's worker has its slot, so the next order routed now doesn't pick it too.
+    if let Some(pick) = &routed {
+        store.set_routed(&job.id, &pick.reason)?;
+        if let Err(err) = crate::routing::claim(config, role_name, &ctx.env, &root, &job.id) {
+            warnings.push(("claim_failed", format!("{err:#}")));
+        }
+    }
     if let Err(err) = git
         .worktree_add(&root, &store.worktree_path(&job.id), &job.branch, &base)
         .await
@@ -256,6 +294,13 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             Base::Job => base_job.clone().unwrap_or_default(),
         }),
     });
+    if let Some(pick) = routed {
+        events.emit(&OrkEvent::Routed {
+            role: pick.role,
+            reason: pick.reason,
+            skipped: pick.skipped,
+        });
+    }
     for (code, message) in warnings {
         events.emit(&OrkEvent::Warning {
             code: code.into(),

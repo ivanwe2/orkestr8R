@@ -102,6 +102,13 @@ pub enum OrkEvent {
         role: String,
         reason: String,
     },
+    /// An order with no role was routed (v0.4): the role ork picked, why, and what it passed over.
+    Routed {
+        role: String,
+        reason: String,
+        #[serde(default)]
+        skipped: Vec<crate::routing::Skipped>,
+    },
     /// A `worktree.setup` command ran in the job's worktree, before the job started.
     Setup {
         cmd: String,
@@ -382,6 +389,23 @@ impl EventSink for HumanSink {
             OrkEvent::Escalated {
                 to, role, reason, ..
             } => Some(format!("  escalated to {role}: job {to} ({reason})")),
+            OrkEvent::Routed {
+                role,
+                reason,
+                skipped,
+            } => {
+                // What was passed over for a reason worth saying: down or busy.
+                let passed: Vec<String> = skipped
+                    .iter()
+                    .filter(|s| s.why.starts_with("not up") || s.why.starts_with("busy"))
+                    .map(|s| format!("{} {}", s.role, s.why))
+                    .collect();
+                Some(if passed.is_empty() {
+                    format!("  routed to {role}: {reason}")
+                } else {
+                    format!("  routed to {role}: {reason}; {}", passed.join(", "))
+                })
+            }
             OrkEvent::Setup {
                 cmd, exit, seconds, ..
             } => Some(if *exit == 0 {

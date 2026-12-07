@@ -90,7 +90,9 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 - `--readonly` (`"mode": "readonly"`): an investigation. No writing tools; the answer comes back in
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
-- `--role NAME`: which model runs it, a role from `ork models` (default `grunt`). Use a bigger or
+- `--role NAME`: which model runs it, a role from `ork models`, or `auto`: with a `routing.pool` in
+  the config, an order with no role is routed to the cheapest role that is up and free (the local
+  model when it's idle), and the `routed` event says why; `ork route` shows where one would go now. Use a bigger or
   paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows how each
   model has done on that kind of order here (first-try and pass rates, how often you applied it).
   Repeat it (`--role grunt --role mercenary`) to run the same order on each, side by side in the
