@@ -36,7 +36,7 @@ The same rules as docs/plan-v0.3.md:
 - [ ] T04 Your record overrides: skip a role that keeps failing a kind
 - [ ] T05 Climbing by strength · explain
 - [ ] T06 A 500 about the model's own tool call is the model's failure (#121) · explain
-- [ ] T07 `ork run --role A --role B --wait` (#109)
+- [x] T07 `ork run --role A --role B --wait` (#109)
 - [x] T08 Refuse an order whose check can't start (#130): already built, since #57
 - [x] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
 - [ ] T10 Guide, skill, README, decisions
