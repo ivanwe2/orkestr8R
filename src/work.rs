@@ -82,6 +82,14 @@ async fn run(
     // Where its build cache goes, recorded before anything builds: whoever removes the worktree
     // later reads it, whatever their own CARGO_TARGET_DIR (#83).
     crate::worktree::record_cache(&store.paths(id).cache, env)?;
+    // Routed here (v0.4): hold the claim routing wrote, so the server counts as taken while the
+    // worktree is prepared, until the job has its slot (dropped, it's removed).
+    let claim = match (config.servers.get(&role.server), queue::state_dir(env)) {
+        (Some(server), Some(state_dir)) => {
+            Queue::new(&state_dir, &server.url).hold_claim(&queue::claim_name(store.root(), id))
+        }
+        _ => None,
+    };
     prepare(store, id, config, env, events, &token).await?;
 
     // Wait for a slot on the role's server, in turn: still `queued` while it waits. The slot is
@@ -113,6 +121,7 @@ async fn run(
         }
         _ => None,
     };
+    drop(claim);
     let job = store.start(id)?;
     let service = RunService {
         model: &client,
