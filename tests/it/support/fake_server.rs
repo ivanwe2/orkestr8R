@@ -37,6 +37,8 @@ enum Step {
     Json(Value),
     Raw(String),
     Status(u16),
+    /// A status with a body of its own (a server error that says what went wrong).
+    StatusBody(u16, String),
     /// Hold the next step's reply back this long (a slow model, for cancel and queue tests).
     Delay(Duration),
 }
@@ -80,6 +82,12 @@ impl Script {
     /// An error status, with the body `error {code}`.
     pub fn status(mut self, code: u16) -> Self {
         self.steps.push(Step::Status(code));
+        self
+    }
+
+    /// The next reply is `code` with `body` (as llama-server says what it couldn't do).
+    pub fn error(mut self, code: u16, body: &str) -> Self {
+        self.steps.push(Step::StatusBody(code, body.to_string()));
         self
     }
 
@@ -274,6 +282,10 @@ async fn chat(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes
         Some(Step::Status(code)) => {
             let status = StatusCode::from_u16(code).unwrap();
             (status, format!("error {code}")).into_response()
+        }
+        Some(Step::StatusBody(code, body)) => {
+            let status = StatusCode::from_u16(code).unwrap();
+            (status, body).into_response()
         }
         None => (StatusCode::INTERNAL_SERVER_ERROR, "script exhausted").into_response(),
     }

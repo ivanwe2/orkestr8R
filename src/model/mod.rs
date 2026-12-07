@@ -168,8 +168,9 @@ impl ModelClient {
     /// long the successful attempt took.
     ///
     /// - Retried: network errors, 429 (rate limited, or llama-swap still loading a model) and 5xx.
-    /// - Not retried: other 4xx (our request is wrong; it won't get better), and timeouts (the
-    ///   model is just slow; a retry would double a long wait).
+    /// - Not retried: other 4xx (our request is wrong; it won't get better), timeouts (the model is
+    ///   just slow; a retry would double a long wait), and a 5xx that says the server couldn't
+    ///   parse the model's own tool call: that's the model's failure, a [`BadToolCall`].
     async fn send(&self, request: impl Fn() -> RequestBuilder) -> anyhow::Result<(String, f64)> {
         let mut attempt = 0;
         loop {
@@ -186,6 +187,12 @@ impl ModelClient {
                     match text {
                         Ok(text) if status.is_success() => {
                             return Ok((text, started.elapsed().as_secs_f64()));
+                        }
+                        Ok(text) if status.is_server_error() && is_bad_tool_call(&text) => {
+                            return Err(BadToolCall {
+                                detail: snippet(&text),
+                            }
+                            .into());
                         }
                         Ok(text) if retryable(status) => {
                             anyhow!(server_error(status, &text))
@@ -210,6 +217,35 @@ impl ModelClient {
             attempt += 1;
         }
     }
+}
+
+/// The server couldn't parse the model's own tool call (#121). llama-server answers 500 when a call
+/// was cut off mid-JSON (the reply hit `max_output_tokens`), though nothing is wrong with the server:
+/// it's the model's failure, like a malformed call, so the loop tells the model and counts it, and
+/// a run of them ends the job `gave_up` (which the ladder climbs), not `error` (infrastructure).
+#[derive(Debug)]
+pub struct BadToolCall {
+    /// What the server said.
+    pub detail: String,
+}
+
+impl std::fmt::Display for BadToolCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the server couldn't parse the model's tool call: {}",
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for BadToolCall {}
+
+/// Whether a server error's body is about parsing the model's tool call (llama-server: `Failed to
+/// parse tool call arguments as JSON: …`).
+fn is_bad_tool_call(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.contains("pars") && (text.contains("tool call") || text.contains("tool_call"))
 }
 
 fn retryable(status: StatusCode) -> bool {

@@ -32,7 +32,7 @@ pub use transcript::Transcript;
 
 use crate::config::{OrkConfig, RoleConfig};
 use crate::events::{EventSink, OrkEvent};
-use crate::model::{ChatRequest, ModelClient, ModelReply, WireMessage};
+use crate::model::{BadToolCall, ChatRequest, ModelClient, ModelReply, WireMessage};
 use crate::orders::Order;
 use crate::process::{HEAD_TAIL_MAX, head_tail};
 use crate::tools::{Tool, ToolContext, ToolRegistry, args};
@@ -224,6 +224,32 @@ impl<'a> GruntLoop<'a> {
             };
             let reply = match reply {
                 Ok(reply) => reply,
+                // The server couldn't parse the model's own tool call (#121): the model's failure,
+                // like a malformed call. Tell it, and count it toward the malformed streak.
+                Err(err) if err.downcast_ref::<BadToolCall>().is_some() => {
+                    let detail = err
+                        .downcast_ref::<BadToolCall>()
+                        .map(|bad| bad.detail.clone())
+                        .unwrap_or_default();
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "bad_tool_call".into(),
+                        message: format!(
+                            "the server couldn't parse the model's tool call: {detail}"
+                        ),
+                    });
+                    self.push(
+                        &mut messages,
+                        turn,
+                        WireMessage::user(format!(
+                            "Your last tool call was cut off or wasn't valid JSON (the server said: \
+                             {detail}). If it was long, make the change in smaller pieces."
+                        )),
+                    );
+                    if let Some(reason) = guards.malformed_call() {
+                        return tally.end(LoopEnd::GaveUp, reason);
+                    }
+                    continue;
+                }
                 Err(err) => return tally.end(LoopEnd::Error, format!("{err:#}")),
             };
             self.record_reply(turn, &reply, &mut tally);

@@ -402,3 +402,31 @@ fn extra_body_is_merged_last_and_wins() {
     );
     assert_eq!(body["model"], "m", "the rest of the body stands");
 }
+
+/// What llama-server answers when the model's tool call was cut off mid-JSON (#121).
+pub const BROKEN_TOOL_CALL: &str = "Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 41: syntax error while parsing object - unexpected end of input; expected '}'";
+
+#[tokio::test]
+async fn a_500_about_the_models_tool_call_is_not_retried() {
+    let server =
+        FakeModelServer::start(Script::new().error(500, BROKEN_TOOL_CALL).text("never")).await;
+
+    let err = server.client().chat(&request(false)).await.unwrap_err();
+
+    assert_eq!(server.requests().len(), 1, "the model's failure: no retry");
+    let bad = err
+        .downcast_ref::<orkestr8r::model::BadToolCall>()
+        .expect("a BadToolCall");
+    assert!(bad.detail.contains("Failed to parse tool call"), "{bad}");
+}
+
+#[tokio::test]
+async fn a_500_with_another_body_is_still_retried() {
+    let server =
+        FakeModelServer::start(Script::new().error(500, "model failed to load").text("ok")).await;
+
+    let reply = server.client().chat(&request(false)).await.unwrap();
+
+    assert_eq!(reply.content.as_deref(), Some("ok"));
+    assert_eq!(server.requests().len(), 2);
+}

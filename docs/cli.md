@@ -198,7 +198,7 @@ examples below leave `ts` out after the first two.
 | `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
-| `warning` | e.g. a malformed tool call, a truncated output, a think block stripped |
+| `warning` | e.g. a malformed tool call, a truncated output, a think block stripped; `bad_tool_call`: the server couldn't parse the model's tool call (llama-server answers 500 when a call is cut off mid-JSON), which counts as a malformed call, not retried, so a run of them ends `gave_up` (`malformed_tool_calls`), not `error` |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
 `call` events add up to the token ledger: what each job cost on which model.

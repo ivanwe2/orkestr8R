@@ -625,3 +625,57 @@ async fn a_server_without_costs_never_hits_the_cost_budget() {
 
     assert_eq!(run.outcome.end, LoopEnd::Finished);
 }
+
+/// #121: the server refused the model's tool call (cut off mid-JSON): the model is told, and the
+/// run goes on, as after a malformed call.
+#[tokio::test]
+async fn a_tool_call_the_server_could_not_parse_is_repaired_like_a_malformed_one() {
+    let script = Script::new()
+        .error(500, crate::model::BROKEN_TOOL_CALL)
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/sum.rs", "content": "pub fn sum() {}\n" }),
+        )
+        .tool_call("finish", finish("Added sum"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    assert_eq!(
+        run.server.requests().len(),
+        3,
+        "no retry of the refused request"
+    );
+    let second = run.messages(1);
+    let last = second.last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(
+        last["content"]
+            .as_str()
+            .unwrap()
+            .contains("cut off or wasn't valid JSON"),
+        "{last}"
+    );
+    assert!(
+        run.events
+            .iter()
+            .any(|e| matches!(e, OrkEvent::Warning { code, .. } if code == "bad_tool_call")),
+        "{:?}",
+        run.events
+    );
+}
+
+#[tokio::test]
+async fn three_refused_tool_calls_in_a_row_give_up() {
+    let script = Script::new()
+        .error(500, crate::model::BROKEN_TOOL_CALL)
+        .error(500, crate::model::BROKEN_TOOL_CALL)
+        .error(500, crate::model::BROKEN_TOOL_CALL)
+        .text("never");
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::GaveUp, "{:?}", run.outcome);
+    assert_eq!(run.outcome.reason.as_deref(), Some("malformed_tool_calls"));
+    assert_eq!(run.server.requests().len(), 3);
+}
