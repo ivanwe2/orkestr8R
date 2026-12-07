@@ -36,10 +36,9 @@ pub struct OrkConfig {
 pub struct RoutingConfig {
     /// Role names. Empty: an order with no role runs on `grunt`, as before.
     pub pool: Vec<String>,
-    /// A role with at least this many finished jobs of a kind (T04) is judged on them: a pass rate
-    /// under [`Self::min_pass_rate`] over them skips the role for that kind of order.
+    /// Your record overrides the price once a role has this many finished jobs of a kind (10).
     pub min_jobs: u32,
-    /// ...and a pass rate under this, over them, is skipped for that kind.
+    /// A role whose pass rate over those jobs is under this (0.5) is skipped for that kind.
     pub min_pass_rate: f64,
 }
 
