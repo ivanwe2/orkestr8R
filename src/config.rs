@@ -92,6 +92,10 @@ pub struct RoleConfig {
     /// `None` = none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escalate_to: Option<String>,
+    /// The OpenRouter model id whose benchmark scores stand for this role (a local model's cloud
+    /// twin); a role on OpenRouter uses its own model. `None` = none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub benchmark: Option<String>,
 }
 
 impl Default for RoleConfig {
@@ -106,6 +110,7 @@ impl Default for RoleConfig {
             extra_body: None,
             max_cost: None,
             escalate_to: None,
+            benchmark: None,
         }
     }
 }

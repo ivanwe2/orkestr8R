@@ -38,6 +38,9 @@ impl Workspace {
         let env = Env::from_process()
             .with("ORK_CONFIG", config_path.display().to_string())
             .with("ORK_EXE", env!("CARGO_BIN_EXE_ork"))
+            // Never the real OpenRouter from a test: a port nobody listens on, unless a test
+            // points it at its own fake.
+            .with("ORK_OPENROUTER_URL", "http://127.0.0.1:9/api/v1")
             .with(
                 "ORK_STATE_DIR",
                 temp.dir.path().join("state").display().to_string(),

@@ -161,10 +161,7 @@ impl ModelClient {
     }
 
     fn is_openrouter(&self) -> bool {
-        reqwest::Url::parse(&self.base_url)
-            .ok()
-            .and_then(|url| url.host_str().map(|host| host.ends_with("openrouter.ai")))
-            .unwrap_or(false)
+        crate::openrouter::is_openrouter(&self.base_url)
     }
 
     /// Sends a request, retrying what might pass on a second try, and returns the body and how

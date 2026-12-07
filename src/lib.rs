@@ -17,6 +17,7 @@ pub mod io;
 pub mod jobs;
 pub mod mcp;
 pub mod model;
+pub mod openrouter;
 pub mod orders;
 pub mod process;
 pub mod queue;

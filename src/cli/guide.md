@@ -199,7 +199,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off.
-- `ork models [--test]`: which model does each role, on which server; `--test` measures the speed.
+- `ork models [--test] [--refresh]`: each role's model and server, its strength (a public benchmark)
+  and what a typical job costs; `--test` measures the speed.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` in the config
   (e.g. 131072). With too small a context a model can reread trimmed files in circles (ork nudges
   it once, `reread_nudge`).

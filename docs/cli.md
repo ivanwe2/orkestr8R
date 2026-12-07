@@ -14,7 +14,7 @@ ork init --agent NAME… [--url … --model …] set an agent up for this repo (
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands)
-ork models [--test]                        which model does each role, on which server; --test sends a tiny request
+ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
 ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
@@ -330,10 +330,27 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   - `max_cost`: a default dollar budget for this role's jobs, for paid roles; the order's
     `max_cost` wins over it.
   - `escalate_to`: the role a failed job of this role climbs to when the order sets `escalate`.
+  - `benchmark`: the OpenRouter model id whose scores stand for this role, for a local model
+    (`"qwen/qwen4-35b-a3b"` for a local Qwen4 35B). A role on OpenRouter uses its own `model`.
   - `extra_body`: an object merged into every request last, for what a server spells its own way
     (not `model`, `messages`, `tools`, `tool_choice` or `stream`). Only your own file (or `ORK_CONFIG`) sets
     it: it's sent with your API key, so a repo's `ork.json` can't (it's dropped with a warning).
 - `allow_commands`: what checks and the grunt may run (see The order).
+
+**Strength and price** (`ork models`). When a role is on OpenRouter or has a `benchmark`, ork
+fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intelligence Index
+(`GET /benchmarks`, which needs an OpenRouter key: the first OpenRouter server's `key_env`, else
+`OPENROUTER_API_KEY`). Both are cached in the state dir (`openrouter/v1/`) for a day;
+`ork models --refresh` fetches them now, and a failed fetch keeps the older copy with an
+`openrouter_stale` warning. A config with neither never calls OpenRouter.
+- **Strength** is the index (0–100), a general score for the model as its maker serves it: a
+  quantized local model isn't what was measured. Your own record (`ork stats`) is the better
+  guide once there is enough of it.
+- **`~/job`** is what a typical job (200k tokens in, 5k out, as most jobs read their context
+  again on every turn) costs at the OpenRouter price. A local server's roles are free.
+- `result.data.roles[]` adds `strength`, `price` and `benchmark` (the row it matched);
+  `data.benchmarks` has `as_of`, `citation` and `fetched_at`. The citation is shown with the
+  scores, as OpenRouter asks.
 - `secrets`: files the grunt's tools never read, write or grep, beyond the built-in list (`.env`,
   `.env.*` but not `.env.example`/`.sample`/`.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
   `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,

@@ -30,7 +30,7 @@ The same rules as docs/plan-v0.3.md:
 
 ## Progress
 
-- [ ] T01 Benchmarks and prices from OpenRouter, cached; `ork models` shows them · explain
+- [x] T01 Benchmarks and prices from OpenRouter, cached; `ork models` shows them · explain
 - [ ] T02 Is a role up, is it free: the probe and the claim · explain
 - [ ] T03 Routing: `role: auto`, the pool, `ork route` · explain
 - [ ] T04 Your record overrides: skip a role that keeps failing a kind

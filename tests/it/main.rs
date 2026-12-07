@@ -20,6 +20,7 @@ mod init;
 mod jobs;
 mod mcp;
 mod model;
+mod openrouter;
 mod output;
 mod queue;
 // runs ork-testtool, which is only built with --features testtool
