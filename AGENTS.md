@@ -22,9 +22,8 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.3.0 is released (docs/plan-v0.3.md; earlier: docs/plan-v0.2.md, docs/plan-v0.1.md). There is
-no v0.4 plan yet: plan it with Ivan first (open ideas: docs/ideas.md, e.g. #115, ork picking the
-role itself).**
+**v0.4 is planned: work from docs/plan-v0.4.md (ork picks the model). v0.3.0 is released
+(docs/plan-v0.3.md; earlier: docs/plan-v0.2.md, docs/plan-v0.1.md).**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.
