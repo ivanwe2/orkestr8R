@@ -111,6 +111,58 @@ async fn two_roles_run_the_same_order_side_by_side_and_one_is_applied() {
     assert_eq!(out.code, exit::OK, "{}", out.stdout);
 }
 
+/// #109: `--wait` starts the comparison and waits for it in the same command, ending with `ork
+/// wait`'s result.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comparison_with_wait_ends_with_every_jobs_result() {
+    let (ws, _first, _second) = workspace().await;
+
+    let mut args = run_args(&["grunt", "other"]);
+    args.extend(["--wait", "--timeout", "60"]);
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    let events = json_lines(&out.stdout);
+    let starts: Vec<&Value> = events.iter().filter(|e| e["event"] == "start").collect();
+    assert_eq!(starts.len(), 2, "{}", out.stdout);
+    let jobs = events.last().unwrap()["data"]["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{}", out.stdout);
+    for job in jobs {
+        assert_eq!(job["status"], "passed", "{}", out.stdout);
+    }
+
+    for start in &starts {
+        let id = start["job"].as_str().unwrap();
+        let out = run_cli(&["discard", id, "--json"], &ws.repo, ws.env.clone()).await;
+        assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    }
+}
+
+#[tokio::test]
+async fn wait_with_one_role_is_refused() {
+    let (ws, _first, _second) = workspace().await;
+
+    let mut args = run_args(&["grunt"]);
+    args.push("--wait");
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}{}", out.stdout, out.stderr);
+    let events = json_lines(&out.stdout);
+    assert!(
+        !events.iter().any(|e| e["event"] == "start"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        events.last().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("--wait is for several roles"),
+        "{}",
+        out.stdout
+    );
+}
+
 #[tokio::test]
 async fn a_role_given_twice_or_unknown_starts_nothing() {
     let (ws, _first, _second) = workspace().await;

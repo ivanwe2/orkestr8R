@@ -94,8 +94,9 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows how each
   model has done on that kind of order here (first-try and pass rates, how often you applied it).
   Repeat it (`--role grunt --role mercenary`) to run the same order on each, side by side in the
-  background: `ork wait` them, read each diff, apply the best and discard the rest. It's how to
-  find out which model to trust with what; passing checks alike can still differ in quality.
+  background: `ork wait` them (or add `--wait`), read each diff, apply the best and discard the
+  rest. It's how to find out which model to trust with what; passing checks alike can still differ
+  in quality.
 - `--kind KIND`: `test`, `fix`, `feature`, `refactor`, `docs`, `chore` or `investigate`; it feeds
   the scoreboard that compares models per kind, so set it.
 - `--base JOB`: build on another job's work (the next step of a change, before the first is

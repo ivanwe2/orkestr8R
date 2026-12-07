@@ -324,6 +324,8 @@ fn run_args(roles: &[String]) -> run::RunArgs {
         escalate: false,
         // A single role is a background job too: the eval waits for it like the rest.
         detach: true,
+        wait: false,
+        timeout: None,
         base: None,
     }
 }
