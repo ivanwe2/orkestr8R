@@ -11,7 +11,7 @@ use crate::git::Git;
 use crate::jobs::{JobStore, known_repos};
 use crate::orders::KINDS;
 use crate::process::ProcessRunner;
-use crate::stats::{GroupBy, JobRecord, Scoreboard, money};
+use crate::stats::{GroupBy, JobRecord, Place, Scoreboard, TokenRow, TokenTotals, money};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum By {
@@ -56,8 +56,10 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
     }
 
     let mut records: Vec<JobRecord> = Vec::new();
+    let mut asks = Vec::new();
     for repo in &repos {
         let store = JobStore::new(repo);
+        asks.extend(store.asks());
         for job in store.list()? {
             records.push(JobRecord {
                 order: store.load_order(&job.id).ok(),
@@ -73,15 +75,22 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
     };
     let board = Scoreboard::from_jobs(&records, by, args.kind.as_deref());
 
-    // The config only gives the chief's prices; a config that fails to load means no prices, not
-    // an error.
-    let saved = crate::stats::saved(
-        &records,
-        crate::config::load(&ctx.cwd, &ctx.env)
-            .ok()
-            .as_ref()
-            .and_then(|loaded| loaded.config.chief.as_ref()),
-    );
+    // The config only gives the chief's prices and where each server is; a config that fails to
+    // load means neither, not an error.
+    let loaded = crate::config::load(&ctx.cwd, &ctx.env).ok();
+    let config = loaded.as_ref().map(|loaded| &loaded.config);
+    let saved = crate::stats::saved(&records, config.and_then(|c| c.chief.as_ref()));
+
+    let mut totals = TokenTotals::from_jobs(&records, by, args.kind.as_deref());
+    // An ask has no kind: with --kind, only jobs count.
+    if args.kind.is_none() {
+        totals = totals.with_asks(&asks, by);
+    }
+    totals.place(|server| {
+        config
+            .and_then(|c| c.servers.get(server))
+            .and_then(|s| Place::of_url(&s.url))
+    });
 
     if board.rows.is_empty() {
         ctx.say("no finished jobs yet");
@@ -138,6 +147,55 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
         }
     }
 
+    if !totals.rows.is_empty() {
+        let head = match args.by {
+            By::Model => "tokens by model",
+            By::Role => "tokens by role",
+        };
+        let key_width = totals
+            .rows
+            .iter()
+            .map(|r| r.key.chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(head.len());
+        let line = |key: &str, place: &str, row: &TokenRow| {
+            format!(
+                "{key:<w$}  {place:<5}  {:>5}  {:>5}  {:>7}  {:>7}  {:>7}  {:>7}",
+                row.jobs,
+                row.asks,
+                count(row.input),
+                count(row.output),
+                count(row.input + row.output),
+                row.cost.map_or("-".to_string(), money),
+                w = key_width
+            )
+        };
+        ctx.say("");
+        ctx.say(&format!(
+            "{head:<w$}  {:<5}  {:>5}  {:>5}  {:>7}  {:>7}  {:>7}  {:>7}",
+            "where",
+            "jobs",
+            "asks",
+            "in",
+            "out",
+            "total",
+            "cost",
+            w = key_width
+        ));
+        for row in &totals.rows {
+            ctx.say(&line(&row.key, row.place.unwrap_or("?"), row));
+        }
+        if totals.places.len() > 1 {
+            for row in &totals.places {
+                ctx.say(&line("all", &row.key, row));
+            }
+        }
+        if totals.rows.len() > 1 {
+            ctx.say(&line("all", "", &totals.total));
+        }
+    }
+
     if saved.jobs > 0 {
         let mut line = format!(
             "saved ≈ {} tokens of work on {} applied {}, for ≈ {} of the chief's (its orders and the reports it read)",
@@ -160,6 +218,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
         "kind": args.kind,
         "repos": repos.len(),
         "rows": board.rows,
+        "tokens": totals,
         "saved": saved,
     })))
 }
@@ -170,6 +229,15 @@ fn rate(value: Option<f64>, few: bool) -> String {
     match value {
         Some(v) => format!("{}{}%", if few { "~" } else { "" }, (v * 100.0).round()),
         None => "-".to_string(),
+    }
+}
+
+/// A total of tokens: `1.2M` at a million or more, `12k` at a thousand, the whole number below.
+fn count(tokens: u64) -> String {
+    match tokens {
+        t if t >= 1_000_000 => format!("{:.1}M", t as f64 / 1_000_000.0),
+        t if t >= 1000 => format!("{:.0}k", t as f64 / 1000.0),
+        t => t.to_string(),
     }
 }
 

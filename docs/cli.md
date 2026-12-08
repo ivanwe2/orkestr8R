@@ -24,8 +24,11 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land;
+                                           the tokens each model has read and written (every job with a report, errors too,
+                                           and every `ork ask`, kept in `.ork/asks.jsonl`), local and cloud added up apart;
                                            and what delegating saved the chief (an estimate: the applied jobs' tokens against
-                                           its orders and reports, in dollars with the chief's prices)
+                                           its orders and reports, in dollars with the chief's prices). JSON: `data.rows` (the
+                                           scoreboard), `data.tokens` (`rows`, `total`, `places`), `data.saved`
 ork status JOB                             one job: status, the last event while running, the report when done
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run

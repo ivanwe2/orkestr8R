@@ -106,6 +106,8 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
   a local GPU by default), shared by every repo on the machine.
 - **A scoreboard.** `ork stats` ranks each model per kind of order: how often it passes first try,
   passes at all, gets applied; time, tokens, cost. It's how you learn which model to trust with what.
+  Below it, **the tokens through each model** in all (every job and every `ork ask`), and how many
+  went through your local models and how many through the cloud.
 - **Your uncommitted work.** A job started from a dirty checkout sees your work in progress (a
   snapshot; your index and files untouched) and lands as uncommitted changes beside yours.
 - **Stacked orders** (`--base JOB`) build on a job before it's applied; overlapping jobs are
