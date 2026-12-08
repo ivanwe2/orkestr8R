@@ -320,9 +320,11 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
     "router": { "url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY" }
   },
   "roles": {
-    "grunt": { "server": "box", "model": "qwen3-coder", "context_tokens": 65536, "thinking": false },
+    "grunt": { "server": "box", "model": "qwen3-coder", "context_tokens": 65536, "thinking": false,
+               "benchmark": "qwen/qwen3-coder" },
     "mercenary": { "server": "router", "model": "z-ai/glm-5.3" }
   },
+  "routing": { "pool": ["grunt", "mercenary"] },
   "allow_commands": ["npm run test", "npm run lint"],
   "defaults": { "max_turns": 40, "max_repairs": 2, "max_minutes": 20, "max_tokens": 400000 }
 }
