@@ -593,7 +593,9 @@ async fn ork_route_without_a_pool_says_grunt() {
     assert_eq!(result["data"]["pick"], "grunt");
     assert_eq!(result["data"]["reason"], "no routing.pool");
     assert_eq!(result["data"]["roles"], json!([]));
+}
 
+/// A busy role's reason is its state already: `ork route` says it once.
 #[tokio::test(flavor = "multi_thread")]
 async fn ork_route_says_a_busy_roles_reason_once() {
     let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
