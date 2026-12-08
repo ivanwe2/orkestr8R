@@ -559,6 +559,41 @@ async fn ork_files_tracked_in_any_case_count_as_shipped() {
     assert!(routing::ships_ork_files(&env, &shipped.path).await);
 }
 
+/// `ork route --kind` refuses a kind that isn't one of the order kinds, as `ork stats --kind` does.
+#[tokio::test]
+async fn ork_route_refuses_an_unknown_kind() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+
+    let out = run_cli(
+        &["route", "--kind", "nonsense", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR, "{}{}", out.stdout, out.stderr);
+    let error = json_lines(&out.stdout).pop().unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("--kind: nonsense isn't one of"), "{error}");
+}
+
+/// With no `routing.pool` in the config, an order with no role runs on the default role.
+#[tokio::test]
+async fn ork_route_without_a_pool_says_grunt() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+
+    let out = run_cli(&["route", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["data"]["pick"], "grunt");
+    assert_eq!(result["data"]["reason"], "no routing.pool");
+    assert_eq!(result["data"]["roles"], json!([]));
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ork_route_says_a_busy_roles_reason_once() {
     let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
