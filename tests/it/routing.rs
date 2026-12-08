@@ -539,25 +539,22 @@ async fn a_repo_that_ships_job_records_is_not_counted() {
     assert!(shipped.is_empty(), "records a commit carries don't count");
 }
 
-/// On a filesystem that ignores case (Windows, macOS), a committed `.ORK/` is read as `.ork/`: a
-/// repo that tracks it in any case is left out too.
+/// On a filesystem that ignores case (Windows, macOS), a committed `.ORK/` is read as `.ork/`: files
+/// tracked under it in any case count as shipped. (Each case on a fresh repo: such a filesystem
+/// can't hold `.ork` and `.ORK` side by side.)
 #[tokio::test]
-async fn a_repo_that_ships_ork_files_in_another_case_is_not_counted() {
-    let repo = crate::support::temp_repo::TempRepo::new();
-    let state = TempDir::new().unwrap();
-    let env = Env::from_process().with("ORK_STATE_DIR", state.path().display().to_string());
-    let order = orkestr8r::orders::Order {
-        goal: "g".into(),
-        ..Default::default()
-    };
-    JobStore::new(&repo.path).create(&order, "abc").unwrap();
-    repo.write(".ORK/jobs/note.txt", "shipped\n");
-    repo.git(&["add", "-f", ".ORK"]);
-    repo.git(&["commit", "-q", "-m", "ship .ORK"]);
-
+async fn ork_files_tracked_in_any_case_count_as_shipped() {
+    let env = Env::from_process();
+    let ours = crate::support::temp_repo::TempRepo::new();
+    std::fs::create_dir_all(ours.path.join(".ork").join("jobs")).unwrap();
     assert!(
-        routing::known_records(&env, Some(&repo.path))
-            .await
-            .is_empty()
+        !routing::ships_ork_files(&env, &ours.path).await,
+        "untracked: ork's own"
     );
+
+    let shipped = crate::support::temp_repo::TempRepo::new();
+    shipped.write(".ORK/jobs/note.txt", "shipped\n");
+    shipped.git(&["add", "-f", ".ORK"]);
+    shipped.git(&["commit", "-q", "-m", "ship .ORK"]);
+    assert!(routing::ships_ork_files(&env, &shipped.path).await);
 }

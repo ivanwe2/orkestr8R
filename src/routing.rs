@@ -332,13 +332,10 @@ pub async fn known_records(
             }
         }
     }
-    let git = crate::git::Git::new(crate::process::ProcessRunner::new(env.clone()));
     let mut records = Vec::new();
     for repo in &repos {
-        // Any case: on Windows and macOS a committed `.ORK/` is read as `.ork/`.
-        match git.run(repo, &["ls-files", "--", ":(icase).ork"]).await {
-            Ok(tracked) if tracked.trim().is_empty() => {}
-            _ => continue, // it ships .ork files, or git can't say: not trusted
+        if ships_ork_files(env, repo).await {
+            continue; // not trusted
         }
         let store = crate::jobs::JobStore::new(repo);
         let Ok(jobs) = store.list() else {
@@ -353,6 +350,16 @@ pub async fn known_records(
         }
     }
     records
+}
+
+/// Whether git tracks files under `.ork/` in `repo`, in any case (on Windows and macOS a committed
+/// `.ORK/` is read as `.ork/`), or can't say: its job records could have come with a commit.
+pub async fn ships_ork_files(env: &Env, repo: &std::path::Path) -> bool {
+    let git = crate::git::Git::new(crate::process::ProcessRunner::new(env.clone()));
+    !matches!(
+        git.run(repo, &["ls-files", "--", ":(icase).ork"]).await,
+        Ok(tracked) if tracked.trim().is_empty()
+    )
 }
 
 /// Marks the role's server as taken by job `id` until its worker holds the claim (`queue`).
