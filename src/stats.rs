@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::events::{EventLine, OrkEvent};
-use crate::jobs::JobState;
+use crate::jobs::{AskRecord, JobState};
 use crate::orders::{JobStatus, Order, OrderMode, Report};
 
 /// A cost in US dollars: $1.23, and four decimals under a cent ($0.0033), where a cheap cloud
@@ -505,27 +505,75 @@ impl Scoreboard {
 /// The tokens one model (or role) has read and written.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct TokenRow {
-    /// `"model @ server"` (`GroupBy::Model`) or the role name; `"all"` for the total.
+    /// `"model @ server"` (`GroupBy::Model`) or the role name; `"all"` for the total, `"local"`
+    /// and `"cloud"` for the totals by place.
     pub key: String,
+    /// The server the row's jobs and asks ran on; `None` when they ran on more than one, or none
+    /// said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// `local` or `cloud`, from the server's url (set by [`TokenTotals::place`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<&'static str>,
     /// The jobs that got a report.
     pub jobs: u32,
-    /// Their reports' input tokens added up.
+    /// The `ork ask`s it answered.
+    pub asks: u32,
+    /// Input tokens, over the jobs' reports and the asks.
     pub input: u64,
-    /// Their reports' output tokens added up.
+    /// Output tokens, the same way.
     pub output: u64,
     /// The sum of the costs the servers reported; `None` when none did.
     pub cost: Option<f64>,
 }
 
+impl TokenRow {
+    fn named(key: &str) -> Self {
+        TokenRow {
+            key: key.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// One job's or one ask's tokens, on `server`.
+    fn add(&mut self, server: Option<&str>, input: u64, output: u64, cost: Option<f64>) {
+        let first = self.jobs + self.asks == 0;
+        if first {
+            self.server = server.map(str::to_string);
+        } else if self.server.as_deref() != server {
+            self.server = None;
+        }
+        self.input += input;
+        self.output += output;
+        if let Some(c) = cost {
+            *self.cost.get_or_insert(0.0) += c;
+        }
+    }
+
+    fn merge(&mut self, other: &TokenRow) {
+        self.jobs += other.jobs;
+        self.asks += other.asks;
+        self.input += other.input;
+        self.output += other.output;
+        if let Some(c) = other.cost {
+            *self.cost.get_or_insert(0.0) += c;
+        }
+    }
+}
+
 /// The tokens each model (or role) has used, over every job that got a report, whatever its
 /// status: errors and rechecked reports too, since their tokens were spent all the same (as with
-/// the cost on the scoreboard).
+/// the cost on the scoreboard). `ork ask`s too, with [`TokenTotals::with_asks`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct TokenTotals {
     /// One row per key, in key order.
     pub rows: Vec<TokenRow>,
     /// All the rows added up, with the key `"all"`.
     pub total: TokenRow,
+    /// The rows added up by where they ran, `"local"` then `"cloud"`, once
+    /// [`TokenTotals::place`] has said; a row whose place isn't known is in neither.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<TokenRow>,
 }
 
 impl TokenTotals {
@@ -540,31 +588,72 @@ impl TokenTotals {
                 continue;
             }
             let key = group_key(job, by);
-            let row = groups.entry(key.clone()).or_default();
-            row.key = key;
+            let row = groups
+                .entry(key.clone())
+                .or_insert_with(|| TokenRow::named(&key));
+            row.add(
+                job.state.server.as_deref(),
+                report.tokens.input,
+                report.tokens.output,
+                report.cost,
+            );
             row.jobs += 1;
-            row.input += report.tokens.input;
-            row.output += report.tokens.output;
-            if let Some(c) = report.cost {
-                *row.cost.get_or_insert(0.0) += c;
-            }
         }
-        let mut total = TokenRow {
-            key: "all".into(),
-            ..Default::default()
-        };
-        let rows: Vec<TokenRow> = groups
-            .into_values()
-            .inspect(|row| {
-                total.jobs += row.jobs;
-                total.input += row.input;
-                total.output += row.output;
-                if let Some(c) = row.cost {
-                    *total.cost.get_or_insert(0.0) += c;
-                }
-            })
+        Self::from_groups(groups)
+    }
+
+    /// Adds the `ork ask`s, under the same keys: `"model @ server"` or the role.
+    pub fn with_asks(self, asks: &[AskRecord], by: GroupBy) -> Self {
+        let mut groups: BTreeMap<String, TokenRow> = self
+            .rows
+            .into_iter()
+            .map(|row| (row.key.clone(), row))
             .collect();
-        TokenTotals { rows, total }
+        for ask in asks {
+            let key = match by {
+                GroupBy::Model => format!("{} @ {}", ask.model, ask.server),
+                GroupBy::Role => ask.role.clone(),
+            };
+            let row = groups
+                .entry(key.clone())
+                .or_insert_with(|| TokenRow::named(&key));
+            row.add(Some(&ask.server), ask.tokens_in, ask.tokens_out, ask.cost);
+            row.asks += 1;
+        }
+        Self::from_groups(groups)
+    }
+
+    /// Says where each row ran, from its server (`place_of` a server's name), and adds the rows
+    /// up by place.
+    pub fn place(&mut self, place_of: impl Fn(&str) -> Option<Place>) {
+        let mut local = TokenRow::named(Place::Local.as_str());
+        let mut cloud = TokenRow::named(Place::Cloud.as_str());
+        for row in &mut self.rows {
+            let place = row.server.as_deref().and_then(&place_of);
+            match place {
+                Some(Place::Local) => local.merge(row),
+                Some(Place::Cloud) => cloud.merge(row),
+                None => {}
+            }
+            row.place = place.map(Place::as_str);
+        }
+        self.places = [local, cloud]
+            .into_iter()
+            .filter(|row| row.jobs + row.asks > 0)
+            .collect();
+    }
+
+    fn from_groups(groups: BTreeMap<String, TokenRow>) -> Self {
+        let mut total = TokenRow::named("all");
+        let rows: Vec<TokenRow> = groups.into_values().collect();
+        for row in &rows {
+            total.merge(row);
+        }
+        TokenTotals {
+            rows,
+            total,
+            places: Vec::new(),
+        }
     }
 }
 

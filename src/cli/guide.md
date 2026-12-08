@@ -202,7 +202,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork wait JOB… [--any] [--timeout SECONDS]`: block until the job(s) end; the same result as
   `ork run`.
 - `ork stats [--by role] [--kind KIND]`: which model does which kind of order well (first-try and
-  pass rates, applied, time, tokens, cost); `~` marks too few jobs to trust.
+  pass rates, applied, time, tokens, cost); `~` marks too few jobs to trust. Below it, the tokens
+  each model has used in all, asks included, local and cloud apart.
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
   `ork status JOB --json` instead.
 

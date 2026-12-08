@@ -4,6 +4,13 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-08
 
+From the v0.4 dogfood (T11, T12):
+- **`ork stats` totals the tokens through each model** (T12, Ivan: "so i can track how many
+  tokens go through my local model and others"): every job that got a report, errors and
+  rechecked ones too (like the cost), and every `ork ask`, now kept in `.ork/asks.jsonl`; local
+  and cloud from the server's url, as the dashboard does. The scoreboard keeps its mean per job:
+  that compares models, the totals track use.
+
 What building v0.4 settled (T01–T09):
 - **The worker holds the claim, not `ork run`** (T02): a detached `ork run` exits at once, so the
   job's worker locks the claim from its start, through its worktree and `worktree.setup`, until

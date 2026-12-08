@@ -1,4 +1,5 @@
 use orkestr8r::cli::exit;
+use orkestr8r::jobs::JobStore;
 
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
@@ -202,4 +203,51 @@ async fn ask_and_doctor_take_a_role() {
         "nothing went to the grunt's server"
     );
     assert!(b.requests().len() >= 2);
+}
+
+#[tokio::test]
+async fn an_ask_is_kept_for_the_token_totals() {
+    let server = FakeModelServer::start(Script::new().text("Line 1.").text("Line 1.")).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+    ws.write("a.txt", "x\n");
+
+    let out = run_cli(
+        &["ask", "Where?", "--path", "a.txt"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+
+    let store = JobStore::new(&ws.repo);
+    let asks = store.asks();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(
+        (
+            asks[0].role.as_str(),
+            asks[0].model.as_str(),
+            asks[0].server.as_str()
+        ),
+        ("grunt", "fake-model", "box")
+    );
+    assert_eq!((asks[0].tokens_in, asks[0].tokens_out), (100, 20));
+    let exclude = std::fs::read_to_string(ws.repo.join(".git/info/exclude")).unwrap();
+    assert!(exclude.lines().any(|l| l == ".ork/"), "{exclude}");
+
+    // A line cut short by a crash is skipped; the next ask still goes in.
+    let mut text = std::fs::read_to_string(store.asks_path()).unwrap();
+    text.push_str("{\"at\":");
+    std::fs::write(store.asks_path(), text).unwrap();
+    let out = run_cli(
+        &["ask", "Where?", "--path", "a.txt"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert_eq!(
+        store.asks().len(),
+        2,
+        "the cut line is skipped, the new one kept"
+    );
 }

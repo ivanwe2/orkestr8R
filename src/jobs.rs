@@ -453,6 +453,64 @@ impl JobStore {
             .with_context(|| format!("reading {}", path.display()))?;
         Ok(Some(serde_json::from_str(&text)?))
     }
+
+    /// `.ork/asks.jsonl`: one line per `ork ask`, for the token totals of `ork stats`.
+    pub fn asks_path(&self) -> PathBuf {
+        self.root.join(".ork").join("asks.jsonl")
+    }
+
+    /// Adds an `ork ask` to `.ork/asks.jsonl`: an append, so two asks at once keep both lines.
+    pub fn record_ask(&self, ask: &AskRecord) -> anyhow::Result<()> {
+        let path = self.asks_path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let mut line = serde_json::to_string(ask)?;
+        line.push('\n');
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let mut append = || -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .append(true)
+                .open(&path)?;
+            // A line cut short (a crash mid-write) stays alone on its line, not glued to this one.
+            if file.metadata()?.len() > 0 {
+                let mut last = [0u8; 1];
+                file.seek(SeekFrom::End(-1))?;
+                file.read_exact(&mut last)?;
+                if last[0] != b'\n' {
+                    line.insert(0, '\n');
+                }
+            }
+            file.write_all(line.as_bytes())
+        };
+        append().with_context(|| format!("writing {}", path.display()))
+    }
+
+    /// The asks `.ork/asks.jsonl` has kept; none without the file. A line that doesn't parse (cut
+    /// short by a crash) is skipped.
+    pub fn asks(&self) -> Vec<AskRecord> {
+        std::fs::read_to_string(self.asks_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+}
+
+/// One `ork ask`, as `.ork/asks.jsonl` keeps it: who answered and the tokens it took.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskRecord {
+    pub at: DateTime<Utc>,
+    pub role: String,
+    pub model: String,
+    pub server: String,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    /// In US dollars, when the server reported one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
 }
 
 /// The repos that have run a job on this machine, one per line in `state_dir/repos.txt`: what

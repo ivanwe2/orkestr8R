@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orkestr8r::config::ChiefConfig;
 use orkestr8r::events::OrkEvent;
-use orkestr8r::jobs::JobState;
+use orkestr8r::jobs::{AskRecord, JobState};
 use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
 use orkestr8r::stats::{
     GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Saved, Scoreboard, TokenTotals,
@@ -717,6 +717,138 @@ fn token_totals_can_group_by_role() {
     assert_eq!(totals.rows[1].jobs, 1);
 }
 
+fn ask(role: &str, model: &str, server: &str) -> AskRecord {
+    AskRecord {
+        at: at(0),
+        role: role.into(),
+        model: model.into(),
+        server: server.into(),
+        tokens_in: 1000,
+        tokens_out: 10,
+        cost: None,
+    }
+}
+
+#[test]
+fn token_totals_add_the_asks() {
+    let jobs = [job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    )];
+    let asks = [ask("grunt", "qwen", "box"), ask("big", "max", "openrouter")];
+
+    let totals =
+        TokenTotals::from_jobs(&jobs, GroupBy::Model, None).with_asks(&asks, GroupBy::Model);
+
+    assert_eq!(totals.rows.len(), 2);
+    let max = &totals.rows[0];
+    assert_eq!(max.key, "max @ openrouter");
+    assert_eq!((max.jobs, max.asks, max.input), (0, 1, 1000));
+    let qwen = &totals.rows[1];
+    assert_eq!(qwen.key, "qwen @ box");
+    assert_eq!(
+        (qwen.jobs, qwen.asks, qwen.input, qwen.output),
+        (1, 1, 1100, 60)
+    );
+    assert_eq!(
+        (totals.total.jobs, totals.total.asks, totals.total.input),
+        (1, 2, 2100)
+    );
+}
+
+#[test]
+fn token_totals_add_the_asks_by_role() {
+    let asks = [ask("grunt", "qwen", "box"), ask("grunt", "qwen", "box")];
+
+    let totals = TokenTotals::default().with_asks(&asks, GroupBy::Role);
+
+    assert_eq!(totals.rows.len(), 1);
+    assert_eq!(
+        (totals.rows[0].key.as_str(), totals.rows[0].asks),
+        ("grunt", 2)
+    );
+}
+
+fn box_local_openrouter_cloud(server: &str) -> Option<Place> {
+    match server {
+        "box" => Some(Place::Local),
+        "openrouter" => Some(Place::Cloud),
+        _ => None,
+    }
+}
+
+#[test]
+fn token_totals_add_up_by_place() {
+    let jobs = [job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    )];
+    let asks = [
+        ask("big", "max", "openrouter"),
+        ask("old", "gone", "nowhere"),
+    ];
+    let mut totals =
+        TokenTotals::from_jobs(&jobs, GroupBy::Model, None).with_asks(&asks, GroupBy::Model);
+
+    totals.place(box_local_openrouter_cloud);
+
+    let keys: Vec<_> = totals.rows.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(keys, ["gone @ nowhere", "max @ openrouter", "qwen @ box"]);
+    assert_eq!(
+        totals.rows[0].place, None,
+        "a server the config doesn't have"
+    );
+    assert_eq!(totals.rows[1].place, Some("cloud"));
+    assert_eq!(totals.rows[2].place, Some("local"));
+    assert_eq!(totals.places.len(), 2);
+    assert_eq!(
+        (totals.places[0].key.as_str(), totals.places[0].input),
+        ("local", 100)
+    );
+    assert_eq!(
+        (totals.places[1].key.as_str(), totals.places[1].input),
+        ("cloud", 1000)
+    );
+    assert_eq!(totals.total.input, 2100, "the total counts every row");
+}
+
+#[test]
+fn a_role_on_two_servers_has_no_one_place() {
+    let mut jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+    ];
+    jobs[1].state.server = Some("openrouter".into());
+    let mut totals = TokenTotals::from_jobs(&jobs, GroupBy::Role, None);
+
+    totals.place(box_local_openrouter_cloud);
+
+    assert_eq!(totals.rows[0].key, "grunt");
+    assert_eq!(
+        (totals.rows[0].server.as_deref(), totals.rows[0].place),
+        (None, None)
+    );
+    assert!(totals.places.is_empty());
+}
+
 // `ork stats`, end to end.
 
 fn passing_script() -> Script {
@@ -1008,4 +1140,69 @@ fn no_applied_jobs_saved_nothing() {
     )];
 
     assert_eq!(saved(&jobs, None), Saved::default());
+}
+
+#[tokio::test]
+async fn stats_totals_the_tokens_of_jobs_and_asks() {
+    let server = FakeModelServer::start(passing_script().text("Line 1.")).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("initial");
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Add Sum",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Sum -- src/calc.rs",
+            "--kind",
+            "feature",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let out = run_cli(
+        &["ask", "Where is one?", "--path", "src/calc.rs"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+
+    let out = run_cli(&["stats", "--json"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let tokens = &lines.last().unwrap()["data"]["tokens"];
+    let row = &tokens["rows"][0];
+    assert_eq!(row["key"], "fake-model @ box");
+    assert_eq!(row["place"], "local", "the fake server is on loopback");
+    assert_eq!(
+        (row["jobs"].as_u64(), row["asks"].as_u64()),
+        (Some(1), Some(1))
+    );
+    // Two requests in the run and one for the ask, 100 tokens in each.
+    assert_eq!(tokens["total"]["input"], 300);
+
+    // An ask has no kind: with --kind, only the jobs count.
+    let out = run_cli(
+        &["stats", "--kind", "feature", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let lines = json_lines(&out.stdout);
+    let total = &lines.last().unwrap()["data"]["tokens"]["total"];
+    assert_eq!(
+        (total["jobs"].as_u64(), total["asks"].as_u64()),
+        (Some(1), Some(0))
+    );
+
+    let out = run_cli(&["stats"], &ws.repo, ws.env.clone()).await;
+    assert!(out.stdout.contains("tokens by model"), "{}", out.stdout);
+    assert!(out.stdout.contains("local"), "{}", out.stdout);
 }

@@ -41,6 +41,7 @@ The same rules as docs/plan-v0.3.md:
 - [x] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
 - [x] T10 Guide, skill, README, decisions
 - [ ] T11 Dogfood and release v0.4.0
+- [x] T12 Tokens through each model, `ork ask`s included (Ivan, during the dogfood)
 
 ```mermaid
 flowchart LR
@@ -53,6 +54,7 @@ flowchart LR
   T08
   T09
   T04 & T05 & T06 & T07 & T08 & T09 --> T10 --> T11
+  T12 --> T11
 ```
 
 T06–T09 don't depend on routing and can go alongside T01 and T02.
@@ -430,7 +432,7 @@ passes; a setup command too.
 
 ## T11 · Dogfood and release v0.4.0
 
-**Branch** `release/v0.4.0` · **Depends on** T10 · **Who** Ivan + frontier
+**Branch** `release/v0.4.0` · **Depends on** T10, T12 · **Who** Ivan + frontier
 
 1. Install; set the pool (the local Qwen, its cloud twin, Qwen4 Max) and `roles.<local>.benchmark`;
    `ork models` and `ork route`.
@@ -443,6 +445,28 @@ passes; a setup command too.
 4. OpenCode, registered by `ork init --agent opencode`, delegates and waits through plain tools
    (#124).
 5. Release: the version goes to 0.4.0, decisions.md, and the tag `v0.4.0` (Ivan's go).
+
+## T12 · Tokens through each model, `ork ask`s included
+
+**Branch** `feat/token-totals` · **Depends on** - · **Who** any · From Ivan, during the dogfood:
+"some sort of token counter per model/worker not only cost and rating … so i can track how many
+tokens go through my local model and others"
+
+- **`stats::TokenTotals`:** per model (or role), the jobs that got a report (any status: their
+  tokens were spent), the asks, tokens in and out, cost; a total; and the totals by place (local,
+  cloud) from each row's server url (`Place::of_url`, as the dashboard does). `--kind` keeps
+  that kind's jobs and no asks (an ask has no kind).
+- **`ork ask` is kept:** one line per ask in the repo's `.ork/asks.jsonl` (`.ork/` excluded
+  from git first), and the repo goes in `repos.txt` so `--all` finds it. Recording failing is
+  a warning (`ask_not_recorded`), never the ask's failure.
+- **`ork stats`** prints the totals below the scoreboard (`where`, `jobs`, `asks`, `in`,
+  `out`, `total`, `cost`; `all local` and `all cloud` when both appear) and returns them in
+  `data.tokens`.
+
+**Tests:** in `stats::` (rows, asks by model and role, places, a role on two servers) and
+`ask::` (the ask's line, a line cut short).
+
+**Acceptance:** `cargo test --all-features --test it -- stats:: ask::`
 
 ## Risks
 

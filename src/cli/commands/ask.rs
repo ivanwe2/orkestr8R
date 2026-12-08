@@ -11,7 +11,10 @@ use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::config;
 use crate::events::OrkEvent;
-use crate::model::{ChatRequest, ModelClient, WireMessage};
+use crate::git::Git;
+use crate::jobs::{AskRecord, JobStore};
+use crate::model::{ChatRequest, ModelClient, ModelReply, WireMessage};
+use crate::process::ProcessRunner;
 use crate::text;
 
 const SYSTEM: &str =
@@ -100,6 +103,13 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         tokens_per_second: reply.tokens_per_second,
         cost: reply.cost,
     });
+    // Kept for the token totals of `ork stats` (an ask outside a git repo isn't).
+    if let Err(err) = record(ctx, &args.role, &client, &reply).await {
+        ctx.emit(OrkEvent::Warning {
+            code: "ask_not_recorded".into(),
+            message: format!("the ask's tokens weren't recorded: {err:#}"),
+        });
+    }
 
     let answer = reply.content.unwrap_or_default();
     ctx.say(&answer);
@@ -110,6 +120,34 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         "tokens_out": reply.tokens_out,
         "seconds": reply.seconds,
     })))
+}
+
+/// Adds the ask to the repo's `.ork/asks.jsonl` (the main repo's, from a job's worktree), and the
+/// repo to the ones `ork stats --all` reads. Nothing outside a git repo.
+async fn record(
+    ctx: &CliContext,
+    role: &str,
+    client: &ModelClient,
+    reply: &ModelReply,
+) -> anyhow::Result<()> {
+    let git = Git::new(ProcessRunner::new(ctx.env.clone()));
+    let Ok(root) = git.repo_root(&ctx.cwd).await else {
+        return Ok(());
+    };
+    git.add_exclude(&root, ".ork/").await?;
+    JobStore::new(&root).record_ask(&AskRecord {
+        at: chrono::Utc::now(),
+        role: role.to_string(),
+        model: client.model().to_string(),
+        server: client.server_name().to_string(),
+        tokens_in: reply.tokens_in,
+        tokens_out: reply.tokens_out,
+        cost: reply.cost,
+    })?;
+    if let Some(dir) = crate::queue::state_dir(&ctx.env) {
+        crate::jobs::remember_repo(&dir, &root)?;
+    }
+    Ok(())
 }
 
 /// The user message: the question, then each file with numbered lines, within the caps. Returns

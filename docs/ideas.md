@@ -12,8 +12,9 @@ they don't come back without it.
 
 Routing (#115, T01–T05), the 500 about a broken tool call (#121, T06), `--wait` for a comparison
 (#109, T07), refusing a check that can't start (#130, T08: already built since #57, closed), backups out of git (#125), refresh
-naming the conflicts (#128), apply saying what landed (#129) (T09), and OpenCode as the client
-without Tasks (#124, T11).
+naming the conflicts (#128), apply saying what landed (#129) (T09), OpenCode as the client
+without Tasks (#124, T11), and the tokens through each model in `ork stats`, asks included (T12,
+Ivan during the dogfood).
 
 ## Shipped in v0.3
 
