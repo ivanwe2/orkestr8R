@@ -35,7 +35,8 @@ Say the repo's conventions too, e.g. "run `cargo fmt` before you call finish" wh
 If you have the `ork_*` tools (people register them with `ork init --agent`), use them; the order's
 fields are the same as below.
 
-1. `ork_delegate` with the order (`goal`, `write_scope`, `checks`, …; `roles` for a comparison).
+1. `ork_delegate` with the order (`goal`, `write_scope`, `checks`, …; `role`, or leave it out to let
+   ork pick; `roles` for a comparison).
    With MCP Tasks (Claude Code) you get a task that completes with the result when the job ends:
    keep working meanwhile. Without them you get the job id: call `ork_wait` with it (it returns
    within 50 s; call it again while `data.timed_out`).
@@ -44,6 +45,16 @@ fields are the same as below.
 
 `ork_ask` answers a question about files, read-only. Everything else (`ork stats`, `ork refresh`,
 `ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
+
+## Which model
+
+Name a role (`role`, `--role`) when you know which model an order needs. Otherwise leave it out
+(or say `auto`): with a `routing.pool` in the config, ork picks the cheapest role there that is up
+and free. That's the local model when it's idle, and the cheapest cloud role when it's busy or
+off. The `routed` event and `ork status` say which and why; `ork route` shows where an order
+would go now. Set `kind`: a role that keeps failing that kind of order in your jobs is skipped for
+it. With `escalate`, a failed job climbs to a stronger model from the pool, past a cloud twin as
+strong as the one that failed.
 
 ## An order
 

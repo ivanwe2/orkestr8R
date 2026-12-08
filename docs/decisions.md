@@ -4,6 +4,26 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-08
 
+What building v0.4 settled (T01–T09):
+- **The worker holds the claim, not `ork run`** (T02): a detached `ork run` exits at once, so the
+  job's worker locks the claim from its start, through its worktree and `worktree.setup`, until
+  it has its slot; a claim nobody holds counts for 30 s.
+- **`routed` comes after `start`** (T03): `start` stays the first event, as docs/cli.md promises.
+  The reason goes in `state.json` and `ork status`, not the report.
+- **Routing's record counts only jobs ork made** (T04, from two security reviews): a repo whose git tracks files under `.ork/`, in any case, is left out, since a
+  commit could carry made-up failures to send your orders to a paid role. `ork stats` still shows
+  every job: it decides nothing.
+- **A role with no strength climbs only by `escalate_to`; no climb is a `no_climb` warning**
+  (T05): the report is written before the climb is decided.
+- **A 5xx about parsing the model's tool call is the model's failure** (T06): not retried, a
+  malformed call; three in a row end `gave_up`, which the ladder climbs.
+- **T08 was already built** (#57): `ork run` finds each check's program on PATH before anything is
+  created. The friction behind #130 (tests needing python and node) needs runtimes in the job's
+  environment, not a lookup.
+- **The typical-job price ignores prompt caching**: it orders the roles; real costs run lower.
+- **On Windows a refused local connection takes the probe's 2 s timeout** (it retries connecting to a
+  closed port), so a down box takes up to 2 s to route around.
+
 v0.4, planned (docs/plan-v0.4.md), from Ivan's answers:
 - **The theme is "ork picks the model"** (#115): an order with no role, or `role: auto`, goes to
   the cheapest role in `routing.pool` that is up and free. A local server is free, so the local

@@ -39,7 +39,7 @@ The same rules as docs/plan-v0.3.md:
 - [x] T07 `ork run --role A --role B --wait` (#109)
 - [x] T08 Refuse an order whose check can't start (#130): already built, since #57
 - [x] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
-- [ ] T10 Guide, skill, README, decisions
+- [x] T10 Guide, skill, README, decisions
 - [ ] T11 Dogfood and release v0.4.0
 
 ```mermaid
