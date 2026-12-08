@@ -236,7 +236,12 @@ examples below leave `ts` out after the first two.
   (default 1). Never on `error` (infrastructure). The next job's context says how the attempt
   ended and what it asked; its budget is its role's `max_cost`. `ork run` in the foreground, and
   `ork wait` and `ork status` on the first job's id, follow the ladder to the last rung and end
-  with its result, with `data.escalated`: the ids it climbed through.
+  with its result, with `data.escalated`: the ids it climbed through. With a `routing.pool` (v0.4),
+  a role with no `escalate_to` climbs to the cheapest role in the pool that is up and stronger by
+  the Intelligence Index (`ork models`), so a local model's cloud twin, as strong as it, is
+  skipped; the `escalated` reason adds `stronger: 25 → 43`. A role with no strength (a local one
+  without `benchmark`) climbs only by `escalate_to`; when nothing stronger is up, it stays put with
+  a `no_climb` warning.
 - **`role`** (`--role`): the role that runs it, a name in the config's `roles`, or `auto`. Left
   out (or `auto`), with a `routing.pool` in the config, ork picks it (Routing, below); with no
   pool, `grunt`. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,

@@ -17,6 +17,11 @@
 //!   (`max_escalations`, `max_cost`) of a ladder the order opted into; the report's
 //!   `failing_before` still tells the chief.
 //!
+//! - **By strength, when there's a pool (v0.4).** A role with no `escalate_to` climbs to the
+//!   cheapest role in `routing.pool` that is up and stronger by the Intelligence Index
+//!   (`routing::climb_target`): a step in strength, so a local model's cloud twin, as strong as it,
+//!   is skipped. A role's `escalate_to` still wins; a role with no strength climbs only by it.
+//!
 //! The climb happens before the failed job's status is written as final (see `runs.rs`), so
 //! whoever sees that job end also sees where it went: `ork wait` follows `escalated_to`.
 
@@ -38,20 +43,27 @@ pub struct Climb {
     pub reason: String,
 }
 
-/// The rule. `climbs` is how many rungs are below this job already.
+/// The rule, along the role's `escalate_to`. `climbs` is how many rungs are below this job already.
 pub fn decide(order: &Order, report: &Report, config: &OrkConfig, climbs: u32) -> Option<Climb> {
+    let reason = may_climb(order, report, config, climbs)?;
+    let role = config.roles.get(order.role_name())?.escalate_to.clone()?;
+    Some(Climb { role, reason })
+}
+
+/// Whether the job may climb at all, wherever to: the order asked, a rung is left, and it failed
+/// its checks or gave up (never on an error). The reason the climb gives: `<status>` or
+/// `<status>: <reason>`.
+fn may_climb(order: &Order, report: &Report, config: &OrkConfig, climbs: u32) -> Option<String> {
     if !order.escalate || climbs >= config.defaults.max_escalations {
         return None;
     }
     if !matches!(report.status, JobStatus::FailedChecks | JobStatus::GaveUp) {
         return None;
     }
-    let role = config.roles.get(order.role_name())?.escalate_to.clone()?;
-    let reason = match &report.reason {
+    Some(match &report.reason {
         Some(reason) => format!("{}: {reason}", report.status.as_str()),
         None => report.status.as_str().to_string(),
-    };
-    Some(Climb { role, reason })
+    })
 }
 
 /// The next rung's order: the same, on the new role, with a paragraph about the attempt. Its
@@ -108,8 +120,33 @@ pub async fn climb(
     env: &Env,
     events: &dyn EventSink,
 ) -> anyhow::Result<Option<String>> {
-    let Some(climb) = decide(order, report, config, rungs_below(store, job)) else {
-        return Ok(None);
+    let climbs = rungs_below(store, job);
+    let climb = match decide(order, report, config, climbs) {
+        Some(climb) => climb,
+        // No `escalate_to`: with a pool, a step up in strength (v0.4).
+        None => {
+            let Some(reason) = may_climb(order, report, config, climbs)
+                .filter(|_| !config.routing.pool.is_empty())
+            else {
+                return Ok(None);
+            };
+            match crate::routing::climb_target(config, env, order.role_name()).await {
+                Some((role, from, to)) => Climb {
+                    role,
+                    reason: format!("{reason}; stronger: {from:.0} → {to:.0}"),
+                },
+                None => {
+                    events.emit(&OrkEvent::Warning {
+                        code: "no_climb".into(),
+                        message: format!(
+                            "escalate: no role in routing.pool is up and stronger than {} (or it has no strength: set its benchmark)",
+                            order.role_name()
+                        ),
+                    });
+                    return Ok(None);
+                }
+            }
+        }
     };
     let next = next_order(order, job, report, &climb);
     let (client, _) = ModelClient::for_role(config, &climb.role, env)?;

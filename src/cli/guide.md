@@ -108,7 +108,8 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   fresh from the same base, on the role's `escalate_to` in the config (e.g. the grunt's is a
   mercenary), once by default (`defaults.max_escalations`), with a note on how the attempt ended.
   Wait on the id you got: `ork wait` follows the climb and returns the last job's result, with
-  `data.escalated`. Use it for orders worth a paid retry; it never climbs on `error`.
+  `data.escalated`. With a `routing.pool`, a role with no `escalate_to` climbs to a stronger model
+  from the pool (a step up in strength, not its same-strength cloud twin). Use it for orders worth a paid retry; it never climbs on `error`.
 - Limits: `max_turns` 40, `max_repairs` 2, `max_minutes` 20 unless the config or the order says
   otherwise. `max_tokens` (`--max-tokens N`): a token budget, in + out over every request; at 80%
   the grunt is told to finish, at the budget it stops (`gave_up`, `max_tokens`). Worth setting on

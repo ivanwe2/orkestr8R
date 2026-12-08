@@ -34,7 +34,7 @@ The same rules as docs/plan-v0.3.md:
 - [x] T02 Is a role up, is it free: the probe and the claim · explain
 - [x] T03 Routing: `role: auto`, the pool, `ork route` · explain
 - [ ] T04 Your record overrides: skip a role that keeps failing a kind
-- [ ] T05 Climbing by strength · explain
+- [x] T05 Climbing by strength · explain
 - [x] T06 A 500 about the model's own tool call is the model's failure (#121) · explain
 - [x] T07 `ork run --role A --role B --wait` (#109)
 - [x] T08 Refuse an order whose check can't start (#130): already built, since #57
@@ -337,8 +337,8 @@ roles skipped → ignored with the warning.
 - **Explain:** why a strength step and not a list position; why a climb may queue.
 
 **Tests:** grunt (25) fails → `max` (43), not `twin` (25); `escalate_to` wins; a failed role with no
-strength doesn't climb without `escalate_to`; nothing stronger is up → no climb, with the reason
-in the report.
+strength doesn't climb without `escalate_to`; nothing stronger is up → no climb, with a `no_climb`
+warning (built so: the report is written before the climb is decided).
 
 **Acceptance:** `cargo test --all-features --test it -- escalation:: routing::`
 
