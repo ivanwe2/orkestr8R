@@ -502,6 +502,72 @@ impl Scoreboard {
     }
 }
 
+/// The tokens one model (or role) has read and written.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct TokenRow {
+    /// `"model @ server"` (`GroupBy::Model`) or the role name; `"all"` for the total.
+    pub key: String,
+    /// The jobs that got a report.
+    pub jobs: u32,
+    /// Their reports' input tokens added up.
+    pub input: u64,
+    /// Their reports' output tokens added up.
+    pub output: u64,
+    /// The sum of the costs the servers reported; `None` when none did.
+    pub cost: Option<f64>,
+}
+
+/// The tokens each model (or role) has used, over every job that got a report, whatever its
+/// status: errors and rechecked reports too, since their tokens were spent all the same (as with
+/// the cost on the scoreboard).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct TokenTotals {
+    /// One row per key, in key order.
+    pub rows: Vec<TokenRow>,
+    /// All the rows added up, with the key `"all"`.
+    pub total: TokenRow,
+}
+
+impl TokenTotals {
+    /// The totals of `jobs`, grouped by `by`, keeping only the kind `kind` when it's `Some`.
+    pub fn from_jobs(jobs: &[JobRecord], by: GroupBy, kind: Option<&str>) -> Self {
+        let mut groups: BTreeMap<String, TokenRow> = BTreeMap::new();
+        for job in jobs {
+            let Some(report) = &job.report else { continue };
+            if let Some(kind) = kind
+                && job_kind(job) != kind
+            {
+                continue;
+            }
+            let key = group_key(job, by);
+            let row = groups.entry(key.clone()).or_default();
+            row.key = key;
+            row.jobs += 1;
+            row.input += report.tokens.input;
+            row.output += report.tokens.output;
+            if let Some(c) = report.cost {
+                *row.cost.get_or_insert(0.0) += c;
+            }
+        }
+        let mut total = TokenRow {
+            key: "all".into(),
+            ..Default::default()
+        };
+        let rows: Vec<TokenRow> = groups
+            .into_values()
+            .inspect(|row| {
+                total.jobs += row.jobs;
+                total.input += row.input;
+                total.output += row.output;
+                if let Some(c) = row.cost {
+                    *total.cost.get_or_insert(0.0) += c;
+                }
+            })
+            .collect();
+        TokenTotals { rows, total }
+    }
+}
+
 /// The key a job is grouped under.
 fn group_key(job: &JobRecord, by: GroupBy) -> String {
     match by {

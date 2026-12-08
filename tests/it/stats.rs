@@ -4,7 +4,8 @@ use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::JobState;
 use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
 use orkestr8r::stats::{
-    GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Saved, Scoreboard, money, saved,
+    GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Saved, Scoreboard, TokenTotals,
+    money, saved,
 };
 use serde_json::json;
 
@@ -580,6 +581,140 @@ fn money_spent_counts_even_when_the_job_ended_in_an_error() {
     let all = &board.rows[0];
     assert_eq!((all.n, all.errors), (1, 1));
     assert_eq!(all.cost, Some(0.75));
+}
+
+#[test]
+fn token_totals_count_every_job_with_a_report() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job("qwen", Some("test"), JobStatus::Error, 0, JobStatus::Error),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Running,
+            0,
+            JobStatus::Running,
+        ),
+    ];
+
+    let totals = TokenTotals::from_jobs(&jobs, GroupBy::Model, None);
+
+    assert_eq!(totals.rows.len(), 1);
+    let row = &totals.rows[0];
+    assert_eq!(row.key, "qwen @ box");
+    assert_eq!((row.jobs, row.input, row.output), (2, 200, 100));
+    assert_eq!(row.cost, None);
+    assert_eq!(totals.total.key, "all");
+    assert_eq!(totals.total.jobs, 2);
+}
+
+#[test]
+fn token_totals_have_a_row_per_model_and_a_total() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "llama",
+            Some("test"),
+            JobStatus::FailedChecks,
+            0,
+            JobStatus::FailedChecks,
+        ),
+    ];
+
+    let totals = TokenTotals::from_jobs(&jobs, GroupBy::Model, None);
+
+    assert_eq!(totals.rows.len(), 2);
+    assert_eq!(totals.rows[0].key, "llama @ box");
+    assert_eq!((totals.rows[0].jobs, totals.rows[0].input), (1, 100));
+    assert_eq!(totals.rows[1].key, "qwen @ box");
+    assert_eq!((totals.rows[1].jobs, totals.rows[1].input), (2, 200));
+    assert_eq!(
+        (totals.total.jobs, totals.total.input, totals.total.output),
+        (3, 300, 150)
+    );
+}
+
+#[test]
+fn token_totals_add_up_the_cost() {
+    let mut one = job("m", Some("test"), JobStatus::Passed, 0, JobStatus::Passed);
+    one.report.as_mut().unwrap().cost = Some(0.25);
+    let mut two = job("m", Some("test"), JobStatus::Passed, 0, JobStatus::Passed);
+    two.report.as_mut().unwrap().cost = Some(0.5);
+
+    let totals = TokenTotals::from_jobs(&[one, two], GroupBy::Model, None);
+
+    assert_eq!(totals.rows[0].cost, Some(0.75));
+    assert_eq!(totals.total.cost, Some(0.75));
+}
+
+#[test]
+fn token_totals_follow_the_kind_filter() {
+    let jobs = [
+        job(
+            "qwen",
+            Some("test"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+        job(
+            "qwen",
+            Some("docs"),
+            JobStatus::Passed,
+            0,
+            JobStatus::Passed,
+        ),
+    ];
+
+    let totals = TokenTotals::from_jobs(&jobs, GroupBy::Model, Some("docs"));
+
+    assert_eq!(totals.total.jobs, 1);
+}
+
+#[test]
+fn token_totals_can_group_by_role() {
+    let mut second = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    );
+    second.state.role = Some("reviewer".into());
+    let first = job(
+        "qwen",
+        Some("test"),
+        JobStatus::Passed,
+        0,
+        JobStatus::Passed,
+    );
+
+    let totals = TokenTotals::from_jobs(&[first, second], GroupBy::Role, None);
+
+    assert_eq!(totals.rows.len(), 2);
+    assert_eq!(totals.rows[0].key, "grunt");
+    assert_eq!(totals.rows[0].jobs, 1);
+    assert_eq!(totals.rows[1].key, "reviewer");
+    assert_eq!(totals.rows[1].jobs, 1);
 }
 
 // `ork stats`, end to end.
