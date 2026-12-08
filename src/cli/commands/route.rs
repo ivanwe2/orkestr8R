@@ -1,12 +1,14 @@
 //! `ork route`: where an order with no role would go now, and why. It runs routing's probes and
 //! reads the queues, but creates nothing and claims nothing.
 
+use anyhow::bail;
 use clap::Args;
 use serde_json::json;
 
 use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::events::OrkEvent;
+use crate::orders::KINDS;
 use crate::routing;
 use crate::stats::money;
 
@@ -18,6 +20,12 @@ pub struct RouteArgs {
 }
 
 pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandResult> {
+    if let Some(kind) = &args.kind
+        && !KINDS.contains(&kind.as_str())
+        && kind != "other"
+    {
+        bail!("--kind: {kind} isn't one of {}, other", KINDS.join(", "));
+    }
     let loaded = load_config(ctx)?;
     let config = &loaded.config;
     if config.routing.pool.is_empty() {
@@ -77,10 +85,10 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         ctx.say(&format!(
             "{mark} {}  {state}  {price}  {strength}{record}{}",
             seen.role,
-            // A down role's reason is in its state already.
+            // A down or busy role's reason is its state already.
             seen.skipped
                 .as_deref()
-                .filter(|_| seen.up)
+                .filter(|why| seen.up && *why != state.as_str())
                 .map(|why| format!("  · {why}"))
                 .unwrap_or_default()
         ));

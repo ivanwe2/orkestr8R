@@ -40,7 +40,7 @@ The same rules as docs/plan-v0.3.md:
 - [x] T08 Refuse an order whose check can't start (#130): already built, since #57
 - [x] T09 Small fixes: backups out of git (#125), refresh names the conflicts (#128), apply reports what landed (#129)
 - [x] T10 Guide, skill, README, decisions
-- [ ] T11 Dogfood and release v0.4.0
+- [x] T11 Dogfood and release v0.4.0
 - [x] T12 Tokens through each model, `ork ask`s included (Ivan, during the dogfood)
 
 ```mermaid

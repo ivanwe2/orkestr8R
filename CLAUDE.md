@@ -13,6 +13,8 @@ The notes are shared with other agents in AGENTS.md:
   `ork` CLI does the same (`ork run --detach`, `ork wait`, `ork apply`).
 - One goal and at least one check per order. Name the files, functions and tests, and run each
   check yourself first.
+- Leave the role out to let ork pick the cheapest model that is free (the local one when it's
+  idle), or name one; `ork route` shows where an order would go.
 - Ask about big files with `ork_ask` instead of reading them.
 - `ork guide` has the rest: when to delegate, the order, reading the report.
 <!-- orkestr8r:end -->

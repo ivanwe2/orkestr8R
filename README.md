@@ -35,15 +35,14 @@
 </p>
 
 > [!NOTE]
-> **v0.3.0 is out (December 2026): your agent delegates through MCP.** `ork init --agent claude`
-> registers ork's MCP tools with Claude Code (or Codex, Gemini CLI, OpenCode) and writes the
-> delegation rules; with MCP Tasks, a delegated job comes back by itself when it ends. Also the
-> escalation ladder, `ork eval` with a first suite, and `ork refresh`. A fresh Claude Code
-> session, given only that setup, delegated two orders to a local model and applied them. Much of
-> it was written by a local Qwen and its cloud twin through ork itself
-> ([docs/dogfood/v0.3.md](docs/dogfood/v0.3.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases). Every idea is in
-> [docs/ideas.md](docs/ideas.md).
+> **v0.4.0 is out (December 2026): ork picks the model.** Leave the role out and an order goes
+> to the cheapest model in your pool that is up and free: your local model when it's idle, its
+> cloud twin when it's busy or the box is off. Strength and prices come from public benchmarks
+> through OpenRouter, a failed order climbs to a stronger model, and `ork stats` totals the tokens
+> through each model, local and cloud. In the dogfood every pick was the expected one, and OpenCode
+> delegated through plain MCP tools ([docs/dogfood/v0.4.md](docs/dogfood/v0.4.md)). Downloads for
+> Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases).
+> Every idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -168,6 +167,8 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 - **`ork run --role A --role B --wait`**, a 500 about the model's own broken tool call counting as
   the model's failure, `ork apply` saying what landed, and `ork refresh` naming only the
   conflicted files.
+- **Tokens through each model**: `ork stats` adds up every job's tokens and every `ork ask`'s,
+  per model, with how many went through your local models and how many through the cloud.
 
 ```json
 {

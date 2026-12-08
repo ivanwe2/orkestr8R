@@ -4,6 +4,12 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-08
 
+- **v0.4.0 is released** (Ivan): everything in docs/plan-v0.4.md (routing with the pool, strength
+  and prices from OpenRouter, the record override, climbing by strength, the 500 about a broken
+  tool call, `--wait` for comparisons, the v0.3 dogfood fixes, the token totals), and the dogfood
+  (docs/dogfood/v0.4.md): the four routing cases went where the plan says, and OpenCode delegated
+  through plain MCP tools (#124).
+
 From the v0.4 dogfood (T11, T12):
 - **`ork stats` totals the tokens through each model** (T12, Ivan: "so i can track how many
   tokens go through my local model and others"): every job that got a report, errors and
