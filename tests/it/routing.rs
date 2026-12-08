@@ -558,3 +558,24 @@ async fn ork_files_tracked_in_any_case_count_as_shipped() {
     shipped.git(&["commit", "-q", "-m", "ship .ORK"]);
     assert!(routing::ships_ork_files(&env, &shipped.path).await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ork_route_says_a_busy_roles_reason_once() {
+    let server = FakeModelServer::with_models(Script::new(), &["fake-model"]).await;
+    let prices = FakeOpenRouter::start(false).await;
+    let (ws, env) = pool_workspace(&server, &prices);
+    let slot = Queue::new(&ws.dir().join("state"), &server.base_url())
+        .acquire(1, "001-r-a", &CancellationToken::new(), |_| {})
+        .await
+        .unwrap();
+
+    let out = run_cli(&["route"], &ws.repo, env).await;
+
+    let text = format!("{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        text.matches("busy (1 running, 0 waiting)").count(),
+        1,
+        "{text}"
+    );
+    drop(slot);
+}

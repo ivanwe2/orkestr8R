@@ -77,10 +77,10 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         ctx.say(&format!(
             "{mark} {}  {state}  {price}  {strength}{record}{}",
             seen.role,
-            // A down role's reason is in its state already.
+            // A down or busy role's reason is its state already.
             seen.skipped
                 .as_deref()
-                .filter(|_| seen.up)
+                .filter(|why| seen.up && *why != state.as_str())
                 .map(|why| format!("  · {why}"))
                 .unwrap_or_default()
         ));
