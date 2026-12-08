@@ -235,7 +235,7 @@ fn logs_from_before_times_still_add_up() {
 
 /// A job on `model` at `box`: the order's `kind`, the report's `status` and `repairs`, and the
 /// state's `status`. Queued and running jobs have no report.
-fn job(
+pub(crate) fn job(
     model: &str,
     kind: Option<&str>,
     status: JobStatus,

@@ -196,7 +196,7 @@ examples below leave `ts` out after the first two.
 | `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
 | `slot` | got a slot after waiting: `server`, `waited_s` |
 | `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
-| `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
+| `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped; `bad_tool_call`: the server couldn't parse the model's tool call (llama-server answers 500 when a call is cut off mid-JSON), which counts as a malformed call, not retried, so a run of them ends `gave_up` (`malformed_tool_calls`), not `error` |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
@@ -359,7 +359,12 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
    its OpenRouter price (Strength and price, below); ties go to the stronger model, then to the
    pool's order. So the local model takes the order when it's idle, and the cheapest cloud role
    when it's busy or off.
-4. When every role that is up is busy, the order waits for the cheapest of them. When none is up,
+4. Your record overrides the price: a role with `routing.min_jobs` (10) or more finished jobs of the
+   order's `kind` and a pass rate under `routing.min_pass_rate` (0.5) is skipped for that kind
+   (`record: 3/12 passed on test`), unless that would leave no role that is up (a
+   `routing_record_ignored` warning). Only jobs ork made count: a repo whose git tracks files under
+   `.ork/` is left out, since a commit could carry made-up records.
+5. When every role that is up is busy, the order waits for the cheapest of them. When none is up,
    it's an error that says why for each, and no job is made.
 
 The pick goes in a `routed` event (after `start`), the human line (`routed to twin: the cheapest

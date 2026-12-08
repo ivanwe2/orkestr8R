@@ -32,10 +32,20 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         })));
     }
 
-    let decision = routing::decide(config, &ctx.env, args.kind.as_deref()).await;
-    for message in &decision.warnings {
+    let root = crate::git::Git::new(crate::process::ProcessRunner::new(ctx.env.clone()))
+        .repo_root(&ctx.cwd)
+        .await
+        .ok();
+    let decision = routing::decide(
+        config,
+        &ctx.env,
+        args.kind.as_deref(),
+        &routing::known_records(&ctx.env, root.as_deref()).await,
+    )
+    .await;
+    for (code, message) in &decision.warnings {
         ctx.emit(OrkEvent::Warning {
-            code: "openrouter_stale".into(),
+            code: (*code).into(),
             message: message.clone(),
         });
     }
@@ -58,9 +68,14 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         let strength = seen
             .strength
             .map_or("strength ?".to_string(), |s| format!("strength {s:.0}"));
+        let record = seen
+            .record
+            .as_ref()
+            .map(|record| format!("  {record}"))
+            .unwrap_or_default();
         let mark = if seen.skipped.is_none() { "→" } else { " " };
         ctx.say(&format!(
-            "{mark} {}  {state}  {price}  {strength}{}",
+            "{mark} {}  {state}  {price}  {strength}{record}{}",
             seen.role,
             // A down role's reason is in its state already.
             seen.skipped

@@ -33,7 +33,7 @@ The same rules as docs/plan-v0.3.md:
 - [x] T01 Benchmarks and prices from OpenRouter, cached; `ork models` shows them · explain
 - [x] T02 Is a role up, is it free: the probe and the claim · explain
 - [x] T03 Routing: `role: auto`, the pool, `ork route` · explain
-- [ ] T04 Your record overrides: skip a role that keeps failing a kind
+- [x] T04 Your record overrides: skip a role that keeps failing a kind
 - [x] T05 Climbing by strength · explain
 - [x] T06 A 500 about the model's own tool call is the model's failure (#121) · explain
 - [x] T07 `ork run --role A --role B --wait` (#109)
