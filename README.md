@@ -150,6 +150,34 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
   grunt rereads files trimmed from its context; `ork doctor` says when a key is set for the Windows
   user only.
 
+### ork picks the model (v0.4)
+
+- **Routing**: an order with no role (or `auto`) goes to the cheapest role in your `routing.pool`
+  that is up and free. Your local model costs nothing, so it takes the order when it's idle; when
+  it's busy or the box is off, the cheapest cloud role does. The `routed` event says why, and
+  `ork route` shows where an order would go now.
+- **Strength and price from public data**: `ork models` shows each role's Artificial Analysis
+  Intelligence Index and what a typical job costs, from OpenRouter, cached for a day. A local role
+  borrows its cloud twin's scores with `benchmark`.
+- **Your record overrides**: a role that keeps failing a kind of order (10+ jobs, under half
+  passed) is skipped for it.
+- **Climbing by strength**: an escalated order climbs to a stronger model from the pool, past a
+  cloud twin as strong as the local one.
+- **`ork run --role A --role B --wait`**, a 500 about the model's own broken tool call counting as
+  the model's failure, `ork apply` saying what landed, and `ork refresh` naming only the
+  conflicted files.
+
+```json
+{
+  "roles": {
+    "grunt": { "server": "box", "model": "qwen4", "benchmark": "qwen/qwen4-35b-a3b" },
+    "twin": { "server": "openrouter", "model": "qwen/qwen4-35b-a3b", "max_cost": 0.5 },
+    "max": { "server": "openrouter", "model": "qwen/qwen4-max", "max_cost": 0.5 }
+  },
+  "routing": { "pool": ["grunt", "twin", "max"] }
+}
+```
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,

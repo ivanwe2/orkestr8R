@@ -8,7 +8,7 @@ decision goes to docs/decisions.md; when it's planned, to a plan file.
 **Adding one:** a line under its source, with the date. Rejected ideas stay, with the reason, so
 they don't come back without it.
 
-## Planned for v0.4 (docs/plan-v0.4.md)
+## Shipped in v0.4 (docs/plan-v0.4.md)
 
 Routing (#115, T01–T05), the 500 about a broken tool call (#121, T06), `--wait` for a comparison
 (#109, T07), refusing a check that can't start (#130, T08: already built since #57, closed), backups out of git (#125), refresh

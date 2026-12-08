@@ -27,6 +27,9 @@ without a check command.
 
 One goal per order, an explicit `--scope`, at least one `--check`.
 
+Leave the role out (or `auto`) and ork picks the model: the local one when it's free, else the
+cheapest cloud one (`ork route` shows where). Name a role when you know which model you want.
+
 Long runs: `ork run … --detach --json`, keep working, then `ork wait JOB --timeout 540 --json`.
 
 Run `ork guide` for the commands, the order fields, long runs and how to read the report.
