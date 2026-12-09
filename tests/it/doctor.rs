@@ -100,6 +100,28 @@ async fn the_sandbox_check_names_landlock() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn the_sandbox_check_says_writes_only_on_windows() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+        "sandbox": { "mode": "native" }
+    }));
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    let checks = checks(&out.stdout);
+    let sandbox = check(&checks, "sandbox");
+    assert_eq!(sandbox["ok"], true, "{sandbox}");
+    let detail = sandbox["detail"].as_str().unwrap();
+    assert!(detail.contains("partial"), "{sandbox}");
+    assert!(detail.contains("writes only"), "{sandbox}");
+}
+
 #[tokio::test]
 async fn a_text_reply_fails_tool_calling_with_a_hint() {
     let server = FakeModelServer::start(Script::new().text("pong")).await;

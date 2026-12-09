@@ -41,7 +41,7 @@ The same rules as docs/plan-v0.4.md:
 - [x] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
 - [x] T03 The sandbox on Windows: the low integrity level · explain
 - [ ] T04 Docker mode: a warm container per job · explain
-- [ ] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
+- [x] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
 - [x] T06 `ork ask` is routed
 - [x] T07 `ork update`
 - [ ] T08 Guide, skill, README, decisions
@@ -52,10 +52,10 @@ flowchart LR
   T01 --> T02
   T02 --> T03
   T02 --> T04
-  T02 & T03 & T04 --> T05
+  T02 & T03 --> T05
   T06
   T07
-  T05 & T06 & T07 --> T08 --> T09
+  T04 & T05 & T06 & T07 --> T08 --> T09
 ```
 
 T06 and T07 don't depend on the sandbox and can go alongside T01 and T02.
@@ -436,18 +436,26 @@ Linux images):
 - the container is gone after the job and after `ork discard`;
 - a stale one is removed.
 
+**Also** (moved from T05): `ork doctor`'s `sandbox` line for docker: the engine, whether it
+answers, and whether the image is there.
+
 **Acceptance:** `cargo test --all-features --test it -- sandbox::`
 
 ## T05 · `ork doctor` shows the sandbox; `ork init --sandbox`
 
-**Branch** `feat/sandbox-doctor` · **Depends on** T02, T03, T04 · **Who** any
+**Branch** `feat/sandbox-doctor` · **Depends on** T02, T03 · **Who** any
+
+*Changed (2026-12-09):* T05 no longer waits for T04. The check is generic (`sandbox::check`, then
+the probe), so it covers Linux and Windows as soon as they're built, and says "isn't built yet" for
+docker until then; the docker details below go in with T04, which owns the docker code. Built by
+the local model (job w5qd, first try).
 
 **Details**
 - **`ork doctor`:** a `sandbox` line.
   - Linux: Landlock's ABI and what's missing, or "Landlock is off in this kernel (boot with
     `lsm=…,landlock`)";
   - Windows: "writes only; reads and the network stay open";
-  - docker: the engine, whether it answers, and whether the image is there.
+  - docker (with T04): the engine, whether it answers, and whether the image is there.
 - **`ork init --sandbox native|docker|off [--image IMAGE]`:** writes `sandbox` into the repo's
   `ork.json`, keeping the rest. A rerun changes nothing.
 
