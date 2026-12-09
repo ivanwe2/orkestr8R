@@ -13,7 +13,7 @@ ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
-ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands)
+ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox)
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
@@ -449,6 +449,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   - `mode`: `off`, `native` or `docker` (`docker` comes with v0.5 T04; macOS waits, #143). Each command goes through a helper, `ork __sandbox --policy FILE --
     PROGRAM ARGS…`, that restricts itself and then becomes the program, so everything it starts is
     restricted too. The policy is `.ork/jobs/<id>/sandbox.json`.
+  - `ork init --sandbox native|docker|off [--image IMAGE]` writes it into the repo's `ork.json` (a
+    rerun changes nothing); `ork doctor` shows what this machine enforces.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
     the job's temp dir (`.ork/jobs/<id>/tmp`, as `TMPDIR`, `TEMP` and `TMP`), its build cache and
     `/dev/null` and friends. They may read the system folders; of your checkout, its `.git` and

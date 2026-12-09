@@ -114,6 +114,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             &loaded.config.allow_commands,
             &loaded.detected,
         ));
+        checks.push(check_sandbox(ctx, &loaded.config));
     }
     checks.push(check_agents(ctx));
 
@@ -357,5 +358,41 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
             format!("not on PATH: {}", missing.join(", ")),
             "install them, or remove them from allow_commands",
         )
+    }
+}
+
+/// The sandbox (v0.5): off, or what this machine enforces, or why it can't run.
+fn check_sandbox(ctx: &CliContext, config: &crate::config::OrkConfig) -> Check {
+    let sandbox = &config.sandbox;
+    if sandbox.mode == crate::config::SandboxMode::Off {
+        return Check::pass("sandbox", "off (sandbox.mode)");
+    }
+    let mode = sandbox.mode.as_str();
+    if let Err(err) = crate::sandbox::check(sandbox, &ctx.env) {
+        return Check::fail(
+            "sandbox",
+            format!("{mode}: {err:#}"),
+            "use sandbox.mode docker, or off",
+        );
+    }
+    match crate::sandbox::run_probe(&ctx.env, None) {
+        Ok(probe) => {
+            let mut detail = format!("{mode} · enforced {}", probe.enforced);
+            if probe.abi > 0 {
+                detail.push_str(&format!(" (Landlock {})", probe.abi));
+            }
+            if !probe.missing.is_empty() {
+                detail.push_str(&format!(
+                    " · not enforced here: {}",
+                    probe.missing.join(", ")
+                ));
+            }
+            Check::pass("sandbox", detail)
+        }
+        Err(err) => Check::fail(
+            "sandbox",
+            format!("{mode}: {err:#}"),
+            "use sandbox.mode docker, or off",
+        ),
     }
 }

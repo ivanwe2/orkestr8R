@@ -260,6 +260,54 @@ async fn init_needs_a_url_and_a_model_or_an_agent() {
     assert_eq!(code, exit::ERROR);
 }
 
+#[tokio::test]
+async fn init_sandbox_sets_the_repos_sandbox_and_a_rerun_changes_nothing() {
+    let setup = Setup::new();
+    fs::write(
+        setup.repo("ork.json"),
+        r#"{"allow_commands": ["cargo test"]}"#,
+    )
+    .unwrap();
+
+    let (code, events) = setup
+        .init(&["--sandbox", "docker", "--image", "rust:1.99.1"])
+        .await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let result = events.last().unwrap();
+    assert_eq!(result["data"]["sandbox"]["changed"], true, "{result}");
+    let file = read_json(&setup.repo("ork.json"));
+    assert_eq!(file["sandbox"]["mode"], "docker");
+    assert_eq!(file["sandbox"]["image"], "rust:1.99.1");
+    assert_eq!(file["allow_commands"], json!(["cargo test"]), "kept");
+
+    let (code, events) = setup
+        .init(&["--sandbox", "docker", "--image", "rust:1.99.1"])
+        .await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let result = events.last().unwrap();
+    assert_eq!(result["data"]["sandbox"]["changed"], false, "{result}");
+}
+
+#[tokio::test]
+async fn init_sandbox_docker_needs_an_image() {
+    let setup = Setup::new();
+
+    let (code, _) = setup.init(&["--sandbox", "docker"]).await;
+
+    assert_eq!(code, exit::ERROR);
+}
+
+#[tokio::test]
+async fn init_sandbox_refuses_an_unknown_mode() {
+    let setup = Setup::new();
+
+    let (code, _) = setup.init(&["--sandbox", "maybe"]).await;
+
+    assert_eq!(code, exit::ERROR);
+}
+
 /// A backup written inside the repo is kept out of git (`*.ork-backup` in `.git/info/exclude`), so a
 /// `git add -A` doesn't pick it up.
 #[tokio::test]
