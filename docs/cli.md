@@ -127,7 +127,17 @@ only be applied with `--patch` (its own changes alone; `--patch` never needs the
 
 At apply, other open jobs that change files this one changed (their branch so far, or, while
 queued or running, their `write_scope`) give a `scope_overlap` warning naming them and the files;
-the apply goes on. Its parent and the jobs built on it are left out.
+the apply goes on. Its parent and the jobs built on it are left out. A job that changed files
+that configure git hooks (`.husky/**`, `.githooks/**`, `.pre-commit-config.yaml`,
+`lefthook.yml`) gives a `hook_files_changed` warning: apply runs in your checkout with your hooks,
+and they would run what the job wrote.
+
+**Git in a job's worktree.** ork's own git calls there (committing the job's work, `ork
+refresh`'s merge, listing files for the model) name the worktree's git dir and work tree
+themselves (`GIT_DIR`, `GIT_WORK_TREE`, from git's record in the repo's `.git`), never by the
+worktree's `.git` file, and run no hooks and no fsmonitor. The job's commands can write that file;
+if one changed it, ork puts it back before committing or removing the worktree, with a
+`git_file_changed` warning.
 
 `ork run -` reads the order JSON from stdin (no quoting trouble with long goals). `--path`, for
 `run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to
