@@ -16,6 +16,8 @@ fn main() -> ExitCode {
     if args.nth(1).as_deref() == Some("__sandbox") {
         return orkestr8r::sandbox::helper_main(args.collect());
     }
+    // What the last `ork update` moved aside on Windows, once nothing holds it.
+    orkestr8r::cli::commands::update::clean_old();
     let ork = std::thread::Builder::new()
         .name("ork".into())
         .stack_size(STACK)
