@@ -641,14 +641,19 @@ async fn run_checks_again(
 
     let worktree = store.worktree_path(id);
     let process = crate::worktree::job_runner(&ctx.env, &worktree, config);
-    // In the sandbox, as the job's own checks ran (v0.5).
-    let process = match crate::sandbox::prepare(
+    // In the sandbox, as the job's own checks ran (v0.5), cleaned up after as a run is.
+    let sandbox = crate::sandbox::prepare(
         config,
         &ctx.env,
         store.root(),
         &worktree,
         &store.paths(id).dir,
-    )? {
+    )?;
+    let finish = sandbox.as_ref().map(|sandbox| {
+        let cache = crate::worktree::cargo_target(&ctx.env, &worktree);
+        crate::sandbox::Finish::new(sandbox, &worktree, cache)
+    });
+    let process = match sandbox {
         Some(sandbox) => process.with_sandbox(sandbox),
         None => process,
     };
@@ -662,6 +667,15 @@ async fn run_checks_again(
     let run = checks_runner
         .run(checks, &worktree, &events, &ctx.cancel)
         .await?;
+    for message in finish
+        .map(crate::sandbox::Finish::close)
+        .unwrap_or_default()
+    {
+        ctx.emit(OrkEvent::Warning {
+            code: "sandbox_cleanup_failed".into(),
+            message,
+        });
+    }
 
     let status = if run.passed() {
         JobStatus::Passed
