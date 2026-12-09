@@ -191,7 +191,7 @@ pub struct AskArgs {
     pub question: String,
     /// The files it's about
     pub paths: Vec<String>,
-    /// The role that answers (default: grunt)
+    /// The role that answers: a role from the config, or leave it out (ork picks from routing.pool, else grunt)
     pub role: Option<String>,
 }
 
@@ -281,9 +281,7 @@ impl OrkServer {
         let ask_args = ask::AskArgs {
             question: args.question,
             paths: args.paths.into_iter().map(PathBuf::from).collect(),
-            role: args
-                .role
-                .unwrap_or_else(|| crate::orders::DEFAULT_ROLE.to_string()),
+            role: args.role,
         };
         let ctx = self.context(None);
         tool_result(settle(&ctx, ask::run(&ctx, ask_args)).await)

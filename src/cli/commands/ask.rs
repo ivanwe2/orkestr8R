@@ -29,9 +29,9 @@ pub struct AskArgs {
     /// A file to ask about, relative to where you are or to the repo root (repeat for more)
     #[arg(long = "path", required = true)]
     pub paths: Vec<PathBuf>,
-    /// The role that answers, a name in the config's roles (default: grunt)
-    #[arg(long, default_value = "grunt")]
-    pub role: String,
+    /// The role that answers, a name in the config's roles (default: picked from routing.pool, else grunt)
+    #[arg(long)]
+    pub role: Option<String>,
 }
 
 pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResult> {
@@ -73,7 +73,38 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
             bail!("refused: {name} is a secret file: ork doesn't show secrets to the model");
         }
     }
-    let (client, role) = ModelClient::for_role(&loaded.config, &args.role, &ctx.env)?;
+    let config = &loaded.config;
+    let mut routed: Option<crate::routing::Routed> = None;
+    let role_name = match args.role.as_deref() {
+        Some(role) if role != crate::routing::AUTO => role.to_string(),
+        _ if config.routing.pool.is_empty() => crate::orders::DEFAULT_ROLE.to_string(),
+        _ => {
+            let records = crate::routing::known_records(&ctx.env, root.as_deref()).await;
+            let decision =
+                crate::routing::decide(config, &ctx.env, Some("investigate"), &records).await;
+            for (code, message) in decision.warnings {
+                ctx.emit(OrkEvent::Warning {
+                    code: code.into(),
+                    message,
+                });
+            }
+            let Some(pick) = decision.pick else {
+                bail!(
+                    "{}; name a role (--role) or try again later",
+                    decision.error.unwrap_or_default()
+                );
+            };
+            ctx.emit(OrkEvent::Routed {
+                role: pick.role.clone(),
+                reason: pick.reason.clone(),
+                skipped: pick.skipped.clone(),
+            });
+            let name = pick.role.clone();
+            routed = Some(pick);
+            name
+        }
+    };
+    let (client, role) = ModelClient::for_role(config, &role_name, &ctx.env)?;
 
     let (prompt, truncated) = render(&args.question, &files)?;
     if !truncated.is_empty() {
@@ -104,7 +135,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         cost: reply.cost,
     });
     // Kept for the token totals of `ork stats` (an ask outside a git repo isn't).
-    if let Err(err) = record(ctx, &args.role, &client, &reply).await {
+    if let Err(err) = record(ctx, &role_name, &client, &reply).await {
         ctx.emit(OrkEvent::Warning {
             code: "ask_not_recorded".into(),
             message: format!("the ask's tokens weren't recorded: {err:#}"),
@@ -116,6 +147,8 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     Ok(CommandResult::ok_with(json!({
         "answer": answer,
         "model": client.model(),
+        "role": role_name,
+        "routed": routed.as_ref().map(|r| r.reason.clone()),
         "tokens_in": reply.tokens_in,
         "tokens_out": reply.tokens_out,
         "seconds": reply.seconds,

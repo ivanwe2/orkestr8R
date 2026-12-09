@@ -390,7 +390,9 @@ orders routed at once don't both take the local model. `ork route [--kind KIND]`
 routing sees it now, and the pick, without making a job; `result.data`: `pick`, `reason`,
 `roles[]` (`role`, `up`, `detail`, `queue`, `price`, `strength`, `skipped`). Only your own file
 sets `routing.pool` (a repo's is dropped with `routing_ignored`): it decides where your orders
-go, paid roles included. A comparison (`--role A --role B`) and `ork ask` aren't routed.
+go, paid roles included. A comparison (`--role A --role B`) isn't routed. `ork ask` with no `--role`
+is, as an order of kind `investigate`, without a claim (it's one request); its result has
+`data.role` and `data.routed`.
 
 **Strength and price** (`ork models`). When a role is on OpenRouter or has a `benchmark`, ork
 fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intelligence Index
