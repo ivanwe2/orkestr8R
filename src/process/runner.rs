@@ -51,7 +51,7 @@ const PASS_NAMES: &[&str] = &[
 ];
 const PASS_PREFIXES: &[&str] = &["DOTNET_"];
 /// Set for every command: no colours, no prompts, no telemetry.
-const SET: &[(&str, &str)] = &[
+pub(crate) const SET: &[(&str, &str)] = &[
     ("CI", "true"),
     ("NO_COLOR", "1"),
     ("TERM", "dumb"),
@@ -180,22 +180,44 @@ impl ProcessRunner {
         };
         let started = Instant::now();
         let name = spec.argv.first().context("no command to run")?;
-        let program = find(name, &self.env, &spec.cwd)
-            .with_context(|| format!("{name}: not found on PATH"))?;
-
-        // Through the sandbox's helper when the job has one: it restricts itself, then becomes
-        // the program.
-        let (exe, args) = match &self.sandbox {
-            Some(sandbox) => sandbox.wrap(&program, &spec.argv[1..]),
-            None => (program.clone(), spec.argv[1..].to_vec()),
+        // Docker mode: an `exec` into the job's container, the program found in there, not here.
+        // The guard kills what it started inside unless it ends by itself (killing `docker exec`
+        // alone doesn't).
+        let container = self.sandbox.as_ref().and_then(|s| s.container.clone());
+        let mut guard = None;
+        let (exe, args) = match &container {
+            Some(container) => {
+                let exec = crate::sandbox::container::ExecGuard::new(container.clone());
+                let args = container.exec_args(&spec.cwd, &spec.argv, &exec.marker)?;
+                guard = Some(exec);
+                (container.engine.clone(), args)
+            }
+            None => {
+                let program = find(name, &self.env, &spec.cwd)
+                    .with_context(|| format!("{name}: not found on PATH"))?;
+                // Through the sandbox's helper when the job has one: it restricts itself, then
+                // becomes the program.
+                match &self.sandbox {
+                    Some(sandbox) => sandbox.wrap(&program, &spec.argv[1..]),
+                    None => (program, spec.argv[1..].to_vec()),
+                }
+            }
         };
         let mut command = tokio::process::Command::new(&exe);
+        command.args(&args).current_dir(&spec.cwd).env_clear();
+        match &container {
+            // The engine's CLI gets your environment (its context, its socket); the command inside
+            // gets only what exec_args sets.
+            Some(container) => {
+                command.envs(container.engine_env().iter());
+            }
+            None => {
+                command
+                    .envs(self.child_env())
+                    .envs(self.sandbox.iter().flat_map(|s| s.env()));
+            }
+        }
         command
-            .args(&args)
-            .current_dir(&spec.cwd)
-            .env_clear()
-            .envs(self.child_env())
-            .envs(self.sandbox.iter().flat_map(|s| s.env()))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -218,7 +240,7 @@ impl ProcessRunner {
         wrapped.wrap(KillOnDrop);
         let mut child = wrapped
             .spawn()
-            .with_context(|| format!("starting {}", program.display()))?;
+            .with_context(|| format!("starting {}", exe.display()))?;
 
         // Read both pipes while it runs (a full pipe would block it), into one buffer, in the
         // order the output arrives.
@@ -243,6 +265,8 @@ impl ProcessRunner {
         };
         if !matches!(end, End::Exited(_)) {
             let _ = Box::into_pin(child.kill()).await;
+        } else if let Some(guard) = guard.take() {
+            guard.disarm();
         }
         // The pipes close when the tree is gone. Don't hang on a straggler that escaped it.
         for reader in readers {

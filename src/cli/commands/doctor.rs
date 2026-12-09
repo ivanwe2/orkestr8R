@@ -368,6 +368,25 @@ fn check_sandbox(ctx: &CliContext, config: &crate::config::OrkConfig) -> Check {
         return Check::pass("sandbox", "off (sandbox.mode)");
     }
     let mode = sandbox.mode.as_str();
+    // Docker: whether the engine answers and the image is here, without pulling it.
+    if sandbox.mode == crate::config::SandboxMode::Docker {
+        return match crate::sandbox::container::status(sandbox, &ctx.env) {
+            Ok((engine, here)) => {
+                let image = sandbox.image.as_deref().unwrap_or_default();
+                let image = if here {
+                    format!("image {image} here")
+                } else {
+                    format!("image {image} not here yet: the first job pulls it")
+                };
+                Check::pass("sandbox", format!("docker · {engine} answers · {image}"))
+            }
+            Err(err) => Check::fail(
+                "sandbox",
+                format!("docker: {err:#}"),
+                "start the engine, or use sandbox.mode native, or off",
+            ),
+        };
+    }
     if let Err(err) = crate::sandbox::check(sandbox, &ctx.env) {
         return Check::fail(
             "sandbox",

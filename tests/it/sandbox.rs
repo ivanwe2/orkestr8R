@@ -724,3 +724,440 @@ async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
         .to_string();
     assert!(error.contains("native sandbox"), "{error}");
 }
+
+/// Docker mode (T04). The plan tests run everywhere; the engine tests need docker with Linux
+/// images (Linux CI has it and they don't skip there; Windows runners only run Windows images).
+mod docker {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    use orkestr8r::config::{OrkConfig, SandboxConfig, SandboxMode};
+    use orkestr8r::process::{ProcessRunner, ProcessSpec};
+    use orkestr8r::sandbox::container::{self, Inputs, Plan, Role};
+    use serde_json::json;
+    use tokio_util::sync::CancellationToken;
+
+    use crate::support::cli::run_cli;
+    use crate::support::fake_server::{FakeModelServer, Script};
+    use crate::support::workspace::{Workspace, json_lines};
+
+    fn inputs(role: Role, windows: bool) -> Inputs {
+        Inputs {
+            config: SandboxConfig {
+                mode: SandboxMode::Docker,
+                network: false,
+                image: Some("alpine:3.20".into()),
+                cache: vec!["/usr/local/cargo/registry".into()],
+                ..SandboxConfig::default()
+            },
+            repo: PathBuf::from("/r"),
+            worktree: PathBuf::from("/r/.ork/worktrees/j1"),
+            job: "j1".into(),
+            role,
+            git_dir: Some(PathBuf::from("/r/.git/worktrees/j1")),
+            links: vec![("node_modules".into(), PathBuf::from("/r/node_modules"))],
+            autocrlf: Some("true".into()),
+            user: Some((1000, 1000)),
+            keep_id: false,
+            windows,
+        }
+    }
+
+    fn has(args: &[String], want: &str) -> bool {
+        args.iter().any(|arg| arg == want)
+    }
+
+    fn var<'a>(plan: &'a Plan, name: &str) -> Option<&'a str> {
+        plan.env
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn cache() -> String {
+        container::cache_volume(
+            &orkestr8r::queue::repo_key(Path::new("/r")),
+            "/usr/local/cargo/registry",
+        )
+    }
+
+    #[test]
+    fn the_job_container_sees_its_worktree_and_git_read_only_without_the_network() {
+        let plan = container::plan(&inputs(Role::Job, false)).unwrap();
+        let run = &plan.run;
+
+        assert!(
+            plan.name.starts_with("ork-") && plan.name.ends_with("-j1"),
+            "{}",
+            plan.name
+        );
+        assert!(
+            run.windows(2).any(|w| w == ["--network", "none"]),
+            "{run:?}"
+        );
+        assert!(
+            has(
+                run,
+                "type=bind,src=/r/.ork/worktrees/j1,dst=/r/.ork/worktrees/j1"
+            ),
+            "{run:?}"
+        );
+        let git = Path::new("/r").join(".git");
+        assert!(
+            has(
+                run,
+                &format!("type=bind,src={},dst=/r/.git,readonly", git.display())
+            ),
+            "{run:?}"
+        );
+        let volume = plan.volume.clone().unwrap();
+        assert!(
+            has(run, &format!("type=volume,src={volume},dst=/ork/target")),
+            "{run:?}"
+        );
+        assert!(
+            has(
+                run,
+                &format!(
+                    "type=volume,src={},dst=/usr/local/cargo/registry,readonly",
+                    cache()
+                )
+            ),
+            "the job only reads the cache: {run:?}"
+        );
+        assert!(
+            has(
+                run,
+                "type=bind,src=/r/node_modules,dst=/r/.ork/worktrees/j1/node_modules,readonly"
+            ),
+            "{run:?}"
+        );
+        assert_eq!(
+            &run[run.len() - 4..],
+            ["alpine:3.20", "tail", "-f", "/dev/null"]
+        );
+        assert_eq!(var(&plan, "GIT_DIR"), Some("/r/.git/worktrees/j1"));
+        assert_eq!(var(&plan, "GIT_WORK_TREE"), Some("/r/.ork/worktrees/j1"));
+        assert_eq!(var(&plan, "CARGO_TARGET_DIR"), Some("/ork/target"));
+        assert_eq!(var(&plan, "HOME"), Some("/tmp"));
+        assert!(
+            plan.env
+                .iter()
+                .any(|(n, v)| n.starts_with("GIT_CONFIG_VALUE_") && v == "/dev/null"),
+            "no hooks inside: {:?}",
+            plan.env
+        );
+        assert!(
+            plan.env
+                .iter()
+                .any(|(n, v)| n.starts_with("GIT_CONFIG_KEY_") && v == "core.autocrlf"),
+            "{:?}",
+            plan.env
+        );
+        assert_eq!(plan.user.as_deref(), Some("1000:1000"));
+        assert_eq!(
+            plan.chown,
+            ["/ork/target"],
+            "the cache isn't the job's to write"
+        );
+    }
+
+    #[test]
+    fn on_windows_the_worktree_is_at_work_and_git_at_ork_git() {
+        let plan = container::plan(&inputs(Role::Job, true)).unwrap();
+
+        assert_eq!(var(&plan, "GIT_WORK_TREE"), Some("/work/j1"));
+        assert_eq!(var(&plan, "GIT_DIR"), Some("/ork/git/worktrees/j1"));
+        assert!(
+            plan.run
+                .iter()
+                .any(|arg| arg.ends_with("dst=/work/j1/node_modules,readonly")),
+            "{:?}",
+            plan.run
+        );
+        let cwd = Path::new("/r/.ork/worktrees/j1").join("src");
+        let args = plan
+            .exec_args(&cwd, &["cargo".into(), "test".into()], "m1")
+            .unwrap();
+        assert_eq!(&args[..3], ["exec", "-w", "/work/j1/src"]);
+        assert!(
+            args.windows(2).any(|w| w == ["-u", "1000:1000"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2).any(|w| w == ["-e", "ORK_EXEC=m1"]),
+            "{args:?}"
+        );
+        assert_eq!(
+            &args[args.len() - 3..],
+            [plan.name.as_str(), "cargo", "test"]
+        );
+        assert!(
+            plan.exec_args(Path::new("/elsewhere"), &["ls".into()], "m2")
+                .is_err(),
+            "only the worktree is inside"
+        );
+    }
+
+    #[test]
+    fn setup_has_the_network_and_writes_the_cache_and_the_base_run_has_its_own_build() {
+        let setup = container::plan(&inputs(Role::Setup, false)).unwrap();
+        let job = container::plan(&inputs(Role::Job, false)).unwrap();
+        let base = container::plan(&inputs(Role::Base, false)).unwrap();
+
+        assert!(setup.name.ends_with("-j1-setup"), "{}", setup.name);
+        assert!(!has(&setup.run, "none"), "setup downloads: {:?}", setup.run);
+        assert_eq!(
+            setup.volume, job.volume,
+            "one build cache for the job's setup and its own"
+        );
+        assert!(
+            has(
+                &setup.run,
+                &format!("type=volume,src={},dst=/usr/local/cargo/registry", cache())
+            ),
+            "{:?}",
+            setup.run
+        );
+        assert!(
+            setup
+                .chown
+                .contains(&"/usr/local/cargo/registry".to_string())
+        );
+        assert!(base.name.ends_with("-j1-base"), "{}", base.name);
+        assert_eq!(base.volume, None);
+        assert!(
+            has(&base.run, "type=volume,dst=/ork/target"),
+            "{:?}",
+            base.run
+        );
+        assert!(base.run.windows(2).any(|w| w == ["--network", "none"]));
+    }
+
+    #[test]
+    fn a_path_with_a_comma_is_quoted_in_its_mount() {
+        let mut with_comma = inputs(Role::Job, false);
+        with_comma.links = vec![("a,b".into(), PathBuf::from("/r/a,b"))];
+
+        let plan = container::plan(&with_comma).unwrap();
+
+        assert!(
+            plan.run.iter().any(|arg| arg.contains("\"src=/r/a,b\"")),
+            "{:?}",
+            plan.run
+        );
+    }
+
+    #[test]
+    fn a_cache_volume_is_the_repos_own() {
+        assert_ne!(
+            container::cache_volume("aaaaaaaa", "/x"),
+            container::cache_volume("bbbbbbbb", "/x")
+        );
+        assert_eq!(
+            container::cache_volume("aaaaaaaa", "/x"),
+            container::cache_volume("aaaaaaaa", "/x")
+        );
+    }
+
+    /// Docker with Linux images here? On Linux CI it must be: the tests don't skip there.
+    fn engine_ready() -> bool {
+        let ready = Command::new("docker")
+            .args(["info", "--format", "{{.OSType}}"])
+            .output()
+            .is_ok_and(|out| {
+                out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "linux"
+            });
+        if !ready {
+            assert!(
+                !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
+                "Linux CI needs docker for the docker-mode tests"
+            );
+            eprintln!("skipped: no docker with Linux images here");
+        }
+        ready
+    }
+
+    fn docker(args: &[&str]) -> String {
+        let out = Command::new("docker").args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// This repo's containers and volumes, by name.
+    fn left(key: &str) -> Vec<String> {
+        let filter = format!("label=ork.repo={key}");
+        let mut names: Vec<String> = Vec::new();
+        for listed in [
+            docker(&["ps", "-a", "--filter", &filter, "--format", "{{.Names}}"]),
+            docker(&["volume", "ls", "--filter", &filter, "--format", "{{.Name}}"]),
+        ] {
+            names.extend(listed.lines().map(str::to_string));
+        }
+        names
+    }
+
+    fn config(ws_url: &str) -> serde_json::Value {
+        json!({
+            "servers": { "box": { "url": ws_url } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["grep", "mkdir", "sh", "touch"],
+            "sandbox": { "mode": "docker", "image": "alpine:3.20", "network": false },
+        })
+    }
+
+    #[tokio::test]
+    async fn a_docker_job_runs_in_its_container_and_leaves_nothing_behind() {
+        if !engine_ready() {
+            return;
+        }
+        let server = FakeModelServer::start(
+            Script::new().tool_call("finish", json!({ "summary": "Nothing to change" })),
+        )
+        .await;
+        let ws = Workspace::with_config(config(&server.base_url()));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let key = orkestr8r::queue::repo_key(&ws.repo);
+        // What a killed ork leaves: a container of a job that isn't running.
+        let stale = format!("ork-{key}-zz99");
+        docker(&[
+            "run",
+            "-d",
+            "--rm",
+            "--label",
+            &format!("ork.repo={key}"),
+            "--name",
+            &stale,
+            "alpine:3.20",
+            "tail",
+            "-f",
+            "/dev/null",
+        ]);
+        let outside = ws.dir().join("outside");
+        let git = dunce::canonicalize(ws.repo.join(".git")).unwrap();
+        let checks = [
+            // In the image: the runner isn't Alpine.
+            "grep -qi alpine /etc/os-release".to_string(),
+            // A folder outside the mounts is made in the container, not here.
+            format!("mkdir -p {}", outside.display()),
+            "touch inside.txt".to_string(),
+            format!("sh -c \"! touch {}/ork-probe\"", git.display()),
+            "sh -c \"! wget -q -T 3 -O /dev/null http://1.1.1.1\"".to_string(),
+        ];
+        let mut args = vec![
+            "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head", "--json",
+        ];
+        for check in &checks {
+            args.push("--check");
+            args.push(check);
+        }
+
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        let lines = json_lines(&out.stdout);
+        let sandbox = lines
+            .iter()
+            .find(|l| l["event"] == "sandbox")
+            .unwrap_or_else(|| panic!("no sandbox event: {lines:?}"));
+        assert_eq!(sandbox["mode"], "docker");
+        assert_eq!(sandbox["enforced"], "full");
+        assert_eq!(sandbox["network"], false);
+        assert!(
+            !outside.exists(),
+            "a write outside the mounts reached the host"
+        );
+        assert!(!git.join("ork-probe").exists(), ".git is read-only inside");
+        let job = lines[0]["job"].as_str().unwrap().to_string();
+        let worktree = ws.repo.join(".ork/worktrees").join(&job);
+        let inside = worktree.join("inside.txt");
+        assert!(inside.exists(), "a write in the worktree reaches it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mine = std::fs::metadata(&worktree).unwrap().uid();
+            assert_eq!(
+                std::fs::metadata(&inside).unwrap().uid(),
+                mine,
+                "the file is yours"
+            );
+        }
+        assert!(left(&key).is_empty(), "left behind: {:?}", left(&key));
+
+        // `ork discard` removes a container a killed ork left for the job.
+        let leftover = format!("ork-{key}-{job}");
+        docker(&[
+            "run",
+            "-d",
+            "--rm",
+            "--label",
+            &format!("ork.repo={key}"),
+            "--name",
+            &leftover,
+            "alpine:3.20",
+            "tail",
+            "-f",
+            "/dev/null",
+        ]);
+        let out = run_cli(&["discard", &job, "--json"], &ws.repo, ws.env.clone()).await;
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(left(&key).is_empty(), "left behind: {:?}", left(&key));
+    }
+
+    #[tokio::test]
+    async fn a_command_that_times_out_is_killed_inside_the_container_too() {
+        if !engine_ready() {
+            return;
+        }
+        let ws = Workspace::with_config(config("http://127.0.0.1:9/v1"));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let key = orkestr8r::queue::repo_key(&ws.repo);
+        // A job's worktree and folder, as ork makes them.
+        let worktree = ws.repo.join(".ork/worktrees/k1");
+        let added = Command::new("git")
+            .arg("-C")
+            .arg(&ws.repo)
+            .args(["worktree", "add", "-q", "-b", "ork/k1"])
+            .arg(&worktree)
+            .status()
+            .unwrap();
+        assert!(added.success());
+        let job_dir = ws.repo.join(".ork/jobs/k1");
+        std::fs::create_dir_all(&job_dir).unwrap();
+        let config: OrkConfig = serde_json::from_value(config("http://127.0.0.1:9/v1")).unwrap();
+        let sandbox = orkestr8r::sandbox::prepare(&config, &ws.env, &ws.repo, &worktree, &job_dir)
+            .unwrap()
+            .unwrap();
+        let runner = ProcessRunner::new(ws.env.clone()).with_sandbox(sandbox);
+        let cancel = CancellationToken::new();
+        let spec = |argv: &[&str], seconds: u64| ProcessSpec {
+            argv: argv.iter().map(|arg| arg.to_string()).collect(),
+            cwd: worktree.clone(),
+            timeout: Duration::from_secs(seconds),
+        };
+
+        let slept = runner
+            .run(spec(&["sleep", "60"], 2), &cancel)
+            .await
+            .unwrap();
+        let after = runner
+            .run(spec(&["sh", "-c", "! pgrep -x sleep"], 30), &cancel)
+            .await
+            .unwrap();
+
+        assert!(slept.timed_out, "{slept:?}");
+        assert_eq!(
+            after.exit_code, 0,
+            "sleep still runs inside: {}",
+            after.output
+        );
+        drop(runner);
+        assert!(
+            left(&key).is_empty(),
+            "the container goes with its last handle: {:?}",
+            left(&key)
+        );
+    }
+}

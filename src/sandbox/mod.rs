@@ -7,7 +7,8 @@
 //!
 //! - Linux ([`linux`]): Landlock for files, seccomp for the network.
 //! - Windows ([`windows`]): the low integrity level, for writes only.
-//! - Docker (T04) comes next; macOS waits (#143).
+//! - Docker ([`container`]): a container per job, every command an `exec` into it; any OS with
+//!   docker or podman. macOS's native sandbox waits (#143).
 //!
 //! `worktree.setup` doesn't go through it: setup commands come from the config, not the model,
 //! and run on your own code before the model touches anything (docs/plan-v0.5.md).
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{OrkConfig, SandboxConfig, SandboxMode};
 use crate::env::Env;
 
+pub mod container;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
@@ -63,6 +65,9 @@ pub struct Sandbox {
     /// The job's temp dir, as `TMPDIR`, `TEMP` and `TMP`.
     pub tmp: PathBuf,
     pub probe: Probe,
+    /// Docker mode: the job's container, which every command is an `exec` into. Shared by the
+    /// clones; the last one dropped removes it.
+    pub container: Option<std::sync::Arc<container::Container>>,
 }
 
 impl Sandbox {
@@ -93,6 +98,19 @@ impl Sandbox {
 
     /// For the model's first message: where its commands can write, and the network.
     pub fn note(&self) -> String {
+        if let Some(container) = &self.container {
+            let mut note = format!(
+                "Commands run in a container ({}): the worktree is at {} in it, the only place \
+                 they can write besides its build cache; the repo's .git is read-only",
+                container.plan.image,
+                container.worktree()
+            );
+            if !self.policy.network {
+                note.push_str("; the network is off");
+            }
+            note.push('.');
+            return note;
+        }
         let mut note =
             "Commands run in a sandbox: they can write only inside the worktree and its \
                         temp dir"
@@ -112,6 +130,13 @@ impl Sandbox {
         cache: Option<&Path>,
         file: &Path,
     ) -> anyhow::Result<Sandbox> {
+        // Docker: a container of its own for that worktree.
+        if let Some(container) = &self.container {
+            return Ok(Sandbox {
+                container: Some(std::sync::Arc::new(container.sibling(worktree)?)),
+                ..self.clone()
+            });
+        }
         let mut policy = self.policy.clone();
         policy.write.push(worktree.to_path_buf());
         if let Some(cache) = cache {
@@ -150,9 +175,7 @@ pub fn exe(env: &Env) -> anyhow::Result<PathBuf> {
 pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
     match config.mode {
         SandboxMode::Off => Ok(()),
-        SandboxMode::Docker => {
-            bail!("sandbox.mode docker isn't built yet (v0.5 T04); use native or off for now")
-        }
+        SandboxMode::Docker => container::check(config, env),
         SandboxMode::Native => {
             if cfg!(target_os = "macos") {
                 bail!(
@@ -214,6 +237,9 @@ pub fn prepare(
         return Ok(None);
     }
     check(sandbox, env)?;
+    if sandbox.mode == SandboxMode::Docker {
+        return docker(config, env, repo, worktree, job_dir, container::Role::Job).map(Some);
+    }
     let tmp = job_dir.join("tmp");
     std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     let cache = crate::worktree::cargo_target(env, worktree);
@@ -243,7 +269,78 @@ pub fn prepare(
         policy_file,
         tmp,
         probe,
+        container: None,
     }))
+}
+
+/// `worktree.setup`'s sandbox: in docker mode a container of its own, with the network on (setup
+/// downloads), on the job's worktree and build cache; `None` otherwise (natively, setup runs on
+/// your machine: its commands come from your config, not the model).
+pub fn for_setup(
+    config: &OrkConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+) -> anyhow::Result<Option<Sandbox>> {
+    if config.sandbox.mode != SandboxMode::Docker {
+        return Ok(None);
+    }
+    check(&config.sandbox, env)?;
+    docker(config, env, repo, worktree, job_dir, container::Role::Setup).map(Some)
+}
+
+/// A docker-mode sandbox: the job's `role` container, started.
+fn docker(
+    config: &OrkConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+    role: container::Role,
+) -> anyhow::Result<Sandbox> {
+    let job = job_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .context("the job's folder has no name")?;
+    // The folders the worktree links to, mounted read-only where the links are.
+    let links: Vec<(String, PathBuf)> = crate::worktree::load(&job_dir.join("links.json"))
+        .iter()
+        .filter(|link| link.kind != crate::worktree::LinkKind::Copy)
+        .map(|link| (link.path.clone(), repo.join(&link.path)))
+        .collect();
+    let store = crate::jobs::JobStore::new(repo);
+    let live = |id: &str| store.load(id).is_ok_and(|state| state.status.is_live());
+    let container = container::start(
+        &config.sandbox,
+        env,
+        repo,
+        worktree,
+        &job,
+        role,
+        &links,
+        &live,
+    )?;
+    let policy = Policy {
+        network: config.sandbox.network || role == container::Role::Setup,
+        read: vec![],
+        write: vec![worktree.to_path_buf()],
+    };
+    let policy_file = job_dir.join("sandbox.json");
+    write_policy(&policy_file, &policy)?;
+    Ok(Sandbox {
+        mode: SandboxMode::Docker,
+        exe: exe(env)?,
+        policy,
+        policy_file,
+        tmp: job_dir.join("tmp"),
+        probe: Probe {
+            enforced: "full".into(),
+            abi: 0,
+            missing: vec![],
+        },
+        container: Some(std::sync::Arc::new(container)),
+    })
 }
 
 fn write_policy(file: &Path, policy: &Policy) -> anyhow::Result<()> {
@@ -435,8 +532,10 @@ pub fn unlabel(dir: &Path, cache: Option<&Path>) {
 fn finish((sandbox, worktree, cache): (Sandbox, PathBuf, Option<PathBuf>)) -> Vec<String> {
     let mut failed = Vec::new();
     let _ = (&worktree, &cache);
+    // Only the native sandbox labels anything; docker's container goes with its last handle.
     #[cfg(windows)]
     for dir in std::iter::once(worktree.as_path())
+        .filter(|_| sandbox.mode == SandboxMode::Native)
         .chain(cache.as_deref())
         .filter(|d| d.is_dir())
     {

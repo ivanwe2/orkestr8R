@@ -15,7 +15,7 @@ use crate::process::{ProcessRunner, find};
 
 /// The folder under `<common>/worktrees/` whose `gitdir` file names `worktree`: git's own
 /// record of it, inside the repo's `.git`, out of the job's reach.
-fn worktree_git_dir(common: &Path, worktree: &Path) -> Option<PathBuf> {
+pub(crate) fn worktree_git_dir(common: &Path, worktree: &Path) -> Option<PathBuf> {
     let want = dunce::canonicalize(worktree).ok()?;
     for entry in std::fs::read_dir(common.join("worktrees")).ok()?.flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path().join("gitdir")) else {
