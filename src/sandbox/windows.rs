@@ -32,8 +32,9 @@ use std::ptr::null_mut;
 use anyhow::bail;
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+    ProgressInvokeNever, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    TREE_SEC_INFO_RESET, TreeSetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
     ACL, GetSecurityDescriptorSacl, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -106,16 +107,18 @@ pub fn lower_self() -> anyhow::Result<()> {
 /// Labels `path` (a folder) low, for it and everything in it, now and later: a low process may
 /// write there. Not through junctions inside it (tested).
 pub fn label_low(path: &Path) -> anyhow::Result<()> {
-    label(path, LOW_LABEL)
+    label(path, LOW_LABEL, false)
 }
 
 /// Labels `path` (a folder) medium again, for it and everything in it: no low process may write
-/// there any more.
+/// there any more. A reset: a label a low process set on a file it made, explicit or protected
+/// from inheritance, is replaced too. (Should the reset ever pass through a junction, it would set
+/// medium, the default, there: less writable, never more.)
 pub fn label_medium(path: &Path) -> anyhow::Result<()> {
-    label(path, MEDIUM_LABEL)
+    label(path, MEDIUM_LABEL, true)
 }
 
-fn label(path: &Path, sddl: &str) -> anyhow::Result<()> {
+fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a valid NUL-terminated SDDL string; Windows LocalAlloc's the descriptor (freed below).
     let converted = unsafe {
@@ -143,17 +146,34 @@ fn label(path: &Path, sddl: &str) -> anyhow::Result<()> {
         ))
     } else {
         let name = wide(&path.display().to_string());
-        // SAFETY: a valid NUL-terminated path and the SACL from the live descriptor.
+        // SAFETY: a valid NUL-terminated path and the SACL from the live descriptor; no progress
+        // callback.
         let err = unsafe {
-            SetNamedSecurityInfoW(
-                name.as_ptr() as *mut u16,
-                SE_FILE_OBJECT,
-                LABEL_SECURITY_INFORMATION,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                sacl,
-            )
+            if reset {
+                TreeSetNamedSecurityInfoW(
+                    name.as_ptr(),
+                    SE_FILE_OBJECT,
+                    LABEL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    sacl,
+                    TREE_SEC_INFO_RESET,
+                    None,
+                    ProgressInvokeNever,
+                    std::ptr::null(),
+                )
+            } else {
+                SetNamedSecurityInfoW(
+                    name.as_ptr() as *mut u16,
+                    SE_FILE_OBJECT,
+                    LABEL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    sacl,
+                )
+            }
         };
         if err == 0 {
             Ok(())

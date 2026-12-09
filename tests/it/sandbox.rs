@@ -461,7 +461,7 @@ mod windows {
         let mut ws = Workspace::with_config(json!({
             "servers": { "box": { "url": server.base_url() } },
             "roles": { "grunt": { "server": "box", "model": "fake-model" } },
-            "allow_commands": ["ork-testtool"],
+            "allow_commands": ["ork-testtool", "icacls"],
             "sandbox": { "mode": "native" },
         }));
         ws.write("README.md", "hello\n");
@@ -484,6 +484,9 @@ mod windows {
             "ork-testtool write inside.txt".to_string(),
             format!("ork-testtool not write {}", outside.display()),
             "ork-testtool pipe-child x".to_string(),
+            // A label of its own, explicit: what a relabel by inheritance alone would miss.
+            "ork-testtool write explicit.txt".to_string(),
+            "icacls explicit.txt /setintegritylevel low".to_string(),
         ];
         let mut args = vec![
             "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head", "--json",
@@ -515,6 +518,17 @@ mod windows {
         let labels = Command::new("icacls").arg(&file).output().unwrap();
         let labels = String::from_utf8_lossy(&labels.stdout);
         assert!(!labels.contains("Low Mandatory Level"), "{labels}");
+        let explicit = ws
+            .repo
+            .join(".ork/worktrees")
+            .join(job)
+            .join("explicit.txt");
+        let labels = Command::new("icacls").arg(&explicit).output().unwrap();
+        let labels = String::from_utf8_lossy(&labels.stdout);
+        assert!(
+            !labels.contains("Low Mandatory Level"),
+            "the reset replaces an explicit label: {labels}"
+        );
     }
 
     #[tokio::test]
