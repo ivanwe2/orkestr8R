@@ -503,9 +503,10 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     `worktree.setup` runs in a container of its own, of the same image, with the network on, on
     the same worktree and build cache. On Linux the commands run as you (your uid; rootless podman
     with `--userns=keep-id`), so what they write is yours; on Windows as root, which Docker
-    Desktop's file sharing turns into you. A command that times out or is cancelled is killed
-    inside the container too (killing `docker exec` alone wouldn't). The image needs `sh`, and
-    `tail` to idle on. `ork doctor` says whether the engine answers and the image is here;
+    Desktop's file sharing turns into you. Nothing outlives its command, as natively: when a
+    command ends, everything it left running in the container is killed (a job's commands run one
+    at a time), and a command that times out or is cancelled the same (killing `docker exec`
+    alone wouldn't). The image needs `sh`, and `tail` to idle on. `ork doctor` says whether the engine answers and the image is here;
     `ork run` pulls a missing image before it makes the job. Keys: `image` (required), `engine`
     (`docker` or `podman`; the first on PATH), `cache` (paths inside).
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and

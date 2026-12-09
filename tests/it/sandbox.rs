@@ -878,23 +878,25 @@ mod docker {
         );
         let cwd = Path::new("/r/.ork/worktrees/j1").join("src");
         let args = plan
-            .exec_args(&cwd, &["cargo".into(), "test".into()], "m1")
+            .exec_args(&cwd, &["cargo".into(), "test".into()], "7")
             .unwrap();
         assert_eq!(&args[..3], ["exec", "-w", "/work/j1/src"]);
         assert!(
             args.windows(2).any(|w| w == ["-u", "1000:1000"]),
             "{args:?}"
         );
+        // `NAME sh -c SCRIPT sh cargo test`: the program as "$@", then the sweep, sparing 1 and 7.
+        let at = args.iter().position(|arg| *arg == plan.name).unwrap();
+        assert_eq!(&args[at + 1..at + 3], ["sh", "-c"]);
         assert!(
-            args.windows(2).any(|w| w == ["-e", "ORK_EXEC=m1"]),
-            "{args:?}"
+            args[at + 3].starts_with("\"$@\"; c=$?;"),
+            "{}",
+            args[at + 3]
         );
-        assert_eq!(
-            &args[args.len() - 3..],
-            [plan.name.as_str(), "cargo", "test"]
-        );
+        assert!(args[at + 3].contains("1|7|$$)"), "{}", args[at + 3]);
+        assert_eq!(&args[at + 4..], ["sh", "cargo", "test"]);
         assert!(
-            plan.exec_args(Path::new("/elsewhere"), &["ls".into()], "m2")
+            plan.exec_args(Path::new("/elsewhere"), &["ls".into()], "7")
                 .is_err(),
             "only the worktree is inside"
         );
@@ -1034,7 +1036,9 @@ mod docker {
             "-f",
             "/dev/null",
         ]);
-        let outside = ws.dir().join("outside");
+        // Not under the workspace: its folders are on the worktree's mount path, which Docker
+        // makes inside as root's.
+        let outside = std::env::temp_dir().join(format!("ork-outside-{key}"));
         let git = dunce::canonicalize(ws.repo.join(".git")).unwrap();
         let checks = [
             // In the image: the runner isn't Alpine.
@@ -1106,7 +1110,7 @@ mod docker {
     }
 
     #[tokio::test]
-    async fn a_command_that_times_out_is_killed_inside_the_container_too() {
+    async fn nothing_outlives_its_command_in_the_container() {
         if !engine_ready() {
             return;
         }
@@ -1142,17 +1146,41 @@ mod docker {
             .run(spec(&["sleep", "60"], 2), &cancel)
             .await
             .unwrap();
-        let after = runner
+        let after_kill = runner
             .run(spec(&["sh", "-c", "! pgrep -x sleep"], 30), &cancel)
+            .await
+            .unwrap();
+        // A command that ends by itself and leaves something running in the background, its
+        // environment cleared: its shell sweeps it up.
+        let left_one = runner
+            .run(
+                spec(&["sh", "-c", "env -i sleep 300 & echo started"], 30),
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let after_exit = runner
+            .run(spec(&["sh", "-c", "! pgrep -x sleep"], 30), &cancel)
+            .await
+            .unwrap();
+        let three = runner
+            .run(spec(&["sh", "-c", "exit 3"], 30), &cancel)
             .await
             .unwrap();
 
         assert!(slept.timed_out, "{slept:?}");
         assert_eq!(
-            after.exit_code, 0,
-            "sleep still runs inside: {}",
-            after.output
+            after_kill.exit_code, 0,
+            "sleep outlived its kill: {}",
+            after_kill.output
         );
+        assert_eq!(left_one.exit_code, 0, "{}", left_one.output);
+        assert_eq!(
+            after_exit.exit_code, 0,
+            "the background sleep outlived its command: {}",
+            after_exit.output
+        );
+        assert_eq!(three.exit_code, 3, "the program's exit code is passed on");
         drop(runner);
         assert!(
             left(&key).is_empty(),

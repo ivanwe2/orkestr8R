@@ -441,9 +441,12 @@ answers, and whether the image is there.
 
 *Built so (2026-12-09), after testing Docker Desktop on Windows:*
 - the container idles on `tail -f /dev/null` (busybox has no `sleep infinity`), with `--init`;
-- **a killed `docker exec` leaves its process running inside** (tested): each command carries
-  `ORK_EXEC=<marker>` in its environment, and a command that times out, is cancelled or dropped
-  has every process with its marker killed (`ExecGuard`);
+- **a killed `docker exec` leaves its process running inside** (tested). Each command runs under
+  a small `sh` that runs it, then kills every process in the container but the init, the idle
+  `tail` and itself, and exits with its code (nothing outlives its command, as with the native
+  process group); a command ork kills gets the same sweep from outside (`ExecGuard`). An earlier
+  marker in each command's environment was replaced after the security review: a process can drop
+  its environment, and one that ended by itself left its background processes;
 - **setup runs in a container of its own** with the network on (it downloads), on the same
   worktree and a build cache **volume** the job's container shares; the job's container starts
   after, with `--network none` if asked. (Cutting a live container's network needs `network

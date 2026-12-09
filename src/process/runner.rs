@@ -181,14 +181,14 @@ impl ProcessRunner {
         let started = Instant::now();
         let name = spec.argv.first().context("no command to run")?;
         // Docker mode: an `exec` into the job's container, the program found in there, not here.
-        // The guard kills what it started inside unless it ends by itself (killing `docker exec`
-        // alone doesn't).
+        // Its shell sweeps up after it inside; if ork kills it, the guard does (killing
+        // `docker exec` alone wouldn't).
         let container = self.sandbox.as_ref().and_then(|s| s.container.clone());
         let mut guard = None;
         let (exe, args) = match &container {
             Some(container) => {
                 let exec = crate::sandbox::container::ExecGuard::new(container.clone());
-                let args = container.exec_args(&spec.cwd, &spec.argv, &exec.marker)?;
+                let args = container.exec_args(&spec.cwd, &spec.argv)?;
                 guard = Some(exec);
                 (container.engine.clone(), args)
             }

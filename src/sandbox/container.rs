@@ -17,9 +17,12 @@
 //! - **Its user:** on Linux the commands run as you (your uid and gid), so what they write in the
 //!   worktree is yours; rootless podman maps that itself (`--userns=keep-id`). On Windows, as
 //!   root: Docker Desktop's file sharing makes the files yours anyway.
-//! - **A kill reaches inside.** Killing `docker exec` leaves its process running in the container
-//!   (tested), so each command carries a marker in its environment (`ORK_EXEC`), and a killed
-//!   one's processes, which inherit it, are found by it and killed.
+//! - **Nothing outlives its command.** Natively a command's process group (Job Object) goes with
+//!   it; here each command runs under a small `sh` that, when the program ends, kills every
+//!   process in the container but the init, the idle `tail` and itself (a job's commands run one
+//!   at a time), then exits with the program's code. Killing `docker exec` leaves its process
+//!   running inside (tested), so a command ork kills (a timeout, a cancel) gets the same sweep
+//!   from outside.
 //! - **Setup** (`worktree.setup`) runs in a container of its own with the network on (it
 //!   downloads), sharing the worktree and the build cache volume; the job's container starts
 //!   after, with the network as configured.
@@ -30,7 +33,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -239,14 +241,23 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
     })
 }
 
+/// Kills every process in the container but PID 1 (the init), `idle` (what it runs) and the shell
+/// running this: builtins only, so it starts nothing it would have to spare.
+pub fn sweep(idle: &str) -> String {
+    format!(
+        "for p in /proc/[0-9]*; do i=${{p#/proc/}}; case $i in 1|{idle}|$$) ;; \
+         *) kill -9 $i 2>/dev/null ;; esac; done"
+    )
+}
+
 impl Plan {
     /// The engine's arguments that run `argv` in `cwd` (a host path in the worktree) inside,
-    /// marked `marker`.
+    /// under a shell that sweeps up after it (`idle`: the container's idle process).
     pub fn exec_args(
         &self,
         cwd: &Path,
         argv: &[String],
-        marker: &str,
+        idle: &str,
     ) -> anyhow::Result<Vec<String>> {
         let dir = inside(&self.map, cwd).with_context(|| {
             format!(
@@ -261,8 +272,11 @@ impl Plan {
         for (name, value) in &self.env {
             args.extend(["-e".into(), format!("{name}={value}")]);
         }
-        args.extend(["-e".into(), format!("ORK_EXEC={marker}")]);
         args.push(self.name.clone());
+        // `sh -c SCRIPT sh PROGRAM ARGS…`: the program is "$@", quoted by nobody (no shell
+        // parses it); its exit code is passed on.
+        let script = format!("\"$@\"; c=$?; {}; exit $c", sweep(idle));
+        args.extend(["sh".into(), "-c".into(), script, "sh".into()]);
         args.extend(argv.iter().cloned());
         Ok(args)
     }
@@ -326,6 +340,8 @@ pub struct Container {
     /// Your environment, for the engine's own CLI (its context, its socket): not the commands',
     /// which get only the plan's.
     env: Env,
+    /// The pid of what the init runs (`tail`): the one process a sweep spares.
+    idle: String,
 }
 
 impl Container {
@@ -338,15 +354,10 @@ impl Container {
         inside(&self.plan.map, &self.inputs.worktree).unwrap_or_default()
     }
 
-    /// The engine's arguments that run `argv` in `cwd` (in the worktree) inside, marked `marker`.
-    pub fn exec_args(
-        &self,
-        cwd: &Path,
-        argv: &[String],
-        marker: &str,
-    ) -> anyhow::Result<Vec<String>> {
+    /// The engine's arguments that run `argv` in `cwd` (in the worktree) inside.
+    pub fn exec_args(&self, cwd: &Path, argv: &[String]) -> anyhow::Result<Vec<String>> {
         let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        self.plan.exec_args(&cwd, argv, marker)
+        self.plan.exec_args(&cwd, argv, &self.idle)
     }
 
     /// Your environment, for running the engine.
@@ -354,20 +365,21 @@ impl Container {
         &self.env
     }
 
-    /// Kills every process inside that carries `marker` (a command and what it started).
-    pub fn kill(&self, marker: &str) {
-        // The marker is digits and `-`: nothing for the shell to read into.
-        let script = format!(
-            "for p in /proc/[0-9]*; do \
-               if tr '\\0' '\\n' < $p/environ 2>/dev/null | grep -qx 'ORK_EXEC={marker}'; then \
-                 kill -9 ${{p#/proc/}} 2>/dev/null; \
-               fi; \
-             done"
-        );
+    /// Kills every process inside but the init and the idle one, as root: what a killed command
+    /// (and its sweeping shell) left running.
+    pub fn sweep(&self) {
         let _ = engine_run(
             &self.engine,
             &self.env,
-            &["exec", "-u", "0", &self.plan.name, "sh", "-c", &script],
+            &[
+                "exec",
+                "-u",
+                "0",
+                &self.plan.name,
+                "sh",
+                "-c",
+                &sweep(&self.idle),
+            ],
             QUICK,
         );
     }
@@ -408,30 +420,22 @@ impl Drop for Container {
     }
 }
 
-/// Kills its command's processes inside the container when dropped armed: a command that timed
-/// out, was cancelled, or whose run was dropped. Killing `docker exec` alone leaves them running.
+/// Sweeps the container when dropped armed: a command that timed out, was cancelled, or whose
+/// run was dropped. Killing `docker exec` alone leaves it running inside.
 pub struct ExecGuard {
     container: Arc<Container>,
-    pub marker: String,
     armed: bool,
 }
 
 impl ExecGuard {
     pub fn new(container: Arc<Container>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let marker = format!(
-            "{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
         Self {
             container,
-            marker,
             armed: true,
         }
     }
 
-    /// The command ended by itself: nothing to kill.
+    /// The command ended by itself: its shell swept up.
     pub fn disarm(mut self) {
         self.armed = false;
     }
@@ -440,7 +444,7 @@ impl ExecGuard {
 impl Drop for ExecGuard {
     fn drop(&mut self) {
         if self.armed {
-            self.container.kill(&self.marker);
+            self.container.sweep();
         }
     }
 }
@@ -624,12 +628,35 @@ fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container>
             last_line(&started.stderr)
         );
     }
-    let container = Container {
+    // From here an error drops `container`, which removes it.
+    let mut container = Container {
         engine: engine.to_path_buf(),
         plan,
         inputs,
         env: env.clone(),
+        idle: String::new(),
     };
+    // The idle process: the init's one child, before any command runs (field 4 of a process's
+    // `stat` is its parent's pid).
+    let found = engine_run(
+        engine,
+        env,
+        &[
+            "exec",
+            container.name(),
+            "sh",
+            "-c",
+            "for s in /proc/[0-9]*/stat; do read -r l < $s; set -- $l; \
+             [ \"$4\" = 1 ] && echo $1; done; true",
+        ],
+        QUICK,
+    )?;
+    container.idle = String::from_utf8_lossy(&found.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+        .context("the job's container has no idle process to keep (does the image have sh?)")?
+        .to_string();
     if !container.plan.chown.is_empty() {
         let owner = container.plan.user.clone().unwrap_or_default();
         let mut args = vec!["exec", "-u", "0", container.name(), "chown", &owner];

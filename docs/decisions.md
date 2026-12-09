@@ -31,8 +31,9 @@ What building v0.5 settled so far (T01, T02, T06):
   read for 37 turns without writing (9yxy, `repeating`).
 - **Docker mode: one container per job, an `exec` per command** (T04). Measured on Docker
   Desktop: an exec 0.25 s, a fresh container 0.6 s. Killing `docker exec` leaves its process
-  running inside (tested), so each command carries an `ORK_EXEC` marker and a killed one's
-  processes are killed by it. Setup gets a container of its own with the network on; the job's
+  running inside (tested), so each command runs under a shell that, when it ends, kills everything
+  in the container but the init and the idle process (one command at a time per job), and a
+  command ork kills gets the same sweep from outside. Setup gets a container of its own with the network on; the job's
   starts after with the network as configured (no `network disconnect`, which rootless podman
   lacks). `.git` is mounted read-only; `cache` volumes are per repo and read-only to the job's
   commands (security review). The container goes when its last handle drops (RAII).
