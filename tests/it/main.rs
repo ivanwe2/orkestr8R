@@ -39,3 +39,6 @@ mod support;
 mod text;
 mod tools;
 mod tui;
+// runs ork-testtool as the fake release's new binary
+#[cfg(feature = "testtool")]
+mod update;
