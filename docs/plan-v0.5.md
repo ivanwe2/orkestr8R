@@ -39,7 +39,7 @@ The same rules as docs/plan-v0.4.md:
 
 - [x] T01 Git in a job's worktree can't be redirected, and runs no hooks · explain
 - [x] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
-- [ ] T03 The sandbox on Windows: the low integrity level · explain
+- [x] T03 The sandbox on Windows: the low integrity level · explain
 - [ ] T04 Docker mode: a warm container per job · explain
 - [ ] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
 - [x] T06 `ork ask` is routed
@@ -364,9 +364,15 @@ ork update [--check] [--version vX.Y.Z]   replace ork with the latest release (o
 `src/worktree.rs` (label the worktree), `Cargo.toml` (`windows-sys` features:
 `Win32_Security`, `Win32_Security_Authorization`, `Win32_System_Threading`), tests, docs/cli.md.
 
-**Details**
+**Details** (built differently, simpler: see the note below)
 - **The token:** `OpenProcessToken`, `DuplicateTokenEx` (primary), then `SetTokenInformation`
   (`TokenIntegrityLevel`, `S-1-16-4096`).
+- *Built so (2026-12-09):* the helper lowers **its own** token (`SetTokenInformation` on this
+  process's token) and starts the command with `std::process::Command`: no `CreateProcessAsUserW`,
+  no handle list, and std quotes the command line and runs `.cmd` files right (npm is
+  `npm.cmd`). Tested: git, npm, `node --test`, piped children work; writes outside and the
+  registry are refused. The worktree is labeled after it's made: the label reaches the files
+  already in it but not through a junction (tested), so it isn't created empty first.
 - **The child:** `CreateProcessAsUserW` with `STARTUPINFOEXW` and only the std handles inherited.
   A restricted copy of the caller's own token needs no privilege.
 - **Labels:**

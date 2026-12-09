@@ -6,7 +6,8 @@
 //! written when the job starts: the folders the commands may read and write, and the network.
 //!
 //! - Linux ([`linux`]): Landlock for files, seccomp for the network.
-//! - Windows (v0.5 T03) and Docker (T04) come next; macOS waits (#143).
+//! - Windows ([`windows`]): the low integrity level, for writes only.
+//! - Docker (T04) comes next; macOS waits (#143).
 //!
 //! `worktree.setup` doesn't go through it: setup commands come from the config, not the model,
 //! and run on your own code before the model touches anything (docs/plan-v0.5.md).
@@ -22,6 +23,8 @@ use crate::env::Env;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(windows)]
+pub mod windows;
 
 /// The oldest Landlock a job's sandbox runs on (Linux 5.19): version 1 breaks builds (`check`).
 pub const MIN_ABI: u32 = 2;
@@ -147,8 +150,21 @@ pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
                      docker, or off"
                 );
             }
+            if !cfg!(any(target_os = "linux", windows)) {
+                bail!(
+                    "the native sandbox isn't available on this OS; use sandbox.mode docker, or off"
+                );
+            }
+            // Windows: the low integrity level is always there, but it can't cut the network, and a
+            // sandbox that says it did and didn't is worse than none.
             if cfg!(windows) {
-                bail!("the native sandbox on Windows isn't built yet (v0.5 T03); use off for now");
+                if !config.network {
+                    bail!(
+                        "sandbox.network is false, but the native sandbox on Windows can't cut the \
+                         network: use sandbox.mode docker for that, or network true"
+                    );
+                }
+                return Ok(());
             }
             let probe = run_probe(env, None)?;
             if probe.enforced == "none" {
@@ -203,6 +219,12 @@ pub fn prepare(
     let policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref(), &links);
     let policy_file = job_dir.join("sandbox.json");
     write_policy(&policy_file, &policy)?;
+    // Windows: the folders the commands may write get the low label (Linux needs no marks: the
+    // policy file is the whole rule).
+    #[cfg(windows)]
+    for dir in policy.write.iter().filter(|dir| dir.is_dir()) {
+        windows::label_low(dir)?;
+    }
     let probe = run_probe(env, Some(&policy_file))?;
     Ok(Some(Sandbox {
         mode: sandbox.mode,
@@ -236,7 +258,11 @@ pub fn policy_for(
     links: &[PathBuf],
 ) -> Policy {
     let canon = |path: &Path| dunce::canonicalize(path).ok();
-    let home_raw = env.get("HOME").map(PathBuf::from);
+    // `~/` is HOME, or on Windows USERPROFILE.
+    let home_raw = env
+        .get("HOME")
+        .or_else(|| env.get("USERPROFILE"))
+        .map(PathBuf::from);
     let home = home_raw.as_deref().and_then(canon);
     let expand = |p: &str| -> PathBuf {
         match (p.strip_prefix("~/"), &home_raw) {
@@ -333,10 +359,13 @@ pub fn policy_for(
     write_wanted.extend(cache.map(Path::to_path_buf));
     // Not `/dev/tty`: the commands have no terminal (their own session) and mustn't reach yours.
     write_wanted.extend(["/dev/null", "/dev/zero", "/dev/full"].map(PathBuf::from));
+    // Your `write` gets the same check as the built-in folders: a slip like `~` would open your
+    // whole home folder, and on Windows label it low for good.
     write_wanted.extend(config.write.iter().map(|p| expand(p)));
     let mut write: Vec<PathBuf> = Vec::new();
     for path in write_wanted {
         if let Some(path) = canon(&path)
+            && !too_wide(&path)
             && !write.contains(&path)
         {
             write.push(path);
@@ -347,6 +376,23 @@ pub fn policy_for(
         read,
         write,
     }
+}
+
+/// At the end of a run: what the job's commands could write stops being writable to them. On
+/// Windows the job's worktree and build cache go back to the medium label, so a low process (a
+/// later job's sandbox) can't change a finished job's work before you look at it; a recheck labels
+/// them low again for its run. Your `write` folders keep their label. Nothing to do on Linux,
+/// where the rules lived in the helper's process.
+pub fn finish(sandbox: &Sandbox, worktree: &Path, cache: Option<&Path>) -> anyhow::Result<()> {
+    let _ = (sandbox, worktree, cache);
+    #[cfg(windows)]
+    for dir in std::iter::once(worktree)
+        .chain(cache)
+        .filter(|d| d.is_dir())
+    {
+        windows::label_medium(dir)?;
+    }
+    Ok(())
 }
 
 /// Runs `ork __sandbox --probe` (with the policy, when given) and reads what it says.
@@ -444,7 +490,42 @@ fn enforce_and_run(policy: &Policy, probe: bool, program: &[String]) -> ExitCode
     ExitCode::from(127)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows: lower this process to the low integrity level, then run the program (std's
+/// `Command` does the command line and `.cmd` files right) and pass its exit code on. Its std
+/// handles are inherited; the runner's Job Object holds both, so a kill reaches them.
+#[cfg(windows)]
+fn enforce_and_run(_policy: &Policy, probe: bool, program: &[String]) -> ExitCode {
+    if probe {
+        let found = Probe {
+            enforced: "partial".to_string(),
+            abi: 0,
+            missing: vec![
+                "limits on reading (Windows: writes only)".to_string(),
+                "the network (Windows)".to_string(),
+            ],
+        };
+        println!("{}", serde_json::to_string(&found).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    if let Err(err) = windows::lower_self() {
+        eprintln!("ork __sandbox: {err:#}");
+        return ExitCode::from(125);
+    }
+    match std::process::Command::new(&program[0])
+        .args(&program[1..])
+        .status()
+    {
+        // The whole code, as Windows has it: ExitCode holds only a byte, and a code like 256
+        // (or a crash's NTSTATUS) cut to its low byte could read as 0, a passed check.
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(err) => {
+            eprintln!("ork __sandbox: starting {}: {err}", program[0]);
+            ExitCode::from(127)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn enforce_and_run(_policy: &Policy, _probe: bool, _program: &[String]) -> ExitCode {
     eprintln!("ork __sandbox: the native sandbox isn't available on this OS yet");
     ExitCode::from(125)

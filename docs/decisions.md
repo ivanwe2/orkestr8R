@@ -29,6 +29,15 @@ What building v0.5 settled so far (T01, T02, T06):
   per asset; the download must match it and come from this repo's release downloads on github.com,
   or nothing is replaced. The tests were written by Qwen4 Max (job 3xjq, $0.10) after the 35B twin
   read for 37 turns without writing (9yxy, `repeating`).
+- **On Windows the helper lowers its own token** (T03), instead of starting the command with a new
+  one (`CreateProcessAsUserW`): std's `Command` then quotes the command line and runs `.cmd` files
+  (`npm.cmd`) right. Tested: git, npm, `node --test`, piped children work; writes outside the
+  labeled folders and to `HKCU` are refused. A label set on a folder reaches the files already in it
+  but not through a junction (tested), so a linked `node_modules` stays medium. Jobs aren't kept
+  apart from each other (any low process may write a low folder); when the run ends the job's
+  temp dir is removed and its worktree and build cache go back to medium, `network: false` is
+  refused rather than warned about (it can't be kept), and a `write` entry that is `/`, a drive root or the home folder is dropped
+  (from the security review).
 - **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
   or too old, so a green CI means the sandbox was really tested.
 
