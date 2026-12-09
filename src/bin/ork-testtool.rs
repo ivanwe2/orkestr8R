@@ -7,7 +7,8 @@
 //! - `lock FILE SECONDS`: hold a lock on FILE that long (the queue tests kill it while it holds)
 //! - `write PATH`, `read PATH`: write `x` to PATH, or read it; exit 1 when that fails
 //! - `connect HOST:PORT`: open a TCP connection (2 s at most); exit 1 when that fails
-//! - `connect-unix PATH`: connect to a Unix socket (Unix); `socketpair X`: make a connected pair
+//! - `connect-unix PATH`: connect to a Unix socket (Unix); `socketpair X`, `dgram-pair X`: make a
+//!   connected stream (or datagram) pair
 //! - `session-is SID`: exit 0 when this process's session id is SID (Linux, from /proc)
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
@@ -82,6 +83,8 @@ fn probe(args: &[String]) -> Option<bool> {
         "connect-unix" => std::os::unix::net::UnixStream::connect(value).map(|_| ()),
         #[cfg(unix)]
         "socketpair" => std::os::unix::net::UnixStream::pair().map(|_| ()),
+        #[cfg(unix)]
+        "dgram-pair" => std::os::unix::net::UnixDatagram::pair().map(|_| ()),
         "session-is" => match session_id() {
             Some(sid) if sid == *value => Ok(()),
             Some(sid) => Err(std::io::Error::other(format!("session {sid}"))),

@@ -145,16 +145,21 @@ fn deny_sockets(network: bool) -> anyhow::Result<()> {
     let (sti, linux) = (libc::TIOCSTI as u64, libc::TIOCLINUX as u64);
     rules.insert(libc::SYS_ioctl, vec![request(sti)?, request(linux)?]);
     // A datagram socket from `socketpair` can still send to a Unix socket by its path (journald,
-    // syslog); stream pairs, which node and Python use, can't, so only those stay.
-    rules.insert(
-        libc::SYS_socketpair,
-        vec![SeccompRule::new(vec![SeccompCondition::new(
+    // syslog), and Linux makes a `SOCK_RAW` Unix pair a datagram one: so only stream and seqpacket
+    // pairs, which node and Python use, stay. Every other type (the low 4 bits) is refused.
+    let mut pair_types = Vec::new();
+    for kind in 0..16u64 {
+        if kind == libc::SOCK_STREAM as u64 || kind == libc::SOCK_SEQPACKET as u64 {
+            continue;
+        }
+        pair_types.push(SeccompRule::new(vec![SeccompCondition::new(
             1,
             SeccompCmpArgLen::Dword,
             SeccompCmpOp::MaskedEq(0xf),
-            libc::SOCK_DGRAM as u64,
-        )?])?],
-    );
+            kind,
+        )?])?);
+    }
+    rules.insert(libc::SYS_socketpair, pair_types);
     let filter = SeccompFilter::new(
         rules,
         SeccompAction::Allow,

@@ -240,6 +240,7 @@ mod linux {
             &["connect-unix", socket.to_str().unwrap()]
         ));
         assert!(sandboxed(&temp, &policy, &["socketpair", "x"]));
+        assert!(!sandboxed(&temp, &policy, &["dgram-pair", "x"]));
     }
 
     #[test]
