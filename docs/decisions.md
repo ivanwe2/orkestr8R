@@ -24,6 +24,11 @@ What building v0.5 settled so far (T01, T02, T06):
   in ork's session could open `/dev/tty` and push keystrokes into your shell (`TIOCSTI`). The
   runner starts them with `setsid` (process-wrap's `ProcessSession`), seccomp refuses `TIOCSTI`
   and `TIOCLINUX` and datagram socketpairs, and every policy path is resolved before it's checked.
+- **`ork update` checks the digest GitHub gives each release asset** (T07, from the security
+  review): the release workflow publishes no checksum file, but GitHub's API has a `sha256` digest
+  per asset; the download must match it and come from this repo's release downloads on github.com,
+  or nothing is replaced. The tests were written by Qwen4 Max (job 3xjq, $0.10) after the 35B twin
+  read for 37 turns without writing (9yxy, `repeating`).
 - **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
   or too old, so a green CI means the sandbox was really tested.
 

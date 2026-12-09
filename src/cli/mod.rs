@@ -87,6 +87,8 @@ pub enum Commands {
     Tui,
     /// The MCP server over stdio: agents start it to delegate through tools (not for people)
     Mcp,
+    /// Replace ork with the latest release (or --version vX.Y.Z); --check only says
+    Update(commands::update::UpdateArgs),
     /// The background worker `ork run --detach` starts (not for people)
     #[command(name = "__work", hide = true)]
     Work(commands::work::WorkArgs),
@@ -229,6 +231,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Skill(args) => Box::pin(commands::skill::run(ctx, args)),
         Commands::Tui => Box::pin(commands::tui::run(ctx)),
         Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
+        Commands::Update(args) => Box::pin(commands::update::run(ctx, args)),
         Commands::Work(args) => Box::pin(commands::work::run(ctx, args)),
     }
 }

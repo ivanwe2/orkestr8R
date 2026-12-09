@@ -12,12 +12,17 @@
 //! - `session-is SID`: exit 0 when this process's session id is SID (Linux, from /proc)
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
+//! - `--version`: print `ork 99.0.0` (the update tests' fake release)
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("ork 99.0.0");
+        return ExitCode::SUCCESS;
+    }
     if let Some((first, rest)) = args.split_first()
         && first == "not"
     {
