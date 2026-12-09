@@ -12,7 +12,9 @@
 //!   Docker socket, the SSH agent and D-Bus are Unix sockets: Docker's is root on the machine.
 //!   `socketpair` stays allowed: it makes a connected pair inside the process, which node and
 //!   Python use to talk to their children. With the network off that's every kernel, localhost
-//!   included.
+//!   included. It also refuses the `TIOCSTI` and `TIOCLINUX` ioctls, which push keystrokes into a
+//!   terminal (as bubblewrap and Flatpak do); the commands have no terminal anyway (the runner
+//!   starts them in their own session).
 //! - Both are system calls the process makes on itself, so no `unsafe` here: the `landlock` and
 //!   `seccompiler` crates wrap them, and `no_new_privs` (needed by both) comes with Landlock's.
 
@@ -104,7 +106,8 @@ pub fn missing(abi: u32) -> Vec<String> {
     out
 }
 
-/// The seccomp filter: no Unix socket; no socket at all when the network is off; no io_uring.
+/// The seccomp filter: no Unix socket; no socket at all when the network is off; no io_uring; no
+/// keystrokes pushed into a terminal.
 fn deny_sockets(network: bool) -> anyhow::Result<()> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => TargetArch::x86_64,
@@ -128,6 +131,30 @@ fn deny_sockets(network: bool) -> anyhow::Result<()> {
     };
     rules.insert(libc::SYS_socket, sockets);
     rules.insert(libc::SYS_io_uring_setup, vec![]);
+    // Keystrokes pushed into a terminal would run in your shell once ork is done.
+    let request = |code: u64| -> anyhow::Result<SeccompRule> {
+        Ok(SeccompRule::new(vec![SeccompCondition::new(
+            1,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::Eq,
+            code,
+        )?])?)
+    };
+    // c_ulong, which is u64 on the 64-bit targets the filter is built for.
+    #[allow(clippy::unnecessary_cast)]
+    let (sti, linux) = (libc::TIOCSTI as u64, libc::TIOCLINUX as u64);
+    rules.insert(libc::SYS_ioctl, vec![request(sti)?, request(linux)?]);
+    // A datagram socket from `socketpair` can still send to a Unix socket by its path (journald,
+    // syslog); stream pairs, which node and Python use, can't, so only those stay.
+    rules.insert(
+        libc::SYS_socketpair,
+        vec![SeccompRule::new(vec![SeccompCondition::new(
+            1,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::MaskedEq(0xf),
+            libc::SOCK_DGRAM as u64,
+        )?])?],
+    );
     let filter = SeccompFilter::new(
         rules,
         SeccompAction::Allow,

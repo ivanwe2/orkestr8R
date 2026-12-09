@@ -8,6 +8,7 @@
 //! - `write PATH`, `read PATH`: write `x` to PATH, or read it; exit 1 when that fails
 //! - `connect HOST:PORT`: open a TCP connection (2 s at most); exit 1 when that fails
 //! - `connect-unix PATH`: connect to a Unix socket (Unix); `socketpair X`: make a connected pair
+//! - `session-is SID`: exit 0 when this process's session id is SID (Linux, from /proc)
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
 
@@ -81,6 +82,11 @@ fn probe(args: &[String]) -> Option<bool> {
         "connect-unix" => std::os::unix::net::UnixStream::connect(value).map(|_| ()),
         #[cfg(unix)]
         "socketpair" => std::os::unix::net::UnixStream::pair().map(|_| ()),
+        "session-is" => match session_id() {
+            Some(sid) if sid == *value => Ok(()),
+            Some(sid) => Err(std::io::Error::other(format!("session {sid}"))),
+            None => Err(std::io::Error::other("no /proc/self/stat")),
+        },
         "connect" => value
             .parse::<std::net::SocketAddr>()
             .map_err(std::io::Error::other)
@@ -93,4 +99,11 @@ fn probe(args: &[String]) -> Option<bool> {
         eprintln!("{command} {value}: {err}");
     }
     Some(result.is_ok())
+}
+
+/// This process's session id: the 6th field of `/proc/self/stat` (after the command in parentheses).
+pub fn session_id() -> Option<String> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let after = &stat[stat.rfind(')')? + 1..];
+    after.split_whitespace().nth(3).map(str::to_string)
 }

@@ -219,9 +219,13 @@ fn write_policy(file: &Path, policy: &Policy) -> anyhow::Result<()> {
         .with_context(|| format!("writing {}", file.display()))
 }
 
-/// The policy for a job: the built-in folders, then the config's `read` and `write`. Only folders
-/// that exist (Landlock opens each one). `links` are the folders of your checkout the worktree
-/// links to (`worktree.link`): readable, as the rest of your checkout isn't (its `.env`).
+/// The policy for a job: the built-in folders, then the config's `read` and `write`. `links` are
+/// the folders of your checkout the worktree links to (`worktree.link`): readable, as the rest of
+/// your checkout isn't (its `.env`).
+///
+/// Every path is resolved (symlinks, `..`) before it's checked and kept: a check on the path as
+/// written could be fooled (`~/.cargo/..` is the home folder). A path that doesn't exist is dropped
+/// (Landlock opens each one).
 pub fn policy_for(
     config: &SandboxConfig,
     env: &Env,
@@ -231,24 +235,30 @@ pub fn policy_for(
     cache: Option<&Path>,
     links: &[PathBuf],
 ) -> Policy {
-    let home = env.get("HOME").map(PathBuf::from);
+    let canon = |path: &Path| dunce::canonicalize(path).ok();
+    let home_raw = env.get("HOME").map(PathBuf::from);
+    let home = home_raw.as_deref().and_then(canon);
     let expand = |p: &str| -> PathBuf {
-        match (p.strip_prefix("~/"), &home) {
+        match (p.strip_prefix("~/"), &home_raw) {
             (Some(rest), Some(home)) => home.join(rest),
             _ => PathBuf::from(p),
         }
     };
     // Never `/`, the home folder, or a folder above it: each would open what the sandbox hides.
     let too_wide = |dir: &Path| -> bool {
-        dir == Path::new("/") || home.as_deref().is_some_and(|h| h.starts_with(dir))
+        dir.parent().is_none() || home.as_deref().is_some_and(|h| h.starts_with(dir))
     };
     // Folders with secrets in them: only the parts a toolchain needs are readable. Cargo's
     // `credentials.toml` is your registry token; `~/.local/share` has keyrings.
     let cargo_home = env
         .get("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| home.as_ref().map(|h| h.join(".cargo")));
-    let local = home.as_ref().map(|h| h.join(".local"));
+        .or_else(|| home_raw.as_ref().map(|h| h.join(".cargo")))
+        .and_then(|p| canon(&p));
+    let local = home_raw
+        .as_ref()
+        .map(|h| h.join(".local"))
+        .and_then(|p| canon(&p));
     let narrow = |dir: PathBuf| -> Vec<PathBuf> {
         if Some(&dir) == cargo_home.as_ref() {
             ["bin", "registry", "git", "config.toml", "config"]
@@ -262,72 +272,80 @@ pub fn policy_for(
         }
     };
 
-    let mut read: Vec<PathBuf> = [
+    // (path as written, whether the checks apply): your own `read` is taken as you wrote it.
+    let mut wanted: Vec<(PathBuf, bool)> = [
         "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
         "/sys", "/dev", "/run", "/nix", "/snap",
     ]
     .iter()
-    .map(PathBuf::from)
+    .map(|p| (PathBuf::from(p), true))
     .collect();
     // Of your checkout: its git data (`git grep` and `git status` in the worktree read it) and the
     // folders the worktree links to.
-    read.push(repo.join(".git"));
-    read.extend(links.iter().cloned());
-    // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`).
+    wanted.push((repo.join(".git"), true));
+    wanted.extend(links.iter().map(|p| (p.clone(), true)));
+    // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
     if let Some(path) = env.get("PATH") {
         for dir in std::env::split_paths(path) {
-            if !dir.is_absolute() || too_wide(&dir) {
+            let Some(dir) = dir.is_absolute().then(|| canon(&dir)).flatten() else {
                 continue;
+            };
+            if let Some(parent) = dir.parent() {
+                wanted.push((parent.to_path_buf(), true));
             }
-            if let Some(parent) = dir.parent()
-                && !too_wide(parent)
-            {
-                read.extend(narrow(parent.to_path_buf()));
-            }
-            read.extend(narrow(dir));
+            wanted.push((dir, true));
         }
     }
     // The toolchains' homes.
-    let mut homes: Vec<PathBuf> = Vec::new();
     for (var, default) in [
         ("RUSTUP_HOME", ".rustup"),
         ("NVM_DIR", ".nvm"),
         ("GOPATH", "go"),
     ] {
         match env.get(var) {
-            Some(dir) => homes.push(PathBuf::from(dir)),
-            None => homes.extend(home.as_ref().map(|h| h.join(default))),
+            Some(dir) => wanted.push((PathBuf::from(dir), true)),
+            None => wanted.extend(home_raw.as_ref().map(|h| (h.join(default), true))),
         }
     }
-    homes.extend(cargo_home.clone());
-    homes.extend(env.get("GOROOT").map(PathBuf::from));
-    homes.extend(local.clone());
-    for dir in homes {
-        if !too_wide(&dir) {
-            read.extend(narrow(dir));
+    wanted.extend(cargo_home.clone().map(|p| (p, true)));
+    wanted.extend(env.get("GOROOT").map(|p| (PathBuf::from(p), true)));
+    wanted.extend(local.clone().map(|p| (p, true)));
+    wanted.extend(config.read.iter().map(|p| (expand(p), false)));
+
+    let mut read: Vec<PathBuf> = Vec::new();
+    for (path, checked) in wanted {
+        let Some(dir) = canon(&path) else {
+            continue;
+        };
+        if checked && too_wide(&dir) {
+            continue;
         }
-    }
-    // Yours to choose, as written.
-    read.extend(config.read.iter().map(|p| expand(p)));
-
-    let mut write = vec![worktree.to_path_buf(), tmp.to_path_buf()];
-    write.extend(cache.map(Path::to_path_buf));
-    write.extend(["/dev/null", "/dev/zero", "/dev/full", "/dev/tty"].map(PathBuf::from));
-    write.extend(config.write.iter().map(|p| expand(p)));
-
-    let keep = |paths: Vec<PathBuf>| -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        for path in paths {
-            if path.exists() && !out.contains(&path) {
-                out.push(path);
+        for part in narrow(dir) {
+            if let Some(part) = canon(&part)
+                && !read.contains(&part)
+            {
+                read.push(part);
             }
         }
-        out
-    };
+    }
+
+    let mut write_wanted = vec![worktree.to_path_buf(), tmp.to_path_buf()];
+    write_wanted.extend(cache.map(Path::to_path_buf));
+    // Not `/dev/tty`: the commands have no terminal (their own session) and mustn't reach yours.
+    write_wanted.extend(["/dev/null", "/dev/zero", "/dev/full"].map(PathBuf::from));
+    write_wanted.extend(config.write.iter().map(|p| expand(p)));
+    let mut write: Vec<PathBuf> = Vec::new();
+    for path in write_wanted {
+        if let Some(path) = canon(&path)
+            && !write.contains(&path)
+        {
+            write.push(path);
+        }
+    }
     Policy {
         network: config.network,
-        read: keep(read),
-        write: keep(write),
+        read,
+        write,
     }
 }
 

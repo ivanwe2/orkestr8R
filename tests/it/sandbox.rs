@@ -11,10 +11,11 @@ use tempfile::TempDir;
 #[test]
 fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     let temp = TempDir::new().unwrap();
+    // Resolved, as the policy keeps them (a temp folder can sit behind a link).
     let dir = |rel: &str| -> PathBuf {
         let path = temp.path().join(rel);
         std::fs::create_dir_all(&path).unwrap();
-        path
+        dunce::canonicalize(&path).unwrap()
     };
     let home = dir("home");
     let cargo_bin = dir("home/.cargo/bin");
@@ -30,7 +31,9 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     let tmp = dir("repo/.ork/jobs/ab12/tmp");
     let cache = dir("cache/ab12");
     let extra = dir("home/.cache/mine");
-    let path = std::env::join_paths([&cargo_bin, &home_bin, &home]).unwrap();
+    // `~/.cargo/..` is the home folder once resolved.
+    let sneaky = home.join(".cargo").join("..");
+    let path = std::env::join_paths([&cargo_bin, &home_bin, &home, &sneaky]).unwrap();
     let env = Env::from_pairs([
         ("HOME", home.display().to_string()),
         ("PATH", path.to_string_lossy().into_owned()),
@@ -348,8 +351,16 @@ mod linux {
             .into_owned();
         ws.env = ws.env.clone().with("PATH", path);
 
+        // This test's session: ork runs in-process here, so a command in ork's session has it.
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let ours = stat[stat.rfind(')').unwrap() + 1..]
+            .split_whitespace()
+            .nth(3)
+            .unwrap()
+            .to_string();
         let checks = [
             "ork-testtool write inside.txt".to_string(),
+            format!("ork-testtool not session-is {ours}"),
             format!("ork-testtool not write {}", outside.display()),
             format!("ork-testtool not read {}", secret.display()),
             format!("ork-testtool not connect {addr}"),
@@ -402,6 +413,8 @@ async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
             "run",
             "--goal",
             "Nothing",
+            "--scope",
+            "src/**",
             "--check",
             "git grep -q hello",
             "--json",

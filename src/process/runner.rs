@@ -204,8 +204,15 @@ impl ProcessRunner {
         // `cargo test` starts the test binaries, a test may start a server. KillOnDrop: if this
         // future is dropped (the loop's deadline or Ctrl+C won a `select!`), the tree dies too.
         let mut wrapped = CommandWrap::from(command);
+        // A sandboxed command gets its own session (setsid): no controlling terminal, so it can't
+        // open `/dev/tty` and push keystrokes into the shell ork runs in (TIOCSTI). A session is
+        // a process group too, so the kill still reaches the whole tree.
         #[cfg(unix)]
-        wrapped.wrap(ProcessGroup::leader());
+        if self.sandbox.is_some() {
+            wrapped.wrap(ProcessSession);
+        } else {
+            wrapped.wrap(ProcessGroup::leader());
+        }
         #[cfg(windows)]
         wrapped.wrap(JobObject);
         wrapped.wrap(KillOnDrop);
