@@ -92,13 +92,29 @@ pub struct CommandSlots {
 pub struct ProcessRunner {
     env: Env,
     slots: Option<CommandSlots>,
+    /// A job's sandbox (v0.5): every command goes through its helper.
+    sandbox: Option<std::sync::Arc<crate::sandbox::Sandbox>>,
 }
 
 impl ProcessRunner {
     /// `env` is where `ork` runs: the program is looked up on its PATH, and the allowed variables
     /// are copied from it.
     pub fn new(env: Env) -> Self {
-        Self { env, slots: None }
+        Self {
+            env,
+            slots: None,
+            sandbox: None,
+        }
+    }
+
+    /// Run every command through `sandbox`'s helper.
+    pub fn with_sandbox(mut self, sandbox: crate::sandbox::Sandbox) -> Self {
+        self.sandbox = Some(std::sync::Arc::new(sandbox));
+        self
+    }
+
+    pub fn sandbox(&self) -> Option<&crate::sandbox::Sandbox> {
+        self.sandbox.as_deref()
     }
 
     /// Wait for one of the machine's command slots before each run.
@@ -167,12 +183,19 @@ impl ProcessRunner {
         let program = find(name, &self.env, &spec.cwd)
             .with_context(|| format!("{name}: not found on PATH"))?;
 
-        let mut command = tokio::process::Command::new(&program);
+        // Through the sandbox's helper when the job has one: it restricts itself, then becomes
+        // the program.
+        let (exe, args) = match &self.sandbox {
+            Some(sandbox) => sandbox.wrap(&program, &spec.argv[1..]),
+            None => (program.clone(), spec.argv[1..].to_vec()),
+        };
+        let mut command = tokio::process::Command::new(&exe);
         command
-            .args(&spec.argv[1..])
+            .args(&args)
             .current_dir(&spec.cwd)
             .env_clear()
             .envs(self.child_env())
+            .envs(self.sandbox.iter().flat_map(|s| s.env()))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -181,8 +204,15 @@ impl ProcessRunner {
         // `cargo test` starts the test binaries, a test may start a server. KillOnDrop: if this
         // future is dropped (the loop's deadline or Ctrl+C won a `select!`), the tree dies too.
         let mut wrapped = CommandWrap::from(command);
+        // A sandboxed command gets its own session (setsid): no controlling terminal, so it can't
+        // open `/dev/tty` and push keystrokes into the shell ork runs in (TIOCSTI). A session is
+        // a process group too, so the kill still reaches the whole tree.
         #[cfg(unix)]
-        wrapped.wrap(ProcessGroup::leader());
+        if self.sandbox.is_some() {
+            wrapped.wrap(ProcessSession);
+        } else {
+            wrapped.wrap(ProcessGroup::leader());
+        }
         #[cfg(windows)]
         wrapped.wrap(JobObject);
         wrapped.wrap(KillOnDrop);

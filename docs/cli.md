@@ -210,6 +210,7 @@ examples below leave `ts` out after the first two.
 | `slot` | got a slot after waiting: `server`, `waited_s` |
 | `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
+| `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped; `bad_tool_call`: the server couldn't parse the model's tool call (llama-server answers 500 when a call is cut off mid-JSON), which counts as a malformed call, not retried, so a run of them ends `gave_up` (`malformed_tool_calls`), not `error` |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
@@ -435,6 +436,49 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     an output newer than the sources, so a job's check could run another worktree's build, or
     yours (#83). The check on the base commit gets its own too. A job's first build compiles the
     dependencies; `"setup": ["cargo build --tests"]` does that before the job waits for a slot.
+- `sandbox` (v0.5): where the grunt's `run` commands and the checks run (the base-commit rerun
+  and `ork recheck` too; `worktree.setup` and ork's own git don't go through it). Off by default.
+  ```json
+  { "sandbox": { "mode": "native", "network": false, "read": ["~/.config/mytool"], "write": ["~/.cache/mytool"] } }
+  ```
+  - `mode`: `off`, `native` or `docker` (`docker` comes with v0.5 T04, Windows `native` with T03;
+    macOS waits, #143). Each command goes through a helper, `ork __sandbox --policy FILE --
+    PROGRAM ARGS…`, that restricts itself and then becomes the program, so everything it starts is
+    restricted too. The policy is `.ork/jobs/<id>/sandbox.json`.
+  - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
+    the job's temp dir (`.ork/jobs/<id>/tmp`, as `TMPDIR`, `TEMP` and `TMP`), its build cache and
+    `/dev/null` and friends. They may read the system folders; of your checkout, its `.git` and
+    the folders the worktree links to (`worktree.link`), not the rest (its `.env`); each folder
+    on `PATH` and its parent (never `/`, your home folder or a folder above it); and the
+    toolchains' homes (`RUSTUP_HOME` or `~/.rustup`, `NVM_DIR` or `~/.nvm`, `GOPATH` or `~/go`,
+    `GOROOT`; of `CARGO_HOME` or `~/.cargo` only `bin`, `registry`, `git` and its config, not
+    `credentials.toml`; of `~/.local` only `bin` and `lib`). The rest of your home folder
+    (`~/.ssh`, `~/.aws`) isn't readable.
+    Needs Landlock 2, Linux 5.19 or later: Landlock 1 refuses every move of a file between
+    folders, and compilers move their output out of a temp folder (rustc's metadata, measured), so
+    a job on an older kernel is refused, not started. Newer kernels enforce more; what this one
+    can't (truncate before 6.2, device ioctl before 6.10, signal and abstract socket scoping
+    before 6.12) is in the `sandbox` event's `missing` and a `sandbox_partial` warning.
+  - **Unix sockets:** a command can't open one, network on or off (seccomp). Landlock doesn't cover
+    connecting to a Unix socket on today's kernels, and the Docker socket (root on the machine),
+    the SSH agent and D-Bus are Unix sockets. A stream `socketpair`, which node and Python use to
+    talk to their children, works; a datagram one doesn't (it could still send to a socket by its
+    path).
+  - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
+    keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every
+    folder in the policy is resolved (links, `..`) before it's checked.
+  - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
+    io_uring, on every kernel, **localhost included** (a test that starts a server fails).
+  - `read`, `write`: more folders (`~/` is your home), from your user file only. Your caches
+    aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
+    dependencies (cargo builds with `CARGO_HOME` read-only once they're fetched, measured).
+  - A repo's `ork.json` may turn the sandbox on, choose `mode` and set `network: false`; it can't
+    turn off one your user file turns on, turn its network on, or add `read` or `write` (each
+    dropped with a `sandbox_ignored` warning).
+  - Each job says it: the `sandbox` event after `start` (`mode`, `enforced`: `full` or `partial`,
+    `missing`, `network`), `state.sandbox` in `ork status`, and a line in the model's first
+    message saying where its commands can write. A sandbox this machine can't run (Landlock off or
+    too old, a mode not built yet here) is an `error` result, not a job.
 - `defaults`: the limits an order doesn't set; `max_tokens` has no default.
   `max_concurrent_commands` (default 2) is how many of the jobs' commands (setup, the grunt's `run`
   tool, checks) run at once on this machine, over every repo, so parallel jobs don't run that many

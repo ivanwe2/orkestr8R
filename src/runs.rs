@@ -68,6 +68,34 @@ impl RunService<'_> {
                 .in_job(store.root(), &worktree)
                 .await?,
         );
+        // The sandbox (v0.5): the model's commands and the checks go through its helper.
+        let sandbox = crate::sandbox::prepare(
+            self.config,
+            self.env,
+            store.root(),
+            &worktree,
+            &store.paths(&job.id).dir,
+        )?;
+        if let Some(sandbox) = &sandbox {
+            ctx.runner = ctx.runner.clone().with_sandbox(sandbox.clone());
+            ctx.sandbox_note = Some(sandbox.note());
+            events.emit(&OrkEvent::Sandbox {
+                mode: sandbox.mode.as_str().to_string(),
+                enforced: sandbox.probe.enforced.clone(),
+                missing: sandbox.probe.missing.clone(),
+                network: sandbox.policy.network,
+            });
+            if sandbox.probe.enforced != "full" {
+                events.emit(&OrkEvent::Warning {
+                    code: "sandbox_partial".into(),
+                    message: format!(
+                        "this machine can't enforce all of the sandbox: {}",
+                        sandbox.probe.missing.join(", ")
+                    ),
+                });
+            }
+            store.set_sandbox(&job.id, sandbox.mode.as_str())?;
+        }
         let checks = CheckRunner::new(
             ctx.policy.clone(),
             ctx.runner.clone(),
@@ -94,6 +122,7 @@ impl RunService<'_> {
                 config: self.config,
                 policy: ctx.policy.clone(),
                 env: self.env,
+                sandbox: sandbox.clone(),
             },
         };
 
@@ -267,6 +296,8 @@ struct BaseRun<'a> {
     config: &'a OrkConfig,
     policy: CommandPolicy,
     env: &'a Env,
+    /// The job's sandbox: the base worktree's check runs in it too.
+    sandbox: Option<crate::sandbox::Sandbox>,
 }
 
 impl BaseRun<'_> {
@@ -280,9 +311,20 @@ impl BaseRun<'_> {
         let (base_links, _) = crate::worktree::make(&self.root, &dir, &self.config.worktree.link);
         // Its own build cache, not the job's: the base commit's build there would be newer than
         // the job's files, and a later check of the job would reuse it (#83).
+        let mut process = crate::worktree::job_runner(self.env, &dir, self.config);
+        if let Some(sandbox) = &self.sandbox {
+            let cache = crate::worktree::cargo_target(self.env, &dir);
+            let file = self
+                .root
+                .join(".ork")
+                .join("jobs")
+                .join(self.job_id)
+                .join("sandbox-base.json");
+            process = process.with_sandbox(sandbox.for_worktree(&dir, cache.as_deref(), &file)?);
+        }
         let runner = CheckRunner::new(
             self.policy.clone(),
-            crate::worktree::job_runner(self.env, &dir, self.config),
+            process,
             Duration::from_secs(self.config.defaults.check_timeout_seconds),
         );
         let cmd = cmd.to_string();

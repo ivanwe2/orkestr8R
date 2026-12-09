@@ -68,6 +68,8 @@ pub struct ToolContext {
     /// Git for this worktree as a job's ([`Git::in_job`]); set by the run, `None` in tests that
     /// make a context on a plain repo.
     pub job_git: Option<Git>,
+    /// What the model is told about the sandbox (v0.5), when the job has one.
+    pub sandbox_note: Option<String>,
 }
 
 impl ToolContext {
@@ -90,6 +92,7 @@ impl ToolContext {
             config: config.clone(),
             cancel,
             job_git: None,
+            sandbox_note: None,
         })
     }
 

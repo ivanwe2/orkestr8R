@@ -641,6 +641,17 @@ async fn run_checks_again(
 
     let worktree = store.worktree_path(id);
     let process = crate::worktree::job_runner(&ctx.env, &worktree, config);
+    // In the sandbox, as the job's own checks ran (v0.5).
+    let process = match crate::sandbox::prepare(
+        config,
+        &ctx.env,
+        store.root(),
+        &worktree,
+        &store.paths(id).dir,
+    )? {
+        Some(sandbox) => process.with_sandbox(sandbox),
+        None => process,
+    };
     let checks_runner = CheckRunner::new(
         policy,
         process,

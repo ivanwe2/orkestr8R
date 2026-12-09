@@ -323,6 +323,7 @@ impl JobStats {
             OrkEvent::Slot { .. } => self.waiting = None,
             OrkEvent::Start { .. }
             | OrkEvent::Setup { .. }
+            | OrkEvent::Sandbox { .. }
             | OrkEvent::Escalated { .. }
             | OrkEvent::Routed { .. } => {}
         }

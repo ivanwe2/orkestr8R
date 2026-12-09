@@ -4,6 +4,29 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-09
 
+What building v0.5 settled so far (T01, T02, T06):
+- **ork's git calls in a job's worktree go by git's record in the repo's `.git`** (T01):
+  `GIT_DIR` and `GIT_WORK_TREE` from `.git/worktrees/*/gitdir`, no hooks, no fsmonitor; a changed
+  `.git` file is put back. Apply keeps your hooks and warns when a job changed hook files.
+- **The sandbox's helper runs before the async runtime** (T02): `ork __sandbox` is handled first in
+  `main`, so it restricts a single-threaded process and then `exec`s; Landlock and seccomp apply
+  per thread.
+- **A job's native sandbox needs Landlock 2, Linux 5.19** (T02, measured in Docker Desktop's 5.15
+  kernel): Landlock 1 refuses every move between folders and rustc moves its metadata out of a
+  temp folder, so builds fail. On Landlock 1 the job is refused. Cargo is fine with `CARGO_HOME`
+  read-only once dependencies are fetched.
+- **A sandboxed command can't open a Unix socket, network on or off** (T02, from the security
+  review of the PR): Landlock doesn't cover connecting to one before very new kernels, and
+  `/var/run/docker.sock` is root on the machine. `socketpair` stays. The read set lost the whole
+  checkout (only its `.git` and linked folders: a `.env` stays out), all of `~/.cargo` (its
+  `credentials.toml`) and of `~/.local`, and any PATH entry that is `/`, the home folder or above.
+- **Sandboxed commands get their own session and no terminal** (T02, a second review): a command
+  in ork's session could open `/dev/tty` and push keystrokes into your shell (`TIOCSTI`). The
+  runner starts them with `setsid` (process-wrap's `ProcessSession`), seccomp refuses `TIOCSTI`
+  and `TIOCLINUX` and datagram socketpairs, and every policy path is resolved before it's checked.
+- **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
+  or too old, so a green CI means the sandbox was really tested.
+
 v0.5, planned (docs/plan-v0.5.md), from Ivan's answers and the research of the day:
 - **The theme is the sandbox; plans and the merge queue are v0.6, the war room v0.7** (Ivan: "theme B
   is a must, and the war room sounds cool … these can be left for 0.6").

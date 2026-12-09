@@ -439,6 +439,7 @@ fn the_first_message_has_every_section() {
             ("src/calc.rs".into(), Some("fn one() {}\n".into())),
             ("src/gone.rs".into(), None),
         ],
+        sandbox: None,
     };
 
     let message = first_message::render(&order, &seed);

@@ -10,6 +10,12 @@ use tokio_util::sync::CancellationToken;
 const STACK: usize = 8 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    // The sandbox's helper (v0.5) restricts this process and becomes the job's command: before
+    // the async runtime starts its threads, so the whole process is the one thread it restricts.
+    let mut args = std::env::args();
+    if args.nth(1).as_deref() == Some("__sandbox") {
+        return orkestr8r::sandbox::helper_main(args.collect());
+    }
     let ork = std::thread::Builder::new()
         .name("ork".into())
         .stack_size(STACK)

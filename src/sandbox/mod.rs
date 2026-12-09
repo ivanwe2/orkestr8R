@@ -1,0 +1,451 @@
+//! The sandbox (v0.5): where a job's commands run, the model's `run` tool and the checks.
+//!
+//! Each command goes through a helper, `ork __sandbox --policy FILE -- PROGRAM ARGS…`, that
+//! restricts itself and then becomes the program (`exec`), so the program and everything it
+//! starts inherit the restrictions and can't undo them. The policy is a file in the job's dir,
+//! written when the job starts: the folders the commands may read and write, and the network.
+//!
+//! - Linux ([`linux`]): Landlock for files, seccomp for the network.
+//! - Windows (v0.5 T03) and Docker (T04) come next; macOS waits (#143).
+//!
+//! `worktree.setup` doesn't go through it: setup commands come from the config, not the model,
+//! and run on your own code before the model touches anything (docs/plan-v0.5.md).
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::config::{OrkConfig, SandboxConfig, SandboxMode};
+use crate::env::Env;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+
+/// The oldest Landlock a job's sandbox runs on (Linux 5.19): version 1 breaks builds (`check`).
+pub const MIN_ABI: u32 = 2;
+
+/// What the commands may touch: the helper reads it from the job's `sandbox.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Policy {
+    pub network: bool,
+    /// Folders (and files) the commands may read, whole trees (Linux; Windows doesn't limit reads).
+    pub read: Vec<PathBuf>,
+    /// Folders (and files) they may read and write.
+    pub write: Vec<PathBuf>,
+}
+
+/// What the sandbox enforces here, as the helper found it when it applied a policy to itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Probe {
+    /// `full`, `partial` or `none`.
+    pub enforced: String,
+    /// Landlock's version on this kernel (Linux); 0 when there's none.
+    #[serde(default)]
+    pub abi: u32,
+    /// What this machine can't enforce, for people: `truncate (Linux 6.2)`.
+    #[serde(default)]
+    pub missing: Vec<String>,
+}
+
+/// A job's sandbox: the helper every command goes through, and what it needs.
+#[derive(Debug, Clone)]
+pub struct Sandbox {
+    pub mode: SandboxMode,
+    /// The `ork` binary that runs the helper.
+    pub exe: PathBuf,
+    pub policy: Policy,
+    pub policy_file: PathBuf,
+    /// The job's temp dir, as `TMPDIR`, `TEMP` and `TMP`.
+    pub tmp: PathBuf,
+    pub probe: Probe,
+}
+
+impl Sandbox {
+    /// The program and arguments that run `program args` through the helper.
+    pub fn wrap(&self, program: &Path, args: &[String]) -> (PathBuf, Vec<String>) {
+        let mut argv = vec![
+            "__sandbox".to_string(),
+            "--policy".to_string(),
+            self.policy_file.display().to_string(),
+            "--".to_string(),
+            program.display().to_string(),
+        ];
+        argv.extend(args.iter().cloned());
+        (self.exe.clone(), argv)
+    }
+
+    /// What a sandboxed command's environment adds: its temp dir, and `git status` that doesn't
+    /// try to write the index (`GIT_OPTIONAL_LOCKS=0`).
+    pub fn env(&self) -> Vec<(String, String)> {
+        let tmp = self.tmp.display().to_string();
+        vec![
+            ("TMPDIR".into(), tmp.clone()),
+            ("TEMP".into(), tmp.clone()),
+            ("TMP".into(), tmp),
+            ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
+        ]
+    }
+
+    /// For the model's first message: where its commands can write, and the network.
+    pub fn note(&self) -> String {
+        let mut note =
+            "Commands run in a sandbox: they can write only inside the worktree and its \
+                        temp dir"
+                .to_string();
+        if !self.policy.network {
+            note.push_str("; the network is off");
+        }
+        note.push('.');
+        note
+    }
+
+    /// The same sandbox for another worktree of the job (a failing check's run on the base
+    /// commit): the same rules, plus that worktree and its build cache, in its own policy file.
+    pub fn for_worktree(
+        &self,
+        worktree: &Path,
+        cache: Option<&Path>,
+        file: &Path,
+    ) -> anyhow::Result<Sandbox> {
+        let mut policy = self.policy.clone();
+        policy.write.push(worktree.to_path_buf());
+        if let Some(cache) = cache {
+            let _ = std::fs::create_dir_all(cache);
+            policy.write.push(cache.to_path_buf());
+        }
+        write_policy(file, &policy)?;
+        Ok(Sandbox {
+            policy,
+            policy_file: file.to_path_buf(),
+            ..self.clone()
+        })
+    }
+}
+
+/// The binary that runs the helper: `ORK_EXE` (the tests point it at the built `ork`), else this
+/// one.
+pub fn exe(env: &Env) -> anyhow::Result<PathBuf> {
+    match env.get("ORK_EXE") {
+        Some(exe) => Ok(PathBuf::from(exe)),
+        None => std::env::current_exe().context("finding the ork binary for the sandbox"),
+    }
+}
+
+/// Can the sandbox `config` asks for run here? An error says why not, before a job is made.
+pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
+    match config.mode {
+        SandboxMode::Off => Ok(()),
+        SandboxMode::Docker => {
+            bail!("sandbox.mode docker isn't built yet (v0.5 T04); use native or off for now")
+        }
+        SandboxMode::Native => {
+            if cfg!(target_os = "macos") {
+                bail!(
+                    "the native sandbox isn't available on macOS yet (#143); use sandbox.mode \
+                     docker, or off"
+                );
+            }
+            if cfg!(windows) {
+                bail!("the native sandbox on Windows isn't built yet (v0.5 T03); use off for now");
+            }
+            let probe = run_probe(env, None)?;
+            if probe.enforced == "none" {
+                bail!(
+                    "Landlock is off in this kernel, so the native sandbox can't run (ork doctor \
+                     says how to turn it on); use sandbox.mode docker, or off"
+                );
+            }
+            // Landlock 1 (Linux 5.13 to 5.18) refuses every move of a file between folders, and
+            // compilers write to a temp folder and move the result (rustc's metadata, measured
+            // 2026-12-09): builds would fail in the sandbox, not because of the job.
+            if probe.abi < MIN_ABI {
+                bail!(
+                    "Landlock here is version {} (Linux before 5.19): it refuses moving files \
+                     between folders, which breaks builds; the native sandbox needs Linux 5.19 or \
+                     later. Use sandbox.mode docker, or off",
+                    probe.abi
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A job's sandbox, or `None` when the mode is off: builds the policy from the config and the
+/// job's folders, writes it to `<job dir>/sandbox.json`, makes the temp dir, and asks the helper
+/// what this machine enforces.
+pub fn prepare(
+    config: &OrkConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+) -> anyhow::Result<Option<Sandbox>> {
+    let sandbox = &config.sandbox;
+    if sandbox.mode == SandboxMode::Off {
+        return Ok(None);
+    }
+    check(sandbox, env)?;
+    let tmp = job_dir.join("tmp");
+    std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let cache = crate::worktree::cargo_target(env, worktree);
+    if let Some(cache) = &cache {
+        let _ = std::fs::create_dir_all(cache);
+    }
+    // The folders of your checkout the worktree links to (a copied file is in the worktree).
+    let links: Vec<PathBuf> = crate::worktree::load(&job_dir.join("links.json"))
+        .iter()
+        .filter(|link| link.kind != crate::worktree::LinkKind::Copy)
+        .map(|link| repo.join(&link.path))
+        .collect();
+    let policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref(), &links);
+    let policy_file = job_dir.join("sandbox.json");
+    write_policy(&policy_file, &policy)?;
+    let probe = run_probe(env, Some(&policy_file))?;
+    Ok(Some(Sandbox {
+        mode: sandbox.mode,
+        exe: exe(env)?,
+        policy,
+        policy_file,
+        tmp,
+        probe,
+    }))
+}
+
+fn write_policy(file: &Path, policy: &Policy) -> anyhow::Result<()> {
+    std::fs::write(file, serde_json::to_vec_pretty(policy)?)
+        .with_context(|| format!("writing {}", file.display()))
+}
+
+/// The policy for a job: the built-in folders, then the config's `read` and `write`. `links` are
+/// the folders of your checkout the worktree links to (`worktree.link`): readable, as the rest of
+/// your checkout isn't (its `.env`).
+///
+/// Every path is resolved (symlinks, `..`) before it's checked and kept: a check on the path as
+/// written could be fooled (`~/.cargo/..` is the home folder). A path that doesn't exist is dropped
+/// (Landlock opens each one).
+pub fn policy_for(
+    config: &SandboxConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    tmp: &Path,
+    cache: Option<&Path>,
+    links: &[PathBuf],
+) -> Policy {
+    let canon = |path: &Path| dunce::canonicalize(path).ok();
+    let home_raw = env.get("HOME").map(PathBuf::from);
+    let home = home_raw.as_deref().and_then(canon);
+    let expand = |p: &str| -> PathBuf {
+        match (p.strip_prefix("~/"), &home_raw) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => PathBuf::from(p),
+        }
+    };
+    // Never `/`, the home folder, or a folder above it: each would open what the sandbox hides.
+    let too_wide = |dir: &Path| -> bool {
+        dir.parent().is_none() || home.as_deref().is_some_and(|h| h.starts_with(dir))
+    };
+    // Folders with secrets in them: only the parts a toolchain needs are readable. Cargo's
+    // `credentials.toml` is your registry token; `~/.local/share` has keyrings.
+    let cargo_home = env
+        .get("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_raw.as_ref().map(|h| h.join(".cargo")))
+        .and_then(|p| canon(&p));
+    let local = home_raw
+        .as_ref()
+        .map(|h| h.join(".local"))
+        .and_then(|p| canon(&p));
+    let narrow = |dir: PathBuf| -> Vec<PathBuf> {
+        if Some(&dir) == cargo_home.as_ref() {
+            ["bin", "registry", "git", "config.toml", "config"]
+                .iter()
+                .map(|part| dir.join(part))
+                .collect()
+        } else if Some(&dir) == local.as_ref() {
+            ["bin", "lib"].iter().map(|part| dir.join(part)).collect()
+        } else {
+            vec![dir]
+        }
+    };
+
+    // (path as written, whether the checks apply): your own `read` is taken as you wrote it.
+    let mut wanted: Vec<(PathBuf, bool)> = [
+        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
+        "/sys", "/dev", "/run", "/nix", "/snap",
+    ]
+    .iter()
+    .map(|p| (PathBuf::from(p), true))
+    .collect();
+    // Of your checkout: its git data (`git grep` and `git status` in the worktree read it) and the
+    // folders the worktree links to.
+    wanted.push((repo.join(".git"), true));
+    wanted.extend(links.iter().map(|p| (p.clone(), true)));
+    // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
+    if let Some(path) = env.get("PATH") {
+        for dir in std::env::split_paths(path) {
+            let Some(dir) = dir.is_absolute().then(|| canon(&dir)).flatten() else {
+                continue;
+            };
+            if let Some(parent) = dir.parent() {
+                wanted.push((parent.to_path_buf(), true));
+            }
+            wanted.push((dir, true));
+        }
+    }
+    // The toolchains' homes.
+    for (var, default) in [
+        ("RUSTUP_HOME", ".rustup"),
+        ("NVM_DIR", ".nvm"),
+        ("GOPATH", "go"),
+    ] {
+        match env.get(var) {
+            Some(dir) => wanted.push((PathBuf::from(dir), true)),
+            None => wanted.extend(home_raw.as_ref().map(|h| (h.join(default), true))),
+        }
+    }
+    wanted.extend(cargo_home.clone().map(|p| (p, true)));
+    wanted.extend(env.get("GOROOT").map(|p| (PathBuf::from(p), true)));
+    wanted.extend(local.clone().map(|p| (p, true)));
+    wanted.extend(config.read.iter().map(|p| (expand(p), false)));
+
+    let mut read: Vec<PathBuf> = Vec::new();
+    for (path, checked) in wanted {
+        let Some(dir) = canon(&path) else {
+            continue;
+        };
+        if checked && too_wide(&dir) {
+            continue;
+        }
+        for part in narrow(dir) {
+            if let Some(part) = canon(&part)
+                && !read.contains(&part)
+            {
+                read.push(part);
+            }
+        }
+    }
+
+    let mut write_wanted = vec![worktree.to_path_buf(), tmp.to_path_buf()];
+    write_wanted.extend(cache.map(Path::to_path_buf));
+    // Not `/dev/tty`: the commands have no terminal (their own session) and mustn't reach yours.
+    write_wanted.extend(["/dev/null", "/dev/zero", "/dev/full"].map(PathBuf::from));
+    write_wanted.extend(config.write.iter().map(|p| expand(p)));
+    let mut write: Vec<PathBuf> = Vec::new();
+    for path in write_wanted {
+        if let Some(path) = canon(&path)
+            && !write.contains(&path)
+        {
+            write.push(path);
+        }
+    }
+    Policy {
+        network: config.network,
+        read,
+        write,
+    }
+}
+
+/// Runs `ork __sandbox --probe` (with the policy, when given) and reads what it says.
+pub fn run_probe(env: &Env, policy_file: Option<&Path>) -> anyhow::Result<Probe> {
+    let mut command = std::process::Command::new(exe(env)?);
+    command.arg("__sandbox");
+    if let Some(file) = policy_file {
+        command.arg("--policy").arg(file);
+    }
+    command.arg("--probe");
+    let out = command.output().context("running the sandbox's probe")?;
+    if !out.status.success() {
+        bail!(
+            "the sandbox's probe failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&out.stdout).with_context(|| {
+        format!(
+            "reading the sandbox's probe: {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    })
+}
+
+/// `ork __sandbox [--policy FILE] [--probe] [-- PROGRAM ARGS…]`, before anything else in `ork`
+/// starts (no async runtime, one thread): restricts this process and becomes the program, or,
+/// with `--probe`, prints what it could enforce as JSON. Returns only on a probe or an error.
+pub fn helper_main(args: Vec<String>) -> ExitCode {
+    let mut policy_file = None;
+    let mut probe = false;
+    let mut rest = args.into_iter();
+    let mut program: Vec<String> = Vec::new();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--policy" => policy_file = rest.next(),
+            "--probe" => probe = true,
+            "--" => {
+                program = rest.collect();
+                break;
+            }
+            other => {
+                eprintln!("ork __sandbox: unexpected {other}");
+                return ExitCode::from(125);
+            }
+        }
+    }
+    let policy = match &policy_file {
+        Some(file) => match std::fs::read(file)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| serde_json::from_slice::<Policy>(&bytes).map_err(Into::into))
+        {
+            Ok(policy) => policy,
+            Err(err) => {
+                eprintln!("ork __sandbox: reading {file}: {err:#}");
+                return ExitCode::from(125);
+            }
+        },
+        // A bare probe: is Landlock there at all? The empty policy allows nothing; it exits at
+        // once.
+        None => Policy {
+            network: true,
+            ..Policy::default()
+        },
+    };
+    if !probe && program.is_empty() {
+        eprintln!("ork __sandbox: no program to run");
+        return ExitCode::from(125);
+    }
+    enforce_and_run(&policy, probe, &program)
+}
+
+#[cfg(target_os = "linux")]
+fn enforce_and_run(policy: &Policy, probe: bool, program: &[String]) -> ExitCode {
+    let found = match linux::enforce(policy) {
+        Ok(found) => found,
+        Err(err) => {
+            eprintln!("ork __sandbox: {err:#}");
+            return ExitCode::from(125);
+        }
+    };
+    if probe {
+        println!("{}", serde_json::to_string(&found).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    if found.enforced == "none" {
+        eprintln!("ork __sandbox: Landlock is off in this kernel; nothing was run");
+        return ExitCode::from(125);
+    }
+    use std::os::unix::process::CommandExt;
+    let err = std::process::Command::new(&program[0])
+        .args(&program[1..])
+        .exec();
+    eprintln!("ork __sandbox: starting {}: {err}", program[0]);
+    ExitCode::from(127)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn enforce_and_run(_policy: &Policy, _probe: bool, _program: &[String]) -> ExitCode {
+    eprintln!("ork __sandbox: the native sandbox isn't available on this OS yet");
+    ExitCode::from(125)
+}

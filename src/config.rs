@@ -28,6 +28,67 @@ pub struct OrkConfig {
     pub chief: Option<ChiefConfig>,
     /// Where an order with no role (or `auto`) goes (`routing`).
     pub routing: RoutingConfig,
+    /// Where the model's commands and the checks run (v0.5): as you, natively sandboxed, or in a
+    /// container.
+    pub sandbox: SandboxConfig,
+}
+
+/// How the sandbox runs a job's commands (`sandbox.mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SandboxMode {
+    /// As you, as before v0.5.
+    #[default]
+    Off,
+    /// What the OS has: Landlock and seccomp on Linux, the low integrity level on Windows.
+    Native,
+    /// In a container from `sandbox.image` (Docker or Podman).
+    Docker,
+}
+
+impl SandboxMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SandboxMode::Off => "off",
+            SandboxMode::Native => "native",
+            SandboxMode::Docker => "docker",
+        }
+    }
+}
+
+/// The sandbox (v0.5): for the model's `run` commands and the checks. docs/cli.md has the rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxConfig {
+    pub mode: SandboxMode,
+    /// False: no network for the commands (localhost included, on Linux).
+    pub network: bool,
+    /// More folders the commands may read (native, Linux); only from your user file.
+    pub read: Vec<String>,
+    /// More folders they may write; only from your user file.
+    pub write: Vec<String>,
+    /// The container image (docker).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// `docker` or `podman` (docker); the first on PATH when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    /// Container paths kept in named volumes from one job to the next (docker).
+    pub cache: Vec<String>,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            mode: SandboxMode::Off,
+            network: true,
+            read: vec![],
+            write: vec![],
+            image: None,
+            engine: None,
+            cache: vec![],
+        }
+    }
 }
 
 /// Routing (v0.4): the roles ork picks from for an order that names none.
@@ -326,6 +387,33 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
                 .to_string(),
         );
     }
+    // The sandbox: a repo may turn it on or tighten it, not turn it off or widen it.
+    if trusted.sandbox.mode != SandboxMode::Off && config.sandbox.mode == SandboxMode::Off {
+        config.sandbox.mode = trusted.sandbox.mode;
+        warnings.push(
+            "sandbox.mode: the repo's ork.json can't turn off the sandbox your user file turns on"
+                .to_string(),
+        );
+    }
+    if !trusted.sandbox.network && config.sandbox.network {
+        config.sandbox.network = false;
+        warnings.push(
+            "sandbox.network: the repo's ork.json can't turn on the network your user file turns \
+             off"
+            .to_string(),
+        );
+    }
+    for (key, own, theirs) in [
+        ("read", &trusted.sandbox.read, &mut config.sandbox.read),
+        ("write", &trusted.sandbox.write, &mut config.sandbox.write),
+    ] {
+        if theirs != own {
+            *theirs = own.clone();
+            warnings.push(format!(
+                "sandbox.{key}: the repo's ork.json can't widen the sandbox; put it in your user file"
+            ));
+        }
+    }
     // Exceptions to the secret files loosen a guard: only your own files make them.
     if config.secrets.allow != trusted.secrets.allow {
         config.secrets.allow = trusted.secrets.allow.clone();
@@ -346,6 +434,8 @@ pub fn warning_code(warning: &str) -> &'static str {
         "allow_ignored"
     } else if warning.starts_with("routing.pool") {
         "routing_ignored"
+    } else if warning.starts_with("sandbox.") {
+        "sandbox_ignored"
     } else if warning.contains(".extra_body") {
         "extra_body_ignored"
     } else {
@@ -497,6 +587,19 @@ impl OrkConfig {
         }
         if !(0.0..=1.0).contains(&self.routing.min_pass_rate) {
             problems.push("routing.min_pass_rate: must be between 0 and 1".into());
+        }
+        if self.sandbox.mode == SandboxMode::Docker
+            && self.sandbox.image.as_deref().is_none_or(str::is_empty)
+        {
+            problems
+                .push("sandbox.image: docker mode needs an image (for example rust:1.99.1)".into());
+        }
+        if let Some(engine) = &self.sandbox.engine
+            && !matches!(engine.as_str(), "docker" | "podman")
+        {
+            problems.push(format!(
+                "sandbox.engine: \"{engine}\" isn't docker or podman"
+            ));
         }
         for (name, role) in &self.roles {
             let path = format!("roles.{name}");

@@ -1,0 +1,172 @@
+//! The native sandbox on Linux: Landlock for files, seccomp for the network.
+//!
+//! - **Landlock** (in the kernel since 5.13, no privileges needed): this process declares which
+//!   folder trees it may read and which it may write, then locks itself in. Every program it
+//!   starts inherits the rules, and nothing can widen them again. Each kernel version added
+//!   rights (truncate in 6.2, network rules in 6.7, ...); the crate asks for what this kernel
+//!   knows and says what it couldn't (`BestEffort`), which ork reports as `missing`.
+//! - **seccomp**: a small filter program the kernel runs on every system call this process (and
+//!   its children) makes. Ours answers `EACCES` to `socket` for a Unix socket always, and for any
+//!   socket when the network is off, and to `io_uring_setup` (io_uring opens sockets without the
+//!   `socket` call). Landlock doesn't cover connecting to a Unix socket on today's kernels, and the
+//!   Docker socket, the SSH agent and D-Bus are Unix sockets: Docker's is root on the machine.
+//!   `socketpair` stays allowed: it makes a connected pair inside the process, which node and
+//!   Python use to talk to their children. With the network off that's every kernel, localhost
+//!   included. It also refuses the `TIOCSTI` and `TIOCLINUX` ioctls, which push keystrokes into a
+//!   terminal (as bubblewrap and Flatpak do); the commands have no terminal anyway (the runner
+//!   starts them in their own session).
+//! - Both are system calls the process makes on itself, so no `unsafe` here: the `landlock` and
+//!   `seccompiler` crates wrap them, and `no_new_privs` (needed by both) comes with Landlock's.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Context, bail};
+use landlock::{
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, LandlockStatus, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+};
+use seccompiler::{
+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+    SeccompRule, TargetArch,
+};
+
+use super::{Policy, Probe};
+
+/// The newest Landlock rights ork asks for; an older kernel gets what it has.
+const ASKED: ABI = ABI::V6;
+
+/// Restricts this process (and what it starts) to `policy`, and says what was enforced.
+pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
+    let all = AccessFs::from_all(ASKED);
+    let read = AccessFs::from_read(ASKED);
+    let mut ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::BestEffort)
+        .handle_access(all)?
+        // Signals and abstract Unix sockets stay inside the sandbox (Linux 6.12).
+        .scope(Scope::from_all(ASKED))?;
+    if !policy.network {
+        // TCP connect and bind, where the kernel has network rules (6.7); seccomp covers the rest.
+        ruleset = ruleset.handle_access(AccessNet::from_all(ASKED))?;
+    }
+    let existing = |paths: &[std::path::PathBuf]| -> Vec<std::path::PathBuf> {
+        paths.iter().filter(|p| p.exists()).cloned().collect()
+    };
+    let status = ruleset
+        .create()?
+        .add_rules(path_beneath_rules(existing(&policy.read), read))?
+        .add_rules(path_beneath_rules(existing(&policy.write), all))?
+        .restrict_self()
+        .context("applying Landlock")?;
+    deny_sockets(policy.network)?;
+
+    let abi = match status.landlock {
+        LandlockStatus::Available { effective_abi, .. } => effective_abi as u32,
+        _ => 0,
+    };
+    let enforced = match status.ruleset {
+        RulesetStatus::NotEnforced => return Ok(none()),
+        _ => abi,
+    };
+    let missing = missing(enforced);
+    Ok(Probe {
+        enforced: if missing.is_empty() {
+            "full"
+        } else {
+            "partial"
+        }
+        .to_string(),
+        abi,
+        missing,
+    })
+}
+
+fn none() -> Probe {
+    Probe {
+        enforced: "none".to_string(),
+        abi: 0,
+        missing: vec!["Landlock (it's off in this kernel)".to_string()],
+    }
+}
+
+/// What a kernel with Landlock version `abi` can't enforce of what ork asks for.
+pub fn missing(abi: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    if abi < 2 {
+        out.push("moving or linking files between folders (Linux 5.19; refused meanwhile)".into());
+    }
+    if abi < 3 {
+        out.push("truncate (Linux 6.2)".into());
+    }
+    if abi < 5 {
+        out.push("device ioctl (Linux 6.10)".into());
+    }
+    if abi < 6 {
+        out.push("signal and abstract socket scoping (Linux 6.12)".into());
+    }
+    out
+}
+
+/// The seccomp filter: no Unix socket; no socket at all when the network is off; no io_uring; no
+/// keystrokes pushed into a terminal.
+fn deny_sockets(network: bool) -> anyhow::Result<()> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => TargetArch::x86_64,
+        "aarch64" => TargetArch::aarch64,
+        other => bail!("the native sandbox isn't supported on {other}"),
+    };
+    let family = |af: i32| -> anyhow::Result<SeccompRule> {
+        Ok(SeccompRule::new(vec![SeccompCondition::new(
+            0,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::Eq,
+            af as u64,
+        )?])?)
+    };
+    let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+    // An empty list matches every call.
+    let sockets = if network {
+        vec![family(libc::AF_UNIX)?]
+    } else {
+        vec![]
+    };
+    rules.insert(libc::SYS_socket, sockets);
+    rules.insert(libc::SYS_io_uring_setup, vec![]);
+    // Keystrokes pushed into a terminal would run in your shell once ork is done.
+    let request = |code: u64| -> anyhow::Result<SeccompRule> {
+        Ok(SeccompRule::new(vec![SeccompCondition::new(
+            1,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::Eq,
+            code,
+        )?])?)
+    };
+    // c_ulong, which is u64 on the 64-bit targets the filter is built for.
+    #[allow(clippy::unnecessary_cast)]
+    let (sti, linux) = (libc::TIOCSTI as u64, libc::TIOCLINUX as u64);
+    rules.insert(libc::SYS_ioctl, vec![request(sti)?, request(linux)?]);
+    // A datagram socket from `socketpair` can still send to a Unix socket by its path (journald,
+    // syslog), and Linux makes a `SOCK_RAW` Unix pair a datagram one: so only stream and seqpacket
+    // pairs, which node and Python use, stay. Every other type (the low 4 bits) is refused.
+    let mut pair_types = Vec::new();
+    for kind in 0..16u64 {
+        if kind == libc::SOCK_STREAM as u64 || kind == libc::SOCK_SEQPACKET as u64 {
+            continue;
+        }
+        pair_types.push(SeccompRule::new(vec![SeccompCondition::new(
+            1,
+            SeccompCmpArgLen::Dword,
+            SeccompCmpOp::MaskedEq(0xf),
+            kind,
+        )?])?);
+    }
+    rules.insert(libc::SYS_socketpair, pair_types);
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EACCES as u32),
+        arch,
+    )?;
+    let program: BpfProgram = filter.try_into()?;
+    seccompiler::apply_filter(&program).context("applying the network filter")?;
+    Ok(())
+}
