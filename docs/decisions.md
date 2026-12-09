@@ -36,7 +36,7 @@ What building v0.5 settled so far (T01, T02, T06):
   but not through a junction (tested), so a linked `node_modules` stays medium. Jobs aren't kept
   apart from each other (any low process may write a low folder); when the run ends the job's
   temp dir is removed and its worktree and build cache go back to medium, `network: false` is
-  refused rather than warned about (it can't be kept), and a `write` entry that is `/`, a drive root or the home folder is dropped
+  refused rather than warned about (it can't be kept), the cleanup is a guard (RAII: an error or a cancel can't skip it) that a recheck uses too, and the base run's worktree is labeled like the job's (else a check there can't write and "fails on the base" for the wrong reason; found reading the code for T04), and a `write` entry that is `/`, a drive root or the home folder is dropped
   (from the security review).
 - **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
   or too old, so a green CI means the sandbox was really tested.

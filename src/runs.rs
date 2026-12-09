@@ -76,6 +76,11 @@ impl RunService<'_> {
             &worktree,
             &store.paths(&job.id).dir,
         )?;
+        // Cleans up however the run ends: an error or a cancel below drops it (Finish).
+        let finish = sandbox.as_ref().map(|sandbox| {
+            let cache = crate::worktree::cargo_target(self.env, &worktree);
+            crate::sandbox::Finish::new(sandbox, &worktree, cache)
+        });
         if let Some(sandbox) = &sandbox {
             ctx.runner = ctx.runner.clone().with_sandbox(sandbox.clone());
             ctx.sandbox_note = Some(sandbox.note());
@@ -256,29 +261,16 @@ impl RunService<'_> {
                 });
             }
         }
-        // What the job's commands could write stops being writable to them: the temp dir goes,
-        // and on Windows the worktree and its build cache go back to the medium label.
-        // The relabel first, whatever comes of the temp dir; each failure said apart.
-        if let Some(sandbox) = &sandbox {
-            let cache = crate::worktree::cargo_target(self.env, &worktree);
-            if let Err(err) = crate::sandbox::finish(sandbox, &worktree, cache.as_deref()) {
-                self.events.emit(&OrkEvent::Warning {
-                    code: "sandbox_cleanup_failed".into(),
-                    message: format!(
-                        "the job's worktree may still be writable by sandboxed commands: {err:#}; \
-                         look at it before you apply it"
-                    ),
-                });
-            }
-            let tmp = store.paths(&job.id).dir.join("tmp");
-            if let Err(err) = std::fs::remove_dir_all(&tmp)
-                && err.kind() != std::io::ErrorKind::NotFound
-            {
-                self.events.emit(&OrkEvent::Warning {
-                    code: "sandbox_cleanup_failed".into(),
-                    message: format!("removing {}: {err}", tmp.display()),
-                });
-            }
+        // What the job's commands could write stops being writable to them (Finish), each
+        // failure said apart.
+        for message in finish
+            .map(crate::sandbox::Finish::close)
+            .unwrap_or_default()
+        {
+            self.events.emit(&OrkEvent::Warning {
+                code: "sandbox_cleanup_failed".into(),
+                message,
+            });
         }
         Ok(report)
     }

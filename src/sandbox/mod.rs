@@ -119,6 +119,16 @@ impl Sandbox {
             policy.write.push(cache.to_path_buf());
         }
         write_policy(file, &policy)?;
+        // Windows: the base worktree and its cache get the low label too, or a check there can't
+        // write its build and "fails on the base" for the wrong reason. Both are removed after
+        // the base run, so nothing needs labeling back.
+        #[cfg(windows)]
+        for dir in std::iter::once(worktree)
+            .chain(cache)
+            .filter(|d| d.is_dir())
+        {
+            windows::label_low(dir)?;
+        }
         Ok(Sandbox {
             policy,
             policy_file: file.to_path_buf(),
@@ -378,21 +388,61 @@ pub fn policy_for(
     }
 }
 
-/// At the end of a run: what the job's commands could write stops being writable to them. On
-/// Windows the job's worktree and build cache go back to the medium label, so a low process (a
-/// later job's sandbox) can't change a finished job's work before you look at it; a recheck labels
-/// them low again for its run. Your `write` folders keep their label. Nothing to do on Linux,
-/// where the rules lived in the helper's process.
-pub fn finish(sandbox: &Sandbox, worktree: &Path, cache: Option<&Path>) -> anyhow::Result<()> {
-    let _ = (sandbox, worktree, cache);
+/// The end of a run or a recheck: what the job's commands could write stops being writable to
+/// them. On Windows the job's worktree and build cache go back to the medium label, so a low
+/// process (a later job's sandbox) can't change a finished job's work before you look at it; then
+/// the job's temp dir goes. Your `write` folders keep their label. On Linux only the temp dir: the
+/// rules lived in the helper's process.
+///
+/// A guard: [`Finish::close`] does it and says what failed; dropped unclosed (an error or a cancel
+/// cut the run short) it does it all the same, quietly. The idiom is RAII: the cleanup belongs to
+/// a value, so no early return (`?`) can skip it.
+pub struct Finish {
+    job: Option<(Sandbox, PathBuf, Option<PathBuf>)>,
+}
+
+impl Finish {
+    pub fn new(sandbox: &Sandbox, worktree: &Path, cache: Option<PathBuf>) -> Self {
+        Self {
+            job: Some((sandbox.clone(), worktree.to_path_buf(), cache)),
+        }
+    }
+
+    /// Does it now: what failed, one message each (the relabel first: it matters more).
+    pub fn close(mut self) -> Vec<String> {
+        self.job.take().map(finish).unwrap_or_default()
+    }
+}
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            let _ = finish(job);
+        }
+    }
+}
+
+fn finish((sandbox, worktree, cache): (Sandbox, PathBuf, Option<PathBuf>)) -> Vec<String> {
+    let mut failed = Vec::new();
+    let _ = (&worktree, &cache);
     #[cfg(windows)]
-    for dir in std::iter::once(worktree)
-        .chain(cache)
+    for dir in std::iter::once(worktree.as_path())
+        .chain(cache.as_deref())
         .filter(|d| d.is_dir())
     {
-        windows::label_medium(dir)?;
+        if let Err(err) = windows::label_medium(dir) {
+            failed.push(format!(
+                "the job's worktree may still be writable by sandboxed commands: {err:#}; look at \
+                 it before you apply it"
+            ));
+        }
     }
-    Ok(())
+    if let Err(err) = std::fs::remove_dir_all(&sandbox.tmp)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        failed.push(format!("removing {}: {err}", sandbox.tmp.display()));
+    }
+    failed
 }
 
 /// Runs `ork __sandbox --probe` (with the policy, when given) and reads what it says.

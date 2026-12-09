@@ -533,6 +533,110 @@ mod windows {
         );
     }
 
+    /// A check the job broke runs on the base commit too, to see whether it failed before: in a
+    /// base worktree labeled low like the job's, or it can't write and "fails on the base" for
+    /// the wrong reason. Then a recheck, which must leave the worktree medium as a run does.
+    #[cfg(feature = "testtool")]
+    #[tokio::test]
+    async fn the_base_run_and_a_recheck_are_labeled_like_the_job() {
+        use crate::support::cli::run_cli;
+        use crate::support::fake_server::{FakeModelServer, Script};
+        use crate::support::workspace::Workspace;
+        use orkestr8r::jobs::JobStore;
+
+        // The model makes out.txt a folder: `write out.txt` fails in the job, and passes on the
+        // base, where there's no out.txt, if its worktree is writable.
+        let server = FakeModelServer::start(
+            Script::new()
+                .tool_call(
+                    "write_file",
+                    json!({ "path": "out.txt/keep", "content": "x" }),
+                )
+                .tool_call("finish", json!({ "summary": "Made a folder" })),
+        )
+        .await;
+        let mut ws = Workspace::with_config(json!({
+            "servers": { "box": { "url": server.base_url() } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["ork-testtool"],
+            "sandbox": { "mode": "native" },
+        }));
+        ws.write(
+            "README.md",
+            "hello
+",
+        );
+        ws.commit("initial");
+        let tool_dir = Path::new(env!("CARGO_BIN_EXE_ork-testtool"))
+            .parent()
+            .unwrap();
+        let mut dirs = vec![tool_dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(
+            &ws.env.get("PATH").unwrap_or_default(),
+        ));
+        let path = std::env::join_paths(dirs)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        ws.env = ws.env.clone().with("PATH", path);
+
+        let out = run_cli(
+            &[
+                "run",
+                "--goal",
+                "Nothing",
+                "--scope",
+                "**",
+                "--base",
+                "head",
+                "--max-repairs",
+                "0",
+                "--check",
+                "ork-testtool write out.txt",
+                "--json",
+            ],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await;
+
+        assert_eq!(
+            out.code,
+            orkestr8r::cli::exit::CHECKS_FAILED,
+            "{}{}",
+            out.stdout,
+            out.stderr
+        );
+        let lines = crate::support::workspace::json_lines(&out.stdout);
+        let job = lines[0]["job"].as_str().unwrap().to_string();
+        let store = JobStore::new(&ws.repo);
+        let report = store.load_report(&job).unwrap().unwrap();
+        assert!(
+            report.failing_before.is_empty(),
+            "the write passes on the base: {report:?}"
+        );
+
+        // A recheck in the sandbox writes, then leaves the worktree medium.
+        let out = run_cli(
+            &[
+                "recheck",
+                &job,
+                "--check",
+                "ork-testtool write again.txt",
+                "--json",
+            ],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await;
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        let file = ws.repo.join(".ork/worktrees").join(&job).join("again.txt");
+        assert!(file.exists());
+        let labels = Command::new("icacls").arg(&file).output().unwrap();
+        let labels = String::from_utf8_lossy(&labels.stdout);
+        assert!(!labels.contains("Low Mandatory Level"), "{labels}");
+    }
+
     #[tokio::test]
     async fn the_network_off_is_refused_on_windows() {
         use crate::support::cli::run_cli;
