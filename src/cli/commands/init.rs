@@ -23,10 +23,10 @@ use crate::skill::{self, Agent, Scope};
 #[derive(Debug, Args)]
 pub struct InitArgs {
     /// The server's OpenAI-compatible URL, ending in /v1 (e.g. http://gpu-box:9876/v1)
-    #[arg(long, required_unless_present = "agents", requires = "model")]
+    #[arg(long, required_unless_present_any = ["agents", "sandbox"], requires = "model")]
     pub url: Option<String>,
     /// The grunt's model, as the server names it
-    #[arg(long, required_unless_present = "agents", requires = "url")]
+    #[arg(long, required_unless_present_any = ["agents", "sandbox"], requires = "url")]
     pub model: Option<String>,
     /// The environment variable that holds the API key (the key itself never goes in the file).
     /// Needs --user.
@@ -46,6 +46,12 @@ pub struct InitArgs {
     /// for more). Without --url and --model, only this
     #[arg(long = "agent", value_name = "NAME")]
     pub agents: Vec<String>,
+    /// Set the repo's sandbox (sandbox.mode): native, docker or off. Without --url and --model, only this
+    #[arg(long, value_name = "MODE")]
+    pub sandbox: Option<String>,
+    /// The container image for --sandbox docker (sandbox.image)
+    #[arg(long, requires = "sandbox")]
+    pub image: Option<String>,
 }
 
 pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResult> {
@@ -63,6 +69,9 @@ pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResu
     let mut data = json!({});
     if let (Some(url), Some(model)) = (&args.url, &args.model) {
         data = write_config(ctx, &args, url, model).await?;
+    }
+    if let Some(mode) = &args.sandbox {
+        data["sandbox"] = write_sandbox(ctx, mode, args.image.as_deref())?;
     }
     if !picked.is_empty() {
         let root = config::repo_root(&ctx.cwd)
@@ -152,6 +161,50 @@ async fn write_config(
 
     ctx.say(&format!("wrote {}", path.display()));
     Ok(json!({ "path": path.display().to_string() }))
+}
+
+/// The repo's sandbox (`--sandbox`): `sandbox.mode` (and `sandbox.image` for docker) in the repo's
+/// ork.json, keeping the rest. A rerun changes nothing.
+fn write_sandbox(ctx: &CliContext, mode: &str, image: Option<&str>) -> anyhow::Result<Value> {
+    if !matches!(mode, "native" | "docker" | "off") {
+        bail!("--sandbox: {mode} isn't native, docker or off");
+    }
+    let root = config::repo_root(&ctx.cwd)
+        .context("not inside a git repository: ork init --sandbox sets a repo's sandbox")?;
+    let path = root.join("ork.json");
+    let mut file = if path.exists() {
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+    } else {
+        json!({})
+    };
+    let before = file.clone();
+    if !file["sandbox"].is_object() {
+        file["sandbox"] = json!({});
+    }
+    file["sandbox"]["mode"] = json!(mode);
+    if let Some(image) = image {
+        file["sandbox"]["image"] = json!(image);
+    }
+    if mode == "docker" && !file["sandbox"]["image"].is_string() {
+        bail!("--sandbox docker needs --image (for example rust:1.99.1)");
+    }
+    let changed = file != before;
+    if changed {
+        std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    ctx.say(&if changed {
+        format!("wrote sandbox.mode {mode} to {}", path.display())
+    } else {
+        format!("{} already has sandbox.mode {mode}", path.display())
+    });
+    Ok(json!({
+        "file": path.display().to_string(),
+        "mode": mode,
+        "changed": changed
+    }))
 }
 
 /// Each agent: `ork mcp` registered, the rules block written, the skill installed. One line each

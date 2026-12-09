@@ -39,6 +39,7 @@ async fn all_checks_pass() {
             "server",
             "tool_calling",
             "commands",
+            "sandbox",
             "agents"
         ]
     );
@@ -55,6 +56,47 @@ async fn all_checks_pass() {
     assert_eq!(
         ping["messages"][0]["content"],
         "Call the ping tool with value \"pong\"."
+    );
+}
+
+#[tokio::test]
+async fn the_sandbox_check_says_off_by_default() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let checks = checks(&out.stdout);
+    let sandbox = check(&checks, "sandbox");
+    assert_eq!(sandbox["ok"], true, "{sandbox}");
+    assert!(
+        sandbox["detail"].as_str().unwrap().contains("off"),
+        "{sandbox}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_sandbox_check_names_landlock() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+        "sandbox": { "mode": "native" }
+    }));
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    let checks = checks(&out.stdout);
+    let sandbox = check(&checks, "sandbox");
+    // whether it passed or not, the message names Landlock
+    assert!(
+        sandbox["detail"].as_str().unwrap().contains("Landlock"),
+        "{sandbox}"
     );
 }
 
@@ -114,7 +156,7 @@ async fn a_server_that_is_down_fails_server_and_tool_calling() {
     assert_eq!(check(&checks, "tool_calling")["ok"], false);
     assert_eq!(check(&checks, "config")["ok"], true);
     let result = json_lines(&out.stdout).pop().unwrap();
-    assert_eq!(result["error"], "2 of 6 checks failed");
+    assert_eq!(result["error"], "2 of 7 checks failed");
 }
 
 #[tokio::test]
@@ -200,7 +242,7 @@ async fn doctor_prints_a_checklist_for_people() {
         "{}",
         out.stdout
     );
-    assert_eq!(out.stderr, "error: 1 of 6 checks failed\n");
+    assert_eq!(out.stderr, "error: 1 of 7 checks failed\n");
 }
 
 #[test]
