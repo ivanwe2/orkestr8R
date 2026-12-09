@@ -447,18 +447,24 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     restricted too. The policy is `.ork/jobs/<id>/sandbox.json`.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
     the job's temp dir (`.ork/jobs/<id>/tmp`, as `TMPDIR`, `TEMP` and `TMP`), its build cache and
-    `/dev/null` and friends; they may read the system folders, the repo, each folder on `PATH` and
-    its parent (never `/` or your home folder itself), and the toolchains' homes (`RUSTUP_HOME`
-    or `~/.rustup`, `CARGO_HOME` or `~/.cargo`, `NVM_DIR` or `~/.nvm`, `GOPATH` or `~/go`,
-    `GOROOT`, `~/.local`). The rest of your home folder (`~/.ssh`, `~/.aws`) isn't readable.
+    `/dev/null` and friends. They may read the system folders; of your checkout, its `.git` and
+    the folders the worktree links to (`worktree.link`), not the rest (its `.env`); each folder
+    on `PATH` and its parent (never `/`, your home folder or a folder above it); and the
+    toolchains' homes (`RUSTUP_HOME` or `~/.rustup`, `NVM_DIR` or `~/.nvm`, `GOPATH` or `~/go`,
+    `GOROOT`; of `CARGO_HOME` or `~/.cargo` only `bin`, `registry`, `git` and its config, not
+    `credentials.toml`; of `~/.local` only `bin` and `lib`). The rest of your home folder
+    (`~/.ssh`, `~/.aws`) isn't readable.
     Needs Landlock 2, Linux 5.19 or later: Landlock 1 refuses every move of a file between
     folders, and compilers move their output out of a temp folder (rustc's metadata, measured), so
     a job on an older kernel is refused, not started. Newer kernels enforce more; what this one
     can't (truncate before 6.2, device ioctl before 6.10, signal and abstract socket scoping
     before 6.12) is in the `sandbox` event's `missing` and a `sandbox_partial` warning.
-  - `network` (true): false cuts the network for the commands: seccomp refuses IPv4 and IPv6
-    sockets and io_uring, on every kernel, **localhost included** (a test that starts a server
-    fails).
+  - **Unix sockets:** a command can't open one, network on or off (seccomp). Landlock doesn't cover
+    connecting to a Unix socket on today's kernels, and the Docker socket (root on the machine),
+    the SSH agent and D-Bus are Unix sockets. `socketpair`, which node and Python use to talk to
+    their children, works.
+  - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
+    io_uring, on every kernel, **localhost included** (a test that starts a server fails).
   - `read`, `write`: more folders (`~/` is your home), from your user file only. Your caches
     aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
     dependencies (cargo builds with `CARGO_HOME` read-only once they're fetched, measured).

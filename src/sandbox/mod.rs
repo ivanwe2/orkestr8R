@@ -194,7 +194,13 @@ pub fn prepare(
     if let Some(cache) = &cache {
         let _ = std::fs::create_dir_all(cache);
     }
-    let policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref());
+    // The folders of your checkout the worktree links to (a copied file is in the worktree).
+    let links: Vec<PathBuf> = crate::worktree::load(&job_dir.join("links.json"))
+        .iter()
+        .filter(|link| link.kind != crate::worktree::LinkKind::Copy)
+        .map(|link| repo.join(&link.path))
+        .collect();
+    let policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref(), &links);
     let policy_file = job_dir.join("sandbox.json");
     write_policy(&policy_file, &policy)?;
     let probe = run_probe(env, Some(&policy_file))?;
@@ -214,7 +220,8 @@ fn write_policy(file: &Path, policy: &Policy) -> anyhow::Result<()> {
 }
 
 /// The policy for a job: the built-in folders, then the config's `read` and `write`. Only folders
-/// that exist (Landlock opens each one).
+/// that exist (Landlock opens each one). `links` are the folders of your checkout the worktree
+/// links to (`worktree.link`): readable, as the rest of your checkout isn't (its `.env`).
 pub fn policy_for(
     config: &SandboxConfig,
     env: &Env,
@@ -222,6 +229,7 @@ pub fn policy_for(
     worktree: &Path,
     tmp: &Path,
     cache: Option<&Path>,
+    links: &[PathBuf],
 ) -> Policy {
     let home = env.get("HOME").map(PathBuf::from);
     let expand = |p: &str| -> PathBuf {
@@ -230,45 +238,76 @@ pub fn policy_for(
             _ => PathBuf::from(p),
         }
     };
+    // Never `/`, the home folder, or a folder above it: each would open what the sandbox hides.
+    let too_wide = |dir: &Path| -> bool {
+        dir == Path::new("/") || home.as_deref().is_some_and(|h| h.starts_with(dir))
+    };
+    // Folders with secrets in them: only the parts a toolchain needs are readable. Cargo's
+    // `credentials.toml` is your registry token; `~/.local/share` has keyrings.
+    let cargo_home = env
+        .get("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".cargo")));
+    let local = home.as_ref().map(|h| h.join(".local"));
+    let narrow = |dir: PathBuf| -> Vec<PathBuf> {
+        if Some(&dir) == cargo_home.as_ref() {
+            ["bin", "registry", "git", "config.toml", "config"]
+                .iter()
+                .map(|part| dir.join(part))
+                .collect()
+        } else if Some(&dir) == local.as_ref() {
+            ["bin", "lib"].iter().map(|part| dir.join(part)).collect()
+        } else {
+            vec![dir]
+        }
+    };
 
     let mut read: Vec<PathBuf> = [
         "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
-        "/sys", "/dev", "/run", "/var", "/nix", "/snap",
+        "/sys", "/dev", "/run", "/nix", "/snap",
     ]
     .iter()
     .map(PathBuf::from)
     .collect();
-    read.push(repo.to_path_buf());
-    // Each folder on PATH and its parent (`~/.cargo/bin` brings `~/.cargo`), but never `/` or the
-    // home folder itself: that would open everything the sandbox hides.
+    // Of your checkout: its git data (`git grep` and `git status` in the worktree read it) and the
+    // folders the worktree links to.
+    read.push(repo.join(".git"));
+    read.extend(links.iter().cloned());
+    // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`).
     if let Some(path) = env.get("PATH") {
         for dir in std::env::split_paths(path) {
-            if !dir.is_absolute() {
+            if !dir.is_absolute() || too_wide(&dir) {
                 continue;
             }
             if let Some(parent) = dir.parent()
-                && parent != Path::new("/")
-                && Some(parent) != home.as_deref()
+                && !too_wide(parent)
             {
-                read.push(parent.to_path_buf());
+                read.extend(narrow(parent.to_path_buf()));
             }
-            read.push(dir);
+            read.extend(narrow(dir));
         }
     }
     // The toolchains' homes.
+    let mut homes: Vec<PathBuf> = Vec::new();
     for (var, default) in [
         ("RUSTUP_HOME", ".rustup"),
-        ("CARGO_HOME", ".cargo"),
         ("NVM_DIR", ".nvm"),
         ("GOPATH", "go"),
     ] {
         match env.get(var) {
-            Some(dir) => read.push(PathBuf::from(dir)),
-            None => read.extend(home.as_ref().map(|h| h.join(default))),
+            Some(dir) => homes.push(PathBuf::from(dir)),
+            None => homes.extend(home.as_ref().map(|h| h.join(default))),
         }
     }
-    read.extend(env.get("GOROOT").map(PathBuf::from));
-    read.extend(home.as_ref().map(|h| h.join(".local")));
+    homes.extend(cargo_home.clone());
+    homes.extend(env.get("GOROOT").map(PathBuf::from));
+    homes.extend(local.clone());
+    for dir in homes {
+        if !too_wide(&dir) {
+            read.extend(narrow(dir));
+        }
+    }
+    // Yours to choose, as written.
     read.extend(config.read.iter().map(|p| expand(p)));
 
     let mut write = vec![worktree.to_path_buf(), tmp.to_path_buf()];

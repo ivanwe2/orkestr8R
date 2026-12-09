@@ -20,11 +20,17 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     let cargo_bin = dir("home/.cargo/bin");
     let home_bin = dir("home/bin");
     let repo = dir("repo");
+    let git = dir("repo/.git");
+    let linked = dir("repo/node_modules");
+    std::fs::write(repo.join(".env"), "KEY=1\n").unwrap();
+    let cargo_home = dir("home/.cargo");
+    let registry = dir("home/.cargo/registry");
+    std::fs::write(cargo_home.join("credentials.toml"), "token\n").unwrap();
     let worktree = dir("repo/.ork/worktrees/ab12");
     let tmp = dir("repo/.ork/jobs/ab12/tmp");
     let cache = dir("cache/ab12");
     let extra = dir("home/.cache/mine");
-    let path = std::env::join_paths([&cargo_bin, &home_bin]).unwrap();
+    let path = std::env::join_paths([&cargo_bin, &home_bin, &home]).unwrap();
     let env = Env::from_pairs([
         ("HOME", home.display().to_string()),
         ("PATH", path.to_string_lossy().into_owned()),
@@ -35,19 +41,38 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
         ..SandboxConfig::default()
     };
 
-    let policy = policy_for(&config, &env, &repo, &worktree, &tmp, Some(&cache));
+    let policy = policy_for(
+        &config,
+        &env,
+        &repo,
+        &worktree,
+        &tmp,
+        Some(&cache),
+        std::slice::from_ref(&linked),
+    );
 
     assert!(!policy.network);
-    assert!(policy.read.contains(&repo), "{:?}", policy.read);
+    assert!(policy.read.contains(&git), "{:?}", policy.read);
+    assert!(policy.read.contains(&linked), "{:?}", policy.read);
+    assert!(
+        !policy.read.contains(&repo),
+        "not the whole checkout (its .env): {:?}",
+        policy.read
+    );
     assert!(policy.read.contains(&cargo_bin), "{:?}", policy.read);
     assert!(
-        policy.read.contains(&home.join(".cargo")),
-        "a PATH folder brings its parent: {:?}",
+        policy.read.contains(&registry),
+        "cargo's registry, through ~/.cargo/bin's parent: {:?}",
         policy.read
     );
     assert!(
-        !policy.read.contains(&home),
-        "never the home folder itself (~/bin's parent): {:?}",
+        !policy.read.contains(&cargo_home),
+        "not all of ~/.cargo (credentials.toml): {:?}",
+        policy.read
+    );
+    assert!(
+        !policy.read.iter().any(|p| home.starts_with(p)),
+        "never the home folder or above (~/bin's parent, PATH's ~): {:?}",
         policy.read
     );
     for want in [&worktree, &tmp, &cache, &extra] {
@@ -194,6 +219,27 @@ mod linux {
     }
 
     #[test]
+    fn a_command_cant_open_a_unix_socket_but_can_make_a_pair() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let mine = temp.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let socket = mine.join("service.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // The network on: a Unix socket stays out of reach all the same (the Docker socket).
+        let policy = policy(true, &[&mine]);
+
+        assert!(!sandboxed(
+            &temp,
+            &policy,
+            &["connect-unix", socket.to_str().unwrap()]
+        ));
+        assert!(sandboxed(&temp, &policy, &["socketpair", "x"]));
+    }
+
+    #[test]
     fn the_probe_names_what_an_old_kernel_cant_enforce() {
         assert!(
             orkestr8r::sandbox::linux::missing(1)
@@ -234,7 +280,7 @@ mod linux {
             ..Default::default()
         };
         let policy =
-            orkestr8r::sandbox::policy_for(&config, &env, &krate, &krate, &tmp, Some(&target));
+            orkestr8r::sandbox::policy_for(&config, &env, &krate, &krate, &tmp, Some(&target), &[]);
         let file = temp.path().join("policy.json");
         std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
 

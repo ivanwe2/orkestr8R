@@ -7,6 +7,7 @@
 //! - `lock FILE SECONDS`: hold a lock on FILE that long (the queue tests kill it while it holds)
 //! - `write PATH`, `read PATH`: write `x` to PATH, or read it; exit 1 when that fails
 //! - `connect HOST:PORT`: open a TCP connection (2 s at most); exit 1 when that fails
+//! - `connect-unix PATH`: connect to a Unix socket (Unix); `socketpair X`: make a connected pair
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
 
@@ -76,6 +77,10 @@ fn probe(args: &[String]) -> Option<bool> {
     let result = match command.as_str() {
         "write" => std::fs::write(value, "x").map(|_| ()),
         "read" => std::fs::read(value).map(|_| ()),
+        #[cfg(unix)]
+        "connect-unix" => std::os::unix::net::UnixStream::connect(value).map(|_| ()),
+        #[cfg(unix)]
+        "socketpair" => std::os::unix::net::UnixStream::pair().map(|_| ()),
         "connect" => value
             .parse::<std::net::SocketAddr>()
             .map_err(std::io::Error::other)

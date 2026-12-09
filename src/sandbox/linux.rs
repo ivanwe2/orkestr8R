@@ -6,9 +6,13 @@
 //!   rights (truncate in 6.2, network rules in 6.7, ...); the crate asks for what this kernel
 //!   knows and says what it couldn't (`BestEffort`), which ork reports as `missing`.
 //! - **seccomp**: a small filter program the kernel runs on every system call this process (and
-//!   its children) makes. Ours answers `EACCES` to opening an IPv4 or IPv6 socket, and to
-//!   `io_uring_setup` (io_uring can open sockets without the `socket` call). That cuts the
-//!   network on every kernel, localhost included.
+//!   its children) makes. Ours answers `EACCES` to `socket` for a Unix socket always, and for any
+//!   socket when the network is off, and to `io_uring_setup` (io_uring opens sockets without the
+//!   `socket` call). Landlock doesn't cover connecting to a Unix socket on today's kernels, and the
+//!   Docker socket, the SSH agent and D-Bus are Unix sockets: Docker's is root on the machine.
+//!   `socketpair` stays allowed: it makes a connected pair inside the process, which node and
+//!   Python use to talk to their children. With the network off that's every kernel, localhost
+//!   included.
 //! - Both are system calls the process makes on itself, so no `unsafe` here: the `landlock` and
 //!   `seccompiler` crates wrap them, and `no_new_privs` (needed by both) comes with Landlock's.
 
@@ -51,9 +55,7 @@ pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
         .add_rules(path_beneath_rules(existing(&policy.write), all))?
         .restrict_self()
         .context("applying Landlock")?;
-    if !policy.network {
-        deny_network()?;
-    }
+    deny_sockets(policy.network)?;
 
     let abi = match status.landlock {
         LandlockStatus::Available { effective_abi, .. } => effective_abi as u32,
@@ -102,12 +104,12 @@ pub fn missing(abi: u32) -> Vec<String> {
     out
 }
 
-/// The seccomp filter: no new IPv4 or IPv6 sockets, no io_uring.
-fn deny_network() -> anyhow::Result<()> {
+/// The seccomp filter: no Unix socket; no socket at all when the network is off; no io_uring.
+fn deny_sockets(network: bool) -> anyhow::Result<()> {
     let arch = match std::env::consts::ARCH {
         "x86_64" => TargetArch::x86_64,
         "aarch64" => TargetArch::aarch64,
-        other => bail!("sandbox.network false isn't supported on {other}"),
+        other => bail!("the native sandbox isn't supported on {other}"),
     };
     let family = |af: i32| -> anyhow::Result<SeccompRule> {
         Ok(SeccompRule::new(vec![SeccompCondition::new(
@@ -118,10 +120,13 @@ fn deny_network() -> anyhow::Result<()> {
         )?])?)
     };
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
-    rules.insert(
-        libc::SYS_socket,
-        vec![family(libc::AF_INET)?, family(libc::AF_INET6)?],
-    );
+    // An empty list matches every call.
+    let sockets = if network {
+        vec![family(libc::AF_UNIX)?]
+    } else {
+        vec![]
+    };
+    rules.insert(libc::SYS_socket, sockets);
     rules.insert(libc::SYS_io_uring_setup, vec![]);
     let filter = SeccompFilter::new(
         rules,

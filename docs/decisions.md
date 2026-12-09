@@ -15,6 +15,11 @@ What building v0.5 settled so far (T01, T02, T06):
   kernel): Landlock 1 refuses every move between folders and rustc moves its metadata out of a
   temp folder, so builds fail. On Landlock 1 the job is refused. Cargo is fine with `CARGO_HOME`
   read-only once dependencies are fetched.
+- **A sandboxed command can't open a Unix socket, network on or off** (T02, from the security
+  review of the PR): Landlock doesn't cover connecting to one before very new kernels, and
+  `/var/run/docker.sock` is root on the machine. `socketpair` stays. The read set lost the whole
+  checkout (only its `.git` and linked folders: a `.env` stays out), all of `~/.cargo` (its
+  `credentials.toml`) and of `~/.local`, and any PATH entry that is `/`, the home folder or above.
 - **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
   or too old, so a green CI means the sandbox was really tested.
 
