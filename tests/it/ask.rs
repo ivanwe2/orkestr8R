@@ -1,5 +1,6 @@
 use orkestr8r::cli::exit;
 use orkestr8r::jobs::JobStore;
+use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
@@ -250,4 +251,89 @@ async fn an_ask_is_kept_for_the_token_totals() {
         2,
         "the cut line is skipped, the new one kept"
     );
+}
+
+// Routed asks (v0.5 T06).
+
+/// A pool of the local grunt (down: nothing listens on port 9) and a spare that answers.
+fn pool_with_grunt_down(spare: &FakeModelServer) -> Value {
+    json!({
+        "servers": {
+            "box": { "url": "http://127.0.0.1:9/v1" },
+            "spare": { "url": spare.base_url() },
+        },
+        "roles": {
+            "grunt": { "server": "box", "model": "fake-model" },
+            "twin": { "server": "spare", "model": "fake-model" },
+        },
+        "routing": { "pool": ["grunt", "twin"] },
+        "allow_commands": [],
+    })
+}
+
+async fn ask_json(ws: &Workspace, extra: &[&str]) -> (i32, Vec<Value>, String) {
+    let mut args = vec!["ask", "Where?", "--path", "a.txt", "--json"];
+    args.extend_from_slice(extra);
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    (out.code, json_lines(&out.stdout), out.stderr)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ask_with_no_role_is_routed_when_the_local_one_is_down() {
+    let spare = FakeModelServer::with_models(Script::new().text("Line 1."), &["fake-model"]).await;
+    let ws = Workspace::with_config(pool_with_grunt_down(&spare));
+    ws.write("a.txt", "x\n");
+
+    let (code, lines, stderr) = ask_json(&ws, &[]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    let data = &lines.last().unwrap()["data"];
+    assert_eq!(data["role"], "twin");
+    assert!(
+        data["routed"].as_str().is_some_and(|r| !r.is_empty()),
+        "{data}"
+    );
+    let routed = lines
+        .iter()
+        .find(|l| l["event"] == "routed")
+        .expect("a routed event");
+    assert_eq!(routed["role"], "twin");
+    assert!(
+        routed["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["role"] == "grunt"),
+        "{routed}"
+    );
+    assert_eq!(spare.requests().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ask_with_a_role_is_not_routed() {
+    let spare = FakeModelServer::with_models(Script::new().text("Line 1."), &["fake-model"]).await;
+    let ws = Workspace::with_config(pool_with_grunt_down(&spare));
+    ws.write("a.txt", "x\n");
+
+    let (code, lines, stderr) = ask_json(&ws, &["--role", "twin"]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    let data = &lines.last().unwrap()["data"];
+    assert_eq!(data["role"], "twin");
+    assert!(data["routed"].is_null(), "{data}");
+    assert!(!lines.iter().any(|l| l["event"] == "routed"));
+}
+
+#[tokio::test]
+async fn an_ask_without_a_pool_goes_to_grunt() {
+    let server = FakeModelServer::start(Script::new().text("Line 1.")).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+    ws.write("a.txt", "x\n");
+
+    let (code, lines, stderr) = ask_json(&ws, &[]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    let data = &lines.last().unwrap()["data"];
+    assert_eq!(data["role"], "grunt");
+    assert!(data["routed"].is_null(), "{data}");
 }

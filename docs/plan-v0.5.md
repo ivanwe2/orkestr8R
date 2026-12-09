@@ -42,7 +42,7 @@ The same rules as docs/plan-v0.4.md:
 - [ ] T03 The sandbox on Windows: the low integrity level · explain
 - [ ] T04 Docker mode: a warm container per job · explain
 - [ ] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
-- [ ] T06 `ork ask` is routed
+- [x] T06 `ork ask` is routed
 - [ ] T07 `ork update`
 - [ ] T08 Guide, skill, README, decisions
 - [ ] T09 Dogfood and release v0.5.0
