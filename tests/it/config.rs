@@ -1017,3 +1017,64 @@ fn the_pool_names_roles_once() {
         "{problems:?}"
     );
 }
+
+#[test]
+fn a_repo_cant_turn_off_or_widen_the_users_sandbox() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["sandbox"] = json!({ "mode": "native", "network": false, "write": ["~/.cache/mine"] });
+    write_json(&setup.user_file(), user);
+    write_json(
+        &setup.repo_file(),
+        json!({ "sandbox": { "mode": "off", "network": true, "write": ["/"], "read": ["~"] } }),
+    );
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    let sandbox = &loaded.config.sandbox;
+    assert_eq!(sandbox.mode, config::SandboxMode::Native);
+    assert!(!sandbox.network);
+    assert_eq!(sandbox.write, vec!["~/.cache/mine".to_string()]);
+    assert!(sandbox.read.is_empty());
+    let codes: Vec<&str> = loaded
+        .warnings
+        .iter()
+        .map(|w| config::warning_code(w))
+        .collect();
+    assert_eq!(codes, ["sandbox_ignored"; 4], "{:?}", loaded.warnings);
+}
+
+#[test]
+fn a_repo_may_turn_the_sandbox_on_and_tighten_it() {
+    let setup = Setup::new();
+    write_json(&setup.user_file(), grunt_config("qwen"));
+    write_json(
+        &setup.repo_file(),
+        json!({ "sandbox": { "mode": "native", "network": false } }),
+    );
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.config.sandbox.mode, config::SandboxMode::Native);
+    assert!(!loaded.config.sandbox.network);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
+#[test]
+fn docker_mode_needs_an_image() {
+    let config: config::OrkConfig = serde_json::from_value(json!({
+        "servers": { "box": { "url": "http://127.0.0.1:1/v1" } },
+        "roles": { "grunt": { "server": "box", "model": "m" } },
+        "sandbox": { "mode": "docker", "engine": "lxc" },
+    }))
+    .unwrap();
+    let problems = config.validate();
+    assert!(
+        problems.iter().any(|p| p.starts_with("sandbox.image")),
+        "{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.starts_with("sandbox.engine")),
+        "{problems:?}"
+    );
+}

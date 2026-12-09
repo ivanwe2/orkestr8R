@@ -5,12 +5,32 @@
 //! - `exit CODE`: exit with CODE
 //! - `env NAME`: print the variable's value (nothing when unset)
 //! - `lock FILE SECONDS`: hold a lock on FILE that long (the queue tests kill it while it holds)
+//! - `write PATH`, `read PATH`: write `x` to PATH, or read it; exit 1 when that fails
+//! - `connect HOST:PORT`: open a TCP connection (2 s at most); exit 1 when that fails
+//! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
+//!   prove a denial by passing)
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((first, rest)) = args.split_first()
+        && first == "not"
+    {
+        return match probe(rest) {
+            Some(true) => ExitCode::from(1),
+            Some(false) => ExitCode::SUCCESS,
+            None => ExitCode::from(2),
+        };
+    }
+    if let Some(ok) = probe(&args) {
+        return if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
+    }
     if let [command, file, seconds] = args.as_slice()
         && command == "lock"
     {
@@ -46,4 +66,26 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `write`, `read` and `connect`: `Some(true)` when it worked, `None` for another command.
+fn probe(args: &[String]) -> Option<bool> {
+    let [command, value] = args else {
+        return None;
+    };
+    let result = match command.as_str() {
+        "write" => std::fs::write(value, "x").map(|_| ()),
+        "read" => std::fs::read(value).map(|_| ()),
+        "connect" => value
+            .parse::<std::net::SocketAddr>()
+            .map_err(std::io::Error::other)
+            .and_then(|addr| {
+                std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map(|_| ())
+            }),
+        _ => return None,
+    };
+    if let Err(err) = &result {
+        eprintln!("{command} {value}: {err}");
+    }
+    Some(result.is_ok())
 }

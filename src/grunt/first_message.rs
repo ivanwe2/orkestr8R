@@ -16,6 +16,8 @@ pub struct Seed {
     pub files: Vec<String>,
     /// `(path, content)` for each of the order's `paths`; `None` when it can't be read.
     pub contents: Vec<(String, Option<String>)>,
+    /// Where its commands can write, when the job has a sandbox (v0.5).
+    pub sandbox: Option<String>,
 }
 
 /// Gathers the seed from the worktree. Paths go through the guard like any tool call.
@@ -34,7 +36,11 @@ pub async fn seed(order: &Order, ctx: &ToolContext) -> Seed {
             (rel.clone(), content)
         })
         .collect();
-    Seed { files, contents }
+    Seed {
+        files,
+        contents,
+        sandbox: ctx.sandbox_note.clone(),
+    }
 }
 
 /// The message, in Markdown sections.
@@ -54,6 +60,10 @@ pub fn render(order: &Order, seed: &Seed) -> String {
         for pattern in &order.write_scope {
             out += &format!("- {pattern}\n");
         }
+    }
+
+    if let Some(note) = &seed.sandbox {
+        out += &format!("\n## Sandbox\n{note}\n");
     }
 
     out += "\n## Checks\n";

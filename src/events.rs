@@ -109,6 +109,15 @@ pub enum OrkEvent {
         #[serde(default)]
         skipped: Vec<crate::routing::Skipped>,
     },
+    /// The job's commands run in a sandbox (v0.5): which, how fully this machine enforces it,
+    /// what it can't, and whether the network is on.
+    Sandbox {
+        mode: String,
+        enforced: String,
+        #[serde(default)]
+        missing: Vec<String>,
+        network: bool,
+    },
     /// A `worktree.setup` command ran in the job's worktree, before the job started.
     Setup {
         cmd: String,
@@ -389,6 +398,21 @@ impl EventSink for HumanSink {
             OrkEvent::Escalated {
                 to, role, reason, ..
             } => Some(format!("  escalated to {role}: job {to} ({reason})")),
+            OrkEvent::Sandbox {
+                mode,
+                enforced,
+                missing,
+                network,
+            } => {
+                let mut line = format!(
+                    "  sandbox: {mode} · writes: the worktree, its temp dir and build cache · network: {}",
+                    if *network { "on" } else { "off" }
+                );
+                if enforced != "full" && !missing.is_empty() {
+                    line.push_str(&format!(" · not enforced here: {}", missing.join(", ")));
+                }
+                Some(line)
+            }
             OrkEvent::Routed {
                 role,
                 reason,

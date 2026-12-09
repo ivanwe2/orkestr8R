@@ -1,0 +1,374 @@
+//! The sandbox (v0.5 T02): the policy, the helper, and on Linux a job whose commands can't write
+//! outside their worktree, read what's hidden, or reach the network.
+
+use std::path::PathBuf;
+
+use orkestr8r::config::SandboxConfig;
+use orkestr8r::env::Env;
+use orkestr8r::sandbox::policy_for;
+use tempfile::TempDir;
+
+#[test]
+fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
+    let temp = TempDir::new().unwrap();
+    let dir = |rel: &str| -> PathBuf {
+        let path = temp.path().join(rel);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let home = dir("home");
+    let cargo_bin = dir("home/.cargo/bin");
+    let home_bin = dir("home/bin");
+    let repo = dir("repo");
+    let worktree = dir("repo/.ork/worktrees/ab12");
+    let tmp = dir("repo/.ork/jobs/ab12/tmp");
+    let cache = dir("cache/ab12");
+    let extra = dir("home/.cache/mine");
+    let path = std::env::join_paths([&cargo_bin, &home_bin]).unwrap();
+    let env = Env::from_pairs([
+        ("HOME", home.display().to_string()),
+        ("PATH", path.to_string_lossy().into_owned()),
+    ]);
+    let config = SandboxConfig {
+        network: false,
+        write: vec!["~/.cache/mine".into(), "~/not-there".into()],
+        ..SandboxConfig::default()
+    };
+
+    let policy = policy_for(&config, &env, &repo, &worktree, &tmp, Some(&cache));
+
+    assert!(!policy.network);
+    assert!(policy.read.contains(&repo), "{:?}", policy.read);
+    assert!(policy.read.contains(&cargo_bin), "{:?}", policy.read);
+    assert!(
+        policy.read.contains(&home.join(".cargo")),
+        "a PATH folder brings its parent: {:?}",
+        policy.read
+    );
+    assert!(
+        !policy.read.contains(&home),
+        "never the home folder itself (~/bin's parent): {:?}",
+        policy.read
+    );
+    for want in [&worktree, &tmp, &cache, &extra] {
+        assert!(
+            policy.write.contains(want),
+            "{want:?} in {:?}",
+            policy.write
+        );
+    }
+    assert!(
+        !policy.write.iter().any(|p| p.ends_with("not-there")),
+        "only folders that exist: {:?}",
+        policy.write
+    );
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::Path;
+    use std::process::Command;
+
+    use orkestr8r::sandbox::{Policy, Probe};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    const ORK: &str = env!("CARGO_BIN_EXE_ork");
+
+    /// What the helper's bare probe says; `None` (and a note in the output) when Landlock is off
+    /// in this kernel, so the test skips.
+    fn landlock() -> Option<Probe> {
+        let out = Command::new(ORK)
+            .args(["__sandbox", "--probe"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let probe: Probe = serde_json::from_slice(&out.stdout).unwrap();
+        if probe.enforced == "none" {
+            eprintln!("skipped: Landlock is off in this kernel");
+            return None;
+        }
+        eprintln!("Landlock ABI {} ({})", probe.abi, probe.enforced);
+        Some(probe)
+    }
+
+    /// Whether a test that needs Landlock `abi` or later can run here. On CI (`CI` is set, as on
+    /// GitHub's runners) it must: a skip there would hide that the sandbox went untested.
+    fn landlock_at_least(abi: u32) -> bool {
+        let found = landlock().map_or(0, |p| p.abi);
+        if found >= abi {
+            return true;
+        }
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI must test the sandbox: Landlock {found} here, the test needs {abi}"
+        );
+        eprintln!("skipped: needs Landlock {abi}, found {found}");
+        false
+    }
+
+    /// Runs `ork-testtool ARGS` through the helper with `policy`; true when it exited 0.
+    fn sandboxed(temp: &TempDir, policy: &Policy, args: &[&str]) -> bool {
+        let file = temp.path().join("policy.json");
+        std::fs::write(&file, serde_json::to_vec(policy).unwrap()).unwrap();
+        let tool = env!("CARGO_BIN_EXE_ork-testtool");
+        let out = Command::new(ORK)
+            .arg("__sandbox")
+            .arg("--policy")
+            .arg(&file)
+            .arg("--")
+            .arg(tool)
+            .args(args)
+            .output()
+            .unwrap();
+        out.status.success()
+    }
+
+    /// The system and the test tool's folder to read; `write` to write.
+    fn policy(network: bool, write: &[&Path]) -> Policy {
+        let tool_dir = Path::new(env!("CARGO_BIN_EXE_ork-testtool"))
+            .parent()
+            .unwrap();
+        let mut read: Vec<std::path::PathBuf> = ["/usr", "/lib", "/lib64", "/bin", "/etc"]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
+        read.push(tool_dir.to_path_buf());
+        Policy {
+            network,
+            read,
+            write: write.iter().map(|p| p.to_path_buf()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_helper_lets_commands_write_only_where_the_policy_says() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let mine = temp.path().join("mine");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("secret.txt"), "s").unwrap();
+        let policy = policy(true, &[&mine]);
+
+        let inside = mine.join("a.txt");
+        assert!(sandboxed(
+            &temp,
+            &policy,
+            &["write", inside.to_str().unwrap()]
+        ));
+        let outside = other.join("b.txt");
+        assert!(!sandboxed(
+            &temp,
+            &policy,
+            &["write", outside.to_str().unwrap()]
+        ));
+        assert!(!outside.exists());
+        let secret = other.join("secret.txt");
+        assert!(!sandboxed(
+            &temp,
+            &policy,
+            &["read", secret.to_str().unwrap()]
+        ));
+    }
+
+    #[test]
+    fn with_the_network_off_a_command_cant_connect() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+
+        assert!(sandboxed(&temp, &policy(true, &[]), &["connect", &addr]));
+        assert!(!sandboxed(&temp, &policy(false, &[]), &["connect", &addr]));
+    }
+
+    #[test]
+    fn the_probe_names_what_an_old_kernel_cant_enforce() {
+        assert!(
+            orkestr8r::sandbox::linux::missing(1)
+                .iter()
+                .any(|m| m.starts_with("truncate"))
+        );
+        assert!(orkestr8r::sandbox::linux::missing(6).is_empty());
+    }
+
+    /// rustc writes a library's metadata in a temp folder and moves it into `deps/`: Landlock 1
+    /// refuses that move (`EXDEV`), so a job's sandbox needs version 2, where moves inside the
+    /// writable folders are allowed. Skipped without cargo or below version 2.
+    #[test]
+    fn cargo_builds_a_library_in_the_sandbox() {
+        if !landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+            return;
+        }
+        let env = orkestr8r::env::Env::from_process();
+        let Some(cargo) = orkestr8r::process::find("cargo", &env, Path::new(".")) else {
+            eprintln!("skipped: no cargo on PATH");
+            return;
+        };
+        let temp = TempDir::new().unwrap();
+        let krate = temp.path().join("lib");
+        std::fs::create_dir_all(krate.join("src")).unwrap();
+        std::fs::write(
+            krate.join("Cargo.toml"),
+            "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(krate.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
+        let target = temp.path().join("target");
+        let tmp = temp.path().join("tmp");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let config = orkestr8r::config::SandboxConfig {
+            network: false,
+            ..Default::default()
+        };
+        let policy =
+            orkestr8r::sandbox::policy_for(&config, &env, &krate, &krate, &tmp, Some(&target));
+        let file = temp.path().join("policy.json");
+        std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+
+        let out = Command::new(ORK)
+            .arg("__sandbox")
+            .arg("--policy")
+            .arg(&file)
+            .arg("--")
+            .arg(&cargo)
+            .args(["build", "--offline", "--quiet"])
+            .current_dir(&krate)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("TMPDIR", &tmp)
+            .output()
+            .unwrap();
+
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[cfg(feature = "testtool")]
+    #[tokio::test]
+    async fn a_sandboxed_job_runs_its_checks_in_the_sandbox() {
+        use crate::support::cli::run_cli;
+        use crate::support::fake_server::{FakeModelServer, Script};
+        use crate::support::workspace::{Workspace, json_lines};
+        use orkestr8r::jobs::JobStore;
+
+        // A job's sandbox needs Landlock 2 (Linux 5.19); older ones are refused (and tested
+        // below by the helper alone).
+        if !landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+            return;
+        }
+        let server = FakeModelServer::start(
+            Script::new().tool_call("finish", json!({ "summary": "Nothing to change" })),
+        )
+        .await;
+        let mut ws = Workspace::with_config(json!({
+            "servers": { "box": { "url": server.base_url() } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["ork-testtool"],
+            "sandbox": { "mode": "native", "network": false },
+        }));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        // Beside the repo, so outside the job's folders: one to write, one to keep secret.
+        let outside = ws.dir().join("outside.txt");
+        let secret = ws.dir().join("secret.txt");
+        std::fs::write(&secret, "s").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let tool_dir = Path::new(env!("CARGO_BIN_EXE_ork-testtool"))
+            .parent()
+            .unwrap();
+        let mut dirs = vec![tool_dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(
+            &ws.env.get("PATH").unwrap_or_default(),
+        ));
+        let path = std::env::join_paths(dirs)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        ws.env = ws.env.clone().with("PATH", path);
+
+        let checks = [
+            "ork-testtool write inside.txt".to_string(),
+            format!("ork-testtool not write {}", outside.display()),
+            format!("ork-testtool not read {}", secret.display()),
+            format!("ork-testtool not connect {addr}"),
+        ];
+        let mut args = vec![
+            "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head", "--json",
+        ];
+        for check in &checks {
+            args.push("--check");
+            args.push(check);
+        }
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(!outside.exists());
+        let lines = json_lines(&out.stdout);
+        let sandbox = lines
+            .iter()
+            .find(|l| l["event"] == "sandbox")
+            .unwrap_or_else(|| panic!("no sandbox event: {lines:?}"));
+        assert_eq!(sandbox["mode"], "native");
+        assert_eq!(sandbox["network"], false);
+        let job = lines[0]["job"].as_str().unwrap();
+        let state = JobStore::new(&ws.repo).load(job).unwrap();
+        assert_eq!(state.sandbox.as_deref(), Some("native"));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
+    use crate::support::cli::run_cli;
+    use crate::support::fake_server::{FakeModelServer, Script};
+    use crate::support::workspace::{Workspace, json_lines};
+    use orkestr8r::cli::exit;
+    use serde_json::json;
+
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+        "sandbox": { "mode": "native" },
+    }));
+    ws.write("README.md", "hello\n");
+    ws.commit("initial");
+
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Nothing",
+            "--check",
+            "git grep -q hello",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stderr);
+    let error = json_lines(&out.stdout).last().unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("native sandbox"), "{error}");
+}

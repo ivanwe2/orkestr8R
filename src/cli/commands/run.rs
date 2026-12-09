@@ -191,6 +191,8 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     if !problems.is_empty() {
         bail!("the order has problems:\n  {}", problems.join("\n  "));
     }
+    // A sandbox this machine can't run is refused here, before a job is made (v0.5).
+    crate::sandbox::check(&config.sandbox, &ctx.env)?;
     let mut clients = Vec::new();
     for role_name in &roles {
         clients.push(ModelClient::for_role(config, role_name, &ctx.env)?.0);

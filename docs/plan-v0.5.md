@@ -38,7 +38,7 @@ The same rules as docs/plan-v0.4.md:
 ## Progress
 
 - [x] T01 Git in a job's worktree can't be redirected, and runs no hooks · explain
-- [ ] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
+- [x] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
 - [ ] T03 The sandbox on Windows: the low integrity level · explain
 - [ ] T04 Docker mode: a warm container per job · explain
 - [ ] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
@@ -133,6 +133,11 @@ T06 and T07 don't depend on the sandbox and can go alongside T01 and T02.
     `.git` read-only inside your checkout). ork's worktrees keep their git data outside the
     worktree, and T01 covers the `.git` file.
   - Network rules came in Landlock with kernel 6.7, so seccomp blocks the network on every kernel.
+  - **A job's sandbox needs Landlock 2 (Linux 5.19)** (found building T02): Landlock 1 refuses
+    every move of a file between folders, and rustc writes a library's metadata in a temp folder
+    and moves it into `deps/` (`Invalid cross-device link`, measured). On Landlock 1 the job is
+    refused, not started. Cargo builds fine with `CARGO_HOME` read-only once dependencies are
+    fetched.
   - Tested 2026-12-09 in Docker Desktop's kernel (5.15, WSL2): writes outside the worktree and
     reading `/root` were denied, a real `cargo build` passed, and curl couldn't resolve a host.
 - **Windows: the low integrity level** (Ivan: "sounds like a workaround but is the best we can do
@@ -247,8 +252,9 @@ ork __sandbox --policy FILE -- PROGRAM ARGS…     (hidden, like __work)
   - human line: `  sandbox: native · writes: the worktree, its temp dir and build cache · network: off`.
 - **Warnings:** `sandbox_partial`, `sandbox_network_open` (Windows), `sandbox_ignored` (a repo
   tried to turn it off).
-- **No sandbox possible → an `error` result, not a job:** native where Landlock is off or
-  missing, native on macOS (#143), docker with no engine or an image that won't pull.
+- **No sandbox possible → an `error` result, not a job:** native where Landlock is off,
+  missing or version 1 (Linux before 5.19), native on macOS (#143), docker with no engine or an
+  image that won't pull.
 - `JobState.sandbox: Option<String>` (the mode); `ork status` shows it.
 - **The model is told**, in the first message, when the sandbox is on: `Commands run in a sandbox:
   they can write only inside the worktree and its temp dir; the network is off.` (The last clause
@@ -525,7 +531,8 @@ binary in a temp folder; a broken download leaves the old one; up to date is `ok
 ## Risks
 
 - **Landlock off, or an old kernel.** Some distros don't enable Landlock at boot, and older kernels
-  enforce less. ork refuses or warns, says what's missing, and `ork doctor` tells you how to turn
+  enforce less. Landlock 1 (5.13 to 5.18, Ubuntu 22.04's first kernel, WSL2's 5.15) breaks builds,
+  so it's refused. ork refuses or warns, says what's missing, and `ork doctor` tells you how to turn
   it on. Whether GitHub's Ubuntu runners have it is unknown: T02's tests print the state and skip
   when it's off, so CI shows it.
 - **Toolchains that write where they shouldn't** (cargo's package-cache lock, npm's logs).
