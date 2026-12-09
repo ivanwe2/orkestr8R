@@ -85,14 +85,6 @@ impl RunService<'_> {
                 missing: sandbox.probe.missing.clone(),
                 network: sandbox.policy.network,
             });
-            if cfg!(windows) && !sandbox.policy.network {
-                events.emit(&OrkEvent::Warning {
-                    code: "sandbox_network_open".into(),
-                    message: "sandbox.network is false, but the native sandbox on Windows can't \
-                              cut the network; use sandbox.mode docker for that"
-                        .into(),
-                });
-            }
             if sandbox.probe.enforced != "full" {
                 events.emit(&OrkEvent::Warning {
                     code: "sandbox_partial".into(),
@@ -264,10 +256,24 @@ impl RunService<'_> {
                 });
             }
         }
-        // The sandbox's temp dir goes with the run (on Windows it's labeled low: nothing should
-        // stay writable after the job). The worktree and its build cache go at apply or discard.
-        if sandbox.is_some() {
-            let _ = std::fs::remove_dir_all(store.paths(&job.id).dir.join("tmp"));
+        // What the job's commands could write stops being writable to them: the temp dir goes,
+        // and on Windows the worktree and its build cache go back to the medium label.
+        if let Some(sandbox) = &sandbox {
+            let tmp = store.paths(&job.id).dir.join("tmp");
+            let cache = crate::worktree::cargo_target(self.env, &worktree);
+            let finished = std::fs::remove_dir_all(&tmp)
+                .or_else(|err| match err.kind() {
+                    std::io::ErrorKind::NotFound => Ok(()),
+                    _ => Err(err),
+                })
+                .map_err(anyhow::Error::from)
+                .and_then(|()| crate::sandbox::finish(sandbox, &worktree, cache.as_deref()));
+            if let Err(err) = finished {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "sandbox_cleanup_failed".into(),
+                    message: format!("{err:#}"),
+                });
+            }
         }
         Ok(report)
     }

@@ -155,8 +155,15 @@ pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
                     "the native sandbox isn't available on this OS; use sandbox.mode docker, or off"
                 );
             }
-            // Windows needs nothing more: the low integrity level is always there.
+            // Windows: the low integrity level is always there, but it can't cut the network, and a
+            // sandbox that says it did and didn't is worse than none.
             if cfg!(windows) {
+                if !config.network {
+                    bail!(
+                        "sandbox.network is false, but the native sandbox on Windows can't cut the \
+                         network: use sandbox.mode docker for that, or network true"
+                    );
+                }
                 return Ok(());
             }
             let probe = run_probe(env, None)?;
@@ -369,6 +376,23 @@ pub fn policy_for(
         read,
         write,
     }
+}
+
+/// At the end of a run: what the job's commands could write stops being writable to them. On
+/// Windows the job's worktree and build cache go back to the medium label, so a low process (a
+/// later job's sandbox) can't change a finished job's work before you look at it; a recheck labels
+/// them low again for its run. Your `write` folders keep their label. Nothing to do on Linux,
+/// where the rules lived in the helper's process.
+pub fn finish(sandbox: &Sandbox, worktree: &Path, cache: Option<&Path>) -> anyhow::Result<()> {
+    let _ = (sandbox, worktree, cache);
+    #[cfg(windows)]
+    for dir in std::iter::once(worktree)
+        .chain(cache)
+        .filter(|d| d.is_dir())
+    {
+        windows::label_medium(dir)?;
+    }
+    Ok(())
 }
 
 /// Runs `ork __sandbox --probe` (with the policy, when given) and reads what it says.

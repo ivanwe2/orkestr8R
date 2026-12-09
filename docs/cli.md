@@ -477,10 +477,11 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     (the worktree, its temp dir, its build cache, and your `write` folders), so those stay
     writable; a junction in the worktree (`worktree.link`) doesn't pass the label on, so what it
     points to stays yours. **Writes only:** reads and the network stay open (the `sandbox`
-    event's `enforced` is `partial`; `network: false` gives a `sandbox_network_open` warning),
+    event's `enforced` is `partial`; `network: false` is refused, since it can't be kept),
     and sandboxed jobs aren't kept apart from each other: any low-integrity process can write in a
-    sandboxed job's folders while they exist. A label on your `write` folders stays; the job's
-    temp dir is removed when the run ends, the worktree and its build cache at apply or discard.
+    sandboxed job's folders while they exist. A label on your `write` folders stays; when the run
+    ends, the job's temp dir is removed and its worktree and build cache go back to medium, so a
+    finished job's work can't be changed by a low process before you look at it.
     For full isolation on Windows, `docker`.
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
     io_uring, on every kernel, **localhost included** (a test that starts a server fails).

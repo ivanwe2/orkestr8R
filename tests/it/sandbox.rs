@@ -462,7 +462,7 @@ mod windows {
             "servers": { "box": { "url": server.base_url() } },
             "roles": { "grunt": { "server": "box", "model": "fake-model" } },
             "allow_commands": ["ork-testtool"],
-            "sandbox": { "mode": "native", "network": false },
+            "sandbox": { "mode": "native" },
         }));
         ws.write("README.md", "hello\n");
         ws.commit("initial");
@@ -503,12 +503,6 @@ mod windows {
             .unwrap_or_else(|| panic!("no sandbox event: {lines:?}"));
         assert_eq!(sandbox["mode"], "native");
         assert_eq!(sandbox["enforced"], "partial");
-        assert!(
-            lines
-                .iter()
-                .any(|l| l["event"] == "warning" && l["code"] == "sandbox_network_open"),
-            "{lines:?}"
-        );
         let job = lines[0]["job"].as_str().unwrap();
         let state = JobStore::new(&ws.repo).load(job).unwrap();
         assert_eq!(state.sandbox.as_deref(), Some("native"));
@@ -516,6 +510,55 @@ mod windows {
             !ws.repo.join(".ork/jobs").join(job).join("tmp").exists(),
             "the temp dir goes with the run"
         );
+        // The finished job's worktree is medium again: no low process may change it now.
+        let file = ws.repo.join(".ork/worktrees").join(job).join("inside.txt");
+        let labels = Command::new("icacls").arg(&file).output().unwrap();
+        let labels = String::from_utf8_lossy(&labels.stdout);
+        assert!(!labels.contains("Low Mandatory Level"), "{labels}");
+    }
+
+    #[tokio::test]
+    async fn the_network_off_is_refused_on_windows() {
+        use crate::support::cli::run_cli;
+        use crate::support::fake_server::{FakeModelServer, Script};
+        use crate::support::workspace::{Workspace, json_lines};
+
+        let server = FakeModelServer::start(Script::new()).await;
+        let ws = Workspace::with_config(json!({
+            "servers": { "box": { "url": server.base_url() } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["git grep"],
+            "sandbox": { "mode": "native", "network": false },
+        }));
+        ws.write(
+            "README.md",
+            "hello
+",
+        );
+        ws.commit("initial");
+
+        let out = run_cli(
+            &[
+                "run",
+                "--goal",
+                "Nothing",
+                "--scope",
+                "src/**",
+                "--check",
+                "git grep -q hello",
+                "--json",
+            ],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await;
+
+        assert_eq!(out.code, orkestr8r::cli::exit::ERROR, "{}", out.stderr);
+        let error = json_lines(&out.stdout).last().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("can't cut the"), "{error}");
     }
 }
 

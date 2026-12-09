@@ -48,6 +48,8 @@ const LOW: &str = "S-1-16-4096";
 const GROUP_INTEGRITY: u32 = 0x20;
 /// A low label that folders and files inside inherit, with "no write up".
 const LOW_LABEL: &str = "S:(ML;OICI;NW;;;LW)";
+/// The medium label, as files have by default: what a finished job's folders go back to.
+const MEDIUM_LABEL: &str = "S:(ML;OICI;NW;;;ME)";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -104,18 +106,30 @@ pub fn lower_self() -> anyhow::Result<()> {
 /// Labels `path` (a folder) low, for it and everything in it, now and later: a low process may
 /// write there. Not through junctions inside it (tested).
 pub fn label_low(path: &Path) -> anyhow::Result<()> {
+    label(path, LOW_LABEL)
+}
+
+/// Labels `path` (a folder) medium again, for it and everything in it: no low process may write
+/// there any more.
+pub fn label_medium(path: &Path) -> anyhow::Result<()> {
+    label(path, MEDIUM_LABEL)
+}
+
+fn label(path: &Path, sddl: &str) -> anyhow::Result<()> {
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a valid NUL-terminated SDDL string; Windows LocalAlloc's the descriptor (freed below).
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            wide(LOW_LABEL).as_ptr(),
+            wide(sddl).as_ptr(),
             SDDL_REVISION_1,
             &mut sd,
             null_mut(),
         )
     };
     if converted == 0 {
-        bail!("making the low label: error {}", unsafe { GetLastError() });
+        bail!("making the label {sddl}: error {}", unsafe {
+            GetLastError()
+        });
     }
     let mut present = 0;
     let mut defaulted = 0;
@@ -123,9 +137,10 @@ pub fn label_low(path: &Path) -> anyhow::Result<()> {
     // SAFETY: `sd` is the valid descriptor made above; `sacl` points into it.
     let got = unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut sacl, &mut defaulted) };
     let result = if got == 0 {
-        Err(anyhow::anyhow!("reading the low label: error {}", unsafe {
-            GetLastError()
-        }))
+        Err(anyhow::anyhow!(
+            "reading the label {sddl}: error {}",
+            unsafe { GetLastError() }
+        ))
     } else {
         let name = wide(&path.display().to_string());
         // SAFETY: a valid NUL-terminated path and the SACL from the live descriptor.
@@ -144,7 +159,7 @@ pub fn label_low(path: &Path) -> anyhow::Result<()> {
             Ok(())
         } else {
             Err(anyhow::anyhow!(
-                "labeling {} low for the sandbox: error {err}",
+                "labeling {} for the sandbox ({sddl}): error {err}",
                 path.display()
             ))
         }
