@@ -122,6 +122,32 @@ async fn the_sandbox_check_says_writes_only_on_windows() {
     assert!(detail.contains("writes only"), "{sandbox}");
 }
 
+/// Docker: the engine answers and the image is here (or not yet), or why not; never a pull.
+#[tokio::test]
+async fn the_sandbox_check_for_docker_names_the_engine_or_why_not() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+        "sandbox": { "mode": "docker", "image": "alpine:3.20" }
+    }));
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    let checks = checks(&out.stdout);
+    let sandbox = check(&checks, "sandbox");
+    let detail = sandbox["detail"].as_str().unwrap();
+    assert!(detail.starts_with("docker"), "{sandbox}");
+    if sandbox["ok"] == true {
+        assert!(detail.contains("answers"), "{sandbox}");
+        assert!(detail.contains("alpine:3.20"), "{sandbox}");
+    } else {
+        assert!(sandbox["hint"].is_string(), "{sandbox}");
+    }
+}
+
 #[tokio::test]
 async fn a_text_reply_fails_tool_calling_with_a_hint() {
     let server = FakeModelServer::start(Script::new().text("pong")).await;

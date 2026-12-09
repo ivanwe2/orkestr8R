@@ -29,6 +29,14 @@ What building v0.5 settled so far (T01, T02, T06):
   per asset; the download must match it and come from this repo's release downloads on github.com,
   or nothing is replaced. The tests were written by Qwen4 Max (job 3xjq, $0.10) after the 35B twin
   read for 37 turns without writing (9yxy, `repeating`).
+- **Docker mode: one container per job, an `exec` per command** (T04). Measured on Docker
+  Desktop: an exec 0.25 s, a fresh container 0.6 s. Killing `docker exec` leaves its process
+  running inside (tested), so each command runs under a shell that, when it ends, kills everything
+  in the container but the init and the idle process (one command at a time per job), and a
+  command ork kills gets the same sweep from outside. Setup gets a container of its own with the network on; the job's
+  starts after with the network as configured (no `network disconnect`, which rootless podman
+  lacks). `.git` is mounted read-only; `cache` volumes are per repo and read-only to the job's
+  commands (security review). The container goes when its last handle drops (RAII).
 - **On Windows the helper lowers its own token** (T03), instead of starting the command with a new
   one (`CreateProcessAsUserW`): std's `Command` then quotes the command line and runs `.cmd` files
   (`npm.cmd`) right. Tested: git, npm, `node --test`, piped children work; writes outside the

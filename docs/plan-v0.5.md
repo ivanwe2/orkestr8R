@@ -40,7 +40,7 @@ The same rules as docs/plan-v0.4.md:
 - [x] T01 Git in a job's worktree can't be redirected, and runs no hooks · explain
 - [x] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
 - [x] T03 The sandbox on Windows: the low integrity level · explain
-- [ ] T04 Docker mode: a warm container per job · explain
+- [x] T04 Docker mode: a warm container per job · explain
 - [x] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
 - [x] T06 `ork ask` is routed
 - [x] T07 `ork update`
@@ -438,6 +438,32 @@ Linux images):
 
 **Also** (moved from T05): `ork doctor`'s `sandbox` line for docker: the engine, whether it
 answers, and whether the image is there.
+
+*Built so (2026-12-09), after testing Docker Desktop on Windows:*
+- the container idles on `tail -f /dev/null` (busybox has no `sleep infinity`), with `--init`;
+- **a killed `docker exec` leaves its process running inside** (tested). Each command runs under
+  a small `sh` that runs it, then kills every process in the container but the init, the idle
+  `tail` and itself, and exits with its code (nothing outlives its command, as with the native
+  process group); a command ork kills gets the same sweep from outside (`ExecGuard`). An earlier
+  marker in each command's environment was replaced after the security review: a process can drop
+  its environment, and one that ended by itself left its background processes;
+- **setup runs in a container of its own** with the network on (it downloads), on the same
+  worktree and a build cache **volume** the job's container shares; the job's container starts
+  after, with `--network none` if asked. (Cutting a live container's network needs `network
+  disconnect`, which rootless podman can't do.) The temp dir isn't mounted: the container's own
+  `/tmp` is the job's;
+- **`cache` volumes are the repo's** (`ork-cache-<repo key>-<hash>`) and read-only to the job's
+  commands, writable by setup (from the security review: a shared, writable volume let one repo's
+  job plant code for another's builds);
+- a junction or symlink in the worktree (`worktree.link`): Docker follows it when it places the
+  mount (tested on Windows, where a junction shows as a link to `/mnt/host/…`);
+- Linux: the commands run as the worktree's owner (`exec -u uid:gid`, `HOME=/tmp`), the volumes
+  chowned to it once; rootless podman: `--userns=keep-id` (not tested on CI); Windows: root;
+- the container is removed when its last handle drops (RAII), so no early return leaves one.
+- Tests: the plan (mounts, env, user, layouts) on every OS; on Linux CI with docker, a job in
+  `alpine` (its checks run in the image, a write outside the mounts doesn't reach the host, `.git`
+  is read-only, the network is off, the files are yours, nothing is left, a stale container is
+  removed, `ork discard` removes a leftover) and a timed-out command killed inside.
 
 **Acceptance:** `cargo test --all-features --test it -- sandbox::`
 

@@ -158,10 +158,13 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         }
     }
     // A check that can't start would only show up after the whole run: find its program now,
-    // the way the run will (PATH, PATHEXT on Windows).
+    // the way the run will (PATH, PATHEXT on Windows). Not in docker mode: there the programs are
+    // the image's, found in it.
     let runner = ProcessRunner::new(ctx.env.clone());
+    let here = config.sandbox.mode != crate::config::SandboxMode::Docker;
     for check in &order.checks {
         if let Ok(argv) = policy.check(check)
+            && here
             && crate::process::find(&argv[0], runner.env(), &root).is_none()
         {
             problems.push(format!("checks: {check}: `{}` isn't on PATH", argv[0]));
@@ -171,11 +174,12 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     for cmd in &config.worktree.setup {
         match policy.check(cmd) {
             Err(refused) => problems.push(format!("worktree.setup: {cmd}: {refused}")),
-            Ok(argv) if crate::process::find(&argv[0], runner.env(), &root).is_none() => problems
-                .push(format!(
+            Ok(argv) if here && crate::process::find(&argv[0], runner.env(), &root).is_none() => {
+                problems.push(format!(
                     "worktree.setup: {cmd}: `{}` isn't on PATH",
                     argv[0]
-                )),
+                ))
+            }
             Ok(_) => {}
         }
     }

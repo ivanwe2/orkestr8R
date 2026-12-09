@@ -561,6 +561,12 @@ async fn discard_one(
     }
     // Gone already is fine: discard is idempotent.
     let _ = git.branch_delete(root, &state.branch, true).await;
+    // Docker mode: its containers and build cache volume, if a killed ork left them.
+    if state.sandbox.as_deref() == Some("docker")
+        && let Ok(loaded) = super::load_config(ctx)
+    {
+        crate::sandbox::container::remove_job(&loaded.config.sandbox, &ctx.env, root, &state.id);
+    }
     store.set_status(&state.id, JobStatus::Discarded, state.reason.clone())?;
     ctx.say(&format!("{} discarded", state.id));
     Ok(())

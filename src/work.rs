@@ -160,9 +160,16 @@ async fn prepare(
     if wanted.setup.is_empty() {
         return Ok(());
     }
+    // Docker mode: in a container of its own, network on, removed when `process` goes.
+    let mut process = crate::worktree::job_runner(env, &worktree, config);
+    if let Some(sandbox) =
+        crate::sandbox::for_setup(config, env, store.root(), &worktree, &store.paths(id).dir)?
+    {
+        process = process.with_sandbox(sandbox);
+    }
     let runner = CheckRunner::new(
         CommandPolicy::new(&config.allow_commands),
-        crate::worktree::job_runner(env, &worktree, config),
+        process,
         Duration::from_secs(config.defaults.check_timeout_seconds),
     );
     // The runner's own `check` events aren't wanted: these are `setup` events.

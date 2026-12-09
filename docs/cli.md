@@ -442,13 +442,15 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     yours (#83). The check on the base commit gets its own too. A job's first build compiles the
     dependencies; `"setup": ["cargo build --tests"]` does that before the job waits for a slot.
 - `sandbox` (v0.5): where the grunt's `run` commands and the checks run (the base-commit rerun
-  and `ork recheck` too; `worktree.setup` and ork's own git don't go through it). Off by default.
+  and `ork recheck` too; ork's own git doesn't go through it, nor, natively, `worktree.setup`).
+  Off by default.
   ```json
   { "sandbox": { "mode": "native", "network": false, "read": ["~/.config/mytool"], "write": ["~/.cache/mytool"] } }
   ```
-  - `mode`: `off`, `native` or `docker` (`docker` comes with v0.5 T04; macOS waits, #143). Each command goes through a helper, `ork __sandbox --policy FILE --
-    PROGRAM ARGS…`, that restricts itself and then becomes the program, so everything it starts is
-    restricted too. The policy is `.ork/jobs/<id>/sandbox.json`.
+  - `mode`: `off`, `native` or `docker` (macOS's `native` waits, #143). Natively each command
+    goes through a helper, `ork __sandbox --policy FILE -- PROGRAM ARGS…`, that restricts itself
+    and then becomes the program, so everything it starts is restricted too. The policy is
+    `.ork/jobs/<id>/sandbox.json`.
   - `ork init --sandbox native|docker|off [--image IMAGE]` writes it into the repo's `ork.json` (a
     rerun changes nothing); `ork doctor` shows what this machine enforces.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
@@ -485,8 +487,31 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     ends, the job's temp dir is removed and its worktree and build cache go back to medium, so a
     finished job's work can't be changed by a low process before you look at it.
     For full isolation on Windows, `docker`.
+  - **Docker** (`mode: docker`, any OS with docker or podman): each job gets a container of
+    `image`, started before its first command and removed when it ends (however it ends), by
+    `ork discard`, and, if ork was killed, when the repo's next job starts. Every command is a
+    `docker exec` into it (an exec costs about 0.25 s, a new container about 0.6 s), and its
+    programs are the image's: your PATH isn't checked for them. It sees:
+    - the job's worktree, read-write (on Linux at its own path; on Windows at `/work/<job>`);
+    - the repo's `.git`, **read-only** (`GIT_DIR` and `GIT_WORK_TREE` are set, git runs no
+      hooks, and your `core.autocrlf` is passed on);
+    - the build cache (`CARGO_TARGET_DIR=/ork/target`) in a volume of the job's own;
+    - each `cache` path in a named volume of the repo's, kept from one job to the next: written by
+      `worktree.setup`, **read-only** to the job's commands (as your caches are natively);
+    - each `worktree.link` folder, read-only, where the link is;
+    - nothing else of your machine; its own `/tmp`.
+    `worktree.setup` runs in a container of its own, of the same image, with the network on, on
+    the same worktree and build cache. On Linux the commands run as you (your uid; rootless podman
+    with `--userns=keep-id`), so what they write is yours; on Windows as root, which Docker
+    Desktop's file sharing turns into you. Nothing outlives its command, as natively: when a
+    command ends, everything it left running in the container is killed (a job's commands run one
+    at a time), and a command that times out or is cancelled the same (killing `docker exec`
+    alone wouldn't). The image needs `sh`, and `tail` to idle on. `ork doctor` says whether the engine answers and the image is here;
+    `ork run` pulls a missing image before it makes the job. Keys: `image` (required), `engine`
+    (`docker` or `podman`; the first on PATH), `cache` (paths inside).
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
-    io_uring, on every kernel, **localhost included** (a test that starts a server fails).
+    io_uring, on every kernel, **localhost included** (a test that starts a server fails); in
+    docker, `--network none` (setup keeps it).
   - `read`, `write`: more folders (`~/` is your home, `HOME` or `USERPROFILE`), from your user
     file only; a `write` entry that is `/`, a drive root, your home folder or above is dropped. Your caches
     aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
