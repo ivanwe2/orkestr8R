@@ -20,6 +20,10 @@ What building v0.5 settled so far (T01, T02, T06):
   `/var/run/docker.sock` is root on the machine. `socketpair` stays. The read set lost the whole
   checkout (only its `.git` and linked folders: a `.env` stays out), all of `~/.cargo` (its
   `credentials.toml`) and of `~/.local`, and any PATH entry that is `/`, the home folder or above.
+- **Sandboxed commands get their own session and no terminal** (T02, a second review): a command
+  in ork's session could open `/dev/tty` and push keystrokes into your shell (`TIOCSTI`). The
+  runner starts them with `setsid` (process-wrap's `ProcessSession`), seccomp refuses `TIOCSTI`
+  and `TIOCLINUX` and datagram socketpairs, and every policy path is resolved before it's checked.
 - **On CI the Linux sandbox tests don't skip** (T02): with `CI` set they fail when Landlock is off
   or too old, so a green CI means the sandbox was really tested.
 

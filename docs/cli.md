@@ -461,8 +461,12 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     before 6.12) is in the `sandbox` event's `missing` and a `sandbox_partial` warning.
   - **Unix sockets:** a command can't open one, network on or off (seccomp). Landlock doesn't cover
     connecting to a Unix socket on today's kernels, and the Docker socket (root on the machine),
-    the SSH agent and D-Bus are Unix sockets. `socketpair`, which node and Python use to talk to
-    their children, works.
+    the SSH agent and D-Bus are Unix sockets. A stream `socketpair`, which node and Python use to
+    talk to their children, works; a datagram one doesn't (it could still send to a socket by its
+    path).
+  - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
+    keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every
+    folder in the policy is resolved (links, `..`) before it's checked.
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
     io_uring, on every kernel, **localhost included** (a test that starts a server fails).
   - `read`, `write`: more folders (`~/` is your home), from your user file only. Your caches
