@@ -9,6 +9,7 @@
 //! - `connect HOST:PORT`: open a TCP connection (2 s at most); exit 1 when that fails
 //! - `connect-unix PATH`: connect to a Unix socket (Unix); `socketpair X`, `dgram-pair X`: make a
 //!   connected stream (or datagram) pair
+//! - `pipe-child X`: start itself with piped output (`print 1`) and read it; exit 1 when that fails
 //! - `session-is SID`: exit 0 when this process's session id is SID (Linux, from /proc)
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
@@ -90,6 +91,17 @@ fn probe(args: &[String]) -> Option<bool> {
         "socketpair" => std::os::unix::net::UnixStream::pair().map(|_| ()),
         #[cfg(unix)]
         "dgram-pair" => std::os::unix::net::UnixDatagram::pair().map(|_| ()),
+        "pipe-child" => std::env::current_exe().and_then(|exe| {
+            let out = std::process::Command::new(exe)
+                .args(["print", "1"])
+                .stdout(std::process::Stdio::piped())
+                .output()?;
+            if String::from_utf8_lossy(&out.stdout).contains("line 1") {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("the child's output didn't arrive"))
+            }
+        }),
         "session-is" => match session_id() {
             Some(sid) if sid == *value => Ok(()),
             Some(sid) => Err(std::io::Error::other(format!("session {sid}"))),

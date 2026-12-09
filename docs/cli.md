@@ -446,8 +446,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   ```json
   { "sandbox": { "mode": "native", "network": false, "read": ["~/.config/mytool"], "write": ["~/.cache/mytool"] } }
   ```
-  - `mode`: `off`, `native` or `docker` (`docker` comes with v0.5 T04, Windows `native` with T03;
-    macOS waits, #143). Each command goes through a helper, `ork __sandbox --policy FILE --
+  - `mode`: `off`, `native` or `docker` (`docker` comes with v0.5 T04; macOS waits, #143). Each command goes through a helper, `ork __sandbox --policy FILE --
     PROGRAM ARGS…`, that restricts itself and then becomes the program, so everything it starts is
     restricted too. The policy is `.ork/jobs/<id>/sandbox.json`.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
@@ -472,9 +471,21 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
     keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every
     folder in the policy is resolved (links, `..`) before it's checked.
+  - **Windows:** the low integrity level. The helper lowers its own token to low and then starts
+    the command, so the command and everything it starts can't write anything labeled higher:
+    your files, the registry under `HKCU`, other processes. ork labels the job's folders low first
+    (the worktree, its temp dir, its build cache, and your `write` folders), so those stay
+    writable; a junction in the worktree (`worktree.link`) doesn't pass the label on, so what it
+    points to stays yours. **Writes only:** reads and the network stay open (the `sandbox`
+    event's `enforced` is `partial`; `network: false` gives a `sandbox_network_open` warning),
+    and sandboxed jobs aren't kept apart from each other: any low-integrity process can write in a
+    sandboxed job's folders while they exist. A label on your `write` folders stays; the job's
+    temp dir is removed when the run ends, the worktree and its build cache at apply or discard.
+    For full isolation on Windows, `docker`.
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
     io_uring, on every kernel, **localhost included** (a test that starts a server fails).
-  - `read`, `write`: more folders (`~/` is your home), from your user file only. Your caches
+  - `read`, `write`: more folders (`~/` is your home, `HOME` or `USERPROFILE`), from your user
+    file only; a `write` entry that is `/`, a drive root, your home folder or above is dropped. Your caches
     aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
     dependencies (cargo builds with `CARGO_HOME` read-only once they're fetched, measured).
   - A repo's `ork.json` may turn the sandbox on, choose `mode` and set `network: false`; it can't

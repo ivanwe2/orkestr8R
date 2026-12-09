@@ -40,7 +40,12 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     ]);
     let config = SandboxConfig {
         network: false,
-        write: vec!["~/.cache/mine".into(), "~/not-there".into()],
+        write: vec![
+            "~/.cache/mine".into(),
+            "~/not-there".into(),
+            "~/".into(),
+            "~/.cargo/..".into(),
+        ],
         ..SandboxConfig::default()
     };
 
@@ -88,6 +93,11 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     assert!(
         !policy.write.iter().any(|p| p.ends_with("not-there")),
         "only folders that exist: {:?}",
+        policy.write
+    );
+    assert!(
+        !policy.write.iter().any(|p| home.starts_with(p)),
+        "a write entry that is the home folder, however written, is dropped: {:?}",
         policy.write
     );
 }
@@ -390,7 +400,126 @@ mod linux {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+mod windows {
+    use std::path::Path;
+    use std::process::Command;
+
+    use orkestr8r::sandbox::Policy;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    const ORK: &str = env!("CARGO_BIN_EXE_ork");
+
+    /// Runs `ork-testtool ARGS` through the helper; true when it exited 0. On Windows the policy
+    /// only matters to ork (it labels the write folders); the helper lowers itself.
+    fn sandboxed(temp: &TempDir, args: &[&str]) -> bool {
+        let file = temp.path().join("policy.json");
+        std::fs::write(&file, serde_json::to_vec(&Policy::default()).unwrap()).unwrap();
+        let out = Command::new(ORK)
+            .arg("__sandbox")
+            .arg("--policy")
+            .arg(&file)
+            .arg("--")
+            .arg(env!("CARGO_BIN_EXE_ork-testtool"))
+            .args(args)
+            .output()
+            .unwrap();
+        out.status.success()
+    }
+
+    #[test]
+    fn a_low_command_writes_only_where_it_is_labeled_and_its_children_work() {
+        let temp = TempDir::new().unwrap();
+        let mine = temp.path().join("mine");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        orkestr8r::sandbox::windows::label_low(&mine).unwrap();
+
+        let inside = mine.join("a.txt");
+        assert!(sandboxed(&temp, &["write", inside.to_str().unwrap()]));
+        let outside = other.join("b.txt");
+        assert!(!sandboxed(&temp, &["write", outside.to_str().unwrap()]));
+        assert!(!outside.exists());
+        // A child with piped output: what a restricted token broke (named pipes).
+        assert!(sandboxed(&temp, &["pipe-child", "x"]));
+    }
+
+    #[cfg(feature = "testtool")]
+    #[tokio::test]
+    async fn a_sandboxed_job_runs_its_checks_at_the_low_integrity_level() {
+        use crate::support::cli::run_cli;
+        use crate::support::fake_server::{FakeModelServer, Script};
+        use crate::support::workspace::{Workspace, json_lines};
+        use orkestr8r::jobs::JobStore;
+
+        let server = FakeModelServer::start(
+            Script::new().tool_call("finish", json!({ "summary": "Nothing to change" })),
+        )
+        .await;
+        let mut ws = Workspace::with_config(json!({
+            "servers": { "box": { "url": server.base_url() } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["ork-testtool"],
+            "sandbox": { "mode": "native", "network": false },
+        }));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let outside = ws.dir().join("outside.txt");
+        let tool_dir = Path::new(env!("CARGO_BIN_EXE_ork-testtool"))
+            .parent()
+            .unwrap();
+        let mut dirs = vec![tool_dir.to_path_buf()];
+        dirs.extend(std::env::split_paths(
+            &ws.env.get("PATH").unwrap_or_default(),
+        ));
+        let path = std::env::join_paths(dirs)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        ws.env = ws.env.clone().with("PATH", path);
+
+        let checks = [
+            "ork-testtool write inside.txt".to_string(),
+            format!("ork-testtool not write {}", outside.display()),
+            "ork-testtool pipe-child x".to_string(),
+        ];
+        let mut args = vec![
+            "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head", "--json",
+        ];
+        for check in &checks {
+            args.push("--check");
+            args.push(check);
+        }
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(!outside.exists());
+        let lines = json_lines(&out.stdout);
+        let sandbox = lines
+            .iter()
+            .find(|l| l["event"] == "sandbox")
+            .unwrap_or_else(|| panic!("no sandbox event: {lines:?}"));
+        assert_eq!(sandbox["mode"], "native");
+        assert_eq!(sandbox["enforced"], "partial");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["event"] == "warning" && l["code"] == "sandbox_network_open"),
+            "{lines:?}"
+        );
+        let job = lines[0]["job"].as_str().unwrap();
+        let state = JobStore::new(&ws.repo).load(job).unwrap();
+        assert_eq!(state.sandbox.as_deref(), Some("native"));
+        assert!(
+            !ws.repo.join(".ork/jobs").join(job).join("tmp").exists(),
+            "the temp dir goes with the run"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
     use crate::support::cli::run_cli;

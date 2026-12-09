@@ -85,6 +85,14 @@ impl RunService<'_> {
                 missing: sandbox.probe.missing.clone(),
                 network: sandbox.policy.network,
             });
+            if cfg!(windows) && !sandbox.policy.network {
+                events.emit(&OrkEvent::Warning {
+                    code: "sandbox_network_open".into(),
+                    message: "sandbox.network is false, but the native sandbox on Windows can't \
+                              cut the network; use sandbox.mode docker for that"
+                        .into(),
+                });
+            }
             if sandbox.probe.enforced != "full" {
                 events.emit(&OrkEvent::Warning {
                     code: "sandbox_partial".into(),
@@ -255,6 +263,11 @@ impl RunService<'_> {
                     message: format!("the read-only job's worktree stays: {err:#}"),
                 });
             }
+        }
+        // The sandbox's temp dir goes with the run (on Windows it's labeled low: nothing should
+        // stay writable after the job). The worktree and its build cache go at apply or discard.
+        if sandbox.is_some() {
+            let _ = std::fs::remove_dir_all(store.paths(&job.id).dir.join("tmp"));
         }
         Ok(report)
     }
