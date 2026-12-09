@@ -327,29 +327,37 @@ impl BaseRun<'_> {
         let (base_links, _) = crate::worktree::make(&self.root, &dir, &self.config.worktree.link);
         // Its own build cache, not the job's: the base commit's build there would be newer than
         // the job's files, and a later check of the job would reuse it (#83).
-        let mut process = crate::worktree::job_runner(self.env, &dir, self.config);
-        if let Some(sandbox) = &self.sandbox {
-            let cache = crate::worktree::cargo_target(self.env, &dir);
-            let file = self
-                .root
-                .join(".ork")
-                .join("jobs")
-                .join(self.job_id)
-                .join("sandbox-base.json");
-            process = process.with_sandbox(sandbox.for_worktree(&dir, cache.as_deref(), &file)?);
-        }
-        let runner = CheckRunner::new(
-            self.policy.clone(),
-            process,
-            Duration::from_secs(self.config.defaults.check_timeout_seconds),
-        );
-        let cmd = cmd.to_string();
-        let run = runner
-            .run(std::slice::from_ref(&cmd), &dir, &Quiet, cancel)
-            .await;
-        // The same cache its runner was given (this process, this env).
+        // The same cache its runner is given (this process, this env).
         let cache = crate::worktree::cargo_target(self.env, &dir);
-        let _ = crate::worktree::remove(&self.git, &self.root, &dir, &base_links, cache).await;
+        let run = async {
+            let mut process = crate::worktree::job_runner(self.env, &dir, self.config);
+            if let Some(sandbox) = &self.sandbox {
+                let file = self
+                    .root
+                    .join(".ork")
+                    .join("jobs")
+                    .join(self.job_id)
+                    .join("sandbox-base.json");
+                process =
+                    process.with_sandbox(sandbox.for_worktree(&dir, cache.as_deref(), &file)?);
+            }
+            let runner = CheckRunner::new(
+                self.policy.clone(),
+                process,
+                Duration::from_secs(self.config.defaults.check_timeout_seconds),
+            );
+            runner
+                .run(std::slice::from_ref(&cmd.to_string()), &dir, &Quiet, cancel)
+                .await
+        }
+        .await;
+        // Whatever came of the run, the base worktree goes; if it can't, nothing sandboxed may
+        // still write it (Windows: back to medium).
+        let removed =
+            crate::worktree::remove(&self.git, &self.root, &dir, &base_links, cache.clone()).await;
+        if removed.is_err() && self.sandbox.is_some() {
+            crate::sandbox::unlabel(&dir, cache.as_deref());
+        }
         Ok(run?.passed())
     }
 }

@@ -422,6 +422,16 @@ impl Drop for Finish {
     }
 }
 
+/// Windows: `dir` and `cache` back to the medium label, best effort (a base worktree that couldn't
+/// be removed). Nothing to do elsewhere.
+pub fn unlabel(dir: &Path, cache: Option<&Path>) {
+    let _ = (dir, cache);
+    #[cfg(windows)]
+    for dir in std::iter::once(dir).chain(cache).filter(|d| d.is_dir()) {
+        let _ = windows::label_medium(dir);
+    }
+}
+
 fn finish((sandbox, worktree, cache): (Sandbox, PathBuf, Option<PathBuf>)) -> Vec<String> {
     let mut failed = Vec::new();
     let _ = (&worktree, &cache);
