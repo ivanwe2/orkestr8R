@@ -28,13 +28,14 @@
 
 use std::path::Path;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::bail;
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
-    ProgressInvokeNever, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
-    TREE_SEC_INFO_RESET, TreeSetNamedSecurityInfoW,
+    PROG_INVOKE_SETTING, ProgressInvokeOnError, SDDL_REVISION_1, SE_FILE_OBJECT,
+    SetNamedSecurityInfoW, TREE_SEC_INFO_RESET, TreeSetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
     ACL, GetSecurityDescriptorSacl, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -118,6 +119,21 @@ pub fn label_medium(path: &Path) -> anyhow::Result<()> {
     label(path, MEDIUM_LABEL, true)
 }
 
+/// The tree reset's callback, called for an object it failed on: keeps the error in `args`, so
+/// the reset can't skip a file silently.
+unsafe extern "system" fn on_error(
+    _name: windows_sys::core::PCWSTR,
+    status: u32,
+    _invoke: *mut PROG_INVOKE_SETTING,
+    args: *const core::ffi::c_void,
+    _set: windows_sys::core::BOOL,
+) {
+    if status != 0 {
+        // SAFETY: `args` is the AtomicU32 `label` passes, alive for the whole call.
+        unsafe { (*(args as *const AtomicU32)).store(status, Ordering::SeqCst) };
+    }
+}
+
 fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a valid NUL-terminated SDDL string; Windows LocalAlloc's the descriptor (freed below).
@@ -146,8 +162,9 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
         ))
     } else {
         let name = wide(&path.display().to_string());
-        // SAFETY: a valid NUL-terminated path and the SACL from the live descriptor; no progress
-        // callback.
+        let failed = AtomicU32::new(0);
+        // SAFETY: a valid NUL-terminated path and the SACL from the live descriptor; the callback
+        // only writes `failed`, which outlives the call.
         let err = unsafe {
             if reset {
                 TreeSetNamedSecurityInfoW(
@@ -159,9 +176,9 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
                     null_mut(),
                     sacl,
                     TREE_SEC_INFO_RESET,
-                    None,
-                    ProgressInvokeNever,
-                    std::ptr::null(),
+                    Some(on_error),
+                    ProgressInvokeOnError,
+                    &failed as *const AtomicU32 as *const core::ffi::c_void,
                 )
             } else {
                 SetNamedSecurityInfoW(
@@ -175,7 +192,13 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
                 )
             }
         };
-        if err == 0 {
+        let one = failed.load(Ordering::SeqCst);
+        if err == 0 && one != 0 {
+            Err(anyhow::anyhow!(
+                "labeling {} for the sandbox ({sddl}): a file in it failed with error {one}",
+                path.display()
+            ))
+        } else if err == 0 {
             Ok(())
         } else {
             Err(anyhow::anyhow!(
