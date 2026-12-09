@@ -444,6 +444,8 @@ mod windows {
         assert!(!outside.exists());
         // A child with piped output: what a restricted token broke (named pipes).
         assert!(sandboxed(&temp, &["pipe-child", "x"]));
+        // The whole exit code comes through: 256 cut to a byte would be 0, a pass.
+        assert!(!sandboxed(&temp, &["exit", "256"]));
     }
 
     #[cfg(feature = "testtool")]

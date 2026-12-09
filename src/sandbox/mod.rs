@@ -515,8 +515,9 @@ fn enforce_and_run(_policy: &Policy, probe: bool, program: &[String]) -> ExitCod
         .args(&program[1..])
         .status()
     {
-        // A code past 255 (an NTSTATUS) keeps its low byte, as ExitCode allows.
-        Ok(status) => ExitCode::from(status.code().map_or(1, |c| (c & 0xff) as u8)),
+        // The whole code, as Windows has it: ExitCode holds only a byte, and a code like 256
+        // (or a crash's NTSTATUS) cut to its low byte could read as 0, a passed check.
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(err) => {
             eprintln!("ork __sandbox: starting {}: {err}", program[0]);
             ExitCode::from(127)
