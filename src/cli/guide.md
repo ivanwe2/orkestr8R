@@ -218,6 +218,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   when something looks off.
 - `ork models [--test] [--refresh]`: each role's model and server, its strength (a public benchmark)
   and what a typical job costs; `--test` measures the speed.
+- `ork update [--check]`: replace ork with the latest release (it works while an agent's `ork mcp`
+  runs); `--check` only says whether there is one.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` in the config
   (e.g. 131072). With too small a context a model can reread trimmed files in circles (ork nudges
   it once, `reread_nudge`).

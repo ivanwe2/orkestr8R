@@ -15,6 +15,11 @@ ork init --agent NAME… [--url … --model …] set an agent up for this repo (
                                            skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands)
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
+ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
+                                           against GitHub's sha256 digest, must start and say its version before it replaces
+                                           this binary (on Windows the running one moves aside to ork.exe.old, removed at the
+                                           next start); --check only says whether a newer one exists. Linux and Windows x86_64.
+                                           result.data: current, latest, newer (--check) or updated, path
 ork ask "QUESTION" --path FILE [--path …] [--role NAME]
                                            a one-shot, read-only answer from the local model
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
