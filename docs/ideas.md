@@ -24,6 +24,15 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-09
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | v0.5 (docs/plan-v0.5.md) |
+| **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. | #143 |
+| **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | v0.6 |
+| **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.7, #31 |
+
 ### 2026-12-06
 
 | Idea | Assessment | Where |
@@ -85,6 +94,12 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **`ork ask` isn't routed**: with the box off it fails, and it's the tool the rules point agents to (the v0.4 dogfood) | Route it like an order of kind `investigate`, without a claim. | v0.5 T06 |
+| **Updating ork on Windows**: the installed `ork.exe` is locked while an agent's `ork mcp` runs (the v0.4 release) | `ork update`: download the release, rename the running file aside, move the new one in. | v0.5 T07 |
+| **A job's worktree `.git` file could redirect ork's own git calls** (found planning the sandbox) | Without a sandbox it's no escalation (the model's commands already run as you); with one, it's the way out. Take the paths from the job, run no hooks. | v0.5 T01 |
+| **Orders must name every file that builds a changed struct**, tests included, or the checks fail outside the scope (the v0.3 and v0.4 dogfoods) | ork could suggest them: grep the scope's types for struct literals and list the files outside `write_scope`. A hint, not a rule. | not filed |
+| **A network allow-list for the sandbox** (a proxy that lets some hosts through, as Claude Code does) | Later: v0.5 has the network on or off. | not filed |
+| **A `SHA256SUMS` asset in each release**, for `ork update` to check | Small, in the release workflow (Ivan's file). | not filed |
 | Set up the server from the dashboard (an `ork init` screen in the TUI: url, model, key variable, then a doctor run) | Fits "setup inside the tool" like the skill picker. After the release. | not filed |
 | `/run` in the TUI: write and start an order from the dashboard | Needs runs that don't block the TUI and survive quitting it (#27, #21). The chief starting orders is the main path. | not filed |
 | `ork allow CMD [--repo]` | Only if editing `ork.json` turns out to be a real hurdle. | not filed |

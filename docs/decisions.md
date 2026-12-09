@@ -2,6 +2,31 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-09
+
+v0.5, planned (docs/plan-v0.5.md), from Ivan's answers and the research of the day:
+- **The theme is the sandbox; plans and the merge queue are v0.6, the war room v0.7** (Ivan: "theme B
+  is a must, and the war room sounds cool … these can be left for 0.6").
+- **Native first, Docker optional** (Ivan: "most other harnesses run as programs … either make it
+  optional or do it smarter"). Docker mode is one warm container per job, not one per command.
+- **Linux: Landlock + seccomp**, not bubblewrap: no install, no user namespaces. Tested in Docker
+  Desktop's kernel (5.15): writes outside the worktree and reading `/root` denied, a real
+  `cargo build` passed, the network cut.
+- **Windows: the low integrity level** (Ivan: "a workaround but is the best we can do right
+  now"). Tested on Windows 11: writes outside and to the registry denied, git, node, npm and
+  `node --test` working. A write-restricted token breaks every child with piped output (named
+  pipes); AppContainer needs every toolchain folder granted; Codex's final design needs admin
+  rights. Reads and the network stay open on native Windows, and ork says so.
+- **macOS waits** (Ivan: "lets skip mac for now"): #143 has the research.
+- **Opt-in in v0.5; setup runs outside the native sandbox** (config's commands on your own code,
+  before the model); the network stays on unless turned off (off cuts localhost too).
+- **ork's git calls in a job's worktree never follow its `.git` file and run no hooks**: a
+  sandboxed command could otherwise point git at a repository of its own and run a program
+  outside the sandbox through ork.
+- **The war room's access, for v0.7** (Ivan asked how): `ork serve` listens on localhost only,
+  with a random token in the link it prints (as Jupyter does); from the phone or another machine,
+  through Tailscale; notifications go out through ntfy, so the UI never has to be exposed.
+
 ## 2026-12-08
 
 - **v0.4.0 is released** (Ivan): everything in docs/plan-v0.4.md (routing with the pool, strength
