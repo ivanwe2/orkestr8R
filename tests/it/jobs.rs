@@ -963,3 +963,32 @@ async fn an_unknown_job_fails_at_once() {
     assert!(error.contains("no job zzzz"), "{error}");
     assert!(took < std::time::Duration::from_millis(100), "{took:?}");
 }
+
+#[tokio::test]
+async fn apply_warns_when_the_job_changed_hook_files() {
+    let (ws, _server, job) = one_job(
+        Script::new()
+            .tool_call("edit_file", add_sum())
+            .tool_call(
+                "write_file",
+                json!({ "path": ".husky/pre-commit", "content": "npm test\n" }),
+            )
+            .tool_call("finish", json!({ "summary": "Added Sum and a hook" })),
+        &["--scope", ".husky/**"],
+    )
+    .await;
+
+    let (code, events, stderr) = ork(&ws, &["apply", &job]).await;
+    assert_eq!(code, exit::OK, "{stderr}");
+    let warning = events
+        .iter()
+        .find(|e| e["event"] == "warning" && e["code"] == "hook_files_changed")
+        .unwrap_or_else(|| panic!("no hook_files_changed warning: {events:?}"));
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains(".husky/pre-commit"),
+        "{warning}"
+    );
+}

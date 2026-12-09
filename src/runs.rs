@@ -60,7 +60,14 @@ impl RunService<'_> {
             stats: Mutex::new(JobStats::default()),
         };
         let events: &dyn EventSink = &counted;
-        let ctx = ToolContext::new(&worktree, order, self.config, self.env, cancel.clone())?;
+        let mut ctx = ToolContext::new(&worktree, order, self.config, self.env, cancel.clone())?;
+        // Git in the worktree goes by git's own record of it, never by its `.git` file, which
+        // the job's commands can write (Git::in_job).
+        ctx.job_git = Some(
+            Git::new(ctx.runner.clone())
+                .in_job(store.root(), &worktree)
+                .await?,
+        );
         let checks = CheckRunner::new(
             ctx.policy.clone(),
             ctx.runner.clone(),
@@ -79,7 +86,8 @@ impl RunService<'_> {
             last: None,
             base: HashMap::new(),
             base_run: BaseRun {
-                git: ctx.git(),
+                // Its git calls are in the repo, not in the job's worktree.
+                git: Git::new(ctx.runner.clone()),
                 root: store.root().to_path_buf(),
                 job_id: &job.id,
                 base_sha: &job.base_sha,
@@ -98,13 +106,27 @@ impl RunService<'_> {
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
         let message = format!("ork({}): {}", job.id, first_line(&order.goal));
+        match git.restore_git_file() {
+            Ok(true) => self.events.emit(&OrkEvent::Warning {
+                code: "git_file_changed".into(),
+                message: "the worktree's .git file had been changed by a command; ork put it back"
+                    .into(),
+            }),
+            Ok(false) => {}
+            Err(err) => self.events.emit(&OrkEvent::Warning {
+                code: "git_file_changed".into(),
+                message: format!("the worktree's .git file couldn't be put back: {err:#}"),
+            }),
+        }
         if let Err(err) = git.commit_all(&ctx.root, &message, &leave_out).await {
             self.events.emit(&OrkEvent::Warning {
                 code: "commit_failed".into(),
                 message: format!("{err:#}"),
             });
         }
-        let files_changed = git
+        // In the repo, not the worktree.
+        let repo_git = git.plain();
+        let files_changed = repo_git
             .num_stat(store.root(), &job.base_sha, &job.branch)
             .await
             .unwrap_or_default();
@@ -193,8 +215,10 @@ impl RunService<'_> {
         if readonly {
             let cleaned = async {
                 let cache = crate::worktree::cargo_target(self.env, &worktree);
-                crate::worktree::remove(&git, store.root(), &worktree, &links, cache).await?;
-                git.branch_delete(store.root(), &job.branch, true).await
+                crate::worktree::remove(&repo_git, store.root(), &worktree, &links, cache).await?;
+                repo_git
+                    .branch_delete(store.root(), &job.branch, true)
+                    .await
             };
             if let Err(err) = cleaned.await {
                 self.events.emit(&OrkEvent::Warning {

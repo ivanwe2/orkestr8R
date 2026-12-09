@@ -276,6 +276,12 @@ pub async fn remove(
     cache: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     unlink(worktree, links);
+    // `git worktree remove` follows the worktree's `.git` file: put it back first if a job's
+    // command changed it (Git::restore_git_file).
+    let git = git.plain();
+    if let Ok(in_job) = git.in_job(root, worktree).await {
+        let _ = in_job.restore_git_file();
+    }
     git.worktree_remove(root, worktree).await?;
     // Best effort: the work has landed or been dropped by now, and a file Windows still holds
     // open shouldn't undo that. What's left is named after the worktree, under `ork/`.

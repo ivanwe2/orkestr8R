@@ -13,6 +13,58 @@ use anyhow::{Context, bail};
 use crate::orders::FileChange;
 use crate::process::{ProcessRunner, find};
 
+/// The folder under `<common>/worktrees/` whose `gitdir` file names `worktree`: git's own
+/// record of it, inside the repo's `.git`, out of the job's reach.
+fn worktree_git_dir(common: &Path, worktree: &Path) -> Option<PathBuf> {
+    let want = dunce::canonicalize(worktree).ok()?;
+    for entry in std::fs::read_dir(common.join("worktrees")).ok()?.flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path().join("gitdir")) else {
+            continue;
+        };
+        // `<worktree>/.git`; relative to this folder with `worktree.useRelativePaths`.
+        let named = entry.path().join(text.trim());
+        let Some(dir) = named.parent() else {
+            continue;
+        };
+        if dunce::canonicalize(dir).ok().as_ref() == Some(&want) {
+            return Some(entry.path());
+        }
+    }
+    None
+}
+
+/// Whether the `.git` file `file` (in `work_tree`) says `gitdir: <git_dir>`.
+fn points_at(file: &Path, work_tree: &Path, git_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    let Some(named) = text.trim().strip_prefix("gitdir:") else {
+        return false;
+    };
+    let named = work_tree.join(named.trim());
+    match (dunce::canonicalize(named), dunce::canonicalize(git_dir)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The paths among `changed` that configure git hooks in a repo (husky, a hooks folder,
+/// pre-commit, lefthook): applying a job that changed them lets your hooks run what it wrote.
+pub fn hook_files(changed: &[String]) -> Vec<String> {
+    changed
+        .iter()
+        .filter(|path| {
+            path.starts_with(".husky/")
+                || path.starts_with(".githooks/")
+                || matches!(
+                    path.as_str(),
+                    ".pre-commit-config.yaml" | "lefthook.yml" | ".lefthook.yml" | "lefthook.yaml"
+                )
+        })
+        .cloned()
+        .collect()
+}
+
 /// A merge that stopped on conflicts (and was undone): the files git couldn't merge, and its output.
 #[derive(Debug)]
 pub struct MergeConflict {
@@ -31,11 +83,87 @@ impl std::error::Error for MergeConflict {}
 #[derive(Debug, Clone)]
 pub struct Git {
     runner: ProcessRunner,
+    /// Set for a job's worktree ([`Git::in_job`]): where its git dir really is.
+    job: Option<InJob>,
+}
+
+/// A job's worktree, as git itself recorded it in the repo's `.git`, not as the worktree's own
+/// `.git` file says: that file is the job's to write, the record isn't.
+#[derive(Debug, Clone)]
+struct InJob {
+    /// `<repo>/.git/worktrees/<name>`.
+    git_dir: PathBuf,
+    work_tree: PathBuf,
+    /// A folder that doesn't exist, as `core.hooksPath`: no hook runs.
+    no_hooks: PathBuf,
 }
 
 impl Git {
     pub fn new(runner: ProcessRunner) -> Self {
-        Self { runner }
+        Self { runner, job: None }
+    }
+
+    /// The same, for git commands in a job's worktree (or a check's base worktree). Every call
+    /// names the git dir and the work tree itself (`GIT_DIR`, `GIT_WORK_TREE`) instead of
+    /// following the worktree's `.git` file, and runs no hooks and no fsmonitor. The job's
+    /// commands can rewrite that file to point git at a repository of theirs, whose settings
+    /// (`core.fsmonitor`, hooks) would run a program the next time ork runs git there: outside
+    /// any sandbox the commands were in.
+    pub async fn in_job(&self, repo: &Path, worktree: &Path) -> anyhow::Result<Git> {
+        let common = PathBuf::from(
+            self.plain()
+                .run(
+                    repo,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                )
+                .await?
+                .trim(),
+        );
+        let git_dir = worktree_git_dir(&common, worktree).with_context(|| {
+            format!(
+                "{} isn't one of the worktrees of {}",
+                worktree.display(),
+                repo.display()
+            )
+        })?;
+        Ok(Git {
+            runner: self.runner.clone(),
+            job: Some(InJob {
+                no_hooks: git_dir.join("ork-no-hooks"),
+                git_dir,
+                work_tree: worktree.to_path_buf(),
+            }),
+        })
+    }
+
+    /// The same git without [`Git::in_job`]'s worktree: for commands in the repo itself.
+    pub fn plain(&self) -> Git {
+        Git::new(self.runner.clone())
+    }
+
+    /// Puts the worktree's `.git` file back when it no longer points at the job's git dir: a
+    /// job's command rewrote it, or put a folder or a link there. ork's own calls don't follow it
+    /// ([`Git::in_job`]), but `git worktree remove`, and you looking at the worktree, do.
+    /// `Ok(true)` when it had to. Nothing for a `Git` that isn't [`Git::in_job`].
+    pub fn restore_git_file(&self) -> anyhow::Result<bool> {
+        let Some(job) = &self.job else {
+            return Ok(false);
+        };
+        let file = job.work_tree.join(".git");
+        let meta = std::fs::symlink_metadata(&file).ok();
+        let is_file = meta.as_ref().is_some_and(|m| m.file_type().is_file());
+        if is_file && points_at(&file, &job.work_tree, &job.git_dir) {
+            return Ok(false);
+        }
+        match meta {
+            Some(m) if m.is_dir() => std::fs::remove_dir_all(&file),
+            Some(_) => std::fs::remove_file(&file),
+            None => Ok(()),
+        }
+        .with_context(|| format!("removing {}", file.display()))?;
+        std::fs::write(&file, format!("gitdir: {}\n", job.git_dir.display()))
+            .with_context(|| format!("writing {}", file.display()))?;
+        Ok(true)
     }
 
     /// The environment git (and whoever holds this) runs with.
@@ -85,19 +213,30 @@ impl Git {
         env: &[(&str, &str)],
     ) -> anyhow::Result<std::process::Output> {
         let git = find("git", self.runner.env(), dir).context("git: not found on PATH")?;
-        tokio::process::Command::new(git)
-            .args([
-                "-c",
-                "user.name=orkestr8r",
-                "-c",
-                "user.email=orkestr8r@localhost",
-                "-c",
-                "core.quotepath=false",
-            ])
+        let mut command = tokio::process::Command::new(git);
+        command.args([
+            "-c",
+            "user.name=orkestr8r",
+            "-c",
+            "user.email=orkestr8r@localhost",
+            "-c",
+            "core.quotepath=false",
+        ]);
+        let mut job_env: Vec<(&str, &Path)> = Vec::new();
+        if let Some(job) = &self.job {
+            command
+                .arg("-c")
+                .arg(format!("core.hooksPath={}", job.no_hooks.display()))
+                .args(["-c", "core.fsmonitor=false"]);
+            job_env.push(("GIT_DIR", &job.git_dir));
+            job_env.push(("GIT_WORK_TREE", &job.work_tree));
+        }
+        command
             .args(args)
             .current_dir(dir)
             .env_clear()
             .envs(self.runner.child_env())
+            .envs(job_env)
             .envs(env.iter().copied())
             .stdin(Stdio::null())
             .kill_on_drop(true)

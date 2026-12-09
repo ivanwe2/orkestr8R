@@ -448,3 +448,141 @@ fn a_state_file_that_describes_another_job_is_refused() {
         assert!(err.contains("is damaged"), "{to}: {err}");
     }
 }
+
+// Git in a job's worktree (v0.5 T01): by git's own record, never by the worktree's `.git` file.
+
+/// A hook at `path` that writes `marker` when it runs.
+fn write_hook(path: &std::path::Path, marker: &std::path::Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let marker = marker.display().to_string().replace('\\', "/");
+    std::fs::write(path, format!("#!/bin/sh\necho ran > \"{marker}\"\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// A repository of the job's making beside the repo, whose post-commit hook writes `marker`;
+/// returns its `.git`.
+fn evil_repo(repo: &TempRepo, marker: &std::path::Path) -> std::path::PathBuf {
+    let evil = repo.dir.path().join("evil");
+    std::fs::create_dir_all(&evil).unwrap();
+    run_git(&evil, &["init", "-q"]);
+    write_hook(&evil.join(".git/hooks/post-commit"), marker);
+    evil.join(".git")
+}
+
+#[tokio::test]
+async fn a_rewritten_git_file_cant_redirect_ork() {
+    let (repo, git, base, worktree) = repo_with_worktree("rd4x").await;
+    let job_git = git.in_job(&repo.path, &worktree).await.unwrap();
+    let marker = repo.dir.path().join("hook-ran");
+    let evil = evil_repo(&repo, &marker);
+    // A command of the job's points the worktree at its own repository.
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", evil.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        worktree.join("src/calc.rs"),
+        "pub fn two() -> i32 {\n    2\n}\n",
+    )
+    .unwrap();
+
+    let commit = job_git
+        .commit_all(&worktree, "ork(rd4x): two", &[])
+        .await
+        .unwrap();
+
+    assert!(commit.is_some());
+    assert!(!marker.exists(), "the job's repository's hook ran");
+    let tip = run_git(&repo.path, &["rev-parse", "ork/rd4x"]);
+    assert_ne!(tip.trim(), base, "the commit landed on the job's branch");
+
+    // The file is put back, once.
+    assert!(job_git.restore_git_file().unwrap());
+    assert!(!job_git.restore_git_file().unwrap());
+    assert_eq!(git.current_branch(&worktree).await.unwrap(), "ork/rd4x");
+
+    // What the test guards against: a plain git follows the file, and the hook runs.
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", evil.display()),
+    )
+    .unwrap();
+    std::fs::write(worktree.join("b.txt"), "b\n").unwrap();
+    let _ = git.commit_all(&worktree, "plain", &[]).await;
+    assert!(marker.exists(), "control: a plain git runs the job's hook");
+}
+
+#[tokio::test]
+async fn ork_runs_no_hooks_in_a_job_worktree() {
+    let (repo, git, _base, worktree) = repo_with_worktree("nh5k").await;
+    let marker = repo.dir.path().join("hook-ran");
+    write_hook(&repo.path.join(".git/hooks/post-commit"), &marker);
+    let job_git = git.in_job(&repo.path, &worktree).await.unwrap();
+
+    std::fs::write(worktree.join("a.txt"), "a\n").unwrap();
+    job_git
+        .commit_all(&worktree, "ork(nh5k): a", &[])
+        .await
+        .unwrap();
+    assert!(!marker.exists(), "the repo's post-commit hook ran");
+
+    // Control: the same commit through a plain git runs it.
+    std::fs::write(worktree.join("b.txt"), "b\n").unwrap();
+    git.commit_all(&worktree, "plain", &[]).await.unwrap();
+    assert!(marker.exists(), "control: the hook runs for a plain git");
+}
+
+#[tokio::test]
+async fn a_folder_in_place_of_the_git_file_is_put_back() {
+    let (repo, git, _base, worktree) = repo_with_worktree("fd6m").await;
+    let job_git = git.in_job(&repo.path, &worktree).await.unwrap();
+    std::fs::remove_file(worktree.join(".git")).unwrap();
+    std::fs::create_dir_all(worktree.join(".git/hooks")).unwrap();
+    std::fs::write(worktree.join(".git/config"), "[core]\n").unwrap();
+
+    assert!(job_git.restore_git_file().unwrap());
+    assert!(worktree.join(".git").is_file());
+    assert_eq!(git.current_branch(&worktree).await.unwrap(), "ork/fd6m");
+}
+
+#[tokio::test]
+async fn in_job_refuses_a_folder_that_isnt_a_worktree_of_the_repo() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let elsewhere = repo.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let err = new_git()
+        .in_job(&repo.path, &elsewhere)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("isn't one of the worktrees"), "{err}");
+}
+
+#[test]
+fn hook_files_are_the_ones_that_configure_hooks() {
+    let changed: Vec<String> = [
+        ".husky/pre-commit",
+        "src/main.rs",
+        ".githooks/pre-push",
+        ".pre-commit-config.yaml",
+        "lefthook.yml",
+        "docs/husky.md",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(
+        orkestr8r::git::hook_files(&changed),
+        [
+            ".husky/pre-commit",
+            ".githooks/pre-push",
+            ".pre-commit-config.yaml",
+            "lefthook.yml"
+        ]
+    );
+}

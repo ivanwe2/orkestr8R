@@ -65,6 +65,9 @@ pub struct ToolContext {
     pub policy: CommandPolicy,
     pub config: OrkConfig,
     pub cancel: CancellationToken,
+    /// Git for this worktree as a job's ([`Git::in_job`]); set by the run, `None` in tests that
+    /// make a context on a plain repo.
+    pub job_git: Option<Git>,
 }
 
 impl ToolContext {
@@ -86,11 +89,15 @@ impl ToolContext {
             policy: CommandPolicy::new(&config.allow_commands),
             config: config.clone(),
             cancel,
+            job_git: None,
         })
     }
 
+    /// Git for commands in the worktree: the job's ([`Git::in_job`]) when the run set it.
     pub fn git(&self) -> Git {
-        Git::new(self.runner.clone())
+        self.job_git
+            .clone()
+            .unwrap_or_else(|| Git::new(self.runner.clone()))
     }
 
     pub fn tool_timeout(&self) -> Duration {

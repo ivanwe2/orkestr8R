@@ -37,7 +37,7 @@ The same rules as docs/plan-v0.4.md:
 
 ## Progress
 
-- [ ] T01 Git in a job's worktree can't be redirected, and runs no hooks · explain
+- [x] T01 Git in a job's worktree can't be redirected, and runs no hooks · explain
 - [ ] T02 The sandbox: the contract, the helper, and Linux (Landlock + seccomp) · explain
 - [ ] T03 The sandbox on Windows: the low integrity level · explain
 - [ ] T04 Docker mode: a warm container per job · explain

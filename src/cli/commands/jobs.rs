@@ -335,6 +335,16 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
         .trim()
         .to_string();
     let changed = git.changed_paths(&root, &base, &tip).await?;
+    let hooks = crate::git::hook_files(&changed);
+    if !hooks.is_empty() {
+        ctx.emit(OrkEvent::Warning {
+            code: "hook_files_changed".into(),
+            message: format!(
+                "job {id} changed {}: your git hooks will run what it wrote",
+                hooks.join(", ")
+            ),
+        });
+    }
 
     // A job lands the way it started: from your working tree → as uncommitted changes (its base
     // holds your uncommitted work, so a merge would bring that in twice); from a commit → as a
@@ -712,7 +722,15 @@ pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<Comm
 
     let worktree = store.worktree_path(id);
     let message = format!("ork({id}): merge {onto}");
-    if let Err(err) = git.merge(&worktree, &onto_sha, false, &message).await {
+    // In the worktree by git's own record of it, with no hooks (Git::in_job).
+    let in_job = git.in_job(&root, &worktree).await?;
+    if in_job.restore_git_file()? {
+        ctx.emit(OrkEvent::Warning {
+            code: "git_file_changed".into(),
+            message: format!("job {id}'s .git file had been changed by a command; ork put it back"),
+        });
+    }
+    if let Err(err) = in_job.merge(&worktree, &onto_sha, false, &message).await {
         // Name the files git couldn't merge: its own output only says "fix conflicts".
         let files: Vec<String> = err
             .downcast_ref::<crate::git::MergeConflict>()
