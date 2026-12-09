@@ -8,7 +8,8 @@
 //!   `ork.exe.old` (removed at the next start, once nothing holds it) and the new one moves in.
 //!   That's how the update works while an agent's `ork mcp` holds the file.
 //!
-//! No checksum file is published yet, so the download trusts GitHub's HTTPS.
+//! The download must match the SHA-256 digest GitHub's API gives each release asset, and come
+//! from this repo's release downloads on github.com: a release without a digest isn't installed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,11 +45,18 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+    /// `sha256:<hex>`, which GitHub computes when the asset is uploaded.
+    #[serde(default)]
+    digest: Option<String>,
 }
+
+/// Where a real release's assets come from (the download then redirects to GitHub's storage).
+const DOWNLOADS: &str = "https://github.com/ivanwe2/orkestr8R/releases/download/";
 
 pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandResult> {
     // ORK_RELEASES_URL: the tests' fake GitHub.
-    let base = ctx.env.get("ORK_RELEASES_URL").unwrap_or(RELEASES).to_string();
+    let fake = ctx.env.get("ORK_RELEASES_URL");
+    let base = fake.unwrap_or(RELEASES).to_string();
     let url = match &args.version {
         Some(version) => format!("{base}/tags/v{}", version.trim_start_matches('v')),
         None => format!("{base}/latest"),
@@ -102,6 +110,23 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
         .iter()
         .find(|asset| asset.name == name)
         .with_context(|| format!("release {latest} has no {name}"))?;
+    if fake.is_none() && !asset.browser_download_url.starts_with(DOWNLOADS) {
+        bail!(
+            "release {latest}'s {name} isn't one of this repo's downloads on github.com: {}",
+            asset.browser_download_url
+        );
+    }
+    let digest = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .with_context(|| {
+            format!(
+                "release {latest} gives no checksum for {name}, so ork update can't check it; \
+                 download it from https://github.com/ivanwe2/orkestr8R/releases"
+            )
+        })?
+        .to_ascii_lowercase();
     // ORK_UPDATE_TARGET: the binary to replace, for the tests; else this one.
     let target = match ctx.env.get("ORK_UPDATE_TARGET") {
         Some(path) => PathBuf::from(path),
@@ -110,11 +135,17 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
     let dir = target
         .parent()
         .with_context(|| format!("{} has no folder", target.display()))?;
+    // A fresh folder: one left by a crashed update (the same process id) goes first.
     let work = dir.join(format!(".ork-update-{}", std::process::id()));
-    std::fs::create_dir_all(&work)
-        .with_context(|| format!("can't write to {}: is ork installed where you can?", dir.display()))?;
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir(&work).with_context(|| {
+        format!(
+            "can't write to {}: is ork installed where you can?",
+            dir.display()
+        )
+    })?;
     ctx.say(&format!("downloading ork {latest} ({name})"));
-    let installed = install(&client, asset, &work, &target, &latest).await;
+    let installed = install(&client, asset, &digest, &work, &target, &latest).await;
     let _ = std::fs::remove_dir_all(&work);
     installed?;
 
@@ -155,6 +186,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 async fn install(
     client: &reqwest::Client,
     asset: &Asset,
+    digest: &str,
     work: &Path,
     target: &Path,
     version: &str,
@@ -168,6 +200,15 @@ async fn install(
         .bytes()
         .await
         .with_context(|| format!("downloading {}", asset.name))?;
+    // Before anything is unpacked or run.
+    let got = sha256_hex(&bytes);
+    if got != digest {
+        bail!(
+            "{} doesn't match its checksum (sha256 {got}, the release says {digest}): nothing was \
+             replaced",
+            asset.name
+        );
+    }
     let archive = work.join(&asset.name);
     std::fs::write(&archive, &bytes).with_context(|| format!("writing {}", archive.display()))?;
 
@@ -205,6 +246,15 @@ async fn install(
     replace(&new, target)
 }
 
+/// The SHA-256 of `bytes`, as lower-case hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The system `tar`: on Windows the one in System32 (bsdtar, which reads zip), not a GNU tar a
 /// Git Bash PATH may put first.
 fn tar_program() -> PathBuf {
@@ -238,8 +288,7 @@ fn replace(new: &Path, target: &Path) -> anyhow::Result<()> {
     } else {
         old
     };
-    std::fs::rename(target, &old)
-        .with_context(|| format!("moving {} aside", target.display()))?;
+    std::fs::rename(target, &old).with_context(|| format!("moving {} aside", target.display()))?;
     if let Err(err) = std::fs::rename(new, target) {
         let _ = std::fs::rename(&old, target);
         return Err(err).with_context(|| format!("putting the new {} in place", target.display()));
