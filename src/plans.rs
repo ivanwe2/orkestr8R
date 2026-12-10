@@ -17,7 +17,7 @@ use crate::orders::{self, Order, OrderMode};
 use crate::process::CommandPolicy;
 
 /// One order of a plan: an order (docs/cli.md) plus its `id` and `needs`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlanOrder {
     pub id: String,
     /// Ids of orders that must be merged first.
@@ -248,6 +248,81 @@ pub fn scopes_may_overlap(a: &[String], b: &[String]) -> bool {
     })
 }
 
+/// The chief's moves on a plan (T04), as `ork plan retry`, `drop` and `add` leave them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    /// A held order runs again: `role` replaces its role, `context` is added to its context,
+    /// `needs` to its needs.
+    Retry {
+        order: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<String>,
+    },
+    /// The order and every order that needs it (all the way down) are dropped.
+    Drop { order: String },
+    /// A new order joins the plan.
+    Add { order: Box<PlanOrder> },
+}
+
+/// `plan` and `state` as they'll be once `requests` are applied (as the plan's process applies
+/// them), for checking a move made before it has.
+pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Request>) {
+    for request in requests {
+        match request {
+            Request::Retry {
+                order, role, needs, ..
+            } => {
+                if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
+                    if let Some(role) = role {
+                        o.order.role = Some(role);
+                    }
+                    o.needs.extend(needs);
+                }
+                if let Some(s) = state.order_mut(&order) {
+                    s.status = OrderStatus::Pending;
+                }
+            }
+            Request::Drop { order } => {
+                for dropped in with_dependents(plan, &order) {
+                    if let Some(s) = state.order_mut(&dropped)
+                        && s.status != OrderStatus::Merged
+                    {
+                        s.status = OrderStatus::Dropped;
+                    }
+                }
+            }
+            Request::Add { order } => {
+                if state.order(&order.id).is_none() {
+                    state.orders.push(OrderState::pending(&order.id));
+                    plan.orders.push(*order);
+                }
+            }
+        }
+    }
+}
+
+/// `order` and every order that needs it, directly or through others.
+pub fn with_dependents(plan: &Plan, order: &str) -> Vec<String> {
+    let mut out = vec![order.to_string()];
+    loop {
+        let more: Vec<String> = plan
+            .orders
+            .iter()
+            .filter(|o| !out.contains(&o.id) && o.needs.iter().any(|n| out.contains(n)))
+            .map(|o| o.id.clone())
+            .collect();
+        if more.is_empty() {
+            return out;
+        }
+        out.extend(more);
+    }
+}
+
 // --- The plan's state (T03) ----------------------------------------------------------------------
 
 /// Whether `id` looks like a plan id: `p-` and a job-like id (`p-k7f2`). The prefix tells the tools
@@ -348,6 +423,22 @@ pub struct OrderState {
     pub detail: Option<String>,
 }
 
+impl OrderState {
+    /// A new order: nothing it needs is merged yet.
+    pub fn pending(id: &str) -> Self {
+        OrderState {
+            id: id.to_string(),
+            status: OrderStatus::Pending,
+            job: None,
+            jobs: Vec::new(),
+            commit: None,
+            tip_before: None,
+            reason: None,
+            detail: None,
+        }
+    }
+}
+
 /// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on
 /// from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -407,6 +498,8 @@ pub struct PlanPaths {
     pub log: PathBuf,
     /// The merge worktree, on the plan's branch.
     pub merge: PathBuf,
+    /// The chief's moves (`ork plan retry`, `drop`, `add`), one file each, for the plan's process.
+    pub requests: PathBuf,
 }
 
 /// The plans of one repository.
@@ -439,6 +532,7 @@ impl PlanStore {
             cancel: dir.join("cancel"),
             log: dir.join("worker.log"),
             merge: dir.join("merge"),
+            requests: dir.join("requests"),
             dir,
         }
     }
@@ -474,16 +568,7 @@ impl PlanStore {
             orders: plan
                 .orders
                 .iter()
-                .map(|o| OrderState {
-                    id: o.id.clone(),
-                    status: OrderStatus::Pending,
-                    job: None,
-                    jobs: Vec::new(),
-                    commit: None,
-                    tip_before: None,
-                    reason: None,
-                    detail: None,
-                })
+                .map(|o| OrderState::pending(&o.id))
                 .collect(),
             created_at: now,
             updated_at: now,
@@ -519,6 +604,61 @@ impl PlanStore {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
         serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+    }
+
+    /// The plan, as it is now: an `ork plan add` or a retry's changes go in it too.
+    pub fn save_plan(&self, id: &str, plan: &Plan) -> anyhow::Result<()> {
+        write_atomic(&self.paths(id).plan, &serde_json::to_vec_pretty(plan)?)
+    }
+
+    /// Leaves a request for the plan's process: it applies them in the order they came, so it
+    /// stays the only writer of the plan's state.
+    pub fn request(&self, id: &str, request: &Request) -> anyhow::Result<()> {
+        let dir = self.paths(id).requests;
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+        let name = format!("{nanos:020}-{}.json", crate::jobs::new_job_id(|_| false));
+        write_atomic(&dir.join(name), &serde_json::to_vec_pretty(request)?)
+    }
+
+    /// The requests left so far, oldest first, each taken (removed) as it's read. One that can't
+    /// be read is dropped, with why.
+    pub fn take_requests(&self, id: &str) -> Vec<Result<Request, String>> {
+        self.read_requests(id, true)
+    }
+
+    /// The requests left and not applied yet, without taking them: a move is checked against the
+    /// plan as it will be once they are.
+    pub fn pending_requests(&self, id: &str) -> Vec<Request> {
+        self.read_requests(id, false)
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect()
+    }
+
+    fn read_requests(&self, id: &str, take: bool) -> Vec<Result<Request, String>> {
+        let Ok(entries) = std::fs::read_dir(self.paths(id).requests) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .map(|path| {
+                let read = std::fs::read_to_string(&path)
+                    .map_err(|err| err.to_string())
+                    .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string()))
+                    .map_err(|err| format!("{}: {err}", path.display()));
+                if take {
+                    let _ = std::fs::remove_file(&path);
+                }
+                read
+            })
+            .collect()
     }
 
     /// Writes the state (atomically: a reader never sees half of it), stamped now.

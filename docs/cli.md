@@ -29,6 +29,11 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
 ork plan run PLAN.json [--detach] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
+ork plan status ID · ork plan wait ID [--timeout S]
+                                           one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
+ork plan retry ID ORDER [--role R] [--context "…"] [--needs ORDER]… · ork plan drop ID ORDER
+ork plan add ID ORDER.json · ork plan cancel ID
+                                           your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
@@ -408,6 +413,26 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   `ork plan run --resume ID` carries on: jobs that ended meanwhile are merged, and a merge nobody
   saw through is undone and done again, checks included.
 - A plan's job lands with the plan: `ork apply JOB` refuses it.
+
+**Your moves.** When a plan waits (exit 3), `ork plan status ID` says what's held, why (the job's
+end, the conflicted files, the plan check that broke and its tail) and what you can do:
+- `ork plan retry ID ORDER`: a new job for it, from the plan's branch as it is now. `--context`
+  adds to its context (what to do differently), `--role` runs it on another role, `--needs ORDER`
+  makes it wait for another order (one you added, say).
+- `ork plan drop ID ORDER`: drops it and the orders that need it, all the way down. A plan whose
+  other orders are merged is then `done`.
+- `ork plan add ID ORDER.json`: a new order (an order with its `id` and `needs`, as in a plan),
+  checked with the rest: typically a fix that a retry then `--needs`.
+- `ork plan cancel ID`: stops the plan and its running jobs (`error`, reason `cancelled`); their
+  work stays, and `ork plan run --resume ID` carries on.
+
+A move is checked at once, against the plan as it will be once the moves before it are applied,
+then left for the plan's process as a file in `.ork/plans/<id>/requests/`. The process applies
+them at its next look (within a second), so it stays the only writer of the plan's state. A plan
+that waits has no process: the move starts one. `ork plan wait ID [--timeout S]` returns when the
+plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan as it is, marked
+`timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
+`ork plan run --resume ID`; `ork plan status` says so too.
 
 A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),

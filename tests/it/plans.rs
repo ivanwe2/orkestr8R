@@ -445,3 +445,204 @@ async fn a_detached_plan_runs_in_its_own_process() {
     assert!(events.contains(r#""event":"plan""#), "{events}");
     assert!(events.contains(r#""event":"merge""#), "{events}");
 }
+
+// --- The chief's moves (T04) ---------------------------------------------------------------------
+
+async fn ork(ws: &Workspace, args: &[&str]) -> (i32, Value, String) {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    let result = json_lines(&out.stdout).pop().unwrap_or(Value::Null);
+    (out.code, result, out.stderr)
+}
+
+/// Runs `plan` to where it stops, which must be `waiting` (exit 3); its id.
+async fn held_plan(ws: &Workspace, plan: Value) -> String {
+    let (code, events, stderr) = run_plan(ws, plan, &[]).await;
+    let result = events.last().unwrap();
+    assert_eq!(code, 3, "{result:#}\n{stderr}");
+    result["data"]["plan"]["id"].as_str().unwrap().to_string()
+}
+
+async fn wait_done(ws: &Workspace, id: &str) -> Value {
+    let (code, result, stderr) = ork(ws, &["plan", "wait", id, "--timeout", "90"]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done", "{result:#}");
+    result["data"]["plan"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_order_retried_with_more_context_finishes_the_plan() {
+    // f's first job writes the wrong thing; its second, the right one.
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n").then(writes("src/f.txt", "FFF\n")),
+        writes("src/g.txt", "GGG\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [
+            order("f", "grunt", "src/f.txt", "FFF", &[]),
+            order("g", "b", "src/g.txt", "GGG", &["f"]),
+        ]}),
+    )
+    .await;
+
+    // wait says it waits for you; status says what to do.
+    let (code, result, _) = ork(&ws, &["plan", "wait", &id]).await;
+    assert_eq!((code, result["status"].as_str()), (3, Some("waiting")));
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 3);
+    assert!(out.stdout.contains("failed_checks"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains(&format!("ork plan retry {id} f")),
+        "{}",
+        out.stdout
+    );
+
+    let (code, _, stderr) = ork(&ws, &["plan", "retry", &id, "f", "--context", "Write FFF"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, &id).await;
+
+    let f = &state["orders"][0];
+    assert_eq!(f["status"], "merged");
+    let jobs = f["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{f}");
+    let second = orkestr8r::jobs::JobStore::new(&ws.repo)
+        .load_order(jobs[1].as_str().unwrap())
+        .unwrap();
+    assert!(
+        second.context.unwrap_or_default().contains("Write FFF"),
+        "the retry's context"
+    );
+    assert_eq!(state["orders"][1]["status"], "merged");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_an_order_drops_what_needs_it_and_the_plan_finishes() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n"),
+        writes("src/g.txt", "GGG\n"),
+        writes("src/h.txt", "HHH\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [
+            order("f", "grunt", "src/f.txt", "FFF", &[]),
+            order("g", "b", "src/g.txt", "GGG", &["f"]),
+            order("h", "c", "src/h.txt", "HHH", &[]),
+        ]}),
+    )
+    .await;
+
+    let (code, result, stderr) = ork(&ws, &["plan", "drop", &id, "f"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(result["data"]["dropped"], json!(["f", "g"]));
+    let state = wait_done(&ws, &id).await;
+
+    let statuses: Vec<&str> = state["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["dropped", "dropped", "merged"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_order_can_be_what_a_retry_needs() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n").then(writes("src/f.txt", "FFF\n")),
+        writes("src/fix.txt", "XXX\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [order("f", "grunt", "src/f.txt", "FFF", &[])] }),
+    )
+    .await;
+    let fix = ws.dir().join("fix.json");
+    std::fs::write(
+        &fix,
+        order("fix", "b", "src/fix.txt", "XXX", &[]).to_string(),
+    )
+    .unwrap();
+
+    let (code, _, stderr) = ork(&ws, &["plan", "add", &id, fix.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "f", "--needs", "fix"]).await;
+    assert_eq!(code, 0, "{result:#}");
+    wait_done(&ws, &id).await;
+
+    // f's second job started after fix merged: fix's work is in its base.
+    let events: Vec<Value> = json_lines(
+        &std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/events.jsonl"))).unwrap(),
+    );
+    let fix_merged = at(&events, |e| e["event"] == "merge" && e["order"] == "fix");
+    let f_again = events
+        .iter()
+        .rposition(order_event("f", "running"))
+        .unwrap();
+    assert!(f_again > fix_merged, "{events:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_move_is_refused_at_once() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/f.txt", "nope\n")]).await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [order("f", "grunt", "src/f.txt", "FFF", &[])] }),
+    )
+    .await;
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "f", "--needs", "nothing"]).await;
+    assert_eq!(code, 1);
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("isn't an order in the plan"), "{result:#}");
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "nope"]).await;
+    assert_eq!(code, 1);
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("has no order nope"), "{result:#}");
+    // Nothing was sent: the plan still waits.
+    let (code, _, _) = ork(&ws, &["plan", "wait", &id]).await;
+    assert_eq!(code, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_stops_a_running_plan() {
+    // The grunt takes its time: the plan is running when it's cancelled.
+    let (ws, _servers) = plan_workspace(vec![
+        Script::new()
+            .delay(60_000)
+            .then(writes("src/a.txt", "AAA\n")),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] }),
+        &["--detach"],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Until its order runs.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (_, result, _) = ork(&ws, &["plan", "status", &id]).await;
+        if result["data"]["plan"]["orders"][0]["status"] == "running" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{result:#}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    let (code, result, stderr) = ork(&ws, &["plan", "cancel", &id]).await;
+
+    assert_eq!(code, 1, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "error");
+    assert_eq!(result["data"]["plan"]["reason"], "cancelled");
+}
