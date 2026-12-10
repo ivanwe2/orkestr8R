@@ -37,7 +37,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 |---|---|---|
 | **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | shipped in v0.5 |
 | **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. | #143 |
-| **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | v0.6 |
+| **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | v0.6 (docs/plan-v0.6.md) |
 | **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.7, #31 |
 
 ### 2026-12-06
@@ -121,9 +121,9 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | `ork stats` minutes mix the model's time with the checks' (parallel jobs queue for one cargo lock) | Built in the v0.5 dogfood (Qwen4 Max's, in the native Linux sandbox): `ork stats` has a `checks min` column, `avg_check_minutes` in the JSON. | shipped in v0.5 |
 | The grunt rereads files whose output was stubbed, and never writes (DeepSeek on #86: 98 calls, no edit) | Built (v0.3 T08): one nudge after the second reread of a stubbed file, a `reread_nudge` warning, and the guide's advice on `context_tokens` for cloud roles. | #99 |
 | **The grunt reads for 30+ turns without writing** (v0.5: a 35B model on T06 read tests for 29 turns after writing correct code; on T07's tests, 37 turns of grep, stopped by `repeating`; Qwen4 Max did that order first try) | Built in the v0.5 dogfood (the 35B twin's, in docker mode, a stacked fix on top): one nudge after 12 turns with no `write_file` or `edit_file` in an order that can write, and a `write_nudge` warning. Left: a nudge to finish once the checks pass. | #152 |
-| **Don't escalate when the failing checks failed on the base commit too** (the v0.5 dogfood: $0.55 of $0.75 went on climbs into environment failures) | Skip the climb when every failing check is in `failing_before`, and say why. | #161 |
-| **`edit_file` could show the closest lines** when `old` isn't found (the v0.5 dogfood: 25 turns on one wrapped line) | A few lines most like `old`, with their numbers. | #163 |
-| **Apply a stack whose last job passed** without `--force` on its failed parent (the v0.5 dogfood: yvjk, then 8qqx) | The child carries the parent's work and passed on all of it. | #164 |
+| **Don't escalate when the failing checks failed on the base commit too** (the v0.5 dogfood: $0.55 of $0.75 went on climbs into environment failures) | Skip the climb when every failing check is in `failing_before`, and say why. | #161, v0.6 T10 |
+| **`edit_file` could show the closest lines** when `old` isn't found (the v0.5 dogfood: 25 turns on one wrapped line) | A few lines most like `old`, with their numbers. | #163, v0.6 T11 |
+| **Apply a stack whose last job passed** without `--force` on its failed parent (the v0.5 dogfood: yvjk, then 8qqx) | The child carries the parent's work and passed on all of it. | #164, v0.6 T12 |
 | Warn about unknown config keys (a typo in `max_cost` means no budget, silently) | Warnings, not errors: an older ork must still read a newer config. Built through ork (Qwen4 Max's, the best of four on an open order); "did you mean" for near misses is left. | #88 |
 
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead

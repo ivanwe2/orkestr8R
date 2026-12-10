@@ -2,6 +2,25 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-10
+
+The v0.6 plan (docs/plan-v0.6.md), from Ivan's answers:
+- **v0.6 is plans and the merge queue** (Ivan: "a must"), with the queue for loose jobs
+  (`ork apply A B C`), the waiting pause, verifiers, and #161, #163, #164 from the v0.5 dogfood.
+- **Plans are JSON**, an order's fields plus `id` and `needs` (Ivan: "JSON only"). This settles the
+  open question "Plan format: YAML or JSON?".
+- **A broken merge holds the order for the chief** (Ivan: "stop it, ask the chief"): a conflict,
+  plan checks that break after the merge, a failed order that didn't climb, a verifier's finding.
+  Orders that don't need it go on; fixer orders started by ork are later.
+- **One squash commit per order on the plan's branch `ork/p-<id>`**, the plan's checks after each
+  merge in a worktree of that branch; undoing a merge is a reset.
+- **Write scopes that may overlap never run side by side**, by a conservative test of the globs'
+  literal prefixes.
+- **A plan's state is a file**, so a dead plan process resumes from it (`--resume`).
+- **The waiting pause resumes the conversation** from the transcript; **a verifier's finding is a
+  failing test**, by another model when the pool has one.
+- **The sandbox stays off by default**: the v0.5 dogfood showed each mode needs settings per repo.
+
 ## 2026-12-09
 
 What building v0.5 settled so far (T01, T02, T06):
@@ -484,7 +503,7 @@ After v0.2.0 ([docs/dogfood/v0.3.md](dogfood/v0.3.md)):
 
 ## Open questions
 
-- **Plan format** (iteration 3): YAML or JSON?
+- ~~**Plan format** (iteration 3): YAML or JSON?~~ Settled 2026-12-10: JSON (docs/plan-v0.6.md).
 - **Models.** Which small model for goblins, and does it fit beside the grunt on 2× 16 GB, or swap
   through llama-swap?
 - **The orc names.** Does goblin / grunt / mercenary stay in the config, or only in the UI and docs?
