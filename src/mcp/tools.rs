@@ -258,7 +258,8 @@ impl OrkServer {
     #[tool]
     async fn ork_apply(&self, Parameters(args): Parameters<ApplyArgs>) -> CallToolResult {
         let apply_args = jobs::ApplyArgs {
-            job: args.job,
+            jobs: vec![args.job],
+            checks: Vec::new(),
             squash: matches!(args.mode, Some(ApplyMode::Squash)),
             patch: matches!(args.mode, Some(ApplyMode::Patch)),
             force: args.force,

@@ -195,7 +195,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   work (the default when your checkout is dirty: the job sees what you haven't committed yet), its
   changes land as uncommitted changes in your working tree, yours kept, for you to review and
   commit. It refuses, naming the files, when they've changed since the job started.
-  `--force` applies a `failed_checks` or `gave_up` job.
+  `--force` applies a `failed_checks` or `gave_up` job. `ork apply A B C` lands several finished
+  jobs through the merge queue: one at a time, each job's checks (and every `--check CMD`) after
+  its merge; the first that conflicts or breaks stops it, and what merged before lands.
 - `ork discard JOB…`: drop the job's worktree and branch (a job still going is cancelled first).
   It takes several ids: the losers of a comparison go in one go. Every id is checked first, so a
   bad one drops nothing.

@@ -3,6 +3,7 @@
 //! `cargo test --all-features --test it output::`.
 
 mod agents;
+mod apply;
 mod ask;
 mod background;
 mod cargo_target;
