@@ -22,8 +22,9 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.5 is planned: work from docs/plan-v0.5.md (the sandbox). v0.4.0 is released
-(docs/plan-v0.4.md; earlier: docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md).**
+**v0.5.0 is released (docs/plan-v0.5.md, the sandbox; earlier: docs/plan-v0.4.md,
+docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md). v0.6 isn't planned yet: plans and a merge
+queue (theme B, a must for Ivan), then the war room; plan it with Ivan first.**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.
