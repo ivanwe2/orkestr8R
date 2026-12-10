@@ -28,7 +28,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
-                                           the scoreboard: per model (or role) and kind, how often its jobs pass and land;
+                                           the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
+                                           minutes its jobs and their checks took;
                                            the tokens each model has read and written (every job with a report, errors too,
                                            and every `ork ask`, kept in `.ork/asks.jsonl`), local and cloud added up apart;
                                            and what delegating saved the chief (an estimate: the applied jobs' tokens against

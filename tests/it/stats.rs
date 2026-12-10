@@ -2,7 +2,7 @@ use chrono::{DateTime, Duration, Utc};
 use orkestr8r::config::ChiefConfig;
 use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::{AskRecord, JobState};
-use orkestr8r::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
+use orkestr8r::orders::{CheckResult, JobStatus, Order, OrderMode, Report, TokenCount};
 use orkestr8r::stats::{
     GroupBy, JobRecord, JobStats, Ledger, Mark, ModelKey, Place, Saved, Scoreboard, TokenTotals,
     money, saved,
@@ -1020,6 +1020,30 @@ fn reports_with_no_duration_are_left_out_of_the_average() {
     let board = Scoreboard::from_jobs(&[old, timed], GroupBy::Model, None);
 
     assert_eq!(board.rows[0].n, 2);
+    assert_eq!(board.rows[0].avg_minutes, Some(10.0));
+}
+
+#[test]
+fn the_checks_time_is_averaged_apart() {
+    // Jobs queue behind one cargo lock: the job's minutes mix the model's time with the checks'.
+    let mut a = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+    a.report.as_mut().unwrap().checks = vec![CheckResult {
+        cmd: "cargo test".into(),
+        exit: 0,
+        seconds: 120.0,
+        tail: String::new(),
+    }];
+    let mut b = job("m", Some("fix"), JobStatus::Passed, 0, JobStatus::Applied);
+    b.report.as_mut().unwrap().checks = vec![CheckResult {
+        cmd: "cargo test".into(),
+        exit: 0,
+        seconds: 60.0,
+        tail: String::new(),
+    }];
+
+    let board = Scoreboard::from_jobs(&[a, b], GroupBy::Model, None);
+
+    assert_eq!(board.rows[0].avg_check_minutes, Some(1.5));
     assert_eq!(board.rows[0].avg_minutes, Some(10.0));
 }
 
