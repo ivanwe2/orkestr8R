@@ -108,13 +108,13 @@ pub struct OrderArg {
 pub struct AddArgs {
     /// The plan id (p-…)
     pub plan: String,
-    /// The order (JSON: an order with its `id` and `needs`, as in a plan)
+    /// The order (JSON: an order with its `id` and `needs`, as in a plan); `-` reads stdin
     pub file: PathBuf,
 }
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// The plan file (JSON, see docs/cli.md)
+    /// The plan file (JSON, see docs/cli.md); `-` reads stdin
     #[arg(required_unless_present = "resume", conflicts_with = "resume")]
     pub file: Option<PathBuf>,
     /// Run it in the background: this returns its id at once
@@ -133,7 +133,7 @@ pub struct WorkArgs {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// The plan file (JSON, see docs/cli.md)
+    /// The plan file (JSON, see docs/cli.md); `-` reads stdin
     pub file: PathBuf,
 }
 
@@ -153,6 +153,19 @@ pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResu
     }
 }
 
+/// A file's text, from where the command runs, or stdin for `-` (no quoting, no temp file: what
+/// the MCP tools and PowerShell need).
+fn read_input(ctx: &CliContext, file: &Path, what: &str) -> anyhow::Result<String> {
+    if file.as_os_str() == "-" {
+        return ctx
+            .stdin
+            .read_all()
+            .with_context(|| format!("reading {what} from stdin"));
+    }
+    let path = ctx.cwd.join(file);
+    std::fs::read_to_string(&path).with_context(|| format!("{}: can't read {what}", path.display()))
+}
+
 /// The plan in `file`, checked: every problem at once, as `ork plan check` says them.
 fn read_checked(
     ctx: &CliContext,
@@ -160,8 +173,7 @@ fn read_checked(
     root: &Path,
     config: &OrkConfig,
 ) -> anyhow::Result<Plan> {
-    let text = std::fs::read_to_string(file)
-        .with_context(|| format!("{}: can't read the plan", file.display()))?;
+    let text = read_input(ctx, file, "the plan")?;
     let plan: Plan = serde_json::from_str(&text)
         .with_context(|| format!("{}: the plan isn't valid JSON", file.display()))?;
     let policy = CommandPolicy::new(&config.allow_commands);
@@ -213,7 +225,7 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
 
 /// `ork plan run`: a new plan from a file (checked first), or `--resume ID`; here (it waits, like
 /// `ork run`) or in its own background process (`--detach`).
-async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
+pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
     let root = git.repo_root(&ctx.cwd).await?;
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
@@ -373,7 +385,7 @@ fn stale_hint(id: &str) -> String {
 
 /// `ork plan status`: the plan, each order (its last job, minutes, cost), and for each held order
 /// why and what to do.
-async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
+pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let state = plans.load(&args.plan)?;
     let plan = plans.load_plan(&args.plan)?;
@@ -450,7 +462,7 @@ async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResu
 
 /// `ork plan wait`: until the plan isn't running any more. A plan whose process is gone is an
 /// error, with the way to carry on.
-async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandResult> {
+pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandResult> {
     let (_, _, plans) = open(ctx).await?;
     let deadline = args
         .timeout
@@ -537,7 +549,7 @@ fn check_changed(ctx: &CliContext, root: &Path, plan: &Plan) -> anyhow::Result<(
     Ok(())
 }
 
-async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
+pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
     let status = state
@@ -585,7 +597,7 @@ async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResul
     ))
 }
 
-async fn drop_order(ctx: &CliContext, args: OrderArg) -> anyhow::Result<CommandResult> {
+pub async fn drop_order(ctx: &CliContext, args: OrderArg) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (plan, state) = for_a_move(&plans, &args.plan)?;
     match state.order(&args.order).map(|o| o.status) {
@@ -619,11 +631,10 @@ async fn drop_order(ctx: &CliContext, args: OrderArg) -> anyhow::Result<CommandR
     ))
 }
 
-async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResult> {
+pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
-    let text = std::fs::read_to_string(&args.file)
-        .with_context(|| format!("{}: can't read the order", args.file.display()))?;
+    let text = read_input(ctx, &args.file, "the order")?;
     let order: PlanOrder = serde_json::from_str(&text)
         .with_context(|| format!("{}: the order isn't valid JSON", args.file.display()))?;
     for need in &order.needs {
@@ -654,7 +665,7 @@ async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResult> {
 
 /// `ork plan cancel`: its process stops it (its running jobs too); with no process, it's marked
 /// here.
-async fn cancel(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
+pub async fn cancel(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let state = plans.load(&args.plan)?;
     if !matches!(state.status, PlanStatus::Running | PlanStatus::Waiting) {
@@ -703,7 +714,7 @@ async fn cancel(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResu
 /// `ork plan apply`: the plan's branch lands on yours as a job's would (a merge, `--squash`, or
 /// `--patch`; from a `worktree` base, as uncommitted changes). Then the plan and the jobs whose work
 /// it carries are `applied`, the other attempts `discarded`, and every worktree and branch goes.
-async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<CommandResult> {
+pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<CommandResult> {
     let (git, root, plans) = open(ctx).await?;
     let id = args.plan.as_str();
     let mut state = plans.load(id)?;
@@ -853,7 +864,7 @@ async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<CommandR
 }
 
 /// `ork plan discard`: stopped if it runs, then its jobs, its merge worktree and its branch go.
-async fn discard(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
+pub async fn discard(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
     let (git, root, plans) = open(ctx).await?;
     let id = args.plan.as_str();
     let state = plans.load(id)?;
