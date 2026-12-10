@@ -305,6 +305,13 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
             state.id
         );
     }
+    if let Some(plan) = &state.plan {
+        bail!(
+            "job {} runs order {} of plan {plan}: it lands with the plan (its branch ork/{plan})",
+            state.id,
+            state.plan_order.as_deref().unwrap_or("?")
+        );
+    }
     match state.status {
         JobStatus::Passed => {}
         JobStatus::FailedChecks | JobStatus::GaveUp if args.force => {}

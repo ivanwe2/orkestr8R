@@ -125,6 +125,37 @@ pub enum OrkEvent {
         seconds: f64,
         tail: String,
     },
+    /// A plan started (v0.6): its orders, the branch they're merged into, what it starts from.
+    Plan {
+        plan: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        orders: Vec<String>,
+        branch: String,
+        base: String,
+    },
+    /// One of a plan's orders moved: its status, its job, and why when it's held.
+    Order {
+        plan: String,
+        order: String,
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// An order's job was merged into the plan's branch and the plan's checks ran on the result
+    /// (`ok`); a conflict or a failed check undid it.
+    Merge {
+        plan: String,
+        order: String,
+        job: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+        #[serde(default)]
+        checks: Vec<crate::orders::CheckResult>,
+        ok: bool,
+    },
     Warning {
         code: String,
         message: String,
@@ -436,6 +467,51 @@ impl EventSink for HumanSink {
                 format!("  setup ✓ {cmd}  {seconds:.1}s")
             } else {
                 format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
+            }),
+            OrkEvent::Plan {
+                plan,
+                name,
+                orders,
+                branch,
+                ..
+            } => Some(format!(
+                "ork plan {plan}{}: {} orders, merged into {branch}",
+                name.as_ref().map(|n| format!(" ({n})")).unwrap_or_default(),
+                orders.len()
+            )),
+            OrkEvent::Order {
+                order,
+                status,
+                job,
+                reason,
+                ..
+            } => Some(format!(
+                "  {order}: {status}{}{}",
+                job.as_ref()
+                    .map(|j| format!(" (job {j})"))
+                    .unwrap_or_default(),
+                reason
+                    .as_ref()
+                    .map(|r| format!(": {r}"))
+                    .unwrap_or_default()
+            )),
+            OrkEvent::Merge {
+                order,
+                commit,
+                checks,
+                ok,
+                ..
+            } => Some(match (ok, commit) {
+                (true, Some(commit)) => format!(
+                    "  merged {order} as {}{}",
+                    &commit[..commit.len().min(10)],
+                    if checks.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", plan checks ✓ ({})", checks.len())
+                    }
+                ),
+                _ => format!("  merge of {order} undone"),
             }),
             OrkEvent::Warning { code, message } => Some(format!("  warning {code}: {message}")),
             OrkEvent::Result {

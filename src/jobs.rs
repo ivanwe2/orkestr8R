@@ -89,6 +89,11 @@ pub struct JobState {
     /// The sandbox its commands ran in (v0.5): `native` or `docker`; `None` without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// The plan it runs an order of (v0.6), and that order's id: it lands with the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_order: Option<String>,
 }
 
 /// What a job started from, which decides how it lands (`ork apply`).
@@ -218,6 +223,8 @@ impl JobStore {
             escalated_to: None,
             routed: None,
             sandbox: None,
+            plan: None,
+            plan_order: None,
             id,
         };
         write_atomic(&paths.state, &serde_json::to_vec_pretty(&state)?)?;
@@ -402,6 +409,14 @@ impl JobStore {
         write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
     }
 
+    /// Marks the job as a plan's order (v0.6): it lands with the plan.
+    pub fn set_plan(&self, id: &str, plan: &str, order: &str) -> anyhow::Result<()> {
+        let mut state = self.load_raw(id)?;
+        state.plan = Some(plan.to_string());
+        state.plan_order = Some(order.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
+    }
+
     pub fn set_routed(&self, id: &str, reason: &str) -> anyhow::Result<()> {
         let mut state = self.load_raw(id)?;
         state.routed = Some(reason.to_string());
@@ -565,7 +580,7 @@ pub fn known_repos(state_dir: &Path) -> Vec<PathBuf> {
 
 /// Writes the whole file or nothing: into `<file>.tmp`, then a rename over the old one (atomic on
 /// one filesystem). A crash mid-write leaves the old file whole and a stray `.tmp` behind.
-fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

@@ -1,0 +1,461 @@
+//! The scheduler (v0.6 T03): runs a plan. It starts each order as a job once what it needs has
+//! merged, merges each passed job into the plan's branch through the merge queue (src/merge.rs),
+//! with the plan's checks after each merge, and holds an order for the chief when something breaks.
+//!
+//! - **A state machine on disk.** Each order is `pending` → `running` → `merging` → `merged`, or
+//!   `held` (with why). After every step the plan's `state.json` is written. The process can die
+//!   anywhere and lose nothing: `ork plan run --resume` reads the file and carries on. Jobs keep
+//!   their own files; a job that ended while nobody watched is handled as if just seen.
+//! - **Polling, not a daemon.** The loop looks at its jobs' state files twice a second. Jobs are
+//!   the v0.2 background workers (`ork __work`); the plan process only starts them and reads how
+//!   they ended, the same way `ork wait` does. Files are the only thing the processes share.
+//! - **Jobs start from the plan branch's tip.** An order that needs another starts after that one
+//!   merged, so its job sees the work it needs, checked together with everything before it.
+//! - **Scopes that may overlap wait, rather than conflict.** Two orders whose `write_scope`s may
+//!   touch the same file don't run side by side: the second starts from the first's merge. A
+//!   conflict would cost a whole job; waiting costs only time.
+//! - **The servers decide how many run.** Every order that's ready starts as a job; the v0.2 queue
+//!   (one slot per local server by default) decides when each really runs, and routing (v0.4)
+//!   spreads them over free roles.
+//! - **Broken work is held, not fixed.** A failed job (after its escalation ladder), a conflict, or
+//!   plan checks that break after the merge hold that order (Ivan: "stop it, ask the chief"). The
+//!   orders that don't need it go on; when nothing else can move the plan is `waiting` (exit 3).
+
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::bail;
+use tokio_util::sync::CancellationToken;
+
+use crate::checks::CheckRunner;
+use crate::config::OrkConfig;
+use crate::env::Env;
+use crate::events::{EventSink, FileSink, OrkEvent};
+use crate::git::Git;
+use crate::jobs::{Base, JobStore};
+use crate::merge::{Merge, MergeQueue};
+use crate::model::ModelClient;
+use crate::orders::JobStatus;
+use crate::plans::{
+    OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, scopes_may_overlap,
+};
+use crate::process::{CommandPolicy, ProcessRunner};
+use crate::text;
+
+/// How often the loop looks at its jobs when nothing moved.
+const TICK: Duration = Duration::from_millis(500);
+/// The heartbeat, every this many ticks (10 s).
+const BEAT_EVERY: u32 = 20;
+
+/// The orders that may start now, in the plan's order: `pending` or `ready`, everything they need
+/// `merged`, and no running or merging order (nor one picked before them here) whose scope may
+/// overlap theirs.
+pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
+    let status = |id: &str| state.order(id).map(|o| o.status);
+    let busy: Vec<&[String]> = plan
+        .orders
+        .iter()
+        .filter(|o| {
+            matches!(
+                status(&o.id),
+                Some(OrderStatus::Running | OrderStatus::Merging)
+            )
+        })
+        .map(|o| o.order.write_scope.as_slice())
+        .collect();
+    let mut taken = busy;
+    let mut out = Vec::new();
+    for o in &plan.orders {
+        if !matches!(
+            status(&o.id),
+            Some(OrderStatus::Pending | OrderStatus::Ready)
+        ) || !o
+            .needs
+            .iter()
+            .all(|need| status(need) == Some(OrderStatus::Merged))
+        {
+            continue;
+        }
+        if taken
+            .iter()
+            .any(|scope| scopes_may_overlap(scope, &o.order.write_scope))
+        {
+            continue;
+        }
+        taken.push(&o.order.write_scope);
+        out.push(o);
+    }
+    out
+}
+
+/// Runs plan `id` until nothing can move: `done`, `waiting` (something is held), or `error`
+/// (cancelled, or the plan itself failed). The caller holds the plan's lock.
+pub async fn run(
+    root: &Path,
+    id: &str,
+    config: &OrkConfig,
+    env: &Env,
+    events: &dyn EventSink,
+    cancel: &CancellationToken,
+) -> anyhow::Result<PlanState> {
+    let plans = PlanStore::new(root);
+    let jobs = JobStore::new(root);
+    let plan = plans.load_plan(id)?;
+    let mut state = plans.load(id)?;
+    let paths = plans.paths(id);
+    let git = Git::new(ProcessRunner::new(env.clone()));
+    let mut queue =
+        MergeQueue::open(&git, root, &state.branch, &state.base_sha, &paths.merge).await?;
+
+    // The plan's checks run in the merge worktree the way a job's checks run in its worktree:
+    // its links, its own build cache, the sandbox (they run the grunts' code).
+    let (links, _) = crate::worktree::make(root, &paths.merge, &config.worktree.link);
+    let mut process = crate::worktree::job_runner(env, &paths.merge, config);
+    let sandbox = crate::sandbox::prepare(config, env, root, &paths.merge, &paths.dir)?;
+    let finish = sandbox.as_ref().map(|sandbox| {
+        let cache = crate::worktree::cargo_target(env, &paths.merge);
+        crate::sandbox::Finish::new(sandbox, &paths.merge, cache)
+    });
+    if let Some(sandbox) = &sandbox {
+        process = process.with_sandbox(sandbox.clone());
+    }
+    let runner = CheckRunner::new(
+        CommandPolicy::new(&config.allow_commands),
+        process,
+        Duration::from_secs(config.defaults.check_timeout_seconds),
+    );
+
+    // A merge a stopped process never saw through may not have been checked: back to the tip
+    // before it, and the order's job is merged again.
+    for o in &mut state.orders {
+        if o.status == OrderStatus::Merging {
+            if let Some(before) = o.tip_before.take() {
+                queue.reset_to(&before).await?;
+            }
+            o.status = OrderStatus::Running;
+        }
+    }
+    state.status = PlanStatus::Running;
+    state.reason = None;
+    state.finished_at = None;
+    plans.save(&mut state)?;
+    plans.clear_cancel(id);
+
+    let mut tick: u32 = 0;
+    let end = loop {
+        if cancel.is_cancelled() || plans.cancel_requested(id) {
+            // Its running jobs stop too; their work stays on their branches.
+            for o in &state.orders {
+                if o.status == OrderStatus::Running
+                    && let Some(job) = &o.job
+                    && let Ok((last, _)) = jobs.last_rung(job)
+                {
+                    let _ = jobs.request_cancel(&last);
+                }
+            }
+            break (PlanStatus::Error, Some("cancelled".to_string()));
+        }
+        if tick.is_multiple_of(BEAT_EVERY) {
+            plans.beat(id)?;
+        }
+        tick = tick.wrapping_add(1);
+        let mut moved = false;
+
+        // 1. Orders whose jobs ended: merged, or held.
+        for i in 0..state.orders.len() {
+            if state.orders[i].status != OrderStatus::Running {
+                continue;
+            }
+            let Some(first) = state.orders[i].job.clone() else {
+                continue;
+            };
+            // An escalation's ladder: the last rung is the job that counts.
+            let (last, _) = jobs.last_rung(&first)?;
+            let job = jobs.load(&last)?;
+            if job.status.is_live() {
+                continue;
+            }
+            moved = true;
+            let order_id = state.orders[i].id.clone();
+            if job.status != JobStatus::Passed {
+                let reason = match job.status {
+                    JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error => {
+                        job.status.as_str().to_string()
+                    }
+                    other => format!("error: its job is {}", other.as_str()),
+                };
+                hold(&mut state, &order_id, &reason, job.reason.clone());
+                plans.save(&mut state)?;
+                emit_order(events, &state, &order_id);
+                continue;
+            }
+            // Merging: the tip before goes in the state first, so a crash mid-merge is undone.
+            let before = queue.tip().await?;
+            if let Some(o) = state.order_mut(&order_id) {
+                o.status = OrderStatus::Merging;
+                o.tip_before = Some(before);
+            }
+            plans.save(&mut state)?;
+            emit_order(events, &state, &order_id);
+            let goal = plan
+                .orders
+                .iter()
+                .find(|o| o.id == order_id)
+                .map(|o| o.order.goal.as_str())
+                .unwrap_or_default();
+            let message = format!(
+                "{order_id}: {}",
+                text::ellipsize(goal.lines().next().unwrap_or_default().trim(), 72)
+            );
+            let merged = queue
+                .merge(&job.branch, &message, &plan.checks, &runner, events, cancel)
+                .await;
+            let (ok, commit, checks) = match merged {
+                Ok(Merge::Merged { commit, checks }) => {
+                    if let Some(o) = state.order_mut(&order_id) {
+                        o.status = OrderStatus::Merged;
+                        o.commit = Some(commit.clone());
+                    }
+                    (true, Some(commit), checks)
+                }
+                Ok(Merge::Conflict { files }) => {
+                    hold(
+                        &mut state,
+                        &order_id,
+                        "conflict",
+                        Some(format!("conflicts in {}", files.join(", "))),
+                    );
+                    (false, None, Vec::new())
+                }
+                Ok(Merge::ChecksFailed { checks, failure }) => {
+                    hold(
+                        &mut state,
+                        &order_id,
+                        "plan_checks",
+                        Some(format!(
+                            "{} exited {} after the merge:\n{}",
+                            failure.cmd, failure.exit, failure.output
+                        )),
+                    );
+                    (false, None, checks)
+                }
+                Err(err) if cancel.is_cancelled() => return Err(err),
+                Err(err) => {
+                    hold(&mut state, &order_id, "error", Some(format!("{err:#}")));
+                    (false, None, Vec::new())
+                }
+            };
+            if let Some(o) = state.order_mut(&order_id) {
+                o.tip_before = None;
+            }
+            plans.save(&mut state)?;
+            events.emit(&OrkEvent::Merge {
+                plan: id.to_string(),
+                order: order_id.clone(),
+                job: job.id.clone(),
+                commit,
+                checks,
+                ok,
+            });
+            emit_order(events, &state, &order_id);
+        }
+
+        // 2. Orders that can start now, from the branch as it is.
+        let tip = queue.tip().await?;
+        let starting: Vec<&PlanOrder> = ready(&plan, &state);
+        for o in starting {
+            moved = true;
+            match start_order(root, &git, &jobs, config, env, id, o, &tip, events).await {
+                Ok(job) => {
+                    if let Some(s) = state.order_mut(&o.id) {
+                        s.status = OrderStatus::Running;
+                        s.job = Some(job.clone());
+                        s.jobs.push(job);
+                    }
+                }
+                Err(err) => hold(&mut state, &o.id, "error", Some(format!("{err:#}"))),
+            }
+            plans.save(&mut state)?;
+            emit_order(events, &state, &o.id);
+        }
+        // Their needs merged, but a running order's scope may overlap: `ready`, waiting for it.
+        for o in &plan.orders {
+            let needs_met = o
+                .needs
+                .iter()
+                .all(|need| state.order(need).map(|s| s.status) == Some(OrderStatus::Merged));
+            if needs_met
+                && let Some(s) = state.order_mut(&o.id)
+                && s.status == OrderStatus::Pending
+            {
+                s.status = OrderStatus::Ready;
+                plans.save(&mut state)?;
+                emit_order(events, &state, &o.id);
+            }
+        }
+
+        // 3. The end: everything merged (or dropped), or nothing left that can move.
+        if state
+            .orders
+            .iter()
+            .all(|o| matches!(o.status, OrderStatus::Merged | OrderStatus::Dropped))
+        {
+            break (PlanStatus::Done, None);
+        }
+        if !state.orders.iter().any(|o| {
+            matches!(
+                o.status,
+                OrderStatus::Running | OrderStatus::Merging | OrderStatus::Ready
+            )
+        }) {
+            let held: Vec<&str> = state
+                .orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Held)
+                .map(|o| o.id.as_str())
+                .collect();
+            break (
+                PlanStatus::Waiting,
+                Some(format!("held: {}", held.join(", "))),
+            );
+        }
+        if !moved {
+            tokio::select! {
+                _ = cancel.cancelled() => {}
+                _ = tokio::time::sleep(TICK) => {}
+            }
+        }
+    };
+
+    state.status = end.0;
+    state.reason = end.1;
+    if state.status != PlanStatus::Running {
+        state.finished_at = Some(chrono::Utc::now());
+    }
+    plans.save(&mut state)?;
+    // Done: the merge worktree goes (the branch is what lands). Waiting: it stays, for a retry.
+    if let Some(finish) = finish {
+        for problem in finish.close() {
+            events.emit(&OrkEvent::Warning {
+                code: "sandbox_cleanup".into(),
+                message: problem,
+            });
+        }
+    }
+    if state.status == PlanStatus::Done {
+        crate::worktree::unlink(&paths.merge, &links);
+        if let Err(err) = queue.close().await {
+            events.emit(&OrkEvent::Warning {
+                code: "worktree_left".into(),
+                message: format!("the plan's merge worktree couldn't be removed: {err:#}"),
+            });
+        }
+    }
+    Ok(state)
+}
+
+/// Holds `order` for the chief.
+fn hold(state: &mut PlanState, order: &str, reason: &str, detail: Option<String>) {
+    if let Some(o) = state.order_mut(order) {
+        o.status = OrderStatus::Held;
+        o.reason = Some(reason.to_string());
+        o.detail = detail;
+    }
+}
+
+fn emit_order(events: &dyn EventSink, state: &PlanState, order: &str) {
+    if let Some(o) = state.order(order) {
+        events.emit(&OrkEvent::Order {
+            plan: state.id.clone(),
+            order: o.id.clone(),
+            status: o.status.as_str().to_string(),
+            job: o.job.clone(),
+            reason: o.reason.clone(),
+        });
+    }
+}
+
+/// Starts order `o` as a background job from `tip`, the way `ork run --detach` starts one: routed
+/// when it names no role (and there's a pool), its worktree, its `start` event, its worker.
+#[allow(clippy::too_many_arguments)]
+async fn start_order(
+    root: &Path,
+    git: &Git,
+    jobs: &JobStore,
+    config: &OrkConfig,
+    env: &Env,
+    plan: &str,
+    o: &PlanOrder,
+    tip: &str,
+    events: &dyn EventSink,
+) -> anyhow::Result<String> {
+    let mut order = o.order.clone();
+    let mut routed = None;
+    if crate::routing::wants_routing(order.role.as_deref()) {
+        if config.routing.pool.is_empty() {
+            order.role = None;
+        } else {
+            let records = crate::routing::known_records(env, Some(root)).await;
+            let decision =
+                crate::routing::decide(config, env, order.kind.as_deref(), &records).await;
+            for (code, message) in decision.warnings {
+                events.emit(&OrkEvent::Warning {
+                    code: code.into(),
+                    message,
+                });
+            }
+            match decision.pick {
+                Some(pick) => {
+                    order.role = Some(pick.role.clone());
+                    routed = Some(pick);
+                }
+                None => bail!(
+                    "{}; name a role in the order",
+                    decision.error.unwrap_or_default()
+                ),
+            }
+        }
+    }
+    let client = ModelClient::for_role(config, order.role_name(), env)?.0;
+    let job = jobs.create_on(
+        &order,
+        tip,
+        Base::Head,
+        None,
+        Some((client.model(), client.server_name())),
+    )?;
+    jobs.set_plan(&job.id, plan, &o.id)?;
+    if let Some(pick) = &routed {
+        jobs.set_routed(&job.id, &pick.reason)?;
+        let _ = crate::routing::claim(config, &pick.role, env, root, &job.id);
+    }
+    if let Err(err) = git
+        .worktree_add(root, &jobs.worktree_path(&job.id), &job.branch, tip)
+        .await
+    {
+        jobs.set_status(&job.id, JobStatus::Error, Some(format!("{err:#}")))?;
+        return Err(err);
+    }
+    let file = FileSink::new(jobs.paths(&job.id).events);
+    file.emit(&OrkEvent::Start {
+        command: "run".into(),
+        job: Some(job.id.clone()),
+        branch: Some(job.branch.clone()),
+        worktree: Some(job.worktree.clone()),
+        role: Some(order.role_name().to_string()),
+        model: Some(client.model().into()),
+        server: Some(client.server_name().into()),
+        base: Some("head".into()),
+    });
+    if let Some(pick) = routed {
+        file.emit(&OrkEvent::Routed {
+            role: pick.role,
+            reason: pick.reason,
+            skipped: pick.skipped,
+        });
+    }
+    if let Some(warning) = crate::work::start_worker(jobs, &job.id, env)? {
+        events.emit(&warning);
+    }
+    Ok(job.id)
+}
