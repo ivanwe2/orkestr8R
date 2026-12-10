@@ -19,7 +19,7 @@ use crate::grunt::{
 };
 use crate::jobs::{JobState, JobStore};
 use crate::model::ModelClient;
-use crate::orders::{JobStatus, Order, OrderMode, Report, TokenCount};
+use crate::orders::{CheckResult, JobStatus, Order, OrderMode, Report, TokenCount};
 use crate::process::CommandPolicy;
 use crate::stats::JobStats;
 use crate::text;
@@ -181,11 +181,26 @@ impl RunService<'_> {
         // Failed checks: were they failing before the grunt touched anything? The failing one was
         // already run on the base commit at its first failure; use what was remembered.
         let mut failing_before = Vec::new();
+        let mut failing_alike = false;
         if status == JobStatus::FailedChecks
             && let Some(failure) = failure
-            && judge.base.get(&failure.cmd) == Some(&true)
+            && let Some(Some(on_base)) = judge.base.get(&failure.cmd)
         {
             failing_before.push(failure.cmd.clone());
+            // Failing as it did on the base though the job changed files: the change made no
+            // difference to it (an environment failure, say), and a stronger model's wouldn't
+            // either. A job that changed nothing may just not have tried: it still climbs.
+            failing_alike = !files_changed.is_empty()
+                && judge
+                    .last
+                    .as_ref()
+                    .and_then(|run| {
+                        run.results
+                            .iter()
+                            .rev()
+                            .find(|r| r.cmd == failure.cmd && r.exit != 0)
+                    })
+                    .is_some_and(|here| crate::checks::alike(on_base, here));
         }
 
         let stats = counted.stats.lock().map(|s| s.clone()).unwrap_or_default();
@@ -211,6 +226,7 @@ impl RunService<'_> {
                 Vec::new()
             },
             failing_before,
+            failing_alike,
             tokens: TokenCount {
                 input: outcome.tokens_in,
                 output: outcome.tokens_out,
@@ -317,8 +333,12 @@ struct BaseRun<'a> {
 }
 
 impl BaseRun<'_> {
-    /// `Ok(true)`: the check fails on the base too; `Ok(false)`: it passes there.
-    async fn run(&self, cmd: &str, cancel: &CancellationToken) -> anyhow::Result<bool> {
+    /// `Some`: the check fails on the base too, and how; `None`: it passes there.
+    async fn run(
+        &self,
+        cmd: &str,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Option<CheckResult>> {
         let dir = self.root.join(".ork").join("baseline").join(self.job_id);
         self.git
             .worktree_add_detached(&self.root, &dir, self.base_sha)
@@ -358,7 +378,12 @@ impl BaseRun<'_> {
         if removed.is_err() && self.sandbox.is_some() {
             crate::sandbox::unlabel(&dir, cache.as_deref());
         }
-        Ok(run?.passed())
+        let run = run?;
+        Ok(if run.passed() {
+            None
+        } else {
+            run.results.last().cloned()
+        })
     }
 }
 
@@ -375,9 +400,9 @@ struct Judge<'a> {
     repairs_used: u32,
     /// The latest round of checks.
     last: Option<CheckRun>,
-    /// What the base-commit run found, per command: `true` when it fails there too. A command is
-    /// run on the base at most once per job.
-    base: HashMap<String, bool>,
+    /// What the base-commit run found, per command: how it fails there too (`None`: it passes).
+    /// A command is run on the base at most once per job.
+    base: HashMap<String, Option<CheckResult>>,
     base_run: BaseRun<'a>,
 }
 
@@ -400,20 +425,21 @@ impl FinishHandler for Judge<'_> {
         // shows at once. It's run at most once per job, and the result is remembered for the
         // report.
         let fails_on_base = if let Some(failure) = run.failure.as_ref() {
-            if let Some(fails) = self.base.get(&failure.cmd).copied() {
-                Some(fails)
+            if let Some(found) = self.base.get(&failure.cmd) {
+                Some(found.is_some())
             } else {
-                let fails = match self.base_run.run(&failure.cmd, &self.cancel).await {
-                    Ok(passed) => !passed,
+                let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
+                    Ok(found) => found,
                     Err(err) => {
                         self.events.emit(&OrkEvent::Warning {
                             code: "baseline_failed".into(),
                             message: format!("couldn't run the check on the base commit: {err:#}"),
                         });
-                        false
+                        None
                     }
                 };
-                self.base.insert(failure.cmd.clone(), fails);
+                let fails = found.is_some();
+                self.base.insert(failure.cmd.clone(), found);
                 if fails {
                     self.events.emit(&OrkEvent::Warning {
                         code: "already_failing".into(),

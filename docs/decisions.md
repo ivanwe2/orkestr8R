@@ -2,6 +2,14 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-11
+
+- **No climb when the job's change made no difference to the failing check** (v0.6 T10, #161;
+  Ivan: "narrow it"). The plan said "when every failing check fails on the base too", but that's
+  how feature orders start (the v0.3 decision). Built: the check fails on the base *the same way*
+  (the exit code and the last 10 lines, words with digits set aside) and the job changed files.
+  A job that changed nothing still climbs.
+
 ## 2026-12-10
 
 The v0.6 plan (docs/plan-v0.6.md), from Ivan's answers:

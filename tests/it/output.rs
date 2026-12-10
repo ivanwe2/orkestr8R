@@ -44,6 +44,7 @@ fn report() -> Report {
         failed_tool_calls: 2,
         files_read: vec![],
         failing_before: vec![],
+        failing_alike: false,
         tokens: TokenCount {
             input: 61_234,
             output: 4_810,

@@ -162,7 +162,97 @@ async fn no_climb_without_escalate() {
     );
 }
 
+/// Changes a file, but not the one the check looks at: the check fails as it does on the base.
+fn beside_the_point() -> Script {
+    Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/notes.rs", "content": "// notes\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "done" }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_climb_when_the_change_made_no_difference_to_the_failing_check() {
+    // The v0.5 dogfood's case (#161): the check fails on the base commit the same way, though the
+    // job changed files: the environment or the check, which a stronger model can't fix.
+    let (ws, _grunt, _merc) = workspace(beside_the_point(), passing()).await;
+
+    let out = run_cli(&run_args(&["--escalate"]), &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(
+        out.code,
+        exit::CHECKS_FAILED,
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    let events = json_lines(&out.stdout);
+    assert!(
+        !events.iter().any(|e| e["event"] == "escalated"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "warning" && e["code"] == "escalation_skipped"),
+        "{}",
+        out.stdout
+    );
+    let job = events.last().unwrap()["job"].as_str().unwrap().to_string();
+    let report = JobStore::new(&ws.repo).load_report(&job).unwrap().unwrap();
+    assert!(report.failing_alike, "{report:?}");
+    assert_eq!(report.failing_before, [CHECK]);
+}
+
 // --- the rule ------------------------------------------------------------------------------------
+
+#[test]
+fn a_change_that_made_no_difference_holds_the_climb_back() {
+    let mut failed = report("failed_checks", None);
+    failed.failing_before = vec![CHECK.to_string()];
+    failed.failing_alike = true;
+    assert_eq!(decide(&order(true, "grunt"), &failed, &config(1), 0), None);
+    // giving up isn't held back by it
+    let mut gave_up = report("gave_up", Some("max_turns"));
+    gave_up.failing_alike = true;
+    assert!(decide(&order(true, "grunt"), &gave_up, &config(1), 0).is_some());
+}
+
+#[test]
+fn two_runs_fail_alike_when_only_numbers_and_names_with_digits_differ() {
+    use orkestr8r::checks::alike;
+    use orkestr8r::orders::CheckResult;
+    let result = |exit: i32, tail: &str| CheckResult {
+        cmd: "cargo fmt --check".into(),
+        exit,
+        seconds: 0.2,
+        tail: tail.into(),
+    };
+    // The dogfood's rustup failure, twice: a random temp file name and a time differ.
+    let base = result(
+        1,
+        "info: syncing channel updates\nerror: could not download to '/usr/local/rustup/tmp/tra3n9z96c43jvj0_file'\nfinished in 0.24s\n",
+    );
+    let job = result(
+        1,
+        "info: syncing channel updates\nerror: could not download to '/usr/local/rustup/tmp/qk1x0p8m2b7c5d4_file'\nfinished in 0.31s\n",
+    );
+    assert!(alike(&base, &job));
+    // A different failing test is a different failure, whatever the counts.
+    let one = result(
+        101,
+        "failures:\n    stats::old_test\ntest result: FAILED. 37 passed; 1 failed\n",
+    );
+    let two = result(
+        101,
+        "failures:\n    stats::new_test\ntest result: FAILED. 37 passed; 1 failed\n",
+    );
+    assert!(!alike(&one, &two));
+    // A different exit code too.
+    assert!(!alike(&base, &result(2, &base.tail)));
+}
 
 fn config(max_escalations: u32) -> OrkConfig {
     serde_json::from_value(json!({

@@ -321,6 +321,10 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 - `failing_before` (left out when empty): when the checks failed, the failing one is run once more
   on the base commit, in a throwaway worktree; it's listed here if it fails there too, so the
   grunt didn't break it. A warning event (`already_failing`) says the same.
+- `failing_alike` (left out when false): the failing check fails on the base commit the same way
+  (the exit code and the last 10 lines, words with digits set aside), though the job changed
+  files: its change made no difference to it, so it's the environment or the check. Such a job
+  doesn't climb (`escalate`); an `escalation_skipped` warning says why.
 - A read-only job's worktree and branch are removed when it ends: `ork apply` and `ork diff`
   refuse it (it changed nothing), and the TUI shows it as answered, not waiting on you.
 
