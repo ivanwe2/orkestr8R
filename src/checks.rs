@@ -41,6 +41,33 @@ pub struct CheckFailure {
     pub output: String,
 }
 
+/// Whether two runs of a check failed the same way: the same exit code and the same last 10
+/// non-empty lines, once every word with a digit in it is set aside (times, counts, process ids,
+/// a temp file's random name: they differ between two runs of the same failure).
+pub fn alike(a: &CheckResult, b: &CheckResult) -> bool {
+    fn norm(tail: &str) -> Vec<String> {
+        let lines: Vec<String> = tail
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                line.split_whitespace()
+                    .map(|word| {
+                        if word.chars().any(|c| c.is_ascii_digit()) {
+                            "#"
+                        } else {
+                            word
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let from = lines.len().saturating_sub(10);
+        lines[from..].to_vec()
+    }
+    a.exit == b.exit && norm(&a.tail) == norm(&b.tail)
+}
+
 #[derive(Debug, Clone)]
 pub struct CheckRunner {
     policy: CommandPolicy,

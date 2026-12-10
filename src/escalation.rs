@@ -16,6 +16,11 @@
 //!   can't tell a broken check from unfinished work, and a wrong climb costs one capped run
 //!   (`max_escalations`, `max_cost`) of a ladder the order opted into; the report's
 //!   `failing_before` still tells the chief.
+//! - **But held back when the job's change made no difference** (#161, v0.6): the failing check
+//!   fails on the base commit *the same way* (exit code and last lines), though the job changed
+//!   files. That's the environment or the check (the v0.5 dogfood: rustup couldn't download with
+//!   the network off, on the base and in the job alike), and a stronger model can't fix it. A
+//!   warning, `escalation_skipped`, says so; the chief can still climb by hand.
 //!
 //! - **By strength, when there's a pool (v0.4).** A role with no `escalate_to` climbs to the
 //!   cheapest role in `routing.pool` that is up and stronger by the Intelligence Index
@@ -58,6 +63,9 @@ fn may_climb(order: &Order, report: &Report, config: &OrkConfig, climbs: u32) ->
         return None;
     }
     if !matches!(report.status, JobStatus::FailedChecks | JobStatus::GaveUp) {
+        return None;
+    }
+    if report.status == JobStatus::FailedChecks && report.failing_alike {
         return None;
     }
     Some(match &report.reason {
@@ -121,6 +129,15 @@ pub async fn climb(
     events: &dyn EventSink,
 ) -> anyhow::Result<Option<String>> {
     let climbs = rungs_below(store, job);
+    if order.escalate && report.status == JobStatus::FailedChecks && report.failing_alike {
+        events.emit(&OrkEvent::Warning {
+            code: "escalation_skipped".into(),
+            message: "the failing check fails on the base commit the same way, though the job \
+                      changed files: the environment or the check, not the model; no climb"
+                .into(),
+        });
+        return Ok(None);
+    }
     let climb = match decide(order, report, config, climbs) {
         Some(climb) => climb,
         // No `escalate_to`: with a pool, a step up in strength (v0.4).

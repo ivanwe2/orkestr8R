@@ -222,6 +222,11 @@ pub struct Report {
     /// Failed checks that fail on the base commit too: the grunt didn't break them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failing_before: Vec<String>,
+    /// The failing check fails on the base commit the same way (the exit code and the last lines),
+    /// though the job changed files: its change made no difference to it, so it's the environment
+    /// or the check, and a stronger model wouldn't fix it either (no climb, #161).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failing_alike: bool,
     pub tokens: TokenCount,
     pub model: String,
     /// The role that ran it (`""` in reports from before roles: `grunt`).

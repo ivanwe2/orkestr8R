@@ -293,6 +293,7 @@ pub(crate) fn job(
         failed_tool_calls: 0,
         files_read: vec![],
         failing_before: vec![],
+        failing_alike: false,
         tokens: TokenCount {
             input: 100,
             output: 50,

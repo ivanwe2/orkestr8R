@@ -54,7 +54,7 @@ The same rules as docs/plan-v0.5.md:
 - [ ] T07 `ork apply A B C`: the merge queue for loose jobs
 - [ ] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
 - [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
-- [ ] T10 No climb when the failing checks fail on the base commit too (#161)
+- [x] T10 No climb when the failing checks fail on the base commit too (#161)
 - [ ] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
 - [ ] T12 Apply a stack whose last job passed (#164)
 - [ ] T13 The dashboard shows plans
@@ -625,14 +625,26 @@ model differs), `src/mcp/` (`ork_verify`), tests, docs/cli.md, the guide.
 
 **Files:** `src/escalation.rs`, `tests/it/escalation.rs`, docs/cli.md.
 
-**Details:** when a job ends `failed_checks` and every failing check is in `failing_before`, it
-doesn't climb. Instead, a warning `escalation_skipped`: "the failing checks fail on the base commit
-too: the environment or the check, not the model". It climbs as before if any failing check isn't
-in `failing_before`.
+**Details** (*changed 2026-12-11, Ivan: "narrow it"*): "fails on the base too" alone can't be the
+rule. A feature order's new test fails on the base by design, so most feature orders would never
+climb; the v0.3 decision in src/escalation.rs says exactly that.
+
+The rule, built so:
+- the job ends `failed_checks`;
+- its failing check fails on the base commit **the same way** (`checks::alike`: the exit code and
+  the last 10 non-empty lines, each word with a digit set aside, so times and random temp names
+  don't count);
+- **and** the job changed files: its change made no difference to it.
+
+Then the report says `failing_alike`, and there's no climb, but an `escalation_skipped` warning.
+A job that changed nothing still climbs (a weak model that didn't try is what the ladder is for).
+The base run now keeps how the check failed (`Option<CheckResult>`), not just whether.
 
 **Tests:**
-- a script whose check fails on the base too doesn't climb, with the warning;
-- one that breaks a check climbs as before.
+- a grunt that changes a file beside the point gets no climb, the warning and `failing_alike`;
+- the climb tests as before (a grunt that changed nothing climbs);
+- `decide` with `failing_alike`, and `alike` on the dogfood's rustup failure twice (alike), two
+  different failing tests (not), and two exit codes (not).
 
 **Acceptance:** `cargo test --all-features --test it -- escalation::`
 
