@@ -127,6 +127,14 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   paid roles. `max_cost` (`--max-cost DOLLARS`): a budget in dollars, from the cost the server
   reports per request; better than tokens for paid roles, where cached input is cheap. A role can
   set its own (`roles.<name>.max_cost`); the order's wins.
+- **In a sandbox** (`sandbox` in the config; `ork doctor` shows it, and so does the `sandbox` event
+  after `start`): the grunt's commands and the checks can write only in the worktree, its temp dir
+  and its build cache, so don't ask for anything that writes elsewhere (a global install, a file
+  in your home). With `sandbox.network: false` they have no network (on Linux not even
+  localhost): a check that downloads or starts a server needs it on. In `docker` mode they run in
+  the image, with its programs, not yours (`ork run` doesn't look for them on your PATH); on
+  Windows the worktree is `/work/<job>` in there, so paths in their output look like that;
+  dependencies come from `worktree.setup`, which has the network.
 
 ## Running it
 

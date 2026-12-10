@@ -29,14 +29,26 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   tighten the list but not loosen it. The same goes for `extra_body`, which is sent with your key.
 - Check job ids and job files before they reach a path or a git argument, and escape control
   characters in everything shown in your terminal.
+- With `sandbox` on (v0.5; off by default), confine the model's commands and the checks. On Linux
+  (Landlock and seccomp) they can write only the job's folders, read only system and toolchain
+  folders and the repo's `.git`, can't use Unix sockets (the Docker socket) or push keystrokes
+  into your terminal, and have no network if you say so. In `docker` mode they see only what's
+  mounted, with `.git` read-only, and nothing outlives a command. On Windows, natively, they
+  can't write outside the job's folders. Git in a job's worktree can't be redirected by the job
+  and runs no hooks.
 
 **It doesn't:**
-- **Sandbox anything.** The command allow-list stops accidents (`git push`, `rm`), not a hostile
-  model: allowed commands have flags that run other programs, and every check runs code the grunt
-  wrote. A process started by a check can do whatever your user account can. That includes reading the secret
-  files the tools refuse: the guard covers the model's tools, not the commands it runs.
+- **Sandbox by default.** Without `sandbox`, the command allow-list stops accidents (`git push`,
+  `rm`), not a hostile model: allowed commands have flags that run other programs, and every check
+  runs code the grunt wrote. A process started by a check can do whatever your user account can.
+  That includes reading the secret files the tools refuse: the guard covers the model's tools, not
+  the commands it runs.
+- **Confine reads or the network on Windows, natively.** The low integrity level stops writes
+  only; use `docker` mode for the rest. Sandboxed jobs on Windows aren't kept apart from each
+  other while they run. `worktree.setup` runs outside the native sandbox (its commands are your
+  config's).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s
   allow-list.
 
-So: use orkestr8R on code whose tests you'd run yourself. OS-level isolation (bubblewrap on Linux)
-is planned for a later release (#20).
+So: turn the sandbox on (`docker` for the most), or use orkestr8R on code whose tests you'd run
+yourself. The native sandbox on macOS is #143.

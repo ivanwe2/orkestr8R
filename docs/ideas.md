@@ -8,6 +8,13 @@ decision goes to docs/decisions.md; when it's planned, to a plan file.
 **Adding one:** a line under its source, with the date. Rejected ideas stay, with the reason, so
 they don't come back without it.
 
+## Shipped in v0.5 (docs/plan-v0.5.md)
+
+The sandbox (#20): Landlock and seccomp on Linux (T02), the low integrity level on Windows (T03),
+docker mode (T04), `ork doctor` and `ork init --sandbox` (T05); git in a job's worktree that
+can't be redirected (T01); `ork ask` routed (T06); `ork update` (T07). The macOS sandbox waits
+(#143).
+
 ## Shipped in v0.4 (docs/plan-v0.4.md)
 
 Routing (#115, T01–T05), the 500 about a broken tool call (#121, T06), `--wait` for a comparison
@@ -28,7 +35,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 | Idea | Assessment | Where |
 |---|---|---|
-| **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | v0.5 (docs/plan-v0.5.md) |
+| **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | shipped in v0.5 |
 | **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. | #143 |
 | **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | v0.6 |
 | **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.7, #31 |
@@ -119,7 +126,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 Tracked elsewhere: the web UI (#31, later), MCP (#27, v0.3; background jobs moved to v0.2), a dead
 run stays "running" (#21, fixed with a heartbeat), a thinking switch per role (#33), a
 token budget per order (#24) and shrinking big tool arguments (#23), all shipped in v0.2, sandboxing
-(#20), Rust checks on Windows without MSVC (#19).
+(#20, shipped in v0.5), Rust checks on Windows without MSVC (#19).
 
 ## Naming
 

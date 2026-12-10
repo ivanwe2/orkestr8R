@@ -181,6 +181,29 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 }
 ```
 
+### Sandboxed jobs (v0.5)
+
+Off by default: `ork init --sandbox native` (or `--sandbox docker --image rust:1.99.1`) turns it on
+for a repo, and `ork doctor` says what this machine enforces. The grunt's commands and the checks
+run in it:
+
+| | Writes | Reads | Network off |
+|---|---|---|---|
+| `native` on Linux (Landlock + seccomp) | the worktree, its temp dir and build cache | system and toolchain folders, the repo's `.git`; not your home | yes, localhost included |
+| `native` on Windows (the low integrity level) | the worktree, its temp dir and build cache | open | no (`network: false` is refused) |
+| `native` on macOS | not yet (#143) | | |
+| `docker`, any OS (a container per job) | the worktree and its build cache | only what's mounted; `.git` read-only | yes |
+
+- Git in a job's worktree goes by git's own record of it and runs no hooks: the job can't point
+  ork's git elsewhere.
+- **`ork update`** replaces ork with the latest release, checked against GitHub's digest; on
+  Windows it works while an agent's `ork mcp` holds the old binary.
+- **`ork ask` is routed** like an order: with the box off, it goes to the cheapest cloud role.
+
+```json
+{ "sandbox": { "mode": "docker", "image": "rust:1.99.1", "network": false, "cache": ["/usr/local/cargo/registry"] } }
+```
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,
@@ -221,8 +244,8 @@ instead: `ork skill install claude`.
 
 | | |
 |---|---|
-| `ork init` | write `ork.json`: the server, the model, the allowed commands; `--agent claude` (codex, gemini, opencode) registers `ork mcp` with your agent and writes the delegation rules |
-| `ork doctor` | is everything in place? config, git, server, tool calling, commands |
+| `ork init` | write `ork.json`: the server, the model, the allowed commands; `--agent claude` (codex, gemini, opencode) registers `ork mcp` with your agent and writes the delegation rules; `--sandbox` sets the repo's sandbox |
+| `ork doctor` | is everything in place? config, git, server, tool calling, commands, the sandbox |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…" --path FILE` | a quick read-only answer about files |
 | `ork run …` | run one order: worktree, grunt loop, checks, report; `--detach` for the background, `--role` for the model |
@@ -235,6 +258,7 @@ instead: `ork skill install claude`.
 | `ork eval --role A --role B` | the eval suite on several roles, judged by hidden checks: a table |
 | `ork mcp` | the MCP server agents start (six tools; MCP Tasks for `ork_delegate`) |
 | `ork guide` | the guide for AI agents |
+| `ork update [--check]` | replace ork with the latest release |
 | `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |
 
@@ -262,7 +286,8 @@ themes in the brand's colours; `NO_COLOR` is respected.
 
 Every job runs in its own worktree, paths are guarded, commands are allow-listed and get a scrubbed
 environment, and API keys only go to servers your own config names. But the allow-list isn't a
-sandbox: checks run code the grunt wrote. Use orkestr8R on code whose tests you'd run yourself.
+sandbox: checks run code the grunt wrote. Turn the sandbox on to contain them (above; `docker` for
+the most), and otherwise use orkestr8R on code whose tests you'd run yourself.
 Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 
 ## Docs
