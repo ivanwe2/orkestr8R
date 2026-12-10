@@ -83,6 +83,8 @@ pub enum Commands {
     Guide,
     /// The skill that teaches your agent to delegate: install it for Claude Code, OpenCode, …
     Skill(commands::skill::SkillArgs),
+    /// Plans (v0.6): orders with ids and needs, checked before anything runs
+    Plan(commands::plan::PlanArgs),
     /// A live view of the jobs and the models, for people: tokens, speed, cost; diff, apply
     Tui,
     /// The MCP server over stdio: agents start it to delegate through tools (not for people)
@@ -229,6 +231,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Route(args) => Box::pin(commands::route::run(ctx, args)),
         Commands::Guide => Box::pin(commands::guide::run(ctx)),
         Commands::Skill(args) => Box::pin(commands::skill::run(ctx, args)),
+        Commands::Plan(args) => Box::pin(commands::plan::run(ctx, args)),
         Commands::Tui => Box::pin(commands::tui::run(ctx)),
         Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
         Commands::Update(args) => Box::pin(commands::update::run(ctx, args)),

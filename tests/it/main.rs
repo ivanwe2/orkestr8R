@@ -22,6 +22,7 @@ mod mcp;
 mod model;
 mod openrouter;
 mod output;
+mod plans;
 mod queue;
 mod routing;
 // runs ork-testtool, which is only built with --features testtool

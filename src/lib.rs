@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod model;
 pub mod openrouter;
 pub mod orders;
+pub mod plans;
 pub mod process;
 pub mod queue;
 pub mod routing;
