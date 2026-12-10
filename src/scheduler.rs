@@ -59,7 +59,7 @@ pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
         .filter(|o| {
             matches!(
                 status(&o.id),
-                Some(OrderStatus::Running | OrderStatus::Merging)
+                Some(OrderStatus::Running | OrderStatus::Merging | OrderStatus::Waiting)
             )
         })
         .map(|o| o.order.write_scope.as_slice())
@@ -167,7 +167,10 @@ pub async fn run(
 
         // 1. Orders whose jobs ended: merged, or held.
         for i in 0..state.orders.len() {
-            if state.orders[i].status != OrderStatus::Running {
+            if !matches!(
+                state.orders[i].status,
+                OrderStatus::Running | OrderStatus::Waiting
+            ) {
                 continue;
             }
             let Some(first) = state.orders[i].job.clone() else {
@@ -176,7 +179,39 @@ pub async fn run(
             // An escalation's ladder: the last rung is the job that counts.
             let (last, _) = jobs.last_rung(&first)?;
             let job = jobs.load(&last)?;
+            // Its grunt asked: the order waits for `ork answer`, which starts the job again.
+            if job.status == JobStatus::Waiting {
+                if state.orders[i].status != OrderStatus::Waiting {
+                    let question = jobs
+                        .load_report(&last)
+                        .ok()
+                        .flatten()
+                        .and_then(|report| report.open_questions.first().cloned());
+                    let order_id = state.orders[i].id.clone();
+                    if let Some(o) = state.order_mut(&order_id) {
+                        o.status = OrderStatus::Waiting;
+                        o.reason = Some("asks".into());
+                        o.detail = question;
+                    }
+                    plans.save(&mut state)?;
+                    emit_order(events, &state, &order_id);
+                    moved = true;
+                }
+                continue;
+            }
             if job.status.is_live() {
+                // Answered: running again.
+                if state.orders[i].status == OrderStatus::Waiting {
+                    let order_id = state.orders[i].id.clone();
+                    if let Some(o) = state.order_mut(&order_id) {
+                        o.status = OrderStatus::Running;
+                        o.reason = None;
+                        o.detail = None;
+                    }
+                    plans.save(&mut state)?;
+                    emit_order(events, &state, &order_id);
+                    moved = true;
+                }
                 continue;
             }
             moved = true;
@@ -312,16 +347,24 @@ pub async fn run(
                 OrderStatus::Running | OrderStatus::Merging | OrderStatus::Ready
             )
         }) {
-            let held: Vec<&str> = state
-                .orders
-                .iter()
-                .filter(|o| o.status == OrderStatus::Held)
-                .map(|o| o.id.as_str())
-                .collect();
-            break (
-                PlanStatus::Waiting,
-                Some(format!("held: {}", held.join(", "))),
-            );
+            let of = |status: OrderStatus| -> Vec<&str> {
+                state
+                    .orders
+                    .iter()
+                    .filter(|o| o.status == status)
+                    .map(|o| o.id.as_str())
+                    .collect()
+            };
+            let mut why = Vec::new();
+            for (what, ids) in [
+                ("asks", of(OrderStatus::Waiting)),
+                ("held", of(OrderStatus::Held)),
+            ] {
+                if !ids.is_empty() {
+                    why.push(format!("{what}: {}", ids.join(", ")));
+                }
+            }
+            break (PlanStatus::Waiting, Some(why.join("; ")));
         }
         if !moved {
             tokio::select! {

@@ -56,6 +56,7 @@ ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
 ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
+ork answer JOB "ANSWER"                     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer
 ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
                                          the report and status follow, marked `rechecked`
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
@@ -204,7 +205,7 @@ ork models --server NAME --url URL [--key-env VAR] [--remove]
 |---|---|
 | 0 | done (for `run`: checks passed) |
 | 1 | error (bad order, server down, git trouble) |
-| 3 | waiting for a human (reserved in v0.1; later e.g. an order that needs approval before `apply`, or a grunt's open question) |
+| 3 | waiting for a human: a job whose grunt asked a question (`waiting`, v0.6), or a plan that waits for you |
 | 4 | finished, but the checks failed or the grunt gave up; the report says which |
 
 ## `--json`
@@ -241,6 +242,7 @@ examples below leave `ts` out after the first two.
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
+| `asked` | the grunt asked a question (`ask`, v0.6): `question`; the job is now `waiting` |
 | `plan` | a plan started (v0.6): `plan`, `name`, `orders` (ids), `branch`, `base` |
 | `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
 | `merge` | an order's job was merged into the plan's branch: `plan`, `order`, `job`, `commit`, `checks` (the plan's, `[{cmd, exit, seconds, tail}]`), `ok` (false: a conflict or a failed check undid it) |
@@ -288,6 +290,14 @@ examples below leave `ts` out after the first two.
   skipped; the `escalated` reason adds `stronger: 25 → 43`. A role with no strength (a local one
   without `benchmark`) climbs only by `escalate_to`; when nothing stronger is up, it stays put with
   a `no_climb` warning.
+- **`ask`** (v0.6; default true): a write order's grunt gets an `ask` tool, for a question it
+  can't answer from the repo and the order (not for permission). It ends the run: the job is
+  `waiting` (exit 3), the question in the report's `open_questions`, an `asked` event, its work
+  so far committed on its branch. `ork answer JOB "…"` starts its worker again and the same
+  conversation goes on from the transcript: the answer is the `ask` call's result, and the turns,
+  tokens and cost count on from the first run (`max_turns` covers both; the report adds them
+  up). `"ask": false` leaves the tool out, for an order nobody will be there to answer. A
+  read-only order never has it.
 - **`role`** (`--role`): the role that runs it, a name in the config's `roles`, or `auto`. Left
   out (or `auto`), with a `routing.pool` in the config, ork picks it (Routing, below); with no
   pool, `grunt`. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
@@ -458,7 +468,9 @@ first: id, status (`stopped` when its process is gone), orders merged out of all
 
 A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),
-`running`, `merging`, `merged`, `held`, `dropped`.
+`running`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
+`ork answer JOB` lets it go on, and the plan with it), `dropped`. A waiting order's write scope
+stays taken.
 
 ## Config: ork.json
 
@@ -737,9 +749,9 @@ Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the re
 git with a line in `.git/info/exclude`); a file that doesn't parse is left alone, and ork prints the entry to add. It also writes a short delegation rules block between
 `<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
-repo. Eight tools, because every tool's description costs the agent
-context on every turn: six for jobs (v0.3), two for plans (v0.6); the plan ids (`p-…`) go through
-the job tools.
+repo. Nine tools, because every tool's description costs the agent
+context on every turn: six for jobs (v0.3), two for plans and `ork_answer` (v0.6); the plan ids
+(`p-…`) go through the job tools.
 
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
@@ -749,6 +761,7 @@ the job tools.
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
+| `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`) | `ork plan run - --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 

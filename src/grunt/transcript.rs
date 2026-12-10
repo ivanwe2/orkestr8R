@@ -59,6 +59,28 @@ impl Transcript {
         self.append(&line);
     }
 
+    /// The conversation a transcript holds, to go on with it (v0.6, `ork answer`): its messages,
+    /// and the last turn. Meta lines are skipped.
+    pub fn read(path: &std::path::Path) -> anyhow::Result<(Vec<WireMessage>, u32)> {
+        use anyhow::Context;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut messages = Vec::new();
+        let mut last_turn = 0;
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let value: Value = serde_json::from_str(line)
+                .with_context(|| format!("a line of {} isn't JSON", path.display()))?;
+            if value["role"] == "meta" {
+                continue;
+            }
+            last_turn = last_turn.max(value["turn"].as_u64().unwrap_or(0) as u32);
+            let message: WireMessage = serde_json::from_value(value)
+                .with_context(|| format!("a message in {} doesn't read back", path.display()))?;
+            messages.push(message);
+        }
+        Ok((messages, last_turn))
+    }
+
     fn append(&self, line: &Value) {
         let Some(path) = &self.path else {
             return;

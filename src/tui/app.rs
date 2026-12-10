@@ -766,6 +766,10 @@ impl App {
                     format!("{id} is still {}", status.as_str()),
                     Tone::Info,
                 ),
+                JobStatus::Waiting => self.say(
+                    format!("{id} asks a question: answer it (ork answer {id} \"…\"), then apply"),
+                    Tone::Info,
+                ),
                 JobStatus::Error => self.say(
                     format!("{id} ended in an error; there's nothing to apply"),
                     Tone::Info,

@@ -437,6 +437,14 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
             line.push_str(&format!(": {reason}"));
         }
         ctx.say(&line);
+        if o.status == OrderStatus::Waiting {
+            if let Some(question) = &o.detail {
+                ctx.say(&format!("      asks: {question}"));
+            }
+            if let Some(job) = &last {
+                ctx.say(&format!("      next: ork answer {job} \"…\""));
+            }
+        }
         if o.status == OrderStatus::Held {
             if let Some(detail) = &o.detail {
                 for detail_line in detail.lines().take(6) {
@@ -498,6 +506,13 @@ fn send(
     request: &Request,
 ) -> anyhow::Result<()> {
     plans.request(id, request)?;
+    wake(ctx, root, plans, id)
+}
+
+/// Starts the plan's process when none runs (a plan that waits has none): marked `running` first,
+/// under its lock, so a `wait` right after doesn't see it waiting. With a process running, nothing:
+/// it sees what changed at its next look.
+pub fn wake(ctx: &CliContext, root: &Path, plans: &PlanStore, id: &str) -> anyhow::Result<()> {
     let Ok(lock) = plans.lock(id) else {
         // Its process holds the lock: it applies the request within a second.
         return Ok(());

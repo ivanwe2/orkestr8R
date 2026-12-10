@@ -269,6 +269,7 @@ fn status_color(t: &Theme, status: JobStatus) -> Color {
     match status {
         JobStatus::Queued => t.muted,
         JobStatus::Running => t.green,
+        JobStatus::Waiting => t.amber,
         JobStatus::Passed => t.amber,
         JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error => t.red,
         JobStatus::Applied | JobStatus::Discarded => t.faint,
@@ -294,6 +295,7 @@ fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool) -> Span<'a> {
     let text = match status {
         JobStatus::Queued => "QUEUED",
         JobStatus::Running => "RUNNING",
+        JobStatus::Waiting => "ASKS",
         JobStatus::Passed => "PASSED",
         JobStatus::FailedChecks => "FAILED",
         JobStatus::GaveUp => "GAVE UP",

@@ -168,7 +168,8 @@ longer want.
 ## Reading the result
 
 The `result` line carries the `report`:
-- `status`: `passed`, `failed_checks`, `gave_up` or `error`
+- `status`: `passed`, `failed_checks`, `gave_up`, `error`, or `waiting` (exit 3): the grunt asked
+  you a question
 - `summary`: what the grunt says it did (the checks are what count)
 - `files_changed`, `checks` (each with its exit code and last lines), `repairs_used`, `turns`,
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
@@ -177,6 +178,10 @@ The `result` line carries the `report`:
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.
 
+- `waiting`: the grunt asked a question it can't answer from the repo and the order: it's in
+  `open_questions`. Answer with `ork answer JOB "…"` (`ork_answer`): the job goes on from where it
+  stopped, the same conversation, then `ork wait` again. An order nobody will answer says
+  `"ask": false`.
 - `failed_checks`: read the check's tail. If `failing_before` lists it, it fails on the base commit
   too: the grunt didn't break it (fix the repo first, or pick another check). Otherwise a narrower
   order, more context or a better `--path` often fixes it; or apply it anyway with `--force` and
@@ -256,8 +261,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
-  `ork_discard`, `ork_ask`, and for plans `ork_plan` and `ork_plan_act`: the job tools take a plan
-  id too), for agents that work through tools; people register it once
+  `ork_discard`, `ork_ask`, `ork_answer`, and for plans `ork_plan` and `ork_plan_act`: the job
+  tools take a plan id too), for agents that work through tools; people register it once
   (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
   gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait` returns within 50 s: call it again while
   `data.timed_out`.

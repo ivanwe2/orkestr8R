@@ -133,8 +133,19 @@ impl RunService<'_> {
 
         let settings = LoopSettings::new(order, self.config, self.role);
         let transcript = Transcript::new(store.paths(&job.id).transcript);
-        let tools = ToolRegistry::for_mode(order.mode);
+        let mut tools = ToolRegistry::for_mode(order.mode);
+        // `ask` (v0.6): a write order's grunt may stop and ask, unless the order says no one
+        // will be there to answer.
+        if order.mode == OrderMode::Write && order.ask != Some(false) {
+            tools = tools.with_ask();
+        }
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
+        // Answered (`ork answer`): the conversation goes on from its transcript.
+        let earlier = answered(store, &job.id)?;
+        if let Some((resume, _)) = &earlier {
+            grunt = grunt.with_resume(resume.clone());
+        }
+        let earlier = earlier.and_then(|(_, report)| report);
         let outcome = grunt.run(order, &ctx, &mut judge).await;
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
@@ -176,6 +187,7 @@ impl RunService<'_> {
             },
             LoopEnd::GaveUp => (JobStatus::GaveUp, outcome.reason.clone()),
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
+            LoopEnd::Waiting => (JobStatus::Waiting, outcome.reason.clone()),
         };
 
         // Failed checks: were they failing before the grunt touched anything? The failing one was
@@ -217,9 +229,13 @@ impl RunService<'_> {
             checks: judge.last.map(|run| run.results).unwrap_or_default(),
             repairs_used: judge.repairs_used,
             turns: outcome.turns,
-            duration_s: (seconds * 10.0).round() / 10.0,
-            tool_calls: stats.tools,
-            failed_tool_calls: stats.tool_errors,
+            // An answered job's report covers both runs: the turns and tokens go on in the loop,
+            // the rest is added here.
+            duration_s: ((seconds + earlier.as_ref().map_or(0.0, |r| r.duration_s)) * 10.0).round()
+                / 10.0,
+            tool_calls: stats.tools + earlier.as_ref().map_or(0, |r| r.tool_calls),
+            failed_tool_calls: stats.tool_errors
+                + earlier.as_ref().map_or(0, |r| r.failed_tool_calls),
             files_read: if readonly {
                 stats.files_read
             } else {
@@ -233,7 +249,10 @@ impl RunService<'_> {
             },
             model: self.model.model().to_string(),
             role: self.role_name.to_string(),
-            cost: stats.total.cost,
+            cost: match (stats.total.cost, earlier.as_ref().and_then(|r| r.cost)) {
+                (Some(now), Some(before)) => Some(now + before),
+                (now, before) => now.or(before),
+            },
             branch: job.branch.clone(),
             open_questions: outcome.open_questions.clone(),
             reason: reason.clone(),
@@ -385,6 +404,30 @@ impl BaseRun<'_> {
             run.results.last().cloned()
         })
     }
+}
+
+/// The conversation to go on with when the job was answered (`ork answer` left its `answer`
+/// file), and the report of the run that asked; the file is taken.
+fn answered(
+    store: &JobStore,
+    id: &str,
+) -> anyhow::Result<Option<(crate::grunt::Resume, Option<Report>)>> {
+    let path = store.paths(id).answer;
+    let Ok(answer) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let (messages, turn) = Transcript::read(&store.paths(id).transcript)?;
+    let report = store.load_report(id)?;
+    let _ = std::fs::remove_file(&path);
+    let resume = crate::grunt::Resume {
+        messages,
+        answer,
+        turn,
+        tokens_in: report.as_ref().map_or(0, |r| r.tokens.input),
+        tokens_out: report.as_ref().map_or(0, |r| r.tokens.output),
+        cost: report.as_ref().and_then(|r| r.cost).unwrap_or(0.0),
+    };
+    Ok(Some((resume, report)))
 }
 
 /// The `on_finish` that runs the checks. Passing checks accept; failing ones reject with their

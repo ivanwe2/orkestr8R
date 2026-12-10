@@ -762,3 +762,38 @@ async fn a_waiting_plan_with_force_lands_what_is_merged() {
         "the held order's work isn't merged"
     );
 }
+
+// --- The waiting pause in a plan (T08) -----------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_that_asks_makes_the_plan_wait_and_the_answer_finishes_it() {
+    let (ws, _servers) = plan_workspace(vec![
+        Script::new()
+            .tool_call("ask", json!({ "question": "Which content?" }))
+            .then(writes("src/a.txt", "AAA\n")),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ]}),
+    )
+    .await;
+    let (_, result, _) = ork(&ws, &["plan", "status", &id]).await;
+    let plan = &result["data"]["plan"];
+    assert_eq!(plan["reason"], "asks: a", "{plan:#}");
+    let a = &plan["orders"][0];
+    assert_eq!(a["status"], "waiting");
+    assert_eq!(a["detail"], "Which content?");
+    assert_eq!(plan["orders"][1]["status"], "merged");
+
+    let job = a["job"].as_str().unwrap();
+    let (code, result, stderr) = ork(&ws, &["answer", job, "AAA"]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+
+    let state = wait_done(&ws, &id).await;
+    assert_eq!(state["orders"][0]["status"], "merged");
+}

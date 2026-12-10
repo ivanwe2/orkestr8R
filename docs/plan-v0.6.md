@@ -52,7 +52,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
 - [x] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
 - [x] T07 `ork apply A B C`: the merge queue for loose jobs
-- [ ] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
+- [x] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
 - [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
 - [x] T10 No climb when the failing checks fail on the base commit too (#161)
 - [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
@@ -171,7 +171,9 @@ T10, T11 and T12 depend on nothing and can go first, to the local model.
 - **Plan ids start with `p-`** (`p-k7f2`), so the MCP tools that take a job id take a plan id too and
   know which it is.
 - **The waiting pause resumes the conversation**, from the transcript, rather than starting a new
-  job: the model keeps what it read. The answer is the next user message.
+  job: the model keeps what it read. The answer is the `ask` call's tool result (*settled in the
+  build:* the chat protocol wants a result for every call before the next request, so it can't be
+  a user message; a call of the same reply that never ran gets a line saying so).
 - **A verifier's finding is a failing test.** Its job's checks are the order's, with the test it
   wrote: if they fail, it found something. If they pass, the change held up. It's another model when
   the pool has one.
@@ -570,9 +572,10 @@ messages), `src/grunt/transcript.rs` (reading it back), `src/orders.rs` (`JobSta
   - the report's `open_questions` has the question;
   - the exit code is 3.
 - Its worktree, transcript and budgets stay.
-- **`ork answer JOB "…"`:** the job's worker starts again (`ork __work JOB --resume`). The loop
-  rebuilds its messages from the transcript, adds the answer as a user message, and goes on: the
-  same turn count, tokens and cost so far.
+- **`ork answer JOB "…"`:** the answer goes in the job's `answer` file, the job is `queued`
+  again (its heartbeat fresh) and its worker starts (`ork __work JOB`, as for any queued job; the
+  file is what makes it a resume). The loop rebuilds its messages from the transcript, adds the
+  answer as the `ask` call's result, and goes on: the same turn count, tokens and cost so far.
   - The context keeper trims as usual.
   - `ork wait` treats `waiting` as an end (exit 3).
 - **In a plan,** the order is `waiting` and the plan too when nothing else can run. `ork answer`

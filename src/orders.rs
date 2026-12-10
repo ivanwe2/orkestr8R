@@ -58,6 +58,10 @@ pub struct Order {
     /// build on; `None` → `worktree` when the checkout has uncommitted changes, else `head`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Whether the grunt may stop and ask a question (the `ask` tool, v0.6); `None` is yes.
+    /// `false` for an order nobody will be there to answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<bool>,
 }
 
 /// The kinds of order the chief can name (`--kind`): the scoreboard compares models per kind.
@@ -88,6 +92,9 @@ impl Order {
 pub enum JobStatus {
     Queued,
     Running,
+    /// The grunt asked a question (`ask`, v0.6): the job waits for `ork answer`, its worktree and
+    /// conversation kept.
+    Waiting,
     Passed,
     FailedChecks,
     GaveUp,
@@ -102,6 +109,7 @@ impl JobStatus {
         match self {
             JobStatus::Queued => "queued",
             JobStatus::Running => "running",
+            JobStatus::Waiting => "waiting",
             JobStatus::Passed => "passed",
             JobStatus::FailedChecks => "failed_checks",
             JobStatus::GaveUp => "gave_up",

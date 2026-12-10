@@ -4,6 +4,11 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-11
 
+- **The answer to `ask` is the call's tool result** (v0.6 T08), not a user message as the plan
+  said: the chat protocol wants a result for every tool call before the next request. The resumed
+  run is the same job and the same conversation, rebuilt from the transcript; its report adds up
+  both runs.
+
 - **The chief's moves reach a plan as request files** (v0.6 T04): `ork plan retry`, `drop` and
   `add` check the move at once, then leave a file in `.ork/plans/<id>/requests/` that the plan's
   process applies at its next look. It keeps the process the only writer of the plan's state (it
