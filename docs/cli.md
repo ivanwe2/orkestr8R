@@ -461,7 +461,16 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     toolchains' homes (`RUSTUP_HOME` or `~/.rustup`, `NVM_DIR` or `~/.nvm`, `GOPATH` or `~/go`,
     `GOROOT`; of `CARGO_HOME` or `~/.cargo` only `bin`, `registry`, `git` and its config, not
     `credentials.toml`; of `~/.local` only `bin` and `lib`). The rest of your home folder
-    (`~/.ssh`, `~/.aws`) isn't readable.
+    (`~/.ssh`, `~/.aws`) isn't readable. Above the worktree (it's inside your checkout,
+    `.ork/worktrees/<id>`), only the files tools look for in parent folders are readable where
+    they are: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `package.json`,
+    `go.work`, `go.mod`, `pyproject.toml`, `setup.cfg`, `pytest.ini`, `tox.ini`, .NET's
+    `Directory.*.props` and `global.json` (cargo stops when it can't read your checkout's
+    `Cargo.toml`). git's global config is set to none (`GIT_CONFIG_GLOBAL=/dev/null`): your home
+    isn't readable anyway, and git would warn on every call. Landlock's rules don't take on every
+    filesystem: on a folder Docker Desktop shares from Windows (9p) everything would be refused,
+    so ork checks that the job's folders can be used once the rules are on, and refuses the job
+    (an `error` result) when they can't; keep the repo on a Linux filesystem, or use `docker`.
     Needs Landlock 2, Linux 5.19 or later: Landlock 1 refuses every move of a file between
     folders, and compilers move their output out of a temp folder (rustc's metadata, measured), so
     a job on an older kernel is refused, not started. Newer kernels enforce more; what this one

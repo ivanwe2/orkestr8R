@@ -29,6 +29,12 @@ What building v0.5 settled so far (T01, T02, T06):
   per asset; the download must match it and come from this repo's release downloads on github.com,
   or nothing is replaced. The tests were written by Qwen4 Max (job 3xjq, $0.10) after the 35B twin
   read for 37 turns without writing (9yxy, `repeating`).
+- **Linux: the files tools look for above the worktree are readable** (found dogfooding v0.5):
+  the worktree is inside the checkout, and cargo stops when it can't read the checkout's
+  `Cargo.toml` in its workspace search; a fixed list of such files (`Cargo.toml`, `package.json`,
+  `go.mod`…), only where they are, nothing secret (`.npmrc`, `NuGet.Config` can hold tokens).
+  Landlock's rules don't take on Docker Desktop's 9p shares (everything refused, tested): the
+  probe checks the job's folders can be listed with the rules on, and the job is refused.
 - **Docker mode: one container per job, an `exec` per command** (T04). Measured on Docker
   Desktop: an exec 0.25 s, a fresh container 0.6 s. Killing `docker exec` leaves its process
   running inside (tested), so each command runs under a shell that, when it ends, kills everything
