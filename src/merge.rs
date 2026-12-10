@@ -19,7 +19,9 @@
 //! - **Whose git.** The checks run code the grunts wrote, and that code could rewrite the worktree's
 //!   `.git` file to point git at a repository of its own (with hooks that would run outside any
 //!   sandbox). So ork's own git calls here go by git's record in the repo, run no hooks, and put the
-//!   file back after the checks ([`Git::in_job`], as in a job's worktree).
+//!   file back after the checks ([`Git::in_job`], as in a job's worktree). HEAD goes back on the
+//!   branch too, and a check that moved the branch (a commit of its own) undoes the merge: what
+//!   lands is what ork merged and checked.
 //!
 //! The branch's tip moves only on [`Merge::Merged`]; every other outcome leaves it where it was.
 
@@ -102,8 +104,10 @@ impl MergeQueue {
 
         let branch_ref = format!("refs/heads/{branch}");
         if worktree.exists() {
-            // Reused: it must be one of the repo's worktrees, on the branch.
+            // Reused: it must be one of the repo's worktrees, on the branch. A check of an earlier
+            // process may have rewritten its `.git` file: put back before anything follows it.
             let git = repo_git.in_job(repo, worktree).await?;
+            git.restore_git_file()?;
             let on = git
                 .run(worktree, &["symbolic-ref", "--quiet", "HEAD"])
                 .await
@@ -188,8 +192,10 @@ impl MergeQueue {
         events: &dyn EventSink,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Merge> {
+        // What an earlier check may have moved goes back first, then the worktree is cleaned:
+        // whatever a stopped process left half done goes.
+        self.guard(events).await?;
         let before = self.tip().await?;
-        // From a clean worktree: whatever a stopped process left half done goes.
         self.reset(&before).await?;
 
         // 1. The squash: the job's changes since it forked, staged, nothing committed yet.
@@ -234,18 +240,18 @@ impl MergeQueue {
 
         // 3. The checks, on the merged result.
         let run = runner.run(checks, &self.worktree, events, cancel).await;
-        match self.git.restore_git_file() {
-            Ok(false) => {}
-            Ok(true) => events.emit(&OrkEvent::Warning {
-                code: "git_file_changed".into(),
-                message: "the merge worktree's .git file had been changed by a check; ork put it \
-                          back"
-                    .into(),
-            }),
-            Err(err) => events.emit(&OrkEvent::Warning {
-                code: "git_file_changed".into(),
-                message: format!("the merge worktree's .git file couldn't be put back: {err:#}"),
-            }),
+        // The checks ran the grunts' code: whatever it moved goes back, and the branch must be
+        // where the merge put it. A check that committed, or moved the branch, doesn't get to
+        // land that (outside a sandbox it can; this is how it shows).
+        self.guard(events).await?;
+        let after = self.tip().await?;
+        if after != commit {
+            self.reset(&before).await?;
+            bail!(
+                "a check moved {} (from {commit} to {after}); the merge was undone. Checks run \
+                 the grunts' code: run them in the sandbox (docs/cli.md)",
+                self.branch
+            );
         }
         let run = match run {
             Ok(run) => run,
@@ -270,6 +276,40 @@ impl MergeQueue {
         }
     }
 
+    /// Puts back what a check may have moved: the worktree's `.git` file (which `git worktree
+    /// remove` and you would follow), and its HEAD on the branch (or a reset would move another).
+    async fn guard(&self, events: &dyn EventSink) -> anyhow::Result<()> {
+        match self.git.restore_git_file() {
+            Ok(false) => {}
+            Ok(true) => events.emit(&OrkEvent::Warning {
+                code: "git_file_changed".into(),
+                message: "the merge worktree's .git file had been changed by a check; ork put it \
+                          back"
+                    .into(),
+            }),
+            Err(err) => return Err(err.context("putting the merge worktree's .git file back")),
+        }
+        let branch_ref = format!("refs/heads/{}", self.branch);
+        let on = self
+            .git
+            .run(&self.worktree, &["symbolic-ref", "--quiet", "HEAD"])
+            .await
+            .unwrap_or_default();
+        if on.trim() != branch_ref {
+            self.git
+                .run(&self.worktree, &["symbolic-ref", "HEAD", &branch_ref])
+                .await?;
+            events.emit(&OrkEvent::Warning {
+                code: "head_moved".into(),
+                message: format!(
+                    "a check had moved the merge worktree off {}; ork put it back",
+                    self.branch
+                ),
+            });
+        }
+        Ok(())
+    }
+
     /// The branch and the worktree back to `commit`: tracked files as they were, untracked ones
     /// gone. Ignored ones (a build cache) stay.
     async fn reset(&self, commit: &str) -> anyhow::Result<()> {
@@ -282,6 +322,8 @@ impl MergeQueue {
 
     /// Removes the worktree; the branch stays (it's what the merges were for).
     pub async fn close(self) -> anyhow::Result<()> {
+        // `git worktree remove` follows the worktree's `.git` file: it must be git's own.
+        self.git.restore_git_file()?;
         let path = self.worktree.to_string_lossy().to_string();
         self.repo_git
             .run(&self.repo, &["worktree", "remove", "--force", &path])

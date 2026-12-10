@@ -215,3 +215,68 @@ async fn one_process_at_a_time_and_the_worktree_is_reused() {
         "the branch stays"
     );
 }
+
+/// A runner that allows any git command: a check that behaves badly.
+fn any_git() -> CheckRunner {
+    CheckRunner::new(
+        CommandPolicy::new(&["git".to_string()]),
+        ProcessRunner::new(Env::from_process()),
+        Duration::from_secs(60),
+    )
+}
+
+#[tokio::test]
+async fn a_check_that_moves_the_branch_undoes_the_merge() {
+    // Checks run the grunts' code; a commit of its own mustn't land on the branch.
+    let s = Setup::new();
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let before = queue.tip().await.unwrap();
+
+    let err = queue
+        .merge(
+            &one,
+            "one",
+            &["git commit -q --allow-empty -m sneaky".to_string()],
+            &any_git(),
+            &CollectSink::default(),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("the branch moved");
+
+    assert!(err.to_string().contains("a check moved"), "{err:#}");
+    assert_eq!(queue.tip().await.unwrap(), before, "the merge was undone");
+}
+
+#[tokio::test]
+async fn a_check_that_moves_head_off_the_branch_is_put_back() {
+    let s = Setup::new();
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let events = CollectSink::default();
+
+    let merged = queue
+        .merge(
+            &one,
+            "one",
+            &["git checkout -q --detach".to_string()],
+            &any_git(),
+            &events,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert!(matches!(merged, Merge::Merged { .. }), "{merged:?}");
+    let head = crate::support::temp_repo::git(queue.worktree(), &["symbolic-ref", "HEAD"]);
+    assert_eq!(head.trim(), format!("refs/heads/{BRANCH}"));
+    assert!(
+        events.events().iter().any(|e| matches!(
+            e,
+            orkestr8r::events::OrkEvent::Warning { code, .. } if code == "head_moved"
+        )),
+        "{:?}",
+        events.events()
+    );
+}
