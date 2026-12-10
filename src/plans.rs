@@ -1,14 +1,18 @@
 //! Plans (v0.6): an order file's shape plus `id` and `needs` per order, checks for the whole plan,
-//! and a `base` for the plan. Validation and the order of needs live here; running a plan is
-//! `ork plan run` (a later task). Contracts: docs/plan-v0.6.md, docs/cli.md.
+//! and a `base` for the plan. Validation, the order of needs, and the plan's state on disk
+//! (`.ork/plans/<id>/`) live here; running one is src/scheduler.rs. Contracts: docs/plan-v0.6.md,
+//! docs/cli.md.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use anyhow::{Context, bail};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
+use crate::jobs::write_atomic;
 use crate::orders::{self, Order, OrderMode};
 use crate::process::CommandPolicy;
 
@@ -242,4 +246,351 @@ pub fn scopes_may_overlap(a: &[String], b: &[String]) -> bool {
             is_prefix(la, lb) || is_prefix(lb, la)
         })
     })
+}
+
+// --- The plan's state (T03) ----------------------------------------------------------------------
+
+/// Whether `id` looks like a plan id: `p-` and a job-like id (`p-k7f2`). The prefix tells the tools
+/// that take a job id or a plan id which one they got.
+pub fn is_plan_id(id: &str) -> bool {
+    id.strip_prefix("p-").is_some_and(crate::jobs::is_job_id)
+}
+
+/// Where a plan is. `waiting`: an order is held (or asks), and nothing else can move: the chief
+/// decides (exit 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Running,
+    Waiting,
+    Done,
+    Error,
+    Applied,
+    Discarded,
+}
+
+impl PlanStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlanStatus::Running => "running",
+            PlanStatus::Waiting => "waiting",
+            PlanStatus::Done => "done",
+            PlanStatus::Error => "error",
+            PlanStatus::Applied => "applied",
+            PlanStatus::Discarded => "discarded",
+        }
+    }
+
+    pub fn exit_code(self) -> i32 {
+        match self {
+            PlanStatus::Waiting => crate::cli::exit::WAITING,
+            PlanStatus::Error => crate::cli::exit::ERROR,
+            _ => crate::cli::exit::OK,
+        }
+    }
+}
+
+/// Where one of its orders is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderStatus {
+    /// Something it needs isn't merged yet.
+    Pending,
+    /// Its needs are merged; it waits for an order whose scope may overlap.
+    Ready,
+    /// Its job runs (or climbs the escalation ladder).
+    Running,
+    /// Merged on the plan's branch, its plan checks running.
+    Merging,
+    Merged,
+    /// Stopped for the chief: `reason` says why.
+    Held,
+    Dropped,
+}
+
+impl OrderStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OrderStatus::Pending => "pending",
+            OrderStatus::Ready => "ready",
+            OrderStatus::Running => "running",
+            OrderStatus::Merging => "merging",
+            OrderStatus::Merged => "merged",
+            OrderStatus::Held => "held",
+            OrderStatus::Dropped => "dropped",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrderState {
+    pub id: String,
+    pub status: OrderStatus,
+    /// The job that runs it now, or ran it last (the first job of an escalation: ork follows its
+    /// ladder to the last rung).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// Every job started for it, oldest first (a retry adds one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
+    /// Its commit on the plan's branch, once merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The branch's tip before its merge, while it merges: a resumed plan goes back to it, since
+    /// a merge nobody saw through may not have been checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_before: Option<String>,
+    /// Why it's held: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// More on it: the job's reason, the conflicted files, the failing plan check and its tail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on
+/// from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanState {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub status: PlanStatus,
+    /// `ork/p-<id>`: where the orders are merged.
+    pub branch: String,
+    /// `head` or `worktree`.
+    pub base: String,
+    pub base_sha: String,
+    /// In the plan's order.
+    pub orders: Vec<OrderState>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl PlanState {
+    pub fn order(&self, id: &str) -> Option<&OrderState> {
+        self.orders.iter().find(|o| o.id == id)
+    }
+
+    pub fn order_mut(&mut self, id: &str) -> Option<&mut OrderState> {
+        self.orders.iter_mut().find(|o| o.id == id)
+    }
+
+    /// How many orders are merged, out of all.
+    pub fn merged(&self) -> (usize, usize) {
+        let merged = self
+            .orders
+            .iter()
+            .filter(|o| o.status == OrderStatus::Merged)
+            .count();
+        (merged, self.orders.len())
+    }
+}
+
+/// The files of one plan.
+#[derive(Debug, Clone)]
+pub struct PlanPaths {
+    pub dir: PathBuf,
+    /// The plan as given.
+    pub plan: PathBuf,
+    pub state: PathBuf,
+    pub events: PathBuf,
+    /// Held by the process running the plan; the OS lets go if it dies.
+    pub lock: PathBuf,
+    pub heartbeat: PathBuf,
+    pub cancel: PathBuf,
+    /// The plan process's own output, when it runs in the background.
+    pub log: PathBuf,
+    /// The merge worktree, on the plan's branch.
+    pub merge: PathBuf,
+}
+
+/// The plans of one repository.
+#[derive(Debug, Clone)]
+pub struct PlanStore {
+    root: PathBuf,
+}
+
+impl PlanStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn plans_dir(&self) -> PathBuf {
+        self.root.join(".ork").join("plans")
+    }
+
+    pub fn paths(&self, id: &str) -> PlanPaths {
+        let dir = self.plans_dir().join(id);
+        PlanPaths {
+            plan: dir.join("plan.json"),
+            state: dir.join("state.json"),
+            events: dir.join("events.jsonl"),
+            lock: dir.join("lock"),
+            heartbeat: dir.join("heartbeat"),
+            cancel: dir.join("cancel"),
+            log: dir.join("worker.log"),
+            merge: dir.join("merge"),
+            dir,
+        }
+    }
+
+    /// A new plan: an id (its folder made with `create_dir`, so two processes never share one),
+    /// `plan.json`, and `state.json` with every order `pending`.
+    pub fn create(&self, plan: &Plan, base: &str, base_sha: &str) -> anyhow::Result<PlanState> {
+        let plans = self.plans_dir();
+        std::fs::create_dir_all(&plans).with_context(|| format!("creating {}", plans.display()))?;
+        let id = loop {
+            let id = format!(
+                "p-{}",
+                crate::jobs::new_job_id(|id| plans.join(format!("p-{id}")).exists())
+            );
+            match std::fs::create_dir(plans.join(&id)) {
+                Ok(()) => break id,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("creating {}", plans.join(&id).display()));
+                }
+            }
+        };
+        let paths = self.paths(&id);
+        write_atomic(&paths.plan, &serde_json::to_vec_pretty(plan)?)?;
+        let now = Utc::now();
+        let mut state = PlanState {
+            name: plan.name.clone(),
+            status: PlanStatus::Running,
+            branch: format!("ork/{id}"),
+            base: base.to_string(),
+            base_sha: base_sha.to_string(),
+            orders: plan
+                .orders
+                .iter()
+                .map(|o| OrderState {
+                    id: o.id.clone(),
+                    status: OrderStatus::Pending,
+                    job: None,
+                    jobs: Vec::new(),
+                    commit: None,
+                    tip_before: None,
+                    reason: None,
+                    detail: None,
+                })
+                .collect(),
+            created_at: now,
+            updated_at: now,
+            finished_at: None,
+            reason: None,
+            id,
+        };
+        self.save(&mut state)?;
+        self.beat(&state.id)?;
+        Ok(state)
+    }
+
+    /// The plan's state. Checked on the way in, like a job's: the id must look like one (no
+    /// `../`), and the file must describe that plan, its branch `ork/<id>` and a hex base sha.
+    pub fn load(&self, id: &str) -> anyhow::Result<PlanState> {
+        if !is_plan_id(id) {
+            bail!("{id} isn't a plan id (p- and 1–32 lower-case letters and digits)");
+        }
+        let path = self.paths(id).state;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("there's no plan {id} ({})", path.display()))?;
+        let state: PlanState =
+            serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
+        let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
+        if state.id != id || state.branch != format!("ork/{id}") || !hex(&state.base_sha) {
+            bail!("{} doesn't describe plan {id}", path.display());
+        }
+        Ok(state)
+    }
+
+    pub fn load_plan(&self, id: &str) -> anyhow::Result<Plan> {
+        let path = self.paths(id).plan;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))
+    }
+
+    /// Writes the state (atomically: a reader never sees half of it), stamped now.
+    pub fn save(&self, state: &mut PlanState) -> anyhow::Result<()> {
+        state.updated_at = Utc::now();
+        write_atomic(
+            &self.paths(&state.id).state,
+            &serde_json::to_vec_pretty(state)?,
+        )
+    }
+
+    /// Every plan, newest first.
+    pub fn list(&self) -> anyhow::Result<Vec<PlanState>> {
+        let Ok(entries) = std::fs::read_dir(self.plans_dir()) else {
+            return Ok(Vec::new());
+        };
+        let mut plans: Vec<PlanState> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+            .filter(|name| is_plan_id(name))
+            .filter_map(|id| self.load(&id).ok())
+            .collect();
+        plans.sort_by_key(|plan| std::cmp::Reverse(plan.created_at));
+        Ok(plans)
+    }
+
+    /// Writes the time into the plan's heartbeat: its process does it every few seconds.
+    pub fn beat(&self, id: &str) -> anyhow::Result<()> {
+        write_atomic(
+            &self.paths(id).heartbeat,
+            Utc::now().to_rfc3339().as_bytes(),
+        )
+    }
+
+    /// A `running` plan whose heartbeat went quiet: its process is gone (`ork plan run --resume`).
+    pub fn is_stale(&self, state: &PlanState) -> bool {
+        if state.status != PlanStatus::Running {
+            return false;
+        }
+        let beat = std::fs::read_to_string(self.paths(&state.id).heartbeat)
+            .ok()
+            .and_then(|text| DateTime::parse_from_rfc3339(text.trim()).ok())
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or(state.updated_at);
+        Utc::now() - beat > Duration::seconds(crate::jobs::STALE_AFTER_SECONDS)
+    }
+
+    pub fn request_cancel(&self, id: &str) -> anyhow::Result<()> {
+        write_atomic(&self.paths(id).cancel, Utc::now().to_rfc3339().as_bytes())
+    }
+
+    pub fn cancel_requested(&self, id: &str) -> bool {
+        self.paths(id).cancel.exists()
+    }
+
+    pub fn clear_cancel(&self, id: &str) {
+        let _ = std::fs::remove_file(self.paths(id).cancel);
+    }
+
+    /// Takes the plan's lock for this process: one process runs a plan. Held while the returned
+    /// file lives; the OS frees it if the process dies.
+    pub fn lock(&self, id: &str) -> anyhow::Result<std::fs::File> {
+        let path = self.paths(id).lock;
+        let file = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        if file.try_lock().is_err() {
+            bail!("plan {id} is already running in another ork process");
+        }
+        Ok(file)
+    }
 }

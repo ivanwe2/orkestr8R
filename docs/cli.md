@@ -27,6 +27,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
+ork plan run PLAN.json [--detach] · ork plan run --resume ID [--detach]
+                                           run a plan: its branch, its orders as what they need merges, the merge queue
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
@@ -222,6 +224,9 @@ examples below leave `ts` out after the first two.
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
+| `plan` | a plan started (v0.6): `plan`, `name`, `orders` (ids), `branch`, `base` |
+| `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
+| `merge` | an order's job was merged into the plan's branch: `plan`, `order`, `job`, `commit`, `checks` (the plan's, `[{cmd, exit, seconds, tail}]`), `ok` (false: a conflict or a failed check undid it) |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped; `bad_tool_call`: the server couldn't parse the model's tool call (llama-server answers 500 when a call is cut off mid-JSON), which counts as a malformed call, not retried, so a run of them ends `gave_up` (`malformed_tool_calls`), not `error` |
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
@@ -380,6 +385,33 @@ id, a duplicate or malformed id, a `needs` naming no order, a cycle, a plan chec
 refuses or that isn't on PATH, a role that doesn't exist), or prints the orders in the order of
 their needs, each with what it needs and the orders it may overlap (write scopes that may overlap
 never run side by side).
+
+`ork plan run PLAN.json` checks the plan the same way, then runs it. It waits, like `ork run`, or
+with `--detach` it starts the plan's own process (`ork __plan ID`) and returns at once:
+- **The plan's branch**, `ork/p-<id>`, starts from the plan's base. Each order starts as a
+  background job (as `ork run --detach`, routed when it names no role) once everything it `needs`
+  is merged, from the branch's tip then. Orders whose write scopes may overlap never run side by
+  side; the servers' queue decides when each job really runs.
+- **The merge queue.** A passed job is merged into the branch as one commit (`<order id>: <goal>`),
+  one at a time, in a worktree of the plan's own (`.ork/plans/<id>/merge`); then the plan's
+  `checks` run there, in the sandbox when the repo has one. A conflict, or a plan check that fails,
+  undoes that merge.
+- **Held orders.** A job that ends `failed_checks`, `gave_up` or `error` (after its escalation
+  ladder, when the order says `escalate`), a conflict, or plan checks that break hold that order
+  for you, with a `reason`: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`.
+  Orders that don't need it go on.
+- **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
+  worktree is removed. `waiting` (exit 3) when the rest are held or need a held order. `error`
+  (exit 1) when the plan itself failed or was cancelled. The result's `data.plan` is the state.
+- **Resume.** The plan's state is written after every step (`.ork/plans/<id>/state.json`, with
+  `plan.json`, `events.jsonl`, `lock`, `heartbeat`, `worker.log`). If its process dies,
+  `ork plan run --resume ID` carries on: jobs that ended meanwhile are merged, and a merge nobody
+  saw through is undone and done again, checks included.
+- A plan's job lands with the plan: `ork apply JOB` refuses it.
+
+A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
+`pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),
+`running`, `merging`, `merged`, `held`, `dropped`.
 
 ## Config: ork.json
 

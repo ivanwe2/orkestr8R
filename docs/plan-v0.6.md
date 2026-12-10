@@ -47,7 +47,7 @@ The same rules as docs/plan-v0.5.md:
 
 - [x] T01 The plan file: the format, `ork plan check`
 - [x] T02 The merge queue: one merge at a time, the checks after each · explain
-- [ ] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
+- [x] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
 - [ ] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
 - [ ] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
 - [ ] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
@@ -411,9 +411,8 @@ exit 3).
 **Branch** `feat/plan-run` · **Depends on** T02 · **Who** frontier
 
 **Files:** `src/plans.rs` (the store: ids `p-xxxx` made with `create_dir` like jobs', `state.json`,
-events), a new `src/scheduler.rs`, `src/cli/commands/plan.rs` (`run`), a new
-`src/cli/commands/plan_work.rs` (`ork __plan ID`), `src/jobs.rs` (`JobState.plan`, `.plan_order`),
-tests, docs/cli.md.
+events), a new `src/scheduler.rs`, `src/cli/commands/plan.rs` (`run`, and `ork __plan ID`),
+`src/jobs.rs` (`JobState.plan`, `.plan_order`), tests, docs/cli.md.
 
 **Details**
 1. **`ork plan run PLAN.json`:**

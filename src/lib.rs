@@ -26,6 +26,7 @@ pub mod queue;
 pub mod routing;
 pub mod runs;
 pub mod sandbox;
+pub mod scheduler;
 pub mod secrets;
 pub mod skill;
 pub mod stats;

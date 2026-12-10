@@ -94,6 +94,8 @@ pub enum Commands {
     /// The background worker `ork run --detach` starts (not for people)
     #[command(name = "__work", hide = true)]
     Work(commands::work::WorkArgs),
+    #[command(name = "__plan", hide = true)]
+    PlanWork(commands::plan::WorkArgs),
 }
 
 /// The clap command tree (T15's sync test enumerates its subcommands).
@@ -236,6 +238,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
         Commands::Update(args) => Box::pin(commands::update::run(ctx, args)),
         Commands::Work(args) => Box::pin(commands::work::run(ctx, args)),
+        Commands::PlanWork(args) => Box::pin(commands::plan::work(ctx, args)),
     }
 }
 

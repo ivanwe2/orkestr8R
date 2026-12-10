@@ -1,9 +1,13 @@
-//! Plans (v0.6): `ork plan check` and the plan file's validation.
+//! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
+//! the merge queue on the plan's branch, held orders, resume.
 
 use orkestr8r::plans::scopes_may_overlap;
+use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
-use crate::support::workspace::Workspace;
+use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::git;
+use crate::support::workspace::{Workspace, json_lines};
 
 fn plan_json(orders: serde_json::Value) -> String {
     serde_json::to_string_pretty(&serde_json::json!({ "orders": orders })).unwrap()
@@ -184,4 +188,260 @@ fn scopes_may_overlap_by_their_literal_parts() {
         &globs(&["src/a.rs"]),
         &globs(&["src/ab/**"])
     ));
+}
+
+// --- ork plan run (T03) --------------------------------------------------------------------------
+
+/// A grunt that writes `path` with `content`, then finishes.
+fn writes(path: &str, content: &str) -> Script {
+    Script::new()
+        .tool_call("write_file", json!({ "path": path, "content": content }))
+        .tool_call("finish", json!({ "summary": "done" }))
+}
+
+/// One role per script, each on its own fake server (one script serves one job): `grunt`, `b`,
+/// `c`… in order. Checks may run `git grep`.
+async fn plan_workspace(scripts: Vec<Script>) -> (Workspace, Vec<FakeModelServer>) {
+    let names = ["grunt", "b", "c", "d"];
+    let mut servers = Vec::new();
+    let (mut server_config, mut roles) = (serde_json::Map::new(), serde_json::Map::new());
+    for (i, script) in scripts.into_iter().enumerate() {
+        let server = FakeModelServer::start(script).await;
+        server_config.insert(format!("s{i}"), json!({ "url": server.base_url() }));
+        roles.insert(
+            names[i].to_string(),
+            json!({ "server": format!("s{i}"), "model": format!("m{i}") }),
+        );
+        servers.push(server);
+    }
+    let ws = Workspace::with_config(json!({
+        "servers": server_config,
+        "roles": roles,
+        "allow_commands": ["git grep"],
+    }));
+    ws.write("src/base.txt", "base\n");
+    ws.commit("initial");
+    (ws, servers)
+}
+
+/// An order of `role` writing `path` (its scope) with `content`, checked by finding it there.
+fn order(id: &str, role: &str, path: &str, content: &str, needs: &[&str]) -> Value {
+    json!({
+        "id": id,
+        "needs": needs,
+        "role": role,
+        "goal": format!("Write {path}"),
+        "write_scope": [path],
+        "checks": [format!("git grep -q --untracked {content} -- {path}")],
+        "max_repairs": 0,
+    })
+}
+
+async fn run_plan(ws: &Workspace, plan: Value, extra: &[&str]) -> (i32, Vec<Value>, String) {
+    let file = ws.dir().join("plan.json");
+    std::fs::write(&file, serde_json::to_string_pretty(&plan).unwrap()).unwrap();
+    let mut args = vec!["plan", "run", file.to_str().unwrap(), "--json"];
+    args.extend(extra);
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    (out.code, json_lines(&out.stdout), out.stderr)
+}
+
+/// Where the first event matching `f` is.
+fn at(events: &[Value], f: impl Fn(&Value) -> bool) -> usize {
+    events
+        .iter()
+        .position(f)
+        .unwrap_or_else(|| panic!("no such event in {events:#?}"))
+}
+
+fn order_event(order: &str, status: &str) -> impl Fn(&Value) -> bool {
+    move |e: &Value| e["event"] == "order" && e["order"] == order && e["status"] == status
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_runs_its_orders_by_their_needs_and_merges_each() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+        writes("src/c.txt", "CCC\n"),
+    ])
+    .await;
+    let mut c = order("c", "c", "src/c.txt", "CCC", &["a"]);
+    // c starts from a's merge: a's work is in its worktree.
+    c["checks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("git grep -q --untracked AAA -- src/a.txt"));
+    let plan = json!({
+        "name": "three",
+        "checks": ["git grep -q --untracked base -- src/base.txt"],
+        "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+            c,
+        ],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done");
+    let state = &result["data"]["plan"];
+    let id = state["id"].as_str().unwrap();
+    for o in state["orders"].as_array().unwrap() {
+        assert_eq!(o["status"], "merged", "{o}");
+    }
+    // a and b ran side by side; c only after a's merge.
+    assert!(at(&events, order_event("b", "running")) < at(&events, order_event("a", "merged")));
+    let a_merged = at(&events, |e| e["event"] == "merge" && e["order"] == "a");
+    assert!(at(&events, order_event("c", "running")) > a_merged);
+    assert_eq!(events[a_merged]["ok"], true);
+    assert_eq!(events[a_merged]["checks"].as_array().unwrap().len(), 1);
+    // One commit per order on the plan's branch, c after a.
+    let base = state["base_sha"].as_str().unwrap();
+    let log = git(
+        &ws.repo,
+        &["log", "--format=%s", &format!("{base}..ork/{id}")],
+    );
+    let subjects: Vec<&str> = log.lines().collect();
+    assert_eq!(subjects.len(), 3, "{log}");
+    let pos = |o: &str| {
+        subjects
+            .iter()
+            .position(|s| s.starts_with(&format!("{o}:")))
+    };
+    assert!(pos("c") < pos("a"), "newest first: {log}");
+    // Your checkout is untouched; the merge worktree is gone, the branch stays.
+    assert!(!ws.repo.join("src/a.txt").exists());
+    assert!(!ws.repo.join(format!(".ork/plans/{id}/merge")).exists());
+
+    // A plan's job lands with the plan, not alone.
+    let job = state["orders"][0]["job"].as_str().unwrap();
+    let out = run_cli(&["apply", job], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("lands with the plan"), "{}", out.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn orders_whose_scopes_may_overlap_never_run_side_by_side() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/x.txt", "XXX\n"),
+        writes("src/y.txt", "YYY\n"),
+    ])
+    .await;
+    let mut x = order("x", "grunt", "src/x.txt", "XXX", &[]);
+    x["write_scope"] = json!(["src/**"]);
+    let plan = json!({ "orders": [x, order("y", "b", "src/y.txt", "YYY", &[])] });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    assert_eq!(code, 0, "{:#}\n{stderr}", events.last().unwrap());
+    assert!(
+        at(&events, order_event("y", "ready")) < at(&events, order_event("x", "merged")),
+        "y waits"
+    );
+    assert!(at(&events, order_event("y", "running")) > at(&events, order_event("x", "merged")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_order_is_held_and_what_needs_it_waits() {
+    // f's grunt writes the wrong thing: its check fails, no repairs, no climb.
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n"),
+        writes("src/g.txt", "GGG\n"),
+    ])
+    .await;
+    let plan = json!({ "orders": [
+        order("f", "grunt", "src/f.txt", "FFF", &[]),
+        order("g", "b", "src/g.txt", "GGG", &["f"]),
+    ]});
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 3, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "waiting");
+    let orders = &result["data"]["plan"]["orders"];
+    assert_eq!(orders[0]["status"], "held");
+    assert_eq!(orders[0]["reason"], "failed_checks");
+    assert_eq!(orders[1]["status"], "pending");
+    assert!(!events.iter().any(order_event("g", "running")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_stopped_mid_merge_is_resumed_and_checked_again() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let plan = json!({
+        "checks": ["git grep -q --untracked base -- src/base.txt"],
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+    let (code, events, _) = run_plan(&ws, plan, &[]).await;
+    assert_eq!(code, 0);
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // As if its process died after the merge's commit, before its checks were through.
+    let path = ws.repo.join(format!(".ork/plans/{id}/state.json"));
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let base = state["base_sha"].as_str().unwrap().to_string();
+    state["status"] = json!("running");
+    state["orders"][0]["status"] = json!("merging");
+    state["orders"][0]["tip_before"] = json!(base);
+    state["orders"][0]["commit"] = Value::Null;
+    std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+
+    let out = run_cli(
+        &["plan", "run", "--resume", &id, "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    let events = json_lines(&out.stdout);
+    let result = events.last().unwrap();
+    assert_eq!(out.code, 0, "{result:#}\n{}", out.stderr);
+    assert_eq!(result["status"], "done");
+    // Merged again, with the plan's checks this time: one commit, not two.
+    let merge = &events[at(&events, |e| e["event"] == "merge")];
+    assert_eq!(merge["checks"].as_array().unwrap().len(), 1, "{merge}");
+    let log = git(
+        &ws.repo,
+        &["log", "--format=%s", &format!("{base}..ork/{id}")],
+    );
+    assert_eq!(log.lines().count(), 1, "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_plan_runs_in_its_own_process() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let plan = json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &["--detach"]).await;
+
+    assert_eq!(code, 0, "{stderr}");
+    let result = events.last().unwrap();
+    assert_eq!(result["status"], "running");
+    let id = result["data"]["plan"]["id"].as_str().unwrap().to_string();
+    let path = ws.repo.join(format!(".ork/plans/{id}/state.json"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    loop {
+        let state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if state["status"] == "done" {
+            break;
+        }
+        assert!(
+            state["status"] == "running" && std::time::Instant::now() < deadline,
+            "{state:#}\n{}",
+            std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/worker.log")))
+                .unwrap_or_default()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    let events =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/events.jsonl"))).unwrap();
+    assert!(events.contains(r#""event":"plan""#), "{events}");
+    assert!(events.contains(r#""event":"merge""#), "{events}");
 }

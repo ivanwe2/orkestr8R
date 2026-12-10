@@ -266,6 +266,8 @@ pub(crate) fn job(
         escalated_to: None,
         routed: None,
         sandbox: None,
+        plan: None,
+        plan_order: None,
     };
     let order = Some(Order {
         kind: kind.map(str::to_string),

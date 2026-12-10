@@ -244,7 +244,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   worktree.
 - `ork guide`: this text.
 - `ork plan check PLAN.json`: validate a plan (orders with ids and `needs`, docs/cli.md) before
-  running it.
+  running it; `ork plan run PLAN.json [--detach]` runs it: each order as a job once what it needs
+  is merged, each passed job merged into the plan's branch with the plan's checks after each merge.
+  Exit 3 (`waiting`): an order is held for you.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,

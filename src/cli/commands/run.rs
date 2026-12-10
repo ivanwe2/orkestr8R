@@ -662,7 +662,7 @@ fn start_worker(ctx: &CliContext, store: &JobStore, id: &str) -> anyhow::Result<
 }
 
 /// This command's environment, with `ORK_CONFIG` made absolute: a worker runs from the repo root.
-fn worker_env(ctx: &CliContext) -> crate::env::Env {
+pub(crate) fn worker_env(ctx: &CliContext) -> crate::env::Env {
     let mut env = ctx.env.clone();
     if let Some(path) = env.get("ORK_CONFIG").map(PathBuf::from)
         && path.is_relative()
