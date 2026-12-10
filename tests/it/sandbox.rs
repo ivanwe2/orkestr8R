@@ -318,6 +318,80 @@ mod linux {
         );
     }
 
+    /// As ork lays it out: the worktree inside the checkout (`.ork/worktrees/<id>`), so cargo,
+    /// looking for a workspace, reads the checkout's `Cargo.toml` too, and stopped when it couldn't
+    /// (found dogfooding). Only those files above: not the checkout's `.env`, nor its folder.
+    #[test]
+    fn cargo_builds_in_a_worktree_inside_the_checkout() {
+        if !landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+            return;
+        }
+        let env = orkestr8r::env::Env::from_process();
+        let Some(cargo) = orkestr8r::process::find("cargo", &env, Path::new(".")) else {
+            eprintln!("skipped: no cargo on PATH");
+            return;
+        };
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo");
+        let worktree = repo.join(".ork").join("worktrees").join("x");
+        let manifest = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+        for root in [&repo, &worktree] {
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            std::fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
+        }
+        std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+        let target = temp.path().join("target");
+        let tmp = temp.path().join("tmp");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let config = orkestr8r::config::SandboxConfig {
+            network: false,
+            ..Default::default()
+        };
+        let policy = orkestr8r::sandbox::policy_for(
+            &config,
+            &env,
+            &repo,
+            &worktree,
+            &tmp,
+            Some(&target),
+            &[],
+        );
+        let file = temp.path().join("policy.json");
+        std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+        let repo = dunce::canonicalize(&repo).unwrap();
+        assert!(policy.read.contains(&repo.join("Cargo.toml")), "{policy:?}");
+        assert!(!policy.read.contains(&repo), "{policy:?}");
+        assert!(
+            !policy.read.iter().any(|p| p.ends_with(".env")),
+            "{policy:?}"
+        );
+
+        let run = |args: &[&str]| {
+            Command::new(ORK)
+                .arg("__sandbox")
+                .arg("--policy")
+                .arg(&file)
+                .arg("--")
+                .args(args)
+                .current_dir(&worktree)
+                .env("CARGO_TARGET_DIR", &target)
+                .env("TMPDIR", &tmp)
+                .output()
+                .unwrap()
+        };
+        let built = run(&[cargo.to_str().unwrap(), "build", "--offline", "--quiet"]);
+        let secret = run(&["cat", repo.join(".env").to_str().unwrap()]);
+
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        assert!(!secret.status.success(), "the checkout's .env is readable");
+    }
+
     #[cfg(feature = "testtool")]
     #[tokio::test]
     async fn a_sandboxed_job_runs_its_checks_in_the_sandbox() {

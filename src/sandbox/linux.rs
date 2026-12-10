@@ -77,6 +77,7 @@ pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
         .to_string(),
         abi,
         missing,
+        blocked: vec![],
     })
 }
 
@@ -85,6 +86,7 @@ fn none() -> Probe {
         enforced: "none".to_string(),
         abi: 0,
         missing: vec!["Landlock (it's off in this kernel)".to_string()],
+        blocked: vec![],
     }
 }
 

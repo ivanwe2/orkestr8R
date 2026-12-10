@@ -28,6 +28,29 @@ pub mod linux;
 #[cfg(windows)]
 pub mod windows;
 
+/// Files that tools look for in the folders above where they run: cargo's workspace and config
+/// search, rustup's toolchain file, node's package scope, go's workspace, python's and .NET's
+/// project files. Readable where they are above a job's worktree; nothing secret (`.npmrc`,
+/// `NuGet.Config` can hold tokens: not here).
+const ABOVE: &[&str] = &[
+    "Cargo.toml",
+    ".cargo/config.toml",
+    ".cargo/config",
+    "rust-toolchain.toml",
+    "rust-toolchain",
+    "package.json",
+    "go.work",
+    "go.mod",
+    "pyproject.toml",
+    "setup.cfg",
+    "pytest.ini",
+    "tox.ini",
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "Directory.Packages.props",
+    "global.json",
+];
+
 /// The oldest Landlock a job's sandbox runs on (Linux 5.19): version 1 breaks builds (`check`).
 pub const MIN_ABI: u32 = 2;
 
@@ -52,6 +75,11 @@ pub struct Probe {
     /// What this machine can't enforce, for people: `truncate (Linux 6.2)`.
     #[serde(default)]
     pub missing: Vec<String>,
+    /// Folders the commands should write but can't even read once the rules are on: a
+    /// filesystem Landlock's rules don't take on (a folder Docker Desktop shares from Windows,
+    /// 9p). Everything there is refused, so no job could do anything.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<PathBuf>,
 }
 
 /// A job's sandbox: the helper every command goes through, and what it needs.
@@ -88,12 +116,18 @@ impl Sandbox {
     /// try to write the index (`GIT_OPTIONAL_LOCKS=0`).
     pub fn env(&self) -> Vec<(String, String)> {
         let tmp = self.tmp.display().to_string();
-        vec![
+        let mut vars = vec![
             ("TMPDIR".into(), tmp.clone()),
             ("TEMP".into(), tmp.clone()),
             ("TMP".into(), tmp),
             ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
-        ]
+        ];
+        // Linux: your home isn't readable, so git would warn about `~/.gitconfig` on every call;
+        // it can't read it either way.
+        if cfg!(target_os = "linux") {
+            vars.push(("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()));
+        }
+        vars
     }
 
     /// For the model's first message: where its commands can write, and the network.
@@ -262,6 +296,14 @@ pub fn prepare(
         windows::label_low(dir)?;
     }
     let probe = run_probe(env, Some(&policy_file))?;
+    if let Some(dir) = probe.blocked.first() {
+        bail!(
+            "the native sandbox can't work on {}: Landlock's rules don't take on its filesystem (a \
+             folder Docker Desktop shares from Windows does this, 9p), so every command would be \
+             refused; keep the repo on a Linux filesystem, or use sandbox.mode docker",
+            dir.display()
+        );
+    }
     Ok(Some(Sandbox {
         mode: sandbox.mode,
         exe: exe(env)?,
@@ -339,6 +381,7 @@ fn docker(
             enforced: "full".into(),
             abi: 0,
             missing: vec![],
+            blocked: vec![],
         },
         container: Some(std::sync::Arc::new(container)),
     })
@@ -418,6 +461,17 @@ pub fn policy_for(
     // folders the worktree links to.
     wanted.push((repo.join(".git"), true));
     wanted.extend(links.iter().map(|p| (p.clone(), true)));
+    // The files tools look for in every folder above the one they run in: the worktree is inside
+    // your checkout (`.ork/worktrees/<id>`), and cargo, for one, stops when it can't read your
+    // checkout's `Cargo.toml` (found dogfooding). Only these files, where they are.
+    for dir in worktree.ancestors().skip(1) {
+        for name in ABOVE {
+            let file = dir.join(name);
+            if file.is_file() {
+                wanted.push((file, true));
+            }
+        }
+    }
     // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
     if let Some(path) = env.get("PATH") {
         for dir in std::env::split_paths(path) {
@@ -635,6 +689,20 @@ fn enforce_and_run(policy: &Policy, probe: bool, program: &[String]) -> ExitCode
         }
     };
     if probe {
+        let mut found = found;
+        // With the rules on, a folder they let us write must at least list.
+        if found.enforced != "none" {
+            found.blocked = policy
+                .write
+                .iter()
+                .filter(|dir| dir.is_dir())
+                .filter(|dir| {
+                    std::fs::read_dir(dir)
+                        .is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied)
+                })
+                .cloned()
+                .collect();
+        }
         println!("{}", serde_json::to_string(&found).unwrap_or_default());
         return ExitCode::SUCCESS;
     }
@@ -663,6 +731,7 @@ fn enforce_and_run(_policy: &Policy, probe: bool, program: &[String]) -> ExitCod
                 "limits on reading (Windows: writes only)".to_string(),
                 "the network (Windows)".to_string(),
             ],
+            blocked: vec![],
         };
         println!("{}", serde_json::to_string(&found).unwrap_or_default());
         return ExitCode::SUCCESS;
