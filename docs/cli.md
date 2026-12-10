@@ -48,8 +48,9 @@ ork watch JOB                              follow a job's events live until it e
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
 ork diff JOB [--stat]                      the job's changes
 ork logs JOB                               the transcript: every message to and from the model
-ork apply JOB [--squash | --patch] [--force]
-                                           land the job (a merge, one commit, or uncommitted changes), then clean up
+ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
+                                           land the job (a merge, one commit, or uncommitted changes), then clean up;
+                                           several jobs land one at a time through the merge queue, each checked after its merge
 ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
@@ -128,6 +129,15 @@ work. `ork apply` lands it the way it started:
 - `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `landed` (`commit` or `uncommitted`),
   `branch`, `commit` (the new commit; `null` when it landed uncommitted), `job_tip` (the job's own
   last commit, on ork's branch), `squash`, `files`.
+
+**Several jobs: `ork apply A B C [--check CMD]…`.** Several finished jobs land one at a time
+through the merge queue (as a plan's orders do): each is merged onto a temporary branch from your
+branch's tip, and its own checks and every `--check` run after its merge, on the merged result.
+The first job that conflicts or breaks a check stops it; what merged before lands on your branch
+as one merge (`--squash`: one commit). The rest are reported: `result.data` has `applied` (ids),
+`stopped` (`job` and `why`, or `null`), `not_tried` (ids), `branch` and `commit`. Exit 4 when not
+all landed. `--patch` is for one job; a job that started from your working tree or another job, a
+read-only one, or a plan's order is refused (apply it alone, or with its plan).
 
 **Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
 new job sees its work; its own diff is only its own. The job must have ended (not `queued` or

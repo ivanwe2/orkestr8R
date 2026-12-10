@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::checks::CheckRunner;
 use crate::cli::{CliContext, CommandResult, exit};
-use crate::config::OrkConfig;
+use crate::config::{self, OrkConfig};
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::grunt::short_args;
@@ -63,8 +63,12 @@ pub struct DiffArgs {
 
 #[derive(Debug, Args)]
 pub struct ApplyArgs {
-    /// The job id
-    pub job: String,
+    /// The job ids; several land one at a time, each checked after its merge
+    #[arg(required = true)]
+    pub jobs: Vec<String>,
+    /// With several jobs: run this check too after each merge
+    #[arg(long = "check", value_name = "CMD")]
+    pub checks: Vec<String>,
     /// One commit instead of a merge commit
     #[arg(long)]
     pub squash: bool,
@@ -294,10 +298,26 @@ fn readable(line: &Value) -> Vec<String> {
     }
 }
 
-/// `ork apply JOB`: merge the job's branch into the current branch, then clean up.
+/// `ork apply JOB…`: one job lands as it started; several land through the merge queue, one at a
+/// time, each job's checks (and every `--check`) after its merge.
 pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandResult> {
+    match args.jobs.len() {
+        0 => bail!("name at least one job"),
+        1 => {
+            if !args.checks.is_empty() {
+                bail!("--check is for several jobs: one job's own checks ran in its job");
+            }
+            let id = args.jobs[0].clone();
+            apply_one(ctx, args, &id).await
+        }
+        _ => apply_queue(ctx, args).await,
+    }
+}
+
+/// `ork apply JOB`: merge the job's branch into the current branch, then clean up.
+async fn apply_one(ctx: &CliContext, args: ApplyArgs, job: &str) -> anyhow::Result<CommandResult> {
     let (git, root, store) = open(ctx).await?;
-    let state = store.load(job_id(&args.job))?;
+    let state = store.load(job_id(job))?;
     if readonly(&store, &state) {
         bail!(
             "job {} was read-only: there's nothing to apply; its answer is the report's summary (ork status {})",
@@ -359,7 +379,8 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
                 Box::pin(apply(
                     ctx,
                     ApplyArgs {
-                        job: parent.clone(),
+                        jobs: vec![parent.clone()],
+                        checks: Vec::new(),
                         squash: args.squash,
                         patch: false,
                         force: true,
@@ -500,15 +521,7 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
     }
 
     // Landed: the worktree and the branch have done their job. The job's files stay, for the logs.
-    let worktree = store.worktree_path(&state.id);
-    if worktree.exists() {
-        // Its links first: removing the worktree must not walk into what they point to.
-        let links = crate::worktree::load(&store.paths(&state.id).links);
-        let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
-        crate::worktree::remove(&git, &root, &worktree, &links, cache).await?;
-    }
-    git.branch_delete(&root, &state.branch, true).await?;
-    store.set_status(&state.id, JobStatus::Applied, None)?;
+    landed(&git, &root, &store, &state).await?;
 
     match mode {
         "patch" => ctx.say(&format!(
@@ -534,6 +547,247 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
         "squash": mode == "squash",
         "files": changed,
     })))
+}
+
+/// `ork apply A B C`: the merge queue for loose jobs. Each job merges onto a temporary branch from
+/// your branch's tip, one at a time, its own checks (and every `--check`) after its merge; the
+/// first that conflicts or breaks stops it, and what merged before lands as one merge.
+async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandResult> {
+    if args.patch {
+        bail!("--patch is for one job");
+    }
+    let (git, root, store) = open(ctx).await?;
+    // Every job first, before anything merges: one message listing every problem.
+    let mut ids: Vec<String> = Vec::new();
+    let mut states: Vec<JobState> = Vec::new();
+    let mut problems: Vec<String> = Vec::new();
+    for job in &args.jobs {
+        let id = job_id(job).to_string();
+        if ids.contains(&id) {
+            problems.push(format!("{id} is named twice"));
+            continue;
+        }
+        let state = store.load(&id)?;
+        match state.status {
+            JobStatus::Passed => {}
+            JobStatus::FailedChecks | JobStatus::GaveUp if args.force => {}
+            JobStatus::FailedChecks | JobStatus::GaveUp => problems.push(format!(
+                "{id} is {}; look at it first (ork diff {id}), or pass --force",
+                state.status.as_str()
+            )),
+            other => problems.push(format!(
+                "{id} is {}; only a finished job can be applied",
+                other.as_str()
+            )),
+        }
+        if readonly(&store, &state) {
+            problems.push(format!(
+                "{id} was read-only: there's nothing to apply (ork status {id})"
+            ));
+        }
+        if state.plan.is_some() {
+            problems.push(format!(
+                "{id} runs an order of a plan: it lands with its plan"
+            ));
+        }
+        if !matches!(state.base, Some(Base::Head) | None) {
+            problems.push(format!(
+                "{id} started from your working tree or another job: apply it alone"
+            ));
+        }
+        ids.push(id);
+        states.push(state);
+    }
+    if !problems.is_empty() {
+        bail!("{}", problems.join("; "));
+    }
+    if git.has_staged(&root).await? {
+        bail!(
+            "you have staged changes; commit them, or unstage them (git restore --staged .), first"
+        );
+    }
+    let current = git.current_branch(&root).await?;
+    let start = git.head_sha(&root).await?;
+    let suffix = crate::jobs::new_job_id(|_| false);
+    let branch = format!("ork/apply-{suffix}");
+    let worktree = root.join(".ork").join("apply").join(&suffix);
+    let mut queue = crate::merge::MergeQueue::open(&git, &root, &branch, &start, &worktree).await?;
+
+    // The checks run in the merge worktree the way a plan's do (src/scheduler.rs): its links, its
+    // own build cache, the sandbox (they run the grunts' code).
+    let config = config::load(&ctx.cwd, &ctx.env)?.config;
+    let (links, _) = crate::worktree::make(&root, &worktree, &config.worktree.link);
+    let mut process = crate::worktree::job_runner(&ctx.env, &worktree, &config);
+    // The sandbox's own files go beside the worktree, not in it: each merge cleans the worktree.
+    let sandbox_dir = root.join(".ork").join("apply").join(format!("{suffix}.d"));
+    std::fs::create_dir_all(&sandbox_dir)
+        .with_context(|| format!("creating {}", sandbox_dir.display()))?;
+    let sandbox = crate::sandbox::prepare(&config, &ctx.env, &root, &worktree, &sandbox_dir)?;
+    let finish = sandbox.as_ref().map(|sandbox| {
+        let cache = crate::worktree::cargo_target(&ctx.env, &worktree);
+        crate::sandbox::Finish::new(sandbox, &worktree, cache)
+    });
+    if let Some(sandbox) = &sandbox {
+        process = process.with_sandbox(sandbox.clone());
+    }
+    let runner = CheckRunner::new(
+        CommandPolicy::new(&config.allow_commands),
+        process,
+        Duration::from_secs(config.defaults.check_timeout_seconds),
+    );
+
+    let mut merged: Vec<usize> = Vec::new();
+    let mut stopped: Option<(String, String)> = None;
+    // An error (git, a cancel) mustn't leave the temporary worktree and branch behind: it's kept
+    // until they're gone.
+    let mut failed: Option<anyhow::Error> = None;
+    for (i, state) in states.iter().enumerate() {
+        let id = &state.id;
+        if stopped.is_some() || failed.is_some() {
+            ctx.say(&format!("{id} not tried"));
+            continue;
+        }
+        let checks: Vec<String> = match store.load_order(id) {
+            Ok(order) => order
+                .checks
+                .into_iter()
+                .chain(args.checks.iter().cloned())
+                .collect(),
+            Err(err) => {
+                failed = Some(err);
+                continue;
+            }
+        };
+        let goal = state.goal.lines().next().unwrap_or_default().trim();
+        let message = format!("ork({id}): {}", text::ellipsize(goal, 72));
+        let outcome = match queue
+            .merge(
+                &state.branch,
+                &message,
+                &checks,
+                &runner,
+                &*ctx.events,
+                &ctx.cancel,
+            )
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                failed = Some(err);
+                continue;
+            }
+        };
+        match outcome {
+            crate::merge::Merge::Merged { .. } => {
+                merged.push(i);
+                ctx.say(&format!("{id} merged"));
+            }
+            crate::merge::Merge::Conflict { files } => {
+                let why = format!("conflicts in {}", files.join(", "));
+                ctx.say(&format!("{id} stopped: {why}"));
+                stopped = Some((id.clone(), why));
+            }
+            crate::merge::Merge::ChecksFailed { failure, .. } => {
+                let why = format!("{} exited {}", failure.cmd, failure.exit);
+                ctx.say(&format!("{id} stopped: {why}"));
+                stopped = Some((id.clone(), why));
+            }
+        }
+    }
+
+    // What merged lands as one merge of the temporary branch, unless it touches your uncommitted
+    // files (as one apply checks). The queue and its branch go either way.
+    let landing = if merged.is_empty() || failed.is_some() {
+        Ok(())
+    } else {
+        land_queue(
+            &git, &root, &store, &args, &queue, &start, &branch, &states, &merged,
+        )
+        .await
+    };
+    drop(finish);
+    crate::worktree::unlink(&worktree, &links);
+    let closed = queue.close().await;
+    let deleted = git.branch_delete(&root, &branch, true).await;
+    let _ = std::fs::remove_dir_all(&sandbox_dir);
+    if let Some(err) = failed {
+        return Err(err.context("nothing landed; the jobs are as they were"));
+    }
+    landing?;
+    closed?;
+    deleted?;
+
+    let all = stopped.is_none();
+    let not_tried: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            !merged.contains(i) && stopped.as_ref().map(|(id, _)| id) != Some(&ids[*i])
+        })
+        .map(|(_, id)| id.clone())
+        .collect();
+    let applied: Vec<String> = merged.iter().map(|i| ids[*i].clone()).collect();
+    Ok(CommandResult::new(
+        if all { "applied" } else { "stopped" },
+        if all { exit::OK } else { exit::CHECKS_FAILED },
+    )
+    .with_data(json!({
+        "applied": applied,
+        "stopped": stopped.map(|(job, why)| json!({ "job": job, "why": why })),
+        "not_tried": not_tried,
+        "branch": current,
+        "commit": git.head_sha(&root).await?,
+    })))
+}
+
+/// Lands the temporary branch on your branch and marks the merged jobs applied.
+#[allow(clippy::too_many_arguments)]
+async fn land_queue(
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    args: &ApplyArgs,
+    queue: &crate::merge::MergeQueue,
+    start: &str,
+    branch: &str,
+    states: &[JobState],
+    merged: &[usize],
+) -> anyhow::Result<()> {
+    let changed = git.changed_paths(root, start, &queue.tip().await?).await?;
+    let dirty = git.dirty_paths(root).await?;
+    let overlap: Vec<&str> = changed
+        .iter()
+        .filter(|path| dirty.contains(path))
+        .map(String::as_str)
+        .collect();
+    if !overlap.is_empty() {
+        bail!(
+            "you have uncommitted changes in files these jobs changed: {}; commit or stash them first",
+            overlap.join(", ")
+        );
+    }
+    let ids: Vec<&str> = merged.iter().map(|i| states[*i].id.as_str()).collect();
+    let message = format!("ork apply: {}", ids.join(", "));
+    git.merge(root, branch, args.squash, &message).await?;
+    for i in merged {
+        landed(git, root, store, &states[*i]).await?;
+    }
+    Ok(())
+}
+
+/// A job that landed: its worktree and branch go, its status is `applied`; its files stay, for the
+/// logs.
+async fn landed(git: &Git, root: &Path, store: &JobStore, state: &JobState) -> anyhow::Result<()> {
+    let worktree = store.worktree_path(&state.id);
+    if worktree.exists() {
+        // Its links first: removing the worktree must not walk into what they point to.
+        let links = crate::worktree::load(&store.paths(&state.id).links);
+        let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
+        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
+    }
+    git.branch_delete(root, &state.branch, true).await?;
+    store.set_status(&state.id, JobStatus::Applied, None)?;
+    Ok(())
 }
 
 /// `ork discard JOB…`: drop the worktrees and the branches. Safe to repeat.
