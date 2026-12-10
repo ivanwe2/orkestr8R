@@ -169,4 +169,19 @@ fn scopes_may_overlap_by_their_literal_parts() {
         &globs(&["src/a*.rs"]),
         &globs(&["src/b.rs"])
     ));
+    // Two files in the same folder don't.
+    assert!(!scopes_may_overlap(
+        &globs(&["docs/api.md"]),
+        &globs(&["docs/other.md"])
+    ));
+    // A wildcard inside the first component may match any folder.
+    assert!(scopes_may_overlap(
+        &globs(&["src*"]),
+        &globs(&["srcfoo/x.rs"])
+    ));
+    // A file and a folder's glob, by components, not characters.
+    assert!(!scopes_may_overlap(
+        &globs(&["src/a.rs"]),
+        &globs(&["src/ab/**"])
+    ));
 }

@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{OrkConfig, SandboxMode};
+use crate::env::Env;
 use crate::orders::{self, Order, OrderMode};
 use crate::process::CommandPolicy;
 
@@ -45,14 +46,23 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// Every problem with `plan`, at once (the chief fixes them all in one go). `root` is the repo root
-/// the orders' paths are relative to; `policy` is the command allow-list; `config` names the roles.
+/// the orders' paths are relative to; `policy` is the command allow-list; `config` names the roles;
+/// `env` is the one the checks will run with (their programs are looked up on its PATH).
 pub fn validate(
     plan: &Plan,
     root: &Path,
     policy: &CommandPolicy,
     config: &OrkConfig,
+    env: &Env,
 ) -> Vec<String> {
     let mut problems = Vec::new();
+    // A check that can't start would only show up after a whole job (or merge): find its program
+    // now, the way it will run. Not in docker mode: there the programs are the image's.
+    let here = config.sandbox.mode != SandboxMode::Docker;
+    let missing = |cmd: &str| -> Option<String> {
+        let argv = policy.check(cmd).ok()?;
+        (here && crate::process::find(&argv[0], env, root).is_none()).then(|| argv[0].clone())
+    };
     if plan.orders.is_empty() {
         problems.push("orders: a plan needs at least one".to_string());
     }
@@ -81,6 +91,14 @@ pub fn validate(
         for problem in orders::validate(&o.order, root, policy) {
             problems.push(format!("{}: {problem}", o.id));
         }
+        for cmd in &o.order.checks {
+            if let Some(program) = missing(cmd) {
+                problems.push(format!(
+                    "{}: checks: {cmd}: `{program}` isn't on PATH",
+                    o.id
+                ));
+            }
+        }
         if let Some(role) = &o.order.role
             && role != crate::routing::AUTO
             && !config.roles.contains_key(role)
@@ -102,14 +120,8 @@ pub fn validate(
     for cmd in &plan.checks {
         if let Err(refused) = policy.check(cmd) {
             problems.push(format!("checks: {cmd}: {refused}"));
-            continue;
-        }
-        // In Docker the image has its own PATH; natively the program must be here.
-        if config.sandbox.mode != SandboxMode::Docker
-            && let Ok(argv) = split_argv(cmd)
-            && crate::process::find(&argv[0], &crate::env::Env::from_process(), root).is_none()
-        {
-            problems.push(format!("checks: {cmd}: `{}` isn't on PATH", argv[0]));
+        } else if let Some(program) = missing(cmd) {
+            problems.push(format!("checks: {cmd}: `{program}` isn't on PATH"));
         }
     }
     if let Some(base) = &plan.base
@@ -119,11 +131,6 @@ pub fn validate(
         problems.push("base: head or worktree".to_string());
     }
     problems
-}
-
-/// The command's arguments, split the way the policy splits them.
-fn split_argv(cmd: &str) -> Result<Vec<String>, String> {
-    crate::process::split(cmd).map_err(|err| err.to_string())
 }
 
 /// The first cycle in the needs, as its path (`a → b → a`), by depth-first search. `None` when the
@@ -199,15 +206,16 @@ pub fn in_order(plan: &Plan) -> Vec<&PlanOrder> {
     sorted
 }
 
-/// The literal part of a glob: the characters before the first `*`, `?`, `[` or `{`, then up to its
-/// last `/` if the cut happened inside a path component (`src/a*.rs` gives `src/`). A glob with no
-/// wildcard is its whole text.
-fn literal_part(glob: &str) -> String {
-    let cut = glob.find(['*', '?', '[', '{']).unwrap_or(glob.len());
-    let head = &glob[..cut];
-    match head.rfind('/') {
-        Some(i) => glob[..=i].to_string(),
-        None => head.to_string(),
+/// The literal part of a glob: a glob with no wildcard is its whole text; else the folders before
+/// its first `*`, `?`, `[` or `{` (`src/**` and `src/a*.rs` give `src/`, `src*` gives ``, which
+/// is a prefix of everything: it may match `srcfoo/x`).
+fn literal_part(glob: &str) -> &str {
+    match glob.find(['*', '?', '[', '{']) {
+        None => glob,
+        Some(cut) => match glob[..cut].rfind('/') {
+            Some(i) => &glob[..=i],
+            None => "",
+        },
     }
 }
 
@@ -231,7 +239,7 @@ pub fn scopes_may_overlap(a: &[String], b: &[String]) -> bool {
         let la = literal_part(ga);
         b.iter().any(|gb| {
             let lb = literal_part(gb);
-            is_prefix(&la, &lb) || is_prefix(&lb, &la)
+            is_prefix(la, lb) || is_prefix(lb, la)
         })
     })
 }

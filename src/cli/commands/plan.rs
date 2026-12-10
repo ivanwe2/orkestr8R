@@ -49,7 +49,8 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
     let config = &loaded.config;
     let policy = CommandPolicy::new(&config.allow_commands);
 
-    let problems = plans::validate(&plan, &root, &policy, config);
+    let runner = ProcessRunner::new(ctx.env.clone());
+    let problems = plans::validate(&plan, &root, &policy, config, runner.env());
     if !problems.is_empty() {
         bail!("the plan has problems:\n  {}", problems.join("\n  "));
     }
