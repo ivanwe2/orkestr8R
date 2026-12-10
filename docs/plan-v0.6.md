@@ -46,7 +46,7 @@ The same rules as docs/plan-v0.5.md:
 ## Progress
 
 - [x] T01 The plan file: the format, `ork plan check`
-- [ ] T02 The merge queue: one merge at a time, the checks after each · explain
+- [x] T02 The merge queue: one merge at a time, the checks after each · explain
 - [ ] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
 - [ ] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
 - [ ] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
@@ -379,16 +379,18 @@ exit 3).
 **Files:** a new `src/merge.rs`, `src/git.rs` (what it needs), `tests/it/merge.rs`.
 
 **Details**
-- `MergeQueue::new(repo, branch, worktree_dir)`: a worktree on `branch` (made when missing, reused
-  when there).
-- `merge(job, message, checks, runner) -> Merged | Conflict { files } | ChecksFailed { check }`:
+- `MergeQueue::open(git, repo, branch, start, worktree)`: a worktree on `branch` (the branch made
+  from `start` when missing; the worktree made when missing, reused when there).
+- `merge(from, message, checks, runner, events, cancel) -> Merged { commit, checks } | Conflict { files }
+  | ChecksFailed { checks, failure }`:
   1. `git merge --squash ork/<job>` in the merge worktree;
   2. on a conflict, `git reset --hard` to the tip before (and the conflicted files in the result);
   3. else one commit (`message`), then the `checks` with the job's runner (the sandbox, when the repo
      has one; a check failing is `ChecksFailed`, and the branch goes back to the tip before);
   4. the branch's tip only moves on `Merged`.
-- One merge at a time: the caller holds the queue (`&mut`); a lock file in the worktree guards
-  against a second process.
+- One merge at a time: the caller holds the queue (`&mut`); a lock file beside the worktree
+  (`merge.lock`) keeps a second process out. A job whose changes are on the branch already merges
+  as nothing (`Merged` at the same tip): a restarted plan can merge again safely.
 - **Explain:**
   - why squash (one commit per order, and an undo that is a reset);
   - why the checks run on the merged result (two passing jobs can break together);

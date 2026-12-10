@@ -19,6 +19,7 @@ mod guide;
 mod init;
 mod jobs;
 mod mcp;
+mod merge;
 mod model;
 mod openrouter;
 mod output;
