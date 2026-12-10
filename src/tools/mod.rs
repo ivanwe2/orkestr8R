@@ -117,6 +117,8 @@ pub enum Tool {
     EditFile,
     Run,
     Finish,
+    /// A question for whoever gave the order (v0.6): handled by the loop, which stops and waits.
+    Ask,
 }
 
 impl Tool {
@@ -139,11 +141,15 @@ impl Tool {
             Tool::EditFile => "edit_file",
             Tool::Run => "run",
             Tool::Finish => "finish",
+            Tool::Ask => "ask",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Tool> {
-        Tool::ALL.into_iter().find(|tool| tool.name() == name)
+        Tool::ALL
+            .into_iter()
+            .chain([Tool::Ask])
+            .find(|tool| tool.name() == name)
     }
 
     /// Whether it can change the worktree (`readonly` orders don't get these).
@@ -160,6 +166,7 @@ impl Tool {
             Tool::EditFile => (edit_file::DESCRIPTION, edit_file::parameters()),
             Tool::Run => (run::DESCRIPTION, run::parameters()),
             Tool::Finish => (FINISH_DESCRIPTION, finish_parameters()),
+            Tool::Ask => (ASK_DESCRIPTION, ask_parameters()),
         };
         ToolSchema {
             name: self.name().into(),
@@ -178,6 +185,7 @@ impl Tool {
             Tool::EditFile => edit_file::run(args, ctx),
             Tool::Run => run::run(args, ctx).await,
             Tool::Finish => ToolResult::error("finish is handled by the loop"),
+            Tool::Ask => ToolResult::error("ask is handled by the loop"),
         }
     }
 }
@@ -201,6 +209,25 @@ fn finish_parameters() -> Value {
     })
 }
 
+const ASK_DESCRIPTION: &str = "Ask whoever gave the order a question, and wait for the answer. \
+     Only when you can't go on without something the repository and the order don't tell you: \
+     which of two designs, a requirement that's missing, a value you can't know. Not for \
+     permission: you have it. Your work so far is kept; the answer comes back as this call's \
+     result, and you go on from there.";
+
+fn ask_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "The question, with what you need to know and why"
+            }
+        },
+        "required": ["question"]
+    })
+}
+
 /// The tools an order gets.
 #[derive(Debug, Clone)]
 pub struct ToolRegistry {
@@ -218,6 +245,17 @@ impl ToolRegistry {
                 .collect(),
         };
         Self { tools }
+    }
+
+    /// With `ask` too, before `finish` (a write order that doesn't say `"ask": false`).
+    pub fn with_ask(mut self) -> Self {
+        let at = self
+            .tools
+            .iter()
+            .position(|tool| *tool == Tool::Finish)
+            .unwrap_or(self.tools.len());
+        self.tools.insert(at, Tool::Ask);
+        self
     }
 
     pub fn tools(&self) -> &[Tool] {

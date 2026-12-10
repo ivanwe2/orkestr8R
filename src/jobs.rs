@@ -125,6 +125,8 @@ pub struct JobPaths {
     pub links: PathBuf,
     /// Your `CARGO_TARGET_DIR` when the job started: its build cache is under it (#83).
     pub cache: PathBuf,
+    /// The answer to the grunt's question (`ork answer`, v0.6), until the resumed run takes it.
+    pub answer: PathBuf,
 }
 
 /// The jobs of one repository.
@@ -159,6 +161,7 @@ impl JobStore {
             cancel: dir.join("cancel"),
             links: dir.join("links.json"),
             cache: dir.join("cache"),
+            answer: dir.join("answer"),
             dir,
         }
     }

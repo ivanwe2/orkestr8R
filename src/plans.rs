@@ -380,6 +380,8 @@ pub enum OrderStatus {
     Merged,
     /// Stopped for the chief: `reason` says why.
     Held,
+    /// Its grunt asked a question (`ask`): `detail` has it; `ork answer JOB` lets it go on.
+    Waiting,
     Dropped,
 }
 
@@ -392,6 +394,7 @@ impl OrderStatus {
             OrderStatus::Merging => "merging",
             OrderStatus::Merged => "merged",
             OrderStatus::Held => "held",
+            OrderStatus::Waiting => "waiting",
             OrderStatus::Dropped => "dropped",
         }
     }

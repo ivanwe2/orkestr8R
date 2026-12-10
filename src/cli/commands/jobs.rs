@@ -28,6 +28,14 @@ pub struct JobArg {
 }
 
 #[derive(Debug, Args)]
+pub struct AnswerArgs {
+    /// The job that asked (its status is waiting)
+    pub job: String,
+    /// The answer to its question
+    pub answer: String,
+}
+
+#[derive(Debug, Args)]
 pub struct DiscardArgs {
     /// The job ids (as `ork jobs` lists them; `ork/<id>` works too)
     #[arg(required = true)]
@@ -192,6 +200,7 @@ pub fn job_result(store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
     let code = match state.status {
         JobStatus::FailedChecks | JobStatus::GaveUp => exit::CHECKS_FAILED,
         JobStatus::Error => exit::ERROR,
+        JobStatus::Waiting => exit::WAITING,
         _ => exit::OK,
     };
     let mut result =
@@ -788,6 +797,39 @@ async fn landed(git: &Git, root: &Path, store: &JobStore, state: &JobState) -> a
     git.branch_delete(root, &state.branch, true).await?;
     store.set_status(&state.id, JobStatus::Applied, None)?;
     Ok(())
+}
+
+/// `ork answer JOB "…"` (v0.6): a job whose grunt asked goes on with the answer, from where it
+/// stopped: its worker starts again and the conversation resumes from its transcript, the answer
+/// as the `ask` call's result. A plan's order: the plan goes on too.
+pub async fn answer(ctx: &CliContext, args: AnswerArgs) -> anyhow::Result<CommandResult> {
+    let (_, root, store) = open(ctx).await?;
+    let id = job_id(&args.job);
+    let state = store.load(id)?;
+    if state.status != JobStatus::Waiting {
+        bail!(
+            "job {id} is {}: only a job that asked (waiting) takes an answer",
+            state.status.as_str()
+        );
+    }
+    if args.answer.trim().is_empty() {
+        bail!("the answer is empty");
+    }
+    crate::jobs::write_atomic(&store.paths(id).answer, args.answer.as_bytes())?;
+    // Its heartbeat is as old as the question: fresh, or the queued job would read as stopped.
+    store.beat(id)?;
+    store.set_status(id, JobStatus::Queued, None)?;
+    if let Some(warning) = crate::work::start_worker(&store, id, &super::run::worker_env(ctx))? {
+        ctx.emit(warning);
+    }
+    if let Some(plan) = &state.plan {
+        super::plan::wake(ctx, &root, &crate::plans::PlanStore::new(&root), plan)?;
+    }
+    ctx.say(&format!("{id} goes on with your answer · ork wait {id}"));
+    let mut result = CommandResult::new(JobStatus::Queued.as_str(), exit::OK)
+        .with_data(json!({ "state": store.load(id)? }));
+    result.job = Some(id.to_string());
+    Ok(result)
 }
 
 /// `ork discard JOB…`: drop the worktrees and the branches. Safe to repeat.

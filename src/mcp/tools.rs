@@ -1,4 +1,4 @@
-//! The eight tools. Each one builds the arguments of an ork command and calls the command's own
+//! The nine tools. Each one builds the arguments of an ork command and calls the command's own
 //! function, in a context that captures its output; the command's `result` is the tool's result.
 //! A plan (v0.6) goes in with `ork_plan`; `ork_wait`, `ork_result`, `ork_apply` and `ork_discard`
 //! take its id (`p-…`) as well as a job's, and `ork_plan_act` makes the chief's moves on it.
@@ -224,6 +224,15 @@ pub struct DiscardArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct AnswerArgs {
+    /// The job whose grunt asked (its status is waiting; its report's open_questions has the
+    /// question)
+    pub job: String,
+    /// The answer
+    pub answer: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct AskArgs {
     /// The question
     pub question: String,
@@ -438,6 +447,18 @@ impl OrkServer {
         })
         .await;
         tool_result(result)
+    }
+
+    /// Answer a job whose grunt asked a question (status waiting): it goes on from where it stopped
+    /// (`ork answer`). Then ork_wait it again.
+    #[tool]
+    async fn ork_answer(&self, Parameters(args): Parameters<AnswerArgs>) -> CallToolResult {
+        let answer_args = jobs::AnswerArgs {
+            job: args.job,
+            answer: args.answer,
+        };
+        let ctx = self.context(None);
+        tool_result(settle(&ctx, jobs::answer(&ctx, answer_args)).await)
     }
 
     /// Ask the local model about files, read-only, instead of reading them yourself (`ork ask`).

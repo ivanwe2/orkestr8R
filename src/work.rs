@@ -250,10 +250,11 @@ pub fn start_worker(store: &JobStore, id: &str, env: &Env) -> anyhow::Result<Opt
     }
 }
 
-/// passed → 0; failed_checks or gave_up → 4; error → 1.
+/// passed → 0; failed_checks or gave_up → 4; error → 1; waiting (it asked) → 3.
 pub fn result_for(report: &Report) -> CommandResult {
     let code = match report.status {
         JobStatus::FailedChecks | JobStatus::GaveUp => exit::CHECKS_FAILED,
+        JobStatus::Waiting => exit::WAITING,
         JobStatus::Error => exit::ERROR,
         _ => exit::OK,
     };

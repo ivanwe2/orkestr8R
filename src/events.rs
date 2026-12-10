@@ -125,6 +125,10 @@ pub enum OrkEvent {
         seconds: f64,
         tail: String,
     },
+    /// The grunt asked a question (`ask`, v0.6): the job waits for `ork answer`.
+    Asked {
+        question: String,
+    },
     /// A plan started (v0.6): its orders, the branch they're merged into, what it starts from.
     Plan {
         plan: String,
@@ -468,6 +472,7 @@ impl EventSink for HumanSink {
             } else {
                 format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
             }),
+            OrkEvent::Asked { question } => Some(format!("  asks: {question}")),
             OrkEvent::Plan {
                 plan,
                 name,

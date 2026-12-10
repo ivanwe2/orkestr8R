@@ -92,6 +92,28 @@ pub enum LoopEnd {
     Finished,
     GaveUp,
     Error,
+    /// The grunt called `ask` (v0.6): its question is in `open_questions`, and the job waits for
+    /// an answer; the conversation goes on from here when it comes ([`Resume`]).
+    Waiting,
+}
+
+/// Where a conversation that stopped on `ask` goes on from (v0.6 T08): its messages as the
+/// transcript kept them, the answer, and the counts so far.
+///
+/// - **The same conversation, not a new job.** The model keeps everything it read and did; a new
+///   job would start over, and pay for the reading again.
+/// - **The answer is the `ask` call's result.** The chat protocol wants a result for every call
+///   before the next request, so the answer goes back as that call's tool message; any other call
+///   of the same reply that didn't run gets a line saying so.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resume {
+    pub messages: Vec<WireMessage>,
+    pub answer: String,
+    /// The turn it stopped on: the next one is `turn + 1`, so `max_turns` counts both runs.
+    pub turn: u32,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub cost: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +169,7 @@ pub struct GruntLoop<'a> {
     events: &'a dyn EventSink,
     transcript: Transcript,
     settings: LoopSettings,
+    resume: Option<Resume>,
 }
 
 impl<'a> GruntLoop<'a> {
@@ -163,7 +186,14 @@ impl<'a> GruntLoop<'a> {
             events,
             transcript,
             settings,
+            resume: None,
         }
+    }
+
+    /// Goes on with a conversation that stopped on `ask`, instead of starting one.
+    pub fn with_resume(mut self, resume: Resume) -> Self {
+        self.resume = Some(resume);
+        self
     }
 
     /// Runs the order to the end: finished, gave up, or an error. Never fails: every way it can
@@ -176,15 +206,41 @@ impl<'a> GruntLoop<'a> {
     ) -> LoopOutcome {
         let deadline =
             Instant::now() + Duration::from_secs(u64::from(self.settings.max_minutes) * 60);
-        let seed = first_message::seed(order, ctx).await;
         let mut messages = Vec::new();
-        self.push(&mut messages, 0, WireMessage::system(prompts::GRUNT_SYSTEM));
-        self.push(
-            &mut messages,
-            0,
-            WireMessage::user(first_message::render(order, &seed)),
-        );
         let mut tally = Tally::default();
+        let mut first_turn = 1;
+        match self.resume.take() {
+            Some(resume) => {
+                // The conversation as it was, then the answer as the `ask` call's result (and a
+                // line for each call of that reply that never ran).
+                messages = resume.messages;
+                for (id, name) in unanswered_calls(&messages) {
+                    let content = if name == Tool::Ask.name() {
+                        format!("The answer: {}", resume.answer)
+                    } else {
+                        "Not run: you asked a question first. Call it again if you still need it."
+                            .to_string()
+                    };
+                    self.push(&mut messages, resume.turn, WireMessage::tool(&id, content));
+                }
+                tally = Tally {
+                    turns: resume.turn,
+                    tokens_in: resume.tokens_in,
+                    tokens_out: resume.tokens_out,
+                    cost: resume.cost,
+                };
+                first_turn = resume.turn + 1;
+            }
+            None => {
+                let seed = first_message::seed(order, ctx).await;
+                self.push(&mut messages, 0, WireMessage::system(prompts::GRUNT_SYSTEM));
+                self.push(
+                    &mut messages,
+                    0,
+                    WireMessage::user(first_message::render(order, &seed)),
+                );
+            }
+        }
         let mut guards = LoopGuards::default();
         let keeper = ContextKeeper::new(self.settings.context_tokens);
         let mut last_prompt_tokens = 0;
@@ -198,7 +254,7 @@ impl<'a> GruntLoop<'a> {
         // The write nudge works the same way: once per job, after too many turns without a write.
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
 
-        for turn in 1..=self.settings.max_turns {
+        for turn in first_turn..=self.settings.max_turns {
             tally.turns = turn;
             if nudge_now {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_BUDGET));
@@ -208,7 +264,7 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_REREAD));
                 reread_now = false;
             }
-            if turn > 1 {
+            if turn > first_turn {
                 if wrote {
                     since_write = 0;
                 } else {
@@ -395,6 +451,29 @@ impl<'a> GruntLoop<'a> {
                     continue;
                 }
 
+                // A question for the chief: the job stops here and waits. The call's result is the
+                // answer, added when the conversation goes on (`Resume`).
+                if call.name == Tool::Ask.name() && self.tools.get(&call.name).is_some() {
+                    match args::validate(&call.arguments, &Tool::Ask.schema().parameters) {
+                        Ok(args) => {
+                            let question = args["question"].as_str().unwrap_or_default().trim();
+                            self.emit_tool(turn, &call.name, &call.arguments, true, 0, "asked");
+                            self.events.emit(&OrkEvent::Asked {
+                                question: question.to_string(),
+                            });
+                            return tally.waiting(question);
+                        }
+                        Err(problem) => {
+                            self.emit_tool(turn, &call.name, &call.arguments, false, 0, &problem);
+                            self.push(&mut messages, turn, WireMessage::tool(&call.id, problem));
+                            if let Some(reason) = guards.malformed_call() {
+                                return tally.end(LoopEnd::GaveUp, reason);
+                            }
+                            continue;
+                        }
+                    }
+                }
+
                 // Malformed (unknown tool, arguments that don't fit): the error, with the schema,
                 // is the result. A streak of them ends the run.
                 let (tool, args) = match self.tools.prepare(&call.name, &call.arguments) {
@@ -554,6 +633,18 @@ impl Tally {
         }
     }
 
+    fn waiting(&self, question: &str) -> LoopOutcome {
+        LoopOutcome {
+            end: LoopEnd::Waiting,
+            summary: None,
+            open_questions: vec![question.to_string()],
+            reason: Some("asked".into()),
+            turns: self.turns,
+            tokens_in: self.tokens_in,
+            tokens_out: self.tokens_out,
+        }
+    }
+
     fn finished(&self, call: FinishCall) -> LoopOutcome {
         LoopOutcome {
             end: LoopEnd::Finished,
@@ -565,6 +656,24 @@ impl Tally {
             tokens_out: self.tokens_out,
         }
     }
+}
+
+/// The tool calls of the last assistant message that have no result yet: `(id, name)`.
+fn unanswered_calls(messages: &[WireMessage]) -> Vec<(String, String)> {
+    let Some(at) = messages.iter().rposition(|m| m.role == "assistant") else {
+        return Vec::new();
+    };
+    let answered: HashSet<&str> = messages[at + 1..]
+        .iter()
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    messages[at]
+        .tool_calls
+        .iter()
+        .flatten()
+        .filter(|call| !answered.contains(call.id.as_str()))
+        .map(|call| (call.id.clone(), call.function.name.clone()))
+        .collect()
 }
 
 fn warning_message(code: &str) -> String {
