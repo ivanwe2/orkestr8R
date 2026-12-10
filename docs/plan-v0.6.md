@@ -56,7 +56,7 @@ The same rules as docs/plan-v0.5.md:
 - [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
 - [x] T10 No climb when the failing checks fail on the base commit too (#161)
 - [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
-- [ ] T12 Apply a stack whose last job passed (#164)
+- [x] T12 Apply a stack whose last job passed (#164)
 - [ ] T13 The dashboard shows plans
 - [ ] T14 Guide, skill, README, decisions
 - [ ] T15 Dogfood and release v0.6.0
@@ -669,7 +669,7 @@ wasn't found; the closest lines are:". None when the file is empty.
 
 **Branch** `fix/apply-passed-stack` · **Depends on** none · **Who** any
 
-**Files:** `src/cli/commands/jobs.rs` (`apply`), tests, docs/cli.md.
+**Files:** `src/cli/commands/jobs.rs` (`apply`), `tests/it/stacked.rs`, docs/cli.md.
 
 **Details:** `ork apply CHILD` where CHILD passed and its parents (`base_job`, up the chain) aren't
 applied: today it says "apply PARENT first", and a failed parent needs `--force`. Now:
@@ -683,7 +683,7 @@ applied: today it says "apply PARENT first", and a failed parent needs `--force`
 - a failed parent and a passed child: one `ork apply CHILD` lands both, in order;
 - a failed child still needs `--force`.
 
-**Acceptance:** `cargo test --all-features --test it -- apply::`
+**Acceptance:** `cargo test --all-features --test it -- stacked::` (*fixed: the stacked tests live there; there is no `apply` module*)
 
 ### T13 · The dashboard shows plans
 

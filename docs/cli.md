@@ -125,10 +125,13 @@ work. `ork apply` lands it the way it started:
 new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
 `running`), not be read-only, and still have its branch (not applied or discarded); one that
 didn't pass gives the `base_not_passed` warning. `start.base` is its id; the state has
-`base: job`, `base_job`. It lands after its parent: `ork apply CHILD` first is refused (`apply
-PARENT first: CHILD starts from its work`); after a merged parent it merges, after a squashed one
-its own changes go in as one commit; a chain that starts from your working tree lands as
-uncommitted changes. A discarded parent: `discard` warns (`base_discarded`), and the child can
+`base: job`, `base_job`. Applying a passed job applies the unapplied jobs it builds on first, the
+oldest first, failed ones included, since its checks ran on all of their work; then the child
+lands: after a merged parent it merges, after a squashed one its own changes go in as one commit;
+a chain that starts from your working tree lands as uncommitted changes. A child that didn't pass
+(failed its checks or gave up) still needs its parent applied first: `ork apply CHILD --force` is
+refused (`apply PARENT first: CHILD starts from its work`). A discarded parent: `discard` warns
+(`base_discarded`), and the child can
 only be applied with `--patch` (its own changes alone; `--patch` never needs the parent applied).
 
 At apply, other open jobs that change files this one changed (their branch so far, or, while
