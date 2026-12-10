@@ -74,15 +74,17 @@ pub fn run(args: &Value, ctx: &ToolContext) -> ToolResult {
             );
             let places = closest(&content, &old);
             if !places.is_empty() {
-                message.push_str("\nthe closest lines in the file:");
-                for (at, place, same) in &places {
+                message.push_str("\nthe closest lines in the file:\n");
+                for (i, (at, place, same)) in places.iter().enumerate() {
+                    if i > 0 {
+                        message.push_str("  …\n");
+                    }
                     let (numbered, _) = text::numbered(place, *at, place.lines().count());
-                    message.push_str(&format!("\n{numbered}"));
+                    message.push_str(&numbered);
                     if *same {
                         message.push_str("(only the whitespace differs)\n");
                     }
                 }
-                message.push_str("\n  …");
             }
             return ToolResult::error(message);
         }
