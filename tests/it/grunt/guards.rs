@@ -311,18 +311,14 @@ async fn reading_without_writing_gets_one_nudge() {
         .count();
     assert_eq!(nudges, 1, "one nudge per job");
     let requests = run.server.requests();
-    let sent: usize = requests
-        .iter()
-        .map(|request| {
-            request["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|m| m["role"] == "user" && m["content"] == NUDGE_WRITE)
-                .count()
-        })
-        .sum();
-    assert_eq!(sent, 1, "the nudge goes out once");
+    let last = run.messages(requests.len() - 1);
+    assert_eq!(
+        last.iter()
+            .filter(|m| m["role"] == "user" && m["content"] == NUDGE_WRITE)
+            .count(),
+        1,
+        "the nudge is in the history once"
+    );
 }
 
 #[tokio::test]
