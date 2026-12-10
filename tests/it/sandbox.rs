@@ -341,6 +341,10 @@ mod linux {
             std::fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
         }
         std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+        // A `package.json` that is a link to a secret elsewhere, as a cloned repo could commit.
+        let secret = temp.path().join("credentials");
+        std::fs::write(&secret, "token\n").unwrap();
+        std::os::unix::fs::symlink(&secret, repo.join("package.json")).unwrap();
         let target = temp.path().join("target");
         let tmp = temp.path().join("tmp");
         std::fs::create_dir_all(&target).unwrap();
@@ -366,6 +370,13 @@ mod linux {
         assert!(
             !policy.read.iter().any(|p| p.ends_with(".env")),
             "{policy:?}"
+        );
+        assert!(
+            !policy
+                .read
+                .iter()
+                .any(|p| p.ends_with("credentials") || p.ends_with("package.json")),
+            "a link above the worktree grants nothing: {policy:?}"
         );
 
         let run = |args: &[&str]| {

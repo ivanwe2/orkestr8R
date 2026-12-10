@@ -464,10 +464,14 @@ pub fn policy_for(
     // The files tools look for in every folder above the one they run in: the worktree is inside
     // your checkout (`.ork/worktrees/<id>`), and cargo, for one, stops when it can't read your
     // checkout's `Cargo.toml` (found dogfooding). Only these files, where they are.
-    for dir in worktree.ancestors().skip(1) {
+    // A real file where it says, not a link nor under a linked folder: a cloned repo can commit a
+    // `Cargo.toml` that links to your `~/.aws/credentials` (from the security review).
+    for dir in worktree.ancestors().skip(1).filter_map(canon) {
         for name in ABOVE {
             let file = dir.join(name);
-            if file.is_file() {
+            if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
+                && canon(&file).as_ref() == Some(&file)
+            {
                 wanted.push((file, true));
             }
         }
