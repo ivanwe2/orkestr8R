@@ -55,7 +55,7 @@ The same rules as docs/plan-v0.5.md:
 - [ ] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
 - [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
 - [x] T10 No climb when the failing checks fail on the base commit too (#161)
-- [ ] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
+- [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
 - [ ] T12 Apply a stack whose last job passed (#164)
 - [ ] T13 The dashboard shows plans
 - [ ] T14 Guide, skill, README, decisions

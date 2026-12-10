@@ -4,6 +4,8 @@
 //! and a failure says precisely what to fix (re-read the region, or quote more lines). Shows the
 //! changed lines afterwards, numbered, so the model can see what it did.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use super::{ToolContext, ToolResult, arg_str};
@@ -14,6 +16,9 @@ pub const DESCRIPTION: &str = "Change an existing file: replace one exact occurr
      enough surrounding lines to make it unique. Read the file first.";
 const CONTEXT_LINES: usize = 3;
 const MAX_SHOWN: usize = 40;
+/// Places to show when `old` isn't found, and the file size past which looking is skipped.
+const MAX_PLACES: usize = 3;
+const MAX_LINES_TO_SEARCH: usize = 20000;
 
 pub fn parameters() -> Value {
     json!({
@@ -64,9 +69,24 @@ pub fn run(args: &Value, ctx: &ToolContext) -> ToolResult {
     let found = content.matches(old.as_str()).count();
     match found {
         0 => {
-            return ToolResult::error(format!(
+            let mut message = format!(
                 "old not found in {rel}; read_file the region again, whitespace must match"
-            ));
+            );
+            let places = closest(&content, &old);
+            if !places.is_empty() {
+                message.push_str("\nthe closest lines in the file:\n");
+                for (i, (at, place, same)) in places.iter().enumerate() {
+                    if i > 0 {
+                        message.push_str("  …\n");
+                    }
+                    let (numbered, _) = text::numbered(place, *at, place.lines().count());
+                    message.push_str(&numbered);
+                    if *same {
+                        message.push_str("(only the whitespace differs)\n");
+                    }
+                }
+            }
+            return ToolResult::error(message);
         }
         1 => {}
         n => {
@@ -100,4 +120,72 @@ pub fn run(args: &Value, ctx: &ToolContext) -> ToolResult {
 
 fn to_crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// The runs of lines in `content` most like `old`: each is `(the first line's number, the place's
+/// text, whether it differs from `old` only in whitespace)`, at most `MAX_PLACES` of them.
+///
+/// A place is a run of as many lines as `old` has, starting at any line. Its score is how many of
+/// `old`'s words it shares (a word counted only as often as the place has it), so the hint points
+/// at the region the model meant even when its spacing or wrapping is off. Empty when `old`'s words
+/// appear nowhere, or the file is too big to search.
+fn closest(content: &str, old: &str) -> Vec<(usize, String, bool)> {
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.len() > MAX_LINES_TO_SEARCH {
+        return Vec::new();
+    }
+    let n = old.lines().count().max(1);
+    let wanted = norm(old);
+    let wanted_words: Vec<&str> = wanted.split(' ').filter(|w| !w.is_empty()).collect();
+    if wanted_words.is_empty() {
+        return Vec::new();
+    }
+
+    let mut scored: Vec<(usize, String, bool, usize)> = Vec::new();
+    for start in 0..lines.len() {
+        let end = (start + n).min(lines.len());
+        let place = lines[start..end].join("\n");
+        let words = norm(&place);
+        let mut have: HashMap<&str, usize> = HashMap::new();
+        for word in words.split(' ').filter(|w| !w.is_empty()) {
+            *have.entry(word).or_insert(0) += 1;
+        }
+        let score = wanted_words
+            .iter()
+            .filter(|word| {
+                let count = have.get(*word).copied().unwrap_or(0);
+                if count > 0 {
+                    have.insert(*word, count - 1);
+                    true
+                } else {
+                    false
+                }
+            })
+            .count();
+        if score > 0 {
+            scored.push((start + 1, place, words == wanted, score));
+        }
+    }
+
+    // Same-words places first, then the most words shared, then the earlier line.
+    scored.sort_by(|a, b| b.2.cmp(&a.2).then(b.3.cmp(&a.3)).then(a.0.cmp(&b.0)));
+    let mut kept: Vec<(usize, String, bool)> = Vec::new();
+    let mut taken: Vec<(usize, usize)> = Vec::new();
+    for (first, place, same, _) in scored {
+        let last = first + place.lines().count() - 1;
+        if taken.iter().any(|(a, b)| first <= *b && *a <= last) {
+            continue;
+        }
+        taken.push((first, last));
+        kept.push((first, place, same));
+        if kept.len() == MAX_PLACES {
+            break;
+        }
+    }
+    kept
+}
+
+/// `s` with its runs of whitespace cut to one space, so line endings and indentation don't matter.
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
