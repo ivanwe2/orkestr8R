@@ -37,7 +37,8 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, scopes_may_overlap,
+    OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, Request,
+    scopes_may_overlap, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::text;
@@ -100,7 +101,7 @@ pub async fn run(
 ) -> anyhow::Result<PlanState> {
     let plans = PlanStore::new(root);
     let jobs = JobStore::new(root);
-    let plan = plans.load_plan(id)?;
+    let mut plan = plans.load_plan(id)?;
     let mut state = plans.load(id)?;
     let paths = plans.paths(id);
     let git = Git::new(ProcessRunner::new(env.clone()));
@@ -159,7 +160,8 @@ pub async fn run(
             plans.beat(id)?;
         }
         tick = tick.wrapping_add(1);
-        let mut moved = false;
+        // 0. The chief's moves since the last look.
+        let mut moved = apply_requests(&plans, &jobs, &mut plan, &mut state, events)?;
 
         // 1. Orders whose jobs ended: merged, or held.
         for i in 0..state.orders.len() {
@@ -352,6 +354,110 @@ pub async fn run(
         }
     }
     Ok(state)
+}
+
+/// The chief's moves (`ork plan retry`, `drop`, `add`), left as request files by those commands
+/// (which checked them): applied here, so this process stays the only writer of the plan's state.
+/// Whether anything changed.
+fn apply_requests(
+    plans: &PlanStore,
+    jobs: &JobStore,
+    plan: &mut Plan,
+    state: &mut PlanState,
+    events: &dyn EventSink,
+) -> anyhow::Result<bool> {
+    let requests = plans.take_requests(&state.id);
+    if requests.is_empty() {
+        return Ok(false);
+    }
+    let warn = |message: String| {
+        events.emit(&OrkEvent::Warning {
+            code: "request_skipped".into(),
+            message,
+        })
+    };
+    for request in requests {
+        let request = match request {
+            Ok(request) => request,
+            Err(err) => {
+                warn(format!("a request couldn't be read: {err}"));
+                continue;
+            }
+        };
+        match request {
+            Request::Retry {
+                order,
+                role,
+                context,
+                needs,
+            } => {
+                let held = state.order(&order).map(|o| o.status) == Some(OrderStatus::Held);
+                let Some(o) = plan
+                    .orders
+                    .iter_mut()
+                    .find(|o| o.id == order)
+                    .filter(|_| held)
+                else {
+                    warn(format!("retry {order}: it isn't held any more"));
+                    continue;
+                };
+                if let Some(role) = role {
+                    o.order.role = Some(role);
+                }
+                if let Some(context) = context {
+                    o.order.context = Some(match o.order.context.take() {
+                        Some(before) if !before.trim().is_empty() => {
+                            format!("{before}\n\n{context}")
+                        }
+                        _ => context,
+                    });
+                }
+                for need in needs {
+                    if !o.needs.contains(&need) {
+                        o.needs.push(need);
+                    }
+                }
+                if let Some(s) = state.order_mut(&order) {
+                    s.status = OrderStatus::Pending;
+                    s.reason = None;
+                    s.detail = None;
+                }
+                emit_order(events, state, &order);
+            }
+            Request::Drop { order } => {
+                for dropped in with_dependents(plan, &order) {
+                    let Some(s) = state.order_mut(&dropped) else {
+                        continue;
+                    };
+                    if s.status == OrderStatus::Merged {
+                        continue;
+                    }
+                    // Still running: its job stops; its work stays on its branch.
+                    if s.status == OrderStatus::Running
+                        && let Some(job) = &s.job
+                        && let Ok((last, _)) = jobs.last_rung(job)
+                    {
+                        let _ = jobs.request_cancel(&last);
+                    }
+                    s.status = OrderStatus::Dropped;
+                    emit_order(events, state, &dropped);
+                }
+            }
+            Request::Add { order } => {
+                if state.order(&order.id).is_some() {
+                    warn(format!("add {}: the plan has that order already", order.id));
+                    continue;
+                }
+                state.orders.push(OrderState::pending(&order.id));
+                let id = order.id.clone();
+                plan.orders.push(*order);
+                emit_order(events, state, &id);
+            }
+        }
+    }
+    plans.save_plan(&state.id, plan)?;
+    plans.save(state)?;
+    Ok(true)
 }
 
 /// Holds `order` for the chief.

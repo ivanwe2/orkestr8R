@@ -307,6 +307,12 @@ async fn a_held_slot_or_a_waiting_job_makes_a_server_busy() {
     cancel.cancel();
     let _ = waiter.await;
     drop(holder);
+    // A lock just let go can read as held for an instant: a process forked by another test's
+    // thread at that moment holds the file until its exec closes it.
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    while !queue.is_free(1).free && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(queue.is_free(1).free);
 }
 

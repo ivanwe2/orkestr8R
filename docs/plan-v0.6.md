@@ -48,7 +48,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T01 The plan file: the format, `ork plan check`
 - [x] T02 The merge queue: one merge at a time, the checks after each · explain
 - [x] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
-- [ ] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
+- [x] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
 - [ ] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
 - [ ] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
 - [ ] T07 `ork apply A B C`: the merge queue for loose jobs
@@ -460,9 +460,14 @@ events), a new `src/scheduler.rs`, `src/cli/commands/plan.rs` (`run`, and `ork _
   each held order its reason and the next moves. `--json` gives the state.
 - **`ork plan wait ID [--timeout S]`:** until `done` (0) or `waiting` (3); `timed_out` as `ork
   wait`.
-- **`ork plan retry ID ORDER [--role R] [--context "…"]`:** a held order is run again, a new job
-  from the plan branch's tip. `--context` is added to the order's, and `--role` replaces it. The
-  plan process picks it up (it's woken, or started with `--resume` when none runs).
+- **`ork plan retry ID ORDER [--role R] [--context "…"] [--needs ORDER]`:** a held order is run
+  again, a new job from the plan branch's tip. `--context` is added to the order's, `--role`
+  replaces it, `--needs` adds a need (an order you added).
+- **How a move reaches the plan** (*settled in the build*): the command checks it at once, against
+  the plan as it will be once earlier moves are applied, then leaves it as a request file in
+  `.ork/plans/<id>/requests/`. The plan's process applies requests at each look, so it stays the
+  only writer of `state.json` (a command writing it would be overwritten by the running loop). A
+  plan that waits has no process: the move marks it `running` under its lock and starts one.
 - **`ork plan drop ID ORDER`:** the order and every order that needs it (named) are `dropped`.
 - **`ork plan add ID ORDER.json`:** a new order (an id, `needs` naming known orders), validated
   like the plan's. Typically a fix that `needs` nothing and a held order's retry that needs it.

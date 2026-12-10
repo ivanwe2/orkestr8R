@@ -4,6 +4,12 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-11
 
+- **The chief's moves reach a plan as request files** (v0.6 T04): `ork plan retry`, `drop` and
+  `add` check the move at once, then leave a file in `.ork/plans/<id>/requests/` that the plan's
+  process applies at its next look. It keeps the process the only writer of the plan's state (it
+  holds the state in memory and saves after every step, so a command writing `state.json` would be
+  overwritten). With no process (a waiting plan), the move starts one.
+
 - **No climb when the job's change made no difference to the failing check** (v0.6 T10, #161;
   Ivan: "narrow it"). The plan said "when every failing check fails on the base too", but that's
   how feature orders start (the v0.3 decision). Built: the check fails on the base *the same way*

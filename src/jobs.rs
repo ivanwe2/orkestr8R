@@ -615,3 +615,20 @@ fn read_state(path: &Path) -> Result<JobState, StateRead> {
     };
     serde_json::from_slice(&bytes).map_err(StateRead::Damaged)
 }
+
+/// Takes `file`'s lock, waiting up to half a second for it. On Unix a lock lasts while any process
+/// has the file open, and a process forked at that moment by another thread (before its `exec`
+/// closes the file) has it for an instant after its owner let go: without the wait, a lock just
+/// released can read as held.
+pub(crate) fn lock_briefly(file: &std::fs::File) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        if file.try_lock().is_ok() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
