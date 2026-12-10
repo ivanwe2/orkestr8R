@@ -46,6 +46,10 @@ pub const NUDGE_CUT_OFF: &str =
 pub const NUDGE_BUDGET: &str = "You have used 80% of this job's budget. Finish now: call finish with what you have, or with the question that blocks you.";
 /// The user message once the grunt has reread files whose output was trimmed from the history.
 pub const NUDGE_REREAD: &str = "You have read these files before; their old output was trimmed from the history to fit the context. Don't read them again in full: write your change now, and read only the few lines you need.";
+/// The user message once the grunt has read for many turns without writing a file (#152).
+pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
+/// Turns without a write before NUDGE_WRITE, in an order that can write.
+pub const WRITE_NUDGE_AFTER: u32 = 12;
 
 /// The grunt called `finish`.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +118,9 @@ pub struct LoopSettings {
     pub token_budget: Option<u64>,
     /// The whole job's budget in US dollars, from the cost the server reports; `None` = none.
     pub cost_budget: Option<f64>,
+    /// Turns without a write_file or edit_file call before the one NUDGE_WRITE; `None`: never, as
+    /// in a read-only order.
+    pub write_nudge_after: Option<u32>,
 }
 
 impl LoopSettings {
@@ -128,6 +135,8 @@ impl LoopSettings {
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
+            write_nudge_after: (order.mode == crate::orders::OrderMode::Write)
+                .then_some(WRITE_NUDGE_AFTER),
         }
     }
 }
@@ -186,6 +195,8 @@ impl<'a> GruntLoop<'a> {
         let mut stubbed_paths: HashSet<String> = HashSet::new();
         let mut rereads = 0u32;
         let (mut reread_nudged, mut reread_now) = (false, false);
+        // The write nudge works the same way: once per job, after too many turns without a write.
+        let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
 
         for turn in 1..=self.settings.max_turns {
             tally.turns = turn;
@@ -196,6 +207,27 @@ impl<'a> GruntLoop<'a> {
             if reread_now {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_REREAD));
                 reread_now = false;
+            }
+            if turn > 1 {
+                if wrote {
+                    since_write = 0;
+                } else {
+                    since_write += 1;
+                }
+                wrote = false;
+                if let Some(after) = self.settings.write_nudge_after
+                    && since_write >= after
+                    && !write_nudged
+                {
+                    write_nudged = true;
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "write_nudge".into(),
+                        message: format!(
+                            "the grunt has gone {since_write} turns without writing a file: it's told to write"
+                        ),
+                    });
+                    self.push(&mut messages, turn, WireMessage::user(NUDGE_WRITE));
+                }
             }
             // The last reply said how big the prompt was; make room before sending more.
             let shrunk = keeper.shrink(&mut messages, last_prompt_tokens);
@@ -377,6 +409,9 @@ impl<'a> GruntLoop<'a> {
                     }
                 };
                 let repeat = guards.good_call(&call.name, &args);
+                if call.name == "write_file" || call.name == "edit_file" {
+                    wrote = true;
+                }
                 // A read of a file whose output was stubbed: after the second one, nudge once.
                 if call.name == "read_file"
                     && let Some(path) = args["path"].as_str()

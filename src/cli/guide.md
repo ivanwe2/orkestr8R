@@ -230,7 +230,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   runs); `--check` only says whether there is one.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` in the config
   (e.g. 131072). With too small a context a model can reread trimmed files in circles (ork nudges
-  it once, `reread_nudge`).
+  it once, `reread_nudge`). A grunt that reads for 12 turns without writing a file is nudged
+  once too (`write_nudge`).
 - A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With

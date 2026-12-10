@@ -1,10 +1,12 @@
 //! T11: the loop's guards and the context keeper.
 
+use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
-use orkestr8r::grunt::{AcceptAll, LoopEnd, NUDGE_REREAD, REPEAT_NOTE};
+use orkestr8r::grunt::{AcceptAll, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_WRITE, REPEAT_NOTE};
+use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
 
-use super::{Options, finish, run_loop};
+use super::{Options, finish, order, run_loop};
 use crate::support::fake_server::Script;
 
 fn warning_codes(events: &[OrkEvent]) -> Vec<String> {
@@ -277,6 +279,95 @@ async fn rereading_a_file_never_stubbed_gets_no_nudge() {
                 .any(|m| m["content"] == NUDGE_REREAD)
         );
     }
+}
+
+#[tokio::test]
+async fn reading_without_writing_gets_one_nudge() {
+    // Six different reads: the same call twice would trip the repeat guard.
+    let reads = [
+        json!({ "path": "src/calc.rs" }),
+        json!({ "path": "README.md" }),
+        json!({ "path": "src/calc.rs", "start": 1 }),
+        json!({ "path": "README.md", "start": 1 }),
+        json!({ "path": "src/calc.rs", "end": 1 }),
+        json!({ "path": "README.md", "end": 1 }),
+    ];
+    let mut script = Script::new();
+    for args in reads {
+        script = script.tool_call("read_file", args);
+    }
+    let script = script.tool_call("finish", finish("done"));
+    let options = Options {
+        write_nudge_after: Some(3),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let nudges = warning_codes(&run.events)
+        .iter()
+        .filter(|code| *code == "write_nudge")
+        .count();
+    assert_eq!(nudges, 1, "one nudge per job");
+    let requests = run.server.requests();
+    let last = run.messages(requests.len() - 1);
+    assert_eq!(
+        last.iter()
+            .filter(|m| m["role"] == "user" && m["content"] == NUDGE_WRITE)
+            .count(),
+        1,
+        "the nudge is in the history once"
+    );
+}
+
+#[tokio::test]
+async fn a_write_resets_the_count() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/new.rs", "content": "// new\n" }),
+        )
+        .tool_call("read_file", json!({ "path": "src/calc.rs", "start": 1 }))
+        .tool_call("read_file", json!({ "path": "README.md", "start": 1 }))
+        .tool_call("finish", finish("done"));
+    let options = Options {
+        write_nudge_after: Some(3),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    assert!(
+        !warning_codes(&run.events)
+            .iter()
+            .any(|code| code == "write_nudge"),
+        "the write reset the count before it reached 3"
+    );
+}
+
+#[tokio::test]
+async fn a_readonly_order_gets_no_write_nudge() {
+    let role = RoleConfig::default();
+    let readonly = Order {
+        mode: OrderMode::Readonly,
+        ..order()
+    };
+    assert_eq!(
+        LoopSettings::new(&readonly, &OrkConfig::default(), &role).write_nudge_after,
+        None
+    );
+    let write = Order {
+        mode: OrderMode::Write,
+        ..order()
+    };
+    assert_eq!(
+        LoopSettings::new(&write, &OrkConfig::default(), &role).write_nudge_after,
+        Some(12)
+    );
 }
 
 mod context_keeper {
