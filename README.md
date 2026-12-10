@@ -35,14 +35,18 @@
 </p>
 
 > [!NOTE]
-> **v0.4.0 is out (December 2026): ork picks the model.** Leave the role out and an order goes
-> to the cheapest model in your pool that is up and free: your local model when it's idle, its
-> cloud twin when it's busy or the box is off. Strength and prices come from public benchmarks
-> through OpenRouter, a failed order climbs to a stronger model, and `ork stats` totals the tokens
-> through each model, local and cloud. In the dogfood every pick was the expected one, and OpenCode
-> delegated through plain MCP tools ([docs/dogfood/v0.4.md](docs/dogfood/v0.4.md)). Downloads for
-> Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases).
-> Every idea is in [docs/ideas.md](docs/ideas.md).
+> **v0.5.0 is out (December 2026): the sandbox.** Turn it on for a repo (`ork init --sandbox
+> native`, or `docker`) and the model's commands and the checks run confined:
+> - on Linux, Landlock and seccomp: writes only in the job's folders, your home unreadable, the
+>   network off if you say so;
+> - on Windows, the low integrity level: writes only;
+> - in Docker, a container per job.
+>
+> `ork update` replaces ork with the latest release, and `ork ask` is routed like an order. The
+> dogfood ran real orders under each sandbox and fixed what it found
+> ([docs/dogfood/v0.5.md](docs/dogfood/v0.5.md)). Downloads for Linux and Windows are on the
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases); from now on, `ork update`. Every
+> idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 

@@ -29,6 +29,11 @@ What building v0.5 settled so far (T01, T02, T06):
   per asset; the download must match it and come from this repo's release downloads on github.com,
   or nothing is replaced. The tests were written by Qwen4 Max (job 3xjq, $0.10) after the 35B twin
   read for 37 turns without writing (9yxy, `repeating`).
+- **v0.5.0** (2026-12-10): the dogfood (docs/dogfood/v0.5.md) ran real orders under each sandbox
+  and found seven bugs and gaps, each fixed before the release (#157, #158, #160). For this repo the
+  sandbox settings that work are docker mode with `/usr/local/rustup` and the cargo registry in
+  `cache` and `cargo fetch` as setup; on native Linux, `network: false` stops its tests' local
+  servers.
 - **Linux: the files tools look for above the worktree are readable** (found dogfooding v0.5):
   the worktree is inside the checkout, and cargo stops when it can't read the checkout's
   `Cargo.toml` in its workspace search; a fixed list of such files (`Cargo.toml`, `package.json`,
