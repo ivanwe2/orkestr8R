@@ -5,15 +5,18 @@
 //!   Docker Desktop, an `exec` about 0.25 s (measured 2026-12-09), and the container keeps what a
 //!   command leaves for the next one (the build cache, a tool it installed).
 //! - **What it sees** (the mounts): the job's worktree, read-write; the repo's `.git`, read-only
-//!   (git works through `GIT_DIR` and `GIT_WORK_TREE`, but the job can't rewrite its history,
-//!   hooks or config, the way out T01 closes natively); the build cache (`CARGO_TARGET_DIR`) in a
+//!   (git in the worktree works, but the job can't rewrite its history, hooks or config, the way
+//!   out T01 closes natively; no `GIT_DIR` is set, which would take over the git of every command,
+//!   a test suite's own temp repos included: found dogfooding); the build cache (`CARGO_TARGET_DIR`) in a
 //!   volume of the job's own (fast: a bind mount crosses into Docker Desktop's VM); each
 //!   `sandbox.cache` path in a named volume of the repo's, kept from one job to the next,
 //!   written by setup and read-only to the job's commands (as your caches are natively: a job
 //!   can't plant something in it for the next job to build); each `worktree.link` folder,
 //!   read-only, where the link is. Nothing else of your machine.
 //! - **Paths:** on Linux everything is at its own path, so a path in the output means the same
-//!   inside and out. On Windows the worktree is at `/work/<job>` and `.git` at `/ork/git`.
+//!   inside and out, and the worktree's `.git` file leads to the repo. On Windows the worktree is
+//!   at `/work/<job>` and `.git` at `/ork/git`, and ork mounts a `.git` file of its own over the
+//!   worktree's (read-only), naming `/ork/git/worktrees/<name>`: the one it has names a Windows path.
 //! - **Its user:** on Linux the commands run as you (your uid and gid), so what they write in the
 //!   worktree is yours; rootless podman maps that itself (`--userns=keep-id`). On Windows, as
 //!   root: Docker Desktop's file sharing makes the files yours anyway.
@@ -79,8 +82,11 @@ pub struct Inputs {
     pub worktree: PathBuf,
     pub job: String,
     pub role: Role,
-    /// The worktree's folder in the repo's `.git` (`.git/worktrees/<name>`): `GIT_DIR` inside.
+    /// The worktree's folder in the repo's `.git` (`.git/worktrees/<name>`): what the Windows
+    /// layout's `.git` file names.
     pub git_dir: Option<PathBuf>,
+    /// A folder of the job's for the files ork makes for the container (that `.git` file).
+    pub scratch: PathBuf,
     /// `worktree.link` folders: the path in the worktree (with `/`) and the folder it points to.
     pub links: Vec<(String, PathBuf)>,
     /// Your `core.autocrlf`, for git inside (a Windows checkout has CRLF files).
@@ -110,6 +116,8 @@ pub struct Plan {
     pub user: Option<String>,
     /// Made the user's, as root, once it's up (a new volume is root's).
     pub chown: Vec<String>,
+    /// Windows: the `.git` file mounted over the worktree's: where it's written here, its text.
+    pub git_file: Option<(PathBuf, String)>,
 }
 
 /// The container for `inputs`.
@@ -182,6 +190,19 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
     for (path, folder) in &inputs.links {
         mount(bind(folder, &format!("{worktree_in}/{path}"), true));
     }
+    // Windows: the worktree's `.git` file names a Windows path; one of ork's goes over it.
+    let git_file = match (inputs.windows, inputs.git_dir.as_deref()) {
+        (true, Some(dir)) => inside(&map, dir).map(|dir| {
+            let file = inputs
+                .scratch
+                .join(format!("container{}.git", inputs.role.suffix()));
+            (file, format!("gitdir: {dir}\n"))
+        }),
+        _ => None,
+    };
+    if let Some((file, _)) = &git_file {
+        mount(bind(file, &format!("{worktree_in}/.git"), true));
+    }
     run.push(image.clone());
     run.extend(["tail".into(), "-f".into(), "/dev/null".into()]);
 
@@ -193,24 +214,13 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
         env.push((name.into(), "/tmp".into()));
     }
     env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
-    env.push(("GIT_WORK_TREE".into(), worktree_in.clone()));
-    if let Some(dir) = inputs.git_dir.as_deref().and_then(|dir| inside(&map, dir)) {
-        env.push(("GIT_DIR".into(), dir));
-    }
-    // As ork's own git in a job (T01): no hooks, no fsmonitor; and git doesn't refuse a repo
-    // another uid owns (the mounts).
-    let mut git_config = vec![
-        ("core.hooksPath", "/dev/null".to_string()),
-        ("core.fsmonitor", "false".to_string()),
-        ("safe.directory", "*".to_string()),
-    ];
+    // Your `core.autocrlf`, as your git has it outside (a Windows checkout has CRLF files): git
+    // config for every command in there, as natively. Nothing else of git's: a `GIT_DIR` would
+    // take over every command's git, a test suite's own repos included.
     if let Some(autocrlf) = &inputs.autocrlf {
-        git_config.push(("core.autocrlf", autocrlf.clone()));
-    }
-    env.push(("GIT_CONFIG_COUNT".into(), git_config.len().to_string()));
-    for (i, (key, value)) in git_config.into_iter().enumerate() {
-        env.push((format!("GIT_CONFIG_KEY_{i}"), key.into()));
-        env.push((format!("GIT_CONFIG_VALUE_{i}"), value));
+        env.push(("GIT_CONFIG_COUNT".into(), "1".into()));
+        env.push(("GIT_CONFIG_KEY_0".into(), "core.autocrlf".into()));
+        env.push(("GIT_CONFIG_VALUE_0".into(), autocrlf.clone()));
     }
     env.push(("CARGO_TARGET_DIR".into(), TARGET.into()));
 
@@ -238,6 +248,7 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
         env,
         user,
         chown,
+        git_file,
     })
 }
 
@@ -519,6 +530,7 @@ pub fn start(
     job: &str,
     role: Role,
     links: &[(String, PathBuf)],
+    scratch: &Path,
     live: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<Container> {
     let engine = engine(config, env)?;
@@ -550,6 +562,7 @@ pub fn start(
     let inputs = Inputs {
         config: config.clone(),
         git_dir: crate::git::worktree_git_dir(&common, &worktree),
+        scratch: scratch.to_path_buf(),
         repo,
         worktree,
         job: job.to_string(),
@@ -596,6 +609,9 @@ fn user_for(engine: &Path, env: &Env, worktree: &Path) -> (Option<(u32, u32)>, b
 
 fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container> {
     let plan = plan(&inputs)?;
+    if let Some((file, text)) = &plan.git_file {
+        std::fs::write(file, text).with_context(|| format!("writing {}", file.display()))?;
+    }
     let key = crate::queue::repo_key(&inputs.repo);
     if let Some(volume) = &plan.volume {
         let made = engine_run(
