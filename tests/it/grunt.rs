@@ -51,7 +51,7 @@ struct Options {
     cancel: CancellationToken,
     transcript: Transcript,
     context_tokens: u32,
-    pub write_nudge_after: Option<u32>,
+    write_nudge_after: Option<u32>,
 }
 
 impl Default for Options {
