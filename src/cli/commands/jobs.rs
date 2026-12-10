@@ -819,7 +819,7 @@ pub async fn discard(ctx: &CliContext, args: DiscardArgs) -> anyhow::Result<Comm
 }
 
 /// Drops one job's worktree and branch, and marks it discarded.
-async fn discard_one(
+pub(crate) async fn discard_one(
     ctx: &CliContext,
     git: &Git,
     root: &Path,
