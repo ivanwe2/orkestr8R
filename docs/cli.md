@@ -26,6 +26,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
+ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
@@ -330,6 +331,55 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
   doesn't climb (`escalate`); an `escalation_skipped` warning says why.
 - A read-only job's worktree and branch are removed when it ends: `ork apply` and `ork diff`
   refuse it (it changed nothing), and the TUI shows it as answered, not waiting on you.
+
+## Plans (v0.6)
+
+A plan is an order file's shape plus `id` and `needs` per order, and checks for the whole plan:
+
+```json
+{
+  "name": "orders-pagination",
+  "checks": ["cargo test --all-features --test it -- orders::"],
+  "base": "head",
+  "verify": { "role": "merc-qwen" },
+  "orders": [
+    {
+      "id": "query",
+      "goal": "Add page and page_size to OrderQuery and the repository",
+      "write_scope": ["src/orders/query.rs", "tests/it/orders.rs"],
+      "checks": ["cargo test --all-features --test it -- orders::query"],
+      "kind": "feature"
+    },
+    {
+      "id": "api",
+      "needs": ["query"],
+      "goal": "Expose page and page_size on GET /orders, with validation",
+      "write_scope": ["src/orders/api.rs"],
+      "checks": ["cargo test --all-features --test it -- orders::api"],
+      "escalate": true
+    }
+  ]
+}
+```
+
+- `name`: free text, shown by `ork plan status`. Optional.
+- `checks`: run on the plan's branch after each merge. Optional (then only each order's own).
+- `base`: `head` (default) or `worktree` (a snapshot of your uncommitted work, as an order's
+  `base`). Not a job id.
+- `verify`: `true`, or `{ "role": NAME }`: a verifier after every order passes. An order's own
+  `verify` (the same values, or `false`) wins.
+- `orders`: at least one. Each is an order (docs/cli.md) plus:
+  - `id`: `[a-z0-9-]{1,32}`, unique in the plan;
+  - `needs`: ids of orders that must be **merged** first.
+
+  `base` isn't allowed in a plan's order: the scheduler sets it. `mode: readonly` isn't either: a
+  plan changes code; send investigations with `ork_ask` or `ork run --readonly`.
+
+`ork plan check PLAN.json` finds every problem at once (an order's own problems prefixed with its
+id, a duplicate or malformed id, a `needs` naming no order, a cycle, a plan check the allow-list
+refuses or that isn't on PATH, a role that doesn't exist), or prints the orders in the order of
+their needs, each with what it needs and the orders it may overlap (write scopes that may overlap
+never run side by side).
 
 ## Config: ork.json
 

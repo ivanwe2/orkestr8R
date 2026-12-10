@@ -45,7 +45,7 @@ The same rules as docs/plan-v0.5.md:
 
 ## Progress
 
-- [ ] T01 The plan file: the format, `ork plan check`
+- [x] T01 The plan file: the format, `ork plan check`
 - [ ] T02 The merge queue: one merge at a time, the checks after each · explain
 - [ ] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
 - [ ] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
@@ -351,7 +351,8 @@ exit 3).
 `src/cli/mod.rs`, `tests/it/plans.rs`, docs/cli.md (the plan file, `ork plan check`).
 
 **Details**
-- Read with serde (`#[serde(flatten)]` for the order's fields; unknown keys warn like the config's).
+- Read with serde (`#[serde(flatten)]` for the order's fields; unknown keys are ignored, as in an
+  order file).
 - `validate(plan, root, policy, config) -> Vec<String>`: every problem in the contract, all at once.
   Cycles by depth-first search, reporting one cycle's path.
 - `scopes_may_overlap(a, b)`: true when any glob of `a` and any of `b`, cut at the first wildcard,
