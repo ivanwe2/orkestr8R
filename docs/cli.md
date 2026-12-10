@@ -496,8 +496,10 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     `docker exec` into it (an exec costs about 0.25 s, a new container about 0.6 s), and its
     programs are the image's: your PATH isn't checked for them. It sees:
     - the job's worktree, read-write (on Linux at its own path; on Windows at `/work/<job>`);
-    - the repo's `.git`, **read-only** (`GIT_DIR` and `GIT_WORK_TREE` are set, git runs no
-      hooks, and your `core.autocrlf` is passed on);
+    - the repo's `.git`, **read-only**: git in the worktree finds it (on Windows through a `.git`
+      file of ork's, read-only, over the worktree's, which names a Windows path), and your
+      `core.autocrlf` is passed on; no `GIT_DIR` is set, so a command's own repos (a test suite's)
+      stay its own;
     - the build cache (`CARGO_TARGET_DIR=/ork/target`) in a volume of the job's own;
     - each `cache` path in a named volume of the repo's, kept from one job to the next: written by
       `worktree.setup`, **read-only** to the job's commands (as your caches are natively);
@@ -509,9 +511,14 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     Desktop's file sharing turns into you. Nothing outlives its command, as natively: when a
     command ends, everything it left running in the container is killed (a job's commands run one
     at a time), and a command that times out or is cancelled the same (killing `docker exec`
-    alone wouldn't). The image needs `sh`, and `tail` to idle on. `ork doctor` says whether the engine answers and the image is here;
-    `ork run` pulls a missing image before it makes the job. Keys: `image` (required), `engine`
-    (`docker` or `podman`; the first on PATH), `cache` (paths inside).
+    alone wouldn't). The image needs `sh`, and `tail` to idle on. `ork doctor` says whether the
+    engine answers and the image is here; `ork run` pulls a missing image before it makes the job.
+    Keys: `image` (required), `engine` (`docker` or `podman`; the first on PATH), `cache` (paths
+    inside). With `network: false` whatever the commands would download must be there already:
+    list where it goes in `cache` and fetch it in `worktree.setup`. For Rust, `cache:
+    ["/usr/local/cargo/registry", "/usr/local/rustup"]` and `setup: ["cargo fetch"]`: rustup
+    installs a `rust-toolchain.toml`'s components on first use, which needs the network
+    (found dogfooding).
   - `network` (true): false cuts the network for the commands: seccomp refuses every socket and
     io_uring, on every kernel, **localhost included** (a test that starts a server fails); in
     docker, `--network none` (setup keeps it).

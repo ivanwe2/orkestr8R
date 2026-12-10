@@ -782,6 +782,7 @@ mod docker {
             job: "j1".into(),
             role,
             git_dir: Some(PathBuf::from("/r/.git/worktrees/j1")),
+            scratch: PathBuf::from("/r/.ork/jobs/j1"),
             links: vec![("node_modules".into(), PathBuf::from("/r/node_modules"))],
             autocrlf: Some("true".into()),
             user: Some((1000, 1000)),
@@ -863,24 +864,16 @@ mod docker {
             &run[run.len() - 4..],
             ["alpine:3.20", "tail", "-f", "/dev/null"]
         );
-        assert_eq!(var(&plan, "GIT_DIR"), Some("/r/.git/worktrees/j1"));
-        assert_eq!(var(&plan, "GIT_WORK_TREE"), Some("/r/.ork/worktrees/j1"));
+        // Nothing that would take over the git of every command (a test suite's temp repos): on
+        // Linux the worktree's own `.git` file leads to the repo, at its own path.
+        assert_eq!(var(&plan, "GIT_DIR"), None, "{:?}", plan.env);
+        assert_eq!(var(&plan, "GIT_WORK_TREE"), None, "{:?}", plan.env);
+        assert_eq!(plan.git_file, None);
         assert_eq!(var(&plan, "CARGO_TARGET_DIR"), Some("/ork/target"));
         assert_eq!(var(&plan, "HOME"), Some("/tmp"));
-        assert!(
-            plan.env
-                .iter()
-                .any(|(n, v)| n.starts_with("GIT_CONFIG_VALUE_") && v == "/dev/null"),
-            "no hooks inside: {:?}",
-            plan.env
-        );
-        assert!(
-            plan.env
-                .iter()
-                .any(|(n, v)| n.starts_with("GIT_CONFIG_KEY_") && v == "core.autocrlf"),
-            "{:?}",
-            plan.env
-        );
+        assert_eq!(var(&plan, "GIT_CONFIG_COUNT"), Some("1"), "{:?}", plan.env);
+        assert_eq!(var(&plan, "GIT_CONFIG_KEY_0"), Some("core.autocrlf"));
+        assert_eq!(var(&plan, "GIT_CONFIG_VALUE_0"), Some("true"));
         assert_eq!(plan.user.as_deref(), Some("1000:1000"));
         assert_eq!(
             plan.chown,
@@ -893,8 +886,22 @@ mod docker {
     fn on_windows_the_worktree_is_at_work_and_git_at_ork_git() {
         let plan = container::plan(&inputs(Role::Job, true)).unwrap();
 
-        assert_eq!(var(&plan, "GIT_WORK_TREE"), Some("/work/j1"));
-        assert_eq!(var(&plan, "GIT_DIR"), Some("/ork/git/worktrees/j1"));
+        assert_eq!(var(&plan, "GIT_DIR"), None, "{:?}", plan.env);
+        // The worktree's `.git` file names a Windows path: one of ork's goes over it.
+        let (file, text) = plan.git_file.clone().unwrap();
+        assert_eq!(text, "gitdir: /ork/git/worktrees/j1\n");
+        assert_eq!(file, Path::new("/r/.ork/jobs/j1").join("container.git"));
+        assert!(
+            has(
+                &plan.run,
+                &format!(
+                    "type=bind,src={},dst=/work/j1/.git,readonly",
+                    file.display()
+                )
+            ),
+            "{:?}",
+            plan.run
+        );
         assert!(
             plan.run
                 .iter()
@@ -1193,6 +1200,14 @@ mod docker {
             .run(spec(&["sh", "-c", "exit 3"], 30), &cancel)
             .await
             .unwrap();
+        // No GIT_DIR: it would take over the git of every command, a test suite's repos included.
+        let no_git_dir = runner
+            .run(
+                spec(&["sh", "-c", "test -z \"$GIT_DIR$GIT_WORK_TREE\""], 30),
+                &cancel,
+            )
+            .await
+            .unwrap();
 
         assert!(slept.timed_out, "{slept:?}");
         assert_eq!(
@@ -1207,6 +1222,7 @@ mod docker {
             after_exit.output
         );
         assert_eq!(three.exit_code, 3, "the program's exit code is passed on");
+        assert_eq!(no_git_dir.exit_code, 0, "{}", no_git_dir.output);
         drop(runner);
         assert!(
             left(&key).is_empty(),

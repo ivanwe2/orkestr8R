@@ -36,7 +36,8 @@ What building v0.5 settled so far (T01, T02, T06):
   command ork kills gets the same sweep from outside. Setup gets a container of its own with the network on; the job's
   starts after with the network as configured (no `network disconnect`, which rootless podman
   lacks). `.git` is mounted read-only; `cache` volumes are per repo and read-only to the job's
-  commands (security review). The container goes when its last handle drops (RAII).
+  commands (security review). No `GIT_DIR` for the commands (found dogfooding: it took over a test
+  suite's own temp repos); on Windows a `.git` file of ork's goes over the worktree's instead. The container goes when its last handle drops (RAII).
 - **On Windows the helper lowers its own token** (T03), instead of starting the command with a new
   one (`CreateProcessAsUserW`): std's `Command` then quotes the command line and runs `.cmd` files
   (`npm.cmd`) right. Tested: git, npm, `node --test`, piped children work; writes outside the

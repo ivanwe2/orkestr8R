@@ -319,6 +319,7 @@ fn docker(
         &job,
         role,
         &links,
+        job_dir,
         &live,
     )?;
     let policy = Policy {
