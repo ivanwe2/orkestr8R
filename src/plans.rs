@@ -500,6 +500,10 @@ pub struct PlanPaths {
     pub merge: PathBuf,
     /// The chief's moves (`ork plan retry`, `drop`, `add`), one file each, for the plan's process.
     pub requests: PathBuf,
+    /// The merge worktree's links and copies (`worktree.link`), and where its build cache is: for
+    /// whoever removes it (`ork plan apply`, `discard`), as a job's `links.json` and `cache`.
+    pub links: PathBuf,
+    pub cache: PathBuf,
 }
 
 /// The plans of one repository.
@@ -533,6 +537,8 @@ impl PlanStore {
             log: dir.join("worker.log"),
             merge: dir.join("merge"),
             requests: dir.join("requests"),
+            links: dir.join("links.json"),
+            cache: dir.join("cache"),
             dir,
         }
     }

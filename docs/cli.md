@@ -34,6 +34,8 @@ ork plan status ID · ork plan wait ID [--timeout S]
 ork plan retry ID ORDER [--role R] [--context "…"] [--needs ORDER]… · ork plan drop ID ORDER
 ork plan add ID ORDER.json · ork plan cancel ID
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
+ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
+                                           land a done plan's branch on yours (as a job lands); drop a plan; every plan
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
@@ -443,6 +445,16 @@ that waits has no process: the move starts one. `ork plan wait ID [--timeout S]`
 plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan as it is, marked
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
+
+**Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork apply`
+lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted changes
+with `--patch` (always, for a plan whose `base` is `worktree`), with the same checks on your
+checkout (nothing staged, none of your uncommitted files among its). A plan that waits, or was
+cancelled, applies what's merged only with `--force`. Then the plan is `applied`, the job whose
+work each order merged is `applied` and the other attempts `discarded`, and every worktree and
+branch goes (the merge worktree's links first). `ork plan discard ID` stops a running plan, then
+discards its jobs and removes its branch and worktrees. `ork plan list` shows every plan, newest
+first: id, status (`stopped` when its process is gone), orders merged out of all, cost, name.
 
 A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),

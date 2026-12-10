@@ -41,6 +41,27 @@ pub enum PlanCommand {
     Add(AddArgs),
     /// Stop a plan and its running jobs; their work stays
     Cancel(PlanIdArg),
+    /// Land a done plan's branch on yours, the way a job lands
+    Apply(PlanApplyArgs),
+    /// Drop a plan: its branch, its worktrees and its jobs
+    Discard(PlanIdArg),
+    /// Every plan, newest first
+    List,
+}
+
+#[derive(Debug, Args)]
+pub struct PlanApplyArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// One commit instead of a merge commit
+    #[arg(long)]
+    pub squash: bool,
+    /// Lay its changes onto your working tree as uncommitted changes, no commit
+    #[arg(long, conflicts_with = "squash")]
+    pub patch: bool,
+    /// Apply what's merged of a plan that isn't done (it waits, or was cancelled)
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]
@@ -126,6 +147,9 @@ pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResu
         PlanCommand::Drop(args) => drop_order(ctx, args).await,
         PlanCommand::Add(args) => add(ctx, args).await,
         PlanCommand::Cancel(args) => cancel(ctx, args).await,
+        PlanCommand::Apply(args) => apply(ctx, args).await,
+        PlanCommand::Discard(args) => discard(ctx, args).await,
+        PlanCommand::List => list(ctx).await,
     }
 }
 
@@ -674,4 +698,286 @@ async fn cancel(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResu
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
+}
+
+/// `ork plan apply`: the plan's branch lands on yours as a job's would (a merge, `--squash`, or
+/// `--patch`; from a `worktree` base, as uncommitted changes). Then the plan and the jobs whose work
+/// it carries are `applied`, the other attempts `discarded`, and every worktree and branch goes.
+async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<CommandResult> {
+    let (git, root, plans) = open(ctx).await?;
+    let id = args.plan.as_str();
+    let mut state = plans.load(id)?;
+    let (merged, all) = state.merged();
+    match state.status {
+        PlanStatus::Done => {}
+        PlanStatus::Waiting | PlanStatus::Error if args.force => {}
+        PlanStatus::Waiting | PlanStatus::Error => bail!(
+            "plan {id} is {}: {merged} of {all} orders merged; look at it (ork plan status {id}), \
+             then apply what's merged with --force",
+            state.status.as_str()
+        ),
+        PlanStatus::Running => {
+            bail!("plan {id} is running: ork plan wait {id} (or ork plan cancel {id})")
+        }
+        other => bail!("plan {id} was {} already", other.as_str()),
+    }
+    // Its lock, for the whole landing: no `--resume` or move starts it meanwhile.
+    let _lock = plans.lock(id)?;
+    let current = git.current_branch(&root).await?;
+    if current == state.branch {
+        bail!("you're on the plan's branch ({current}); switch to the branch to apply it to");
+    }
+    let base = state.base_sha.clone();
+    let branch_ref = format!("refs/heads/{}", state.branch);
+    let tip = git
+        .run(
+            &root,
+            &["rev-parse", "--verify", "--end-of-options", &branch_ref],
+        )
+        .await?
+        .trim()
+        .to_string();
+    if tip == base {
+        bail!("plan {id} has nothing merged to apply; ork plan discard {id} drops it");
+    }
+    let changed = git.changed_paths(&root, &base, &tip).await?;
+    let hooks = crate::git::hook_files(&changed);
+    if !hooks.is_empty() {
+        ctx.emit(OrkEvent::Warning {
+            code: "hook_files_changed".into(),
+            message: format!(
+                "plan {id} changed {}: your git hooks will run what it wrote",
+                hooks.join(", ")
+            ),
+        });
+    }
+
+    // As a job lands: from your working tree → uncommitted changes (its base holds your
+    // uncommitted work); from a commit → a merge or one commit, unless --patch.
+    let from_worktree = state.base == "worktree";
+    if from_worktree && args.squash {
+        bail!(
+            "plan {id} started from your working tree, so it lands as uncommitted changes: \
+             ork plan apply {id} (--squash is for plans that started from a commit)"
+        );
+    }
+    let (mode, commit) = if from_worktree || args.patch {
+        let mut moved = Vec::new();
+        for path in &changed {
+            if git.blob_at(&root, &base, path).await? != git.blob_of_file(&root, path).await? {
+                moved.push(path.as_str());
+            }
+        }
+        if !moved.is_empty() {
+            bail!(
+                "these files changed since plan {id} started, so its changes can't be laid on \
+                 cleanly: {}; commit or stash yours first",
+                moved.join(", ")
+            );
+        }
+        let patch = git.patch(&root, &base, &tip).await?;
+        let patch_file = plans.paths(id).dir.join("apply.patch");
+        std::fs::write(&patch_file, &patch)
+            .with_context(|| format!("writing {}", patch_file.display()))?;
+        if !patch.trim().is_empty() {
+            git.apply_patch(&root, &patch_file).await?;
+        }
+        ("patch", tip.clone())
+    } else {
+        if git.has_staged(&root).await? {
+            bail!(
+                "you have staged changes; commit them, or unstage them (git restore --staged .), first"
+            );
+        }
+        let dirty = git.dirty_paths(&root).await?;
+        let overlap: Vec<&str> = changed
+            .iter()
+            .filter(|path| dirty.contains(path))
+            .map(String::as_str)
+            .collect();
+        if !overlap.is_empty() {
+            bail!(
+                "you have uncommitted changes in files plan {id} changed: {}; commit or stash \
+                 them, or lay its changes on with ork plan apply {id} --patch",
+                overlap.join(", ")
+            );
+        }
+        let message = format!(
+            "ork plan {id}: {}",
+            state
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("{merged} orders"))
+        );
+        let squash = if git.is_ancestor(&root, &base, "HEAD").await? {
+            git.merge(&root, &state.branch, args.squash, &message)
+                .await?;
+            args.squash
+        } else {
+            ctx.note(&format!(
+                "plan {id} started from a commit that isn't in {current}'s history: its changes applied as one commit"
+            ));
+            git.pick(&root, &base, &tip, &message).await?;
+            true
+        };
+        (
+            if squash { "squash" } else { "merge" },
+            git.head_sha(&root).await?,
+        )
+    };
+
+    // Landed: the plan's jobs, its merge worktree and its branch have done their job.
+    retire(ctx, &git, &root, &plans, &state, true).await?;
+    git.branch_delete(&root, &state.branch, true).await?;
+    state.status = PlanStatus::Applied;
+    plans.save(&mut state)?;
+    match mode {
+        "patch" => ctx.say(&format!(
+            "plan {id} laid onto your working tree as uncommitted changes ({} files); review them, then commit",
+            changed.len()
+        )),
+        _ => ctx.say(&format!(
+            "plan {id} {} into {current} ({})",
+            if mode == "squash" { "squashed" } else { "merged" },
+            &commit[..commit.len().min(10)]
+        )),
+    }
+    Ok(CommandResult::ok_with(json!({
+        "plan": id,
+        "branch": current,
+        "mode": mode,
+        "commit": if mode == "patch" { serde_json::Value::Null } else { json!(commit) },
+        "landed": if mode == "patch" { "uncommitted" } else { "commit" },
+        "files": changed,
+    })))
+}
+
+/// `ork plan discard`: stopped if it runs, then its jobs, its merge worktree and its branch go.
+async fn discard(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
+    let (git, root, plans) = open(ctx).await?;
+    let id = args.plan.as_str();
+    let state = plans.load(id)?;
+    if matches!(state.status, PlanStatus::Applied | PlanStatus::Discarded) {
+        bail!("plan {id} was {} already", state.status.as_str());
+    }
+    if state.status == PlanStatus::Running && !plans.is_stale(&state) {
+        cancel(
+            ctx,
+            PlanIdArg {
+                plan: id.to_string(),
+            },
+        )
+        .await?;
+    }
+    let _lock = plans.lock(id)?;
+    let mut state = plans.load(id)?;
+    retire(ctx, &git, &root, &plans, &state, false).await?;
+    let _ = git.branch_delete(&root, &state.branch, true).await;
+    state.status = PlanStatus::Discarded;
+    plans.save(&mut state)?;
+    ctx.say(&format!("plan {id} discarded"));
+    Ok(CommandResult::ok_with(json!({ "plan": id })))
+}
+
+/// After a plan landed (`applied`) or went (`!applied`): each order's jobs are applied (the one
+/// whose work was merged) or discarded (the rest), their worktrees and branches removed, and the
+/// merge worktree too (its links first).
+async fn retire(
+    ctx: &CliContext,
+    git: &Git,
+    root: &Path,
+    plans: &PlanStore,
+    state: &PlanState,
+    applied: bool,
+) -> anyhow::Result<()> {
+    let jobs = JobStore::new(root);
+    for o in &state.orders {
+        for first in &o.jobs {
+            let (last, climbed) = jobs.last_rung(first)?;
+            let landed = applied
+                && o.status == OrderStatus::Merged
+                && o.job.as_deref() == Some(first.as_str());
+            for job in std::iter::once(first.clone()).chain(climbed) {
+                let Ok(job_state) = jobs.load(&job) else {
+                    continue;
+                };
+                if matches!(
+                    job_state.status,
+                    crate::orders::JobStatus::Applied | crate::orders::JobStatus::Discarded
+                ) {
+                    continue;
+                }
+                if landed && job == last {
+                    let worktree = jobs.worktree_path(&job);
+                    if worktree.exists() {
+                        let links = crate::worktree::load(&jobs.paths(&job).links);
+                        let cache =
+                            crate::worktree::recorded_cache(&jobs.paths(&job).cache, &worktree);
+                        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
+                    }
+                    let _ = git.branch_delete(root, &job_state.branch, true).await;
+                    jobs.set_status(&job, crate::orders::JobStatus::Applied, None)?;
+                } else {
+                    super::jobs::discard_one(ctx, git, root, &jobs, &job).await?;
+                }
+            }
+        }
+    }
+    let paths = plans.paths(&state.id);
+    if paths.merge.exists() {
+        let links = crate::worktree::load(&paths.links);
+        let cache = crate::worktree::recorded_cache(&paths.cache, &paths.merge);
+        crate::worktree::remove(git, root, &paths.merge, &links, cache).await?;
+    }
+    Ok(())
+}
+
+/// `ork plan list`: every plan, newest first.
+async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
+    let (_, root, plans) = open(ctx).await?;
+    let jobs = JobStore::new(&root);
+    let all = plans.list()?;
+    let mut rows = Vec::new();
+    for state in &all {
+        let (merged, count) = state.merged();
+        // What its jobs cost, every attempt and rung.
+        let cost: f64 = state
+            .orders
+            .iter()
+            .flat_map(|o| o.jobs.iter())
+            .filter_map(|first| jobs.last_rung(first).ok().map(|(_, c)| (first.clone(), c)))
+            .flat_map(|(first, climbed)| std::iter::once(first).chain(climbed))
+            .filter_map(|job| jobs.load_report(&job).ok().flatten())
+            .filter_map(|report| report.cost)
+            .sum();
+        let status = if plans.is_stale(state) {
+            "stopped".to_string()
+        } else {
+            state.status.as_str().to_string()
+        };
+        ctx.say(&format!(
+            "{:<8} {:<10} {merged}/{count} merged  {}  {}",
+            state.id,
+            status,
+            if cost > 0.0 {
+                format!("${cost:.2}")
+            } else {
+                "     ".to_string()
+            },
+            state.name.as_deref().unwrap_or("")
+        ));
+        rows.push(json!({
+            "id": state.id,
+            "name": state.name,
+            "status": status,
+            "merged": merged,
+            "orders": count,
+            "cost": cost,
+            "created_at": state.created_at,
+        }));
+    }
+    if all.is_empty() {
+        ctx.say("no plans yet: ork plan run PLAN.json");
+    }
+    Ok(CommandResult::ok_with(json!({ "plans": rows })))
 }

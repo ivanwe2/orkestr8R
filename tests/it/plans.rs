@@ -646,3 +646,119 @@ async fn cancel_stops_a_running_plan() {
     assert_eq!(result["status"], "error");
     assert_eq!(result["data"]["plan"]["reason"], "cancelled");
 }
+
+// --- Landing a plan (T05) ------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_done_plan_applies_like_a_job() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let (code, events, _) = run_plan(
+        &ws,
+        json!({ "name": "two", "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ]}),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0);
+    let state = events.last().unwrap()["data"]["plan"].clone();
+    let id = state["id"].as_str().unwrap();
+
+    let (code, result, stderr) = ork(&ws, &["plan", "apply", id]).await;
+
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["mode"], "merge");
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/a.txt")).unwrap(),
+        "AAA\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/b.txt")).unwrap(),
+        "BBB\n"
+    );
+    let subject = git(&ws.repo, &["log", "-1", "--format=%s"]);
+    assert_eq!(subject.trim(), format!("ork plan {id}: two"));
+    // The plan and its jobs are applied; their worktrees and branches are gone.
+    let (_, listed, _) = ork(&ws, &["plan", "list"]).await;
+    assert_eq!(listed["data"]["plans"][0]["status"], "applied");
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    for o in state["orders"].as_array().unwrap() {
+        let job = o["job"].as_str().unwrap();
+        assert_eq!(
+            store.load(job).unwrap().status,
+            orkestr8r::orders::JobStatus::Applied
+        );
+        assert!(!ws.repo.join(format!(".ork/worktrees/{job}")).exists());
+    }
+    let branches = git(&ws.repo, &["branch", "--list", "ork/*"]);
+    assert_eq!(branches.trim(), "", "{branches}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_plan_applies_only_with_force_and_discard_drops_it_all() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n"),
+        writes("src/h.txt", "HHH\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [
+            order("f", "grunt", "src/f.txt", "FFF", &[]),
+            order("h", "b", "src/h.txt", "HHH", &[]),
+        ]}),
+    )
+    .await;
+
+    let (code, result, _) = ork(&ws, &["plan", "apply", &id]).await;
+    assert_eq!(code, 1);
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("--force"), "{result:#}");
+
+    // Discard instead: the branch, the merge worktree and the jobs' worktrees go.
+    let (code, result, stderr) = ork(&ws, &["plan", "discard", &id]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert!(!ws.repo.join(format!(".ork/plans/{id}/merge")).exists());
+    let branches = git(&ws.repo, &["branch", "--list", "ork/*"]);
+    assert_eq!(branches.trim(), "", "{branches}");
+    let worktrees = std::fs::read_dir(ws.repo.join(".ork/worktrees"))
+        .map(|d| d.count())
+        .unwrap_or(0);
+    assert_eq!(worktrees, 0);
+    assert!(!ws.repo.join("src/h.txt").exists(), "nothing landed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_plan_with_force_lands_what_is_merged() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n"),
+        writes("src/h.txt", "HHH\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [
+            order("f", "grunt", "src/f.txt", "FFF", &[]),
+            order("h", "b", "src/h.txt", "HHH", &[]),
+        ]}),
+    )
+    .await;
+
+    let (code, result, stderr) = ork(&ws, &["plan", "apply", &id, "--force", "--squash"]).await;
+
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["mode"], "squash");
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/h.txt")).unwrap(),
+        "HHH\n"
+    );
+    assert!(
+        !ws.repo.join("src/f.txt").exists(),
+        "the held order's work isn't merged"
+    );
+}

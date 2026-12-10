@@ -49,7 +49,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T02 The merge queue: one merge at a time, the checks after each · explain
 - [x] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
 - [x] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
-- [ ] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
+- [x] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
 - [ ] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
 - [x] T07 `ork apply A B C`: the merge queue for loose jobs
 - [ ] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
