@@ -1,4 +1,4 @@
-//! `ork mcp` (v0.3 T01): the nine tools (`ork_plan`, `ork_plan_act` and `ork_answer` since v0.6), driven by rmcp's own client, in process over a pipe, and
+//! `ork mcp` (v0.3 T01): the ten tools (`ork_plan`, `ork_plan_act`, `ork_answer` and `ork_verify` since v0.6), driven by rmcp's own client, in process over a pipe, and
 //! once through the real binary over stdio.
 
 use std::time::Duration;
@@ -89,7 +89,7 @@ async fn wait_for(client: &Client, job: &str) -> Value {
 }
 
 #[tokio::test]
-async fn tools_list_has_the_nine_tools() {
+async fn tools_list_has_the_ten_tools() {
     let server = FakeModelServer::start(Script::new()).await;
     let ws = workspace(&server);
     let client = connect(&ws).await;
@@ -109,6 +109,7 @@ async fn tools_list_has_the_nine_tools() {
             "ork_plan",
             "ork_plan_act",
             "ork_result",
+            "ork_verify",
             "ork_wait"
         ]
     );
@@ -258,7 +259,7 @@ async fn ork_mcp_speaks_mcp_on_stdio() {
     let client = ().serve(transport).await.expect("the handshake");
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
     let info = client.peer_info().expect("the server's info");
     assert_eq!(
         info.server_info.as_ref().map(|server| server.name.as_str()),

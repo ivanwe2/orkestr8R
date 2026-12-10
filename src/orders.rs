@@ -250,4 +250,7 @@ pub struct Report {
     /// Its checks were run again by `ork recheck` (maybe corrected): not the model's own verdict.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rechecked: bool,
+    /// What a verifier made of it (`ork verify`, or a plan's `verify`; v0.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<crate::verify::Verification>,
 }

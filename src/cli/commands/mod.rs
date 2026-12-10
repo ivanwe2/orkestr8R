@@ -17,6 +17,7 @@ pub mod skill;
 pub mod stats;
 pub mod tui;
 pub mod update;
+pub mod verify;
 pub mod work;
 
 use crate::cli::CliContext;

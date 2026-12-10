@@ -53,7 +53,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
 - [x] T07 `ork apply A B C`: the merge queue for loose jobs
 - [x] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
-- [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
+- [x] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
 - [x] T10 No climb when the failing checks fail on the base commit too (#161)
 - [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
 - [x] T12 Apply a stack whose last job passed (#164)
@@ -619,7 +619,11 @@ model differs), `src/mcp/` (`ork_verify`), tests, docs/cli.md, the guide.
    - `found` holds it (`verifier`), and the chief sees the test;
    - `held_up` goes on to the merge.
    - The verifier's test isn't merged; the chief can `add` it as an order.
-5. **`ork verify JOB`:** exit 0 for `held_up`, 4 for `found`.
+5. **`ork verify JOB`:** exit 0 for `held_up`, 4 for `found`, 1 for no verdict (`none`: the
+   verifier gave up or failed).
+   *Settled in the build:* the verifier has no repairs (a repair turn would "fix" its own failing
+   test), no climb and no `ask`; a `held_up` verifier's job is discarded, a `found` one kept for its
+   test; in a plan the order is `verifying` meanwhile; `ork_verify` is a task with MCP Tasks.
 6. **Explain:**
    - why a failing test is the verdict (it can be run, where an opinion can't);
    - why another model.

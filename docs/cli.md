@@ -57,6 +57,8 @@ ork discard JOB…                           drop the worktrees and the branches
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
 ork answer JOB "ANSWER"                     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer
+ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
+                                           (found, exit 4), or none (held_up, exit 0)
 ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
                                          the report and status follow, marked `rechecked`
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
@@ -243,6 +245,7 @@ examples below leave `ts` out after the first two.
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `asked` | the grunt asked a question (`ask`, v0.6): `question`; the job is now `waiting` |
+| `verify` | a verifier's verdict (v0.6): `job` (the verified one), `verifier` (its job), `verdict` (`held_up`, `found`, `none`), `test` (the files it wrote) |
 | `plan` | a plan started (v0.6): `plan`, `name`, `orders` (ids), `branch`, `base` |
 | `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
 | `merge` | an order's job was merged into the plan's branch: `plan`, `order`, `job`, `commit`, `checks` (the plan's, `[{cmd, exit, seconds, tail}]`), `ok` (false: a conflict or a failed check undid it) |
@@ -357,6 +360,9 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 - `failing_before` (left out when empty): when the checks failed, the failing one is run once more
   on the base commit, in a throwaway worktree; it's listed here if it fails there too, so the
   grunt didn't break it. A warning event (`already_failing`) says the same.
+- `verification` (left out when none ran): a verifier's verdict on the job (`ork verify`, or a
+  plan's `verify`): `verdict` (`held_up`, `found`, `none`), `job` (the verifier's), `check` and
+  `detail` (the check its test failed, and its tail), `files` (its test).
 - `failing_alike` (left out when false): the failing check fails on the base commit the same way
   (the exit code and the last 10 lines, words with digits set aside), though the job changed
   files: its change made no difference to it, so it's the environment or the check. Such a job
@@ -425,7 +431,8 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   undoes that merge.
 - **Held orders.** A job that ends `failed_checks`, `gave_up` or `error` (after its escalation
   ladder, when the order says `escalate`), a conflict, or plan checks that break hold that order
-  for you, with a `reason`: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`.
+  for you, with a `reason`: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`,
+  `verifier`.
   Orders that don't need it go on.
 - **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
   worktree is removed. `waiting` (exit 3) when the rest are held or need a held order. `error`
@@ -456,6 +463,19 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
 
+**Verifiers.** `ork verify JOB [--role R]`, or `verify` in a plan (`true` or `{ "role": NAME }`,
+for every order; an order's own `verify`, `false` included, wins): after a change passes,
+another model gets the order, the change (its diff) and the checks, and must write a test that
+fails because of the change, or say why it finds none. It's a job built on the verified one, with
+the order's scope and checks, no repairs (a repair would "fix" its own test), no climb and no
+`ask`. Its checks failing is a finding (`found`: exit 4, the verifier's job kept for its test);
+passing, `held_up` (exit 0, its job discarded); a verifier that gave up or failed gives no
+verdict (`none`). The role: `--role` (or the setting's), else the cheapest free role in the pool
+whose model isn't the verified job's, else the verified job's own. In a plan the order is
+`verifying` after its job passes; `found` holds it (reason `verifier`, the check and the test in
+`detail`), anything else lets it merge. The verifier's test isn't merged: add it as an order if
+you want it.
+
 **Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork apply`
 lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted changes
 with `--patch` (always, for a plan whose `base` is `worktree`), with the same checks on your
@@ -468,7 +488,7 @@ first: id, status (`stopped` when its process is gone), orders merged out of all
 
 A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),
-`running`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
+`running`, `verifying`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
 `ork answer JOB` lets it go on, and the plan with it), `dropped`. A waiting order's write scope
 stays taken.
 
@@ -749,9 +769,9 @@ Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the re
 git with a line in `.git/info/exclude`); a file that doesn't parse is left alone, and ork prints the entry to add. It also writes a short delegation rules block between
 `<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
-repo. Nine tools, because every tool's description costs the agent
-context on every turn: six for jobs (v0.3), two for plans and `ork_answer` (v0.6); the plan ids
-(`p-…`) go through the job tools.
+repo. Ten tools, because every tool's description costs the agent
+context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork_verify` (v0.6);
+the plan ids (`p-…`) go through the job tools.
 
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
@@ -762,6 +782,7 @@ context on every turn: six for jobs (v0.3), two for plans and `ork_answer` (v0.6
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
 | `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
+| `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`) | `ork plan run - --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 

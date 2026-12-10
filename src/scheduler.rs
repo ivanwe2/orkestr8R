@@ -59,7 +59,12 @@ pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
         .filter(|o| {
             matches!(
                 status(&o.id),
-                Some(OrderStatus::Running | OrderStatus::Merging | OrderStatus::Waiting)
+                Some(
+                    OrderStatus::Running
+                        | OrderStatus::Merging
+                        | OrderStatus::Waiting
+                        | OrderStatus::Verifying
+                )
             )
         })
         .map(|o| o.order.write_scope.as_slice())
@@ -169,7 +174,7 @@ pub async fn run(
         for i in 0..state.orders.len() {
             if !matches!(
                 state.orders[i].status,
-                OrderStatus::Running | OrderStatus::Waiting
+                OrderStatus::Running | OrderStatus::Waiting | OrderStatus::Verifying
             ) {
                 continue;
             }
@@ -214,8 +219,87 @@ pub async fn run(
                 }
                 continue;
             }
-            moved = true;
             let order_id = state.orders[i].id.clone();
+            // A verifier first, when the plan or the order wants one (v0.6 T09): another model tries
+            // to break the change before it merges. A failing test of its holds the order.
+            if job.status == JobStatus::Passed
+                && let Some(role) = wants_verifier(&plan, &order_id)
+            {
+                match state.orders[i].verifier.clone() {
+                    None => {
+                        moved = true;
+                        let started = start_verifier(
+                            root,
+                            &git,
+                            &jobs,
+                            config,
+                            env,
+                            id,
+                            &plan,
+                            &order_id,
+                            &job,
+                            role.as_deref(),
+                            events,
+                        )
+                        .await;
+                        match started {
+                            Ok(verifier) => {
+                                if let Some(o) = state.order_mut(&order_id) {
+                                    o.status = OrderStatus::Verifying;
+                                    o.verifier = Some(verifier.clone());
+                                    o.verifiers.push(verifier);
+                                }
+                                plans.save(&mut state)?;
+                                emit_order(events, &state, &order_id);
+                                continue;
+                            }
+                            // No verifier: the order merges unverified, and says so.
+                            Err(err) => events.emit(&OrkEvent::Warning {
+                                code: "verify_skipped".into(),
+                                message: format!("no verifier for {order_id}: {err:#}"),
+                            }),
+                        }
+                    }
+                    Some(verifier) => {
+                        let verifier_state = jobs.load(&verifier)?;
+                        if verifier_state.status.is_live() {
+                            continue;
+                        }
+                        let verification = crate::verify::verdict(&jobs, &verifier_state);
+                        let _ = crate::verify::record(&jobs, &job.id, &verification);
+                        events.emit(&OrkEvent::Verify {
+                            job: job.id.clone(),
+                            verifier: verifier.clone(),
+                            verdict: verification.verdict.clone(),
+                            test: (!verification.files.is_empty())
+                                .then(|| verification.files.join(", ")),
+                        });
+                        if verification.found() {
+                            moved = true;
+                            hold(
+                                &mut state,
+                                &order_id,
+                                "verifier",
+                                Some(format!(
+                                    "the verifier (job {verifier}) wrote a test that fails: {}\n{}{}",
+                                    verification.check.as_deref().unwrap_or("a check failed"),
+                                    verification.detail.as_deref().unwrap_or_default(),
+                                    if verification.files.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("\nits test: {}", verification.files.join(", "))
+                                    }
+                                )),
+                            );
+                            plans.save(&mut state)?;
+                            emit_order(events, &state, &order_id);
+                            continue;
+                        }
+                        // Held up (or no verdict: a verifier that gave up proves nothing).
+                    }
+                }
+            }
+            moved = true;
             if job.status != JobStatus::Passed {
                 let reason = match job.status {
                     JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error => {
@@ -304,12 +388,20 @@ pub async fn run(
         let starting: Vec<&PlanOrder> = ready(&plan, &state);
         for o in starting {
             moved = true;
-            match start_order(root, &git, &jobs, config, env, id, o, &tip, events).await {
+            let start = Start {
+                order_id: &o.id,
+                order: o.order.clone(),
+                tip: &tip,
+                base: Base::Head,
+                base_job: None,
+            };
+            match start_order(root, &git, &jobs, config, env, id, start, events).await {
                 Ok(job) => {
                     if let Some(s) = state.order_mut(&o.id) {
                         s.status = OrderStatus::Running;
                         s.job = Some(job.clone());
                         s.jobs.push(job);
+                        s.verifier = None;
                     }
                 }
                 Err(err) => hold(&mut state, &o.id, "error", Some(format!("{err:#}"))),
@@ -344,7 +436,10 @@ pub async fn run(
         if !state.orders.iter().any(|o| {
             matches!(
                 o.status,
-                OrderStatus::Running | OrderStatus::Merging | OrderStatus::Ready
+                OrderStatus::Running
+                    | OrderStatus::Merging
+                    | OrderStatus::Ready
+                    | OrderStatus::Verifying
             )
         }) {
             let of = |status: OrderStatus| -> Vec<&str> {
@@ -466,6 +561,7 @@ fn apply_requests(
                     s.status = OrderStatus::Pending;
                     s.reason = None;
                     s.detail = None;
+                    s.verifier = None;
                 }
                 emit_order(events, state, &order);
             }
@@ -526,8 +622,75 @@ fn emit_order(events: &dyn EventSink, state: &PlanState, order: &str) {
     }
 }
 
-/// Starts order `o` as a background job from `tip`, the way `ork run --detach` starts one: routed
-/// when it names no role (and there's a pool), its worktree, its `start` event, its worker.
+/// The verifier's role an order wants (`Some(None)`: picked), or `None` for no verifier: the
+/// order's own `verify`, else the plan's.
+fn wants_verifier(plan: &Plan, order: &str) -> Option<Option<String>> {
+    let own = plan
+        .orders
+        .iter()
+        .find(|o| o.id == order)
+        .and_then(|o| o.verify.as_ref());
+    own.or(plan.verify.as_ref())
+        .and_then(crate::verify::VerifySetting::wanted)
+}
+
+/// Starts a verifier on the order's passed `job`: a job built on it, with the verifier's order.
+#[allow(clippy::too_many_arguments)]
+async fn start_verifier(
+    root: &Path,
+    git: &Git,
+    jobs: &JobStore,
+    config: &OrkConfig,
+    env: &Env,
+    plan_id: &str,
+    plan: &Plan,
+    order_id: &str,
+    job: &crate::jobs::JobState,
+    role: Option<&str>,
+    events: &dyn EventSink,
+) -> anyhow::Result<String> {
+    let order = plan
+        .orders
+        .iter()
+        .find(|o| o.id == order_id)
+        .map(|o| o.order.clone())
+        .unwrap_or_default();
+    let tip = git
+        .run(
+            root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("refs/heads/{}", job.branch),
+            ],
+        )
+        .await?
+        .trim()
+        .to_string();
+    let diff = git.patch(root, &job.base_sha, &tip).await?;
+    let role = crate::verify::pick_role(config, env, role, job, root).await;
+    let start = Start {
+        order_id,
+        order: crate::verify::verifier_order(&order, &diff, &role),
+        tip: &tip,
+        base: Base::Job,
+        base_job: Some(&job.id),
+    };
+    start_order(root, git, jobs, config, env, plan_id, start, events).await
+}
+
+/// What to start: an order of the plan as a job, from `tip`.
+struct Start<'a> {
+    order_id: &'a str,
+    order: crate::orders::Order,
+    tip: &'a str,
+    base: Base,
+    base_job: Option<&'a str>,
+}
+
+/// Starts an order as a background job, the way `ork run --detach` starts one: routed when it
+/// names no role (and there's a pool), its worktree, its `start` event, its worker.
 #[allow(clippy::too_many_arguments)]
 async fn start_order(
     root: &Path,
@@ -536,11 +699,16 @@ async fn start_order(
     config: &OrkConfig,
     env: &Env,
     plan: &str,
-    o: &PlanOrder,
-    tip: &str,
+    start: Start<'_>,
     events: &dyn EventSink,
 ) -> anyhow::Result<String> {
-    let mut order = o.order.clone();
+    let Start {
+        order_id,
+        mut order,
+        tip,
+        base,
+        base_job,
+    } = start;
     let mut routed = None;
     if crate::routing::wants_routing(order.role.as_deref()) {
         if config.routing.pool.is_empty() {
@@ -571,11 +739,11 @@ async fn start_order(
     let job = jobs.create_on(
         &order,
         tip,
-        Base::Head,
-        None,
+        base,
+        base_job,
         Some((client.model(), client.server_name())),
     )?;
-    jobs.set_plan(&job.id, plan, &o.id)?;
+    jobs.set_plan(&job.id, plan, order_id)?;
     if let Some(pick) = &routed {
         jobs.set_routed(&job.id, &pick.reason)?;
         let _ = crate::routing::claim(config, &pick.role, env, root, &job.id);
@@ -596,7 +764,7 @@ async fn start_order(
         role: Some(order.role_name().to_string()),
         model: Some(client.model().into()),
         server: Some(client.server_name().into()),
-        base: Some("head".into()),
+        base: Some(base_job.map_or_else(|| "head".to_string(), str::to_string)),
     });
     if let Some(pick) = routed {
         file.emit(&OrkEvent::Routed {

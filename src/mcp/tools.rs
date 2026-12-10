@@ -1,4 +1,4 @@
-//! The nine tools. Each one builds the arguments of an ork command and calls the command's own
+//! The ten tools. Each one builds the arguments of an ork command and calls the command's own
 //! function, in a context that captures its output; the command's `result` is the tool's result.
 //! A plan (v0.6) goes in with `ork_plan`; `ork_wait`, `ork_result`, `ork_apply` and `ork_discard`
 //! take its id (`p-…`) as well as a job's, and `ork_plan_act` makes the chief's moves on it.
@@ -32,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::cli::commands::{ask, follow, jobs, plan, run};
+use crate::cli::commands::{ask, follow, jobs, plan, run, verify};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::env::Env;
 use crate::orders::{Order, OrderMode};
@@ -230,6 +230,14 @@ pub struct AnswerArgs {
     pub job: String,
     /// The answer
     pub answer: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct VerifyArgs {
+    /// The passed job to verify
+    pub job: String,
+    /// The verifier's role (default: the cheapest free role in the pool with another model)
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -461,6 +469,14 @@ impl OrkServer {
         tool_result(settle(&ctx, jobs::answer(&ctx, answer_args)).await)
     }
 
+    /// Have another model try to break a passed job: it writes a test that fails because of the
+    /// change, or finds none (`ork verify`). The verdict: held_up, found (with the test) or none.
+    /// It takes minutes: with MCP Tasks it's a task.
+    #[tool]
+    async fn ork_verify(&self, Parameters(args): Parameters<VerifyArgs>) -> CallToolResult {
+        tool_result(self.verify(args).await)
+    }
+
     /// Ask the local model about files, read-only, instead of reading them yourself (`ork ask`).
     #[tool]
     async fn ork_ask(&self, Parameters(args): Parameters<AskArgs>) -> CallToolResult {
@@ -613,6 +629,34 @@ impl OrkServer {
     }
 }
 
+impl OrkServer {
+    async fn verify(&self, args: VerifyArgs) -> CommandResult {
+        let verify_args = verify::VerifyArgs {
+            job: args.job,
+            role: args.role,
+        };
+        let ctx = self.context(None);
+        settle(&ctx, verify::run(&ctx, verify_args)).await
+    }
+
+    /// With MCP Tasks: the verifier runs in a task, which completes with its verdict.
+    fn verify_as_task(&self, args: VerifyArgs) -> CallToolResponse {
+        let server = self.clone();
+        let options = TaskOptions::new()
+            .with_ttl_ms(None)
+            .with_poll_interval_ms(TASK_POLL_MS);
+        let task = self.tasks.spawn(options, move |task| {
+            Box::pin(async move {
+                tokio::select! {
+                    _ = task.cancelled() => Err(TaskExit::Cancelled),
+                    result = server.verify(args) => Ok(tool_result(result)),
+                }
+            })
+        });
+        CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+}
+
 fn is_plan_id(id: &str) -> bool {
     crate::plans::is_plan_id(id)
 }
@@ -677,6 +721,12 @@ impl ServerHandler for OrkServer {
             let args: DelegateArgs = serde_json::from_value(arguments)
                 .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
             return Ok(self.delegate_as_task(args).await);
+        }
+        if request.name == "ork_verify" && tasks {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: VerifyArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.verify_as_task(args));
         }
         if request.name == "ork_plan" && tasks {
             let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
