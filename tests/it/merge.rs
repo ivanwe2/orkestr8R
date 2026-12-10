@@ -280,3 +280,28 @@ async fn a_check_that_moves_head_off_the_branch_is_put_back() {
         events.events()
     );
 }
+
+#[tokio::test]
+async fn an_error_after_the_commit_puts_the_branch_back() {
+    // Cancelled during its checks: no unchecked commit is left as the tip.
+    let s = Setup::new();
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let before = queue.tip().await.unwrap();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let result = queue
+        .merge(
+            &one,
+            "one",
+            &[CHECK.to_string()],
+            &s.runner,
+            &CollectSink::default(),
+            &cancel,
+        )
+        .await;
+
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(queue.tip().await.unwrap(), before);
+}

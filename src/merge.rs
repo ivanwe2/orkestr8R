@@ -227,15 +227,29 @@ impl MergeQueue {
                 checks: Vec::new(),
             });
         }
-        // 2. One commit: the branch moves.
-        if let Err(err) = self
-            .git
-            .run(&self.worktree, &["commit", "-q", "-m", message])
-            .await
-        {
-            self.reset(&before).await?;
-            return Err(err);
+        // 2. One commit: the branch moves. From here on, whatever goes wrong puts it back: an
+        // error must never leave an unchecked commit as the branch's tip.
+        let checked = self
+            .commit_and_check(&before, message, checks, runner, events, cancel)
+            .await;
+        if checked.is_err() {
+            self.put_back(&before).await;
         }
+        checked
+    }
+
+    async fn commit_and_check(
+        &mut self,
+        before: &str,
+        message: &str,
+        checks: &[String],
+        runner: &CheckRunner,
+        events: &dyn EventSink,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<Merge> {
+        self.git
+            .run(&self.worktree, &["commit", "-q", "-m", message])
+            .await?;
         let commit = self.tip().await?;
 
         // 3. The checks, on the merged result.
@@ -246,20 +260,13 @@ impl MergeQueue {
         self.guard(events).await?;
         let after = self.tip().await?;
         if after != commit {
-            self.reset(&before).await?;
             bail!(
                 "a check moved {} (from {commit} to {after}); the merge was undone. Checks run \
                  the grunts' code: run them in the sandbox (docs/cli.md)",
                 self.branch
             );
         }
-        let run = match run {
-            Ok(run) => run,
-            Err(err) => {
-                self.reset(&before).await?;
-                return Err(err);
-            }
-        };
+        let run = run?;
         match run.failure {
             None => Ok(Merge::Merged {
                 commit,
@@ -267,13 +274,35 @@ impl MergeQueue {
             }),
             // 4. Undone: the branch goes back to the tip before.
             Some(failure) => {
-                self.reset(&before).await?;
+                self.reset(before).await?;
                 Ok(Merge::ChecksFailed {
                     checks: run.results,
                     failure,
                 })
             }
         }
+    }
+
+    /// After an error: the branch back to `before` by its ref in the repo, whatever state the
+    /// worktree is in, then the worktree tidied as far as it goes (the next merge starts with a
+    /// reset anyway).
+    async fn put_back(&self, before: &str) {
+        let branch_ref = format!("refs/heads/{}", self.branch);
+        let _ = self
+            .repo_git
+            .run(&self.repo, &["update-ref", &branch_ref, before])
+            .await;
+        if self.guard(&Quiet).await.is_ok() {
+            let _ = self.reset(before).await;
+        }
+    }
+
+    /// The branch and the worktree back to `commit`: for a merge that a stopped process left
+    /// unconfirmed (the plan knows the tip before it; the queue can't tell a checked commit from
+    /// an unchecked one).
+    pub async fn reset_to(&mut self, commit: &str) -> anyhow::Result<()> {
+        self.guard(&Quiet).await?;
+        self.reset(commit).await
     }
 
     /// Puts back what a check may have moved: the worktree's `.git` file (which `git worktree
@@ -333,4 +362,11 @@ impl MergeQueue {
         let _ = std::fs::remove_file(lock_path);
         Ok(())
     }
+}
+
+/// Where the warnings of a tidy-up after an error go: nowhere (the error says what matters).
+struct Quiet;
+
+impl EventSink for Quiet {
+    fn emit(&self, _event: &OrkEvent) {}
 }
