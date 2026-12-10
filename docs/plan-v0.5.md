@@ -44,7 +44,7 @@ The same rules as docs/plan-v0.4.md:
 - [x] T05 `ork doctor` shows the sandbox; `ork init --sandbox`
 - [x] T06 `ork ask` is routed
 - [x] T07 `ork update`
-- [ ] T08 Guide, skill, README, decisions
+- [x] T08 Guide, skill, README, decisions
 - [ ] T09 Dogfood and release v0.5.0
 
 ```mermaid
