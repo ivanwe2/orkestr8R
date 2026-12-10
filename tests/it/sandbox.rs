@@ -428,6 +428,32 @@ mod windows {
         out.status.success()
     }
 
+    /// A folder whose permissions give you Modify but not WRITE_OWNER, as a second drive's do
+    /// (`D:\`, found dogfooding): ork grants its owner the right, then labels it.
+    #[test]
+    fn a_folder_without_write_owner_is_labeled_all_the_same() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("modify-only");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join("f.txt"), "x").unwrap();
+        let narrowed = Command::new("icacls")
+            .arg(&dir)
+            .args(["/inheritance:r", "/grant:r", "*S-1-5-11:(OI)(CI)M", "/Q"])
+            .output()
+            .unwrap();
+        assert!(narrowed.status.success(), "{narrowed:?}");
+
+        orkestr8r::sandbox::windows::label_low(&dir).unwrap();
+
+        let labels = Command::new("icacls")
+            .arg(dir.join("sub").join("f.txt"))
+            .output()
+            .unwrap();
+        let labels = String::from_utf8_lossy(&labels.stdout);
+        assert!(labels.contains("Low Mandatory Level"), "{labels}");
+        orkestr8r::sandbox::windows::label_medium(&dir).unwrap();
+    }
+
     #[test]
     fn a_low_command_writes_only_where_it_is_labeled_and_its_children_work() {
         let temp = TempDir::new().unwrap();
