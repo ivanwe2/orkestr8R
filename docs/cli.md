@@ -27,7 +27,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
-ork plan run PLAN.json [--detach] · ork plan run --resume ID [--detach]
+ork plan run PLAN.json|- [--detach] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID · ork plan wait ID [--timeout S]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
@@ -737,17 +737,20 @@ Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the re
 git with a line in `.git/info/exclude`); a file that doesn't parse is left alone, and ork prints the entry to add. It also writes a short delegation rules block between
 `<!-- orkestr8r:begin -->` and `<!-- orkestr8r:end -->` in the repo's CLAUDE.md (Claude Code), GEMINI.md (Gemini CLI) or
 AGENTS.md (the others), replaced in place on a rerun. It never writes through a link inside the
-repo. Six tools, because every tool's description costs the agent
-context on every turn.
+repo. Eight tools, because every tool's description costs the agent
+context on every turn: six for jobs (v0.3), two for plans (v0.6); the plan ids (`p-…`) go through
+the job tools.
 
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
-| `ork_wait` | `jobs[]`, `timeout_s` (default 45, at most 50), `any` | `ork wait … --timeout` | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again |
-| `ork_result` | `job`, `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
-| `ork_apply` | `job`, `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` | `apply`'s result |
-| `ork_discard` | `jobs[]` | `ork discard` | `discard`'s result |
+| `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50), `any` | `ork wait … --timeout` (`ork plan wait`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again |
+| `ork_result` | `job` (or a plan id), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
+| `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
+| `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
+| `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`) | `ork plan run - --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
+| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
   the same as `structuredContent`.
@@ -759,7 +762,9 @@ context on every turn.
 
 **MCP Tasks.** The server advertises the `io.modelcontextprotocol/tasks` extension. A client that
 declares it (Claude Code does) gets a *task* for `ork_delegate` instead of a job id: the job is
-submitted as usual, and the client polls `tasks/get`.
+submitted as usual, and the client polls `tasks/get`. `ork_plan` too: its task completes with
+`ork plan wait`'s result when the plan is `done`, waits for you, or failed; `tasks/cancel` cancels
+the plan.
 
 - `working` while the job is queued or running; `completed` when it ends, whatever its status (even
   `failed_checks`: the agent reads the report), with `ork wait`'s result as the tool result. An

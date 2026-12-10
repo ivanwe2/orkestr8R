@@ -50,7 +50,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T03 `ork plan run`: the plan's branch, the scheduler, resume after a crash · explain
 - [x] T04 Held orders and the chief: `status`, `wait`, `retry`, `drop`, `add` · explain
 - [x] T05 `ork plan apply`, `ork plan discard`, `ork plan list`
-- [ ] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
+- [x] T06 MCP: `ork_plan`, and plan ids in `ork_wait`, `ork_result`, `ork_apply`, `ork_discard`
 - [x] T07 `ork apply A B C`: the merge queue for loose jobs
 - [ ] T08 The waiting pause: the grunt asks, `ork answer` resumes · explain
 - [ ] T09 Verifiers: `ork verify JOB`, and `verify` in a plan · explain
@@ -517,6 +517,8 @@ docs/cli.md.
 - The four tools take a `p-…` id and call the plan commands' core.
 - `ork_plan_act`, `ork_answer` and `ork_verify` come with their tasks (T04's moves here, T08, T09):
   add them in those PRs.
+- *Built:* `ork plan run -` and `ork plan add ID -` read stdin (as `ork run -`), so the tools pass
+  the JSON with no temp file; plan files are read from where the command runs.
 
 **Tests:** over the MCP test harness:
 - a two-order plan through `ork_plan`;

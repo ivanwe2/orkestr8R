@@ -1,5 +1,7 @@
-//! The six tools. Each one builds the arguments of an ork command and calls the command's own
+//! The eight tools. Each one builds the arguments of an ork command and calls the command's own
 //! function, in a context that captures its output; the command's `result` is the tool's result.
+//! A plan (v0.6) goes in with `ork_plan`; `ork_wait`, `ork_result`, `ork_apply` and `ork_discard`
+//! take its id (`p-…`) as well as a job's, and `ork_plan_act` makes the chief's moves on it.
 //!
 //! `#[tool_router]` collects the `#[tool]` methods of the impl block into a router: their names,
 //! their doc comments as descriptions, and the JSON Schema of their `Parameters<T>`, which
@@ -30,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::cli::commands::{ask, follow, jobs, run};
+use crate::cli::commands::{ask, follow, jobs, plan, run};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::env::Env;
 use crate::orders::{Order, OrderMode};
@@ -42,7 +44,7 @@ const DEFAULT_DIFF_LINES: usize = 300;
 /// How often a client should poll a task: a job takes minutes.
 const TASK_POLL_MS: u64 = 5_000;
 
-const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Run `ork guide` for when to delegate and how to write an order.";
+const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Several orders that land together, or one that needs another: ork_plan. Run `ork guide` for when to delegate and how to write an order.";
 
 /// The server: where it was started (the agent's project) and how to start a command there.
 #[derive(Clone)]
@@ -138,8 +140,44 @@ pub struct DelegateArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlanArgs {
+    /// The plan: { "name", "checks" (run after each merge), "base", "orders": [ an order's fields
+    /// plus "id" and "needs" (ids that must be merged first) ] }. `ork guide` says how.
+    pub plan: Value,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanAction {
+    Retry,
+    Drop,
+    Add,
+    Cancel,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlanActArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// retry (a held order runs again), drop (an order and what needs it), add (a new order),
+    /// cancel (the plan)
+    pub action: PlanAction,
+    /// The order's id (retry, drop)
+    pub order: Option<String>,
+    /// retry: run it on this role instead
+    pub role: Option<String>,
+    /// retry: what to do differently, added to the order's context
+    pub context: Option<String>,
+    /// retry: orders it needs merged first, too (one you added)
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// add: the new order (an order's fields plus "id" and "needs")
+    pub new_order: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitArgs {
-    /// The job ids
+    /// The job ids, or one plan id (p-…)
     pub jobs: Vec<String>,
     /// Return after this many seconds with the jobs as they are (default 45, at most 50)
     pub timeout_s: Option<u64>,
@@ -150,7 +188,7 @@ pub struct WaitArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResultArgs {
-    /// The job id
+    /// The job id, or a plan id (p-…)
     pub job: String,
     /// Add the job's diff
     #[serde(default)]
@@ -169,19 +207,19 @@ pub enum ApplyMode {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ApplyArgs {
-    /// The job id
+    /// The job id, or a plan id (p-…): its one branch
     pub job: String,
     /// merge (a merge commit), squash (one commit) or patch (uncommitted changes); left out: how
     /// the job started (patch for a job from your uncommitted work, else merge)
     pub mode: Option<ApplyMode>,
-    /// Apply a job whose checks failed or that gave up
+    /// Apply a job whose checks failed or that gave up (a plan: what's merged of one that waits)
     #[serde(default)]
     pub force: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DiscardArgs {
-    /// The job ids
+    /// The job ids, or plan ids (p-…)
     pub jobs: Vec<String>,
 }
 
@@ -208,10 +246,29 @@ impl OrkServer {
     /// going the result has data.timed_out: call it again.
     #[tool]
     async fn ork_wait(&self, Parameters(args): Parameters<WaitArgs>) -> CallToolResult {
+        let timeout = Some(args.timeout_s.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S));
+        if args.jobs.iter().any(|id| is_plan_id(id)) {
+            let ctx = self.context(None);
+            let result = settle(&ctx, async {
+                let [id] = args.jobs.as_slice() else {
+                    anyhow::bail!("wait for one plan, or for jobs");
+                };
+                plan::wait(
+                    &ctx,
+                    plan::WaitArgs {
+                        plan: id.clone(),
+                        timeout,
+                    },
+                )
+                .await
+            })
+            .await;
+            return tool_result(result);
+        }
         let wait_args = follow::WaitArgs {
             jobs: args.jobs,
             any: args.any,
-            timeout: Some(args.timeout_s.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S)),
+            timeout,
         };
         let ctx = self.context(None);
         tool_result(settle(&ctx, follow::wait(&ctx, wait_args)).await)
@@ -221,6 +278,10 @@ impl OrkServer {
     #[tool]
     async fn ork_result(&self, Parameters(args): Parameters<ResultArgs>) -> CallToolResult {
         let ctx = self.context(None);
+        if is_plan_id(&args.job) {
+            let status = plan::status(&ctx, plan::PlanIdArg { plan: args.job });
+            return tool_result(settle(&ctx, status).await);
+        }
         let result = settle(&ctx, async {
             let mut result = jobs::status(
                 &ctx,
@@ -257,6 +318,16 @@ impl OrkServer {
     /// changes.
     #[tool]
     async fn ork_apply(&self, Parameters(args): Parameters<ApplyArgs>) -> CallToolResult {
+        if is_plan_id(&args.job) {
+            let apply_args = plan::PlanApplyArgs {
+                plan: args.job,
+                squash: matches!(args.mode, Some(ApplyMode::Squash)),
+                patch: matches!(args.mode, Some(ApplyMode::Patch)),
+                force: args.force,
+            };
+            let ctx = self.context(None);
+            return tool_result(settle(&ctx, plan::apply(&ctx, apply_args)).await);
+        }
         let apply_args = jobs::ApplyArgs {
             jobs: vec![args.job],
             checks: Vec::new(),
@@ -271,9 +342,102 @@ impl OrkServer {
     /// Drop jobs: their worktrees and branches (`ork discard`).
     #[tool]
     async fn ork_discard(&self, Parameters(args): Parameters<DiscardArgs>) -> CallToolResult {
-        let discard_args = jobs::DiscardArgs { jobs: args.jobs };
+        let (plans, job_ids): (Vec<String>, Vec<String>) =
+            args.jobs.into_iter().partition(|id| is_plan_id(id));
         let ctx = self.context(None);
-        tool_result(settle(&ctx, jobs::discard(&ctx, discard_args)).await)
+        let result = settle(&ctx, async {
+            for id in &plans {
+                plan::discard(&ctx, plan::PlanIdArg { plan: id.clone() }).await?;
+            }
+            if job_ids.is_empty() {
+                return Ok(CommandResult::ok_with(json!({ "plans": plans })));
+            }
+            let mut result = jobs::discard(&ctx, jobs::DiscardArgs { jobs: job_ids }).await?;
+            if !plans.is_empty()
+                && let Some(data) = result.data.as_mut()
+            {
+                data["plans"] = json!(plans);
+            }
+            Ok(result)
+        })
+        .await;
+        tool_result(result)
+    }
+
+    /// Run a plan: orders with ids and needs, each run as a job once what it needs is merged, each
+    /// passed job merged into the plan's branch with the plan's checks after each merge. Returns
+    /// the plan id; ork_wait on it until it's done, or waits for you (an order held: ork_result
+    /// says why, ork_plan_act moves). Then ork_apply the plan id.
+    #[tool]
+    async fn ork_plan(&self, Parameters(args): Parameters<PlanArgs>) -> CallToolResult {
+        tool_result(self.start_plan(args).await)
+    }
+
+    /// Your moves on a plan that waits: retry a held order (with context, a role, needs), drop an
+    /// order and what needs it, add an order (a fix), or cancel the plan.
+    #[tool]
+    async fn ork_plan_act(&self, Parameters(args): Parameters<PlanActArgs>) -> CallToolResult {
+        let order = args.order.clone().unwrap_or_default();
+        let missing_order = || anyhow::anyhow!("{:?} needs the order's id", args.action);
+        let stdin = args.new_order.as_ref().map(|o| o.to_string());
+        let ctx = self.context(stdin.as_deref());
+        let result = settle(&ctx, async {
+            match args.action {
+                PlanAction::Retry => {
+                    if order.is_empty() {
+                        return Err(missing_order());
+                    }
+                    plan::retry(
+                        &ctx,
+                        plan::RetryArgs {
+                            plan: args.plan.clone(),
+                            order,
+                            role: args.role.clone(),
+                            context: args.context.clone(),
+                            needs: args.needs.clone(),
+                        },
+                    )
+                    .await
+                }
+                PlanAction::Drop => {
+                    if order.is_empty() {
+                        return Err(missing_order());
+                    }
+                    plan::drop_order(
+                        &ctx,
+                        plan::OrderArg {
+                            plan: args.plan.clone(),
+                            order,
+                        },
+                    )
+                    .await
+                }
+                PlanAction::Add => {
+                    if stdin.is_none() {
+                        anyhow::bail!("add needs new_order: an order with its id and needs");
+                    }
+                    plan::add(
+                        &ctx,
+                        plan::AddArgs {
+                            plan: args.plan.clone(),
+                            file: PathBuf::from("-"),
+                        },
+                    )
+                    .await
+                }
+                PlanAction::Cancel => {
+                    plan::cancel(
+                        &ctx,
+                        plan::PlanIdArg {
+                            plan: args.plan.clone(),
+                        },
+                    )
+                    .await
+                }
+            }
+        })
+        .await;
+        tool_result(result)
     }
 
     /// Ask the local model about files, read-only, instead of reading them yourself (`ork ask`).
@@ -375,6 +539,63 @@ impl OrkServer {
     }
 }
 
+impl OrkServer {
+    /// `ork plan run - --detach` with the plan.
+    async fn start_plan(&self, args: PlanArgs) -> CommandResult {
+        let stdin = args.plan.to_string();
+        let run_args = plan::RunArgs {
+            file: Some(PathBuf::from("-")),
+            detach: true,
+            resume: None,
+        };
+        let ctx = self.context(Some(&stdin));
+        settle(&ctx, plan::run_plan(&ctx, run_args)).await
+    }
+
+    /// With MCP Tasks, as `ork_delegate`: the plan starts as usual, and the task completes with
+    /// `ork plan wait`'s result when it's done or waits for you (or failed); `tasks/cancel` cancels
+    /// the plan.
+    async fn plan_as_task(&self, args: PlanArgs) -> CallToolResponse {
+        let started = self.start_plan(args).await;
+        if started.status == "error" {
+            return tool_result(started).into();
+        }
+        let Some(id) = started
+            .data
+            .as_ref()
+            .and_then(|data| data["plan"]["id"].as_str())
+            .map(String::from)
+        else {
+            return tool_result(started).into();
+        };
+        let server = self.clone();
+        let options = TaskOptions::new()
+            .with_ttl_ms(None)
+            .with_poll_interval_ms(TASK_POLL_MS);
+        let task = self.tasks.spawn(options, move |task| {
+            Box::pin(async move {
+                let ctx = server.context(None);
+                let wait = plan::WaitArgs {
+                    plan: id.clone(),
+                    timeout: None,
+                };
+                tokio::select! {
+                    _ = task.cancelled() => {
+                        settle(&ctx, plan::cancel(&ctx, plan::PlanIdArg { plan: id })).await;
+                        Err(TaskExit::Cancelled)
+                    }
+                    result = settle(&ctx, plan::wait(&ctx, wait)) => Ok(tool_result(result)),
+                }
+            })
+        });
+        CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+}
+
+fn is_plan_id(id: &str) -> bool {
+    crate::plans::is_plan_id(id)
+}
+
 /// The jobs `ork run` started: one (`job`), or a comparison's (`data.jobs[].id`).
 fn started_jobs(result: &CommandResult) -> Vec<String> {
     match &result.job {
@@ -420,8 +641,8 @@ impl ServerHandler for OrkServer {
         .with_instructions(INSTRUCTIONS)
     }
 
-    /// `ork_delegate` from a client that supports MCP Tasks becomes a task; every other call goes
-    /// to the router as before.
+    /// `ork_delegate` and `ork_plan` from a client that supports MCP Tasks become tasks; every other
+    /// call goes to the router as before.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -435,6 +656,12 @@ impl ServerHandler for OrkServer {
             let args: DelegateArgs = serde_json::from_value(arguments)
                 .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
             return Ok(self.delegate_as_task(args).await);
+        }
+        if request.name == "ork_plan" && tasks {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: PlanArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.plan_as_task(args).await);
         }
         self.tool_router
             .call(ToolCallContext::new(self, request, context))

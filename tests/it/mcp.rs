@@ -1,4 +1,4 @@
-//! `ork mcp` (v0.3 T01): the six tools, driven by rmcp's own client, in process over a pipe, and
+//! `ork mcp` (v0.3 T01): the eight tools (`ork_plan` and `ork_plan_act` since v0.6), driven by rmcp's own client, in process over a pipe, and
 //! once through the real binary over stdio.
 
 use std::time::Duration;
@@ -89,7 +89,7 @@ async fn wait_for(client: &Client, job: &str) -> Value {
 }
 
 #[tokio::test]
-async fn tools_list_has_the_six_tools() {
+async fn tools_list_has_the_eight_tools() {
     let server = FakeModelServer::start(Script::new()).await;
     let ws = workspace(&server);
     let client = connect(&ws).await;
@@ -105,6 +105,8 @@ async fn tools_list_has_the_six_tools() {
             "ork_ask",
             "ork_delegate",
             "ork_discard",
+            "ork_plan",
+            "ork_plan_act",
             "ork_result",
             "ork_wait"
         ]
@@ -255,7 +257,7 @@ async fn ork_mcp_speaks_mcp_on_stdio() {
     let client = ().serve(transport).await.expect("the handshake");
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 8);
     let info = client.peer_info().expect("the server's info");
     assert_eq!(
         info.server_info.as_ref().map(|server| server.name.as_str()),
@@ -422,4 +424,124 @@ async fn the_server_says_it_has_tasks() {
         "{:?}",
         info.capabilities
     );
+}
+
+// --- Plans (v0.6 T06) ----------------------------------------------------------------------------
+
+/// Gives up without changing anything: its check fails.
+fn lazy() -> Script {
+    Script::new().tool_call("finish", json!({ "summary": "done" }))
+}
+
+fn writes_b() -> Script {
+    Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/b.txt", "content": "BBB\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "wrote b" }))
+}
+
+/// `a` adds Sum; `b` needs it (so the one fake server serves them one after the other).
+fn two_orders() -> Value {
+    json!({
+        "name": "sum and b",
+        "orders": [
+            { "id": "a", "goal": "Add Sum to src/calc.rs", "write_scope": ["src/calc.rs"],
+              "checks": [CHECK], "max_repairs": 0 },
+            { "id": "b", "needs": ["a"], "goal": "Write src/b.txt", "write_scope": ["src/b.txt"],
+              "checks": ["git grep --untracked -q BBB -- src/b.txt"] },
+        ],
+    })
+}
+
+/// `ork_wait` on a plan until it isn't running.
+async fn wait_plan(client: &Client, id: &str) -> Value {
+    for _ in 0..10 {
+        let (error, result) =
+            call(client, "ork_wait", json!({ "jobs": [id], "timeout_s": 20 })).await;
+        assert!(!error, "{result}");
+        if result["data"]["timed_out"] != json!(true) {
+            return result;
+        }
+    }
+    panic!("plan {id} didn't stop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_through_the_tools() {
+    let server = FakeModelServer::start(adds_sum().then(writes_b())).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let (error, started) = call(&client, "ork_plan", json!({ "plan": two_orders() })).await;
+    assert!(!error, "{started}");
+    assert_eq!(started["status"], "running");
+    let id = started["data"]["plan"]["id"].as_str().unwrap().to_string();
+
+    let waited = wait_plan(&client, &id).await;
+    assert_eq!(waited["status"], "done", "{waited}");
+    let (error, result) = call(&client, "ork_result", json!({ "job": id })).await;
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["plan"]["orders"][1]["status"], "merged");
+
+    let (error, applied) = call(&client, "ork_apply", json!({ "job": id })).await;
+    assert!(!error, "{applied}");
+    let calc = std::fs::read_to_string(ws.repo.join("src/calc.rs")).unwrap();
+    assert!(calc.contains("Sum"), "{calc}");
+    assert!(ws.repo.join("src/b.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_order_retried_through_ork_plan_act() {
+    let server = FakeModelServer::start(lazy().then(adds_sum()).then(writes_b())).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let (_, started) = call(&client, "ork_plan", json!({ "plan": two_orders() })).await;
+    let id = started["data"]["plan"]["id"].as_str().unwrap().to_string();
+    let waited = wait_plan(&client, &id).await;
+    assert_eq!(waited["status"], "waiting", "{waited}");
+
+    let (error, result) = call(
+        &client,
+        "ork_plan_act",
+        json!({ "plan": id, "action": "retry", "order": "a", "context": "Add Sum" }),
+    )
+    .await;
+    assert!(!error, "{result}");
+
+    let waited = wait_plan(&client, &id).await;
+    assert_eq!(waited["status"], "done", "{waited}");
+    // A move without the order it needs is an error the agent reads.
+    let (error, result) = call(
+        &client,
+        "ork_plan_act",
+        json!({ "plan": id, "action": "drop" }),
+    )
+    .await;
+    assert!(error, "{result}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_tasks_a_plan_is_a_task_that_completes_when_it_is_done() {
+    use rmcp::model::{CallToolResponse, CallToolResult, TaskPayload};
+    let server = FakeModelServer::start(adds_sum().then(writes_b())).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+
+    let params = CallToolRequestParams::new("ork_plan")
+        .with_arguments(json!({ "plan": two_orders() }).as_object().unwrap().clone());
+    let created = match client.call_tool_once(params).await.expect("a response") {
+        CallToolResponse::Task(created) => created,
+        other => panic!("expected a task, got {other:?}"),
+    };
+
+    let task = settled(&client, &created.task.task_id, 90).await;
+
+    let TaskPayload::Completed { result } = task.payload else {
+        panic!("expected a completed task, got {:?}", task.payload);
+    };
+    let result: CallToolResult = serde_json::from_value(Value::Object(result)).unwrap();
+    let content = result.structured_content.expect("structured content");
+    assert_eq!(content["status"], "done", "{content}");
 }
