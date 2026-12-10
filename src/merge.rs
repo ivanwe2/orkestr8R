@@ -95,7 +95,7 @@ impl MergeQueue {
             .write(true)
             .open(&lock_path)
             .with_context(|| format!("opening {}", lock_path.display()))?;
-        if lock.try_lock().is_err() {
+        if !crate::jobs::lock_briefly(&lock) {
             bail!(
                 "another ork process is merging into {branch} (it holds {})",
                 lock_path.display()

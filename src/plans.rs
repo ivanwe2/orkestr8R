@@ -728,7 +728,7 @@ impl PlanStore {
             .write(true)
             .open(&path)
             .with_context(|| format!("opening {}", path.display()))?;
-        if file.try_lock().is_err() {
+        if !crate::jobs::lock_briefly(&file) {
             bail!("plan {id} is already running in another ork process");
         }
         Ok(file)
