@@ -30,7 +30,7 @@ use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
@@ -134,7 +134,45 @@ unsafe extern "system" fn on_error(
     }
 }
 
+/// `ERROR_ACCESS_DENIED`.
+const ACCESS_DENIED: u32 = 5;
+
 fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
+    match set_label(path, sddl, reset) {
+        Ok(()) => Ok(()),
+        // Setting a label takes WRITE_OWNER, which a drive's usual permissions don't give (`D:\`
+        // gives users Modify, found dogfooding). The owner (you: ork made the folder) may always
+        // change the permissions, so it gives itself full control, then labels.
+        Err((ACCESS_DENIED, _)) => {
+            grant_owner(path)?;
+            set_label(path, sddl, reset).map_err(|(_, err)| err)
+        }
+        Err((_, err)) => Err(err),
+    }
+}
+
+/// Gives the owner of `path` full control, inherited by everything in it (the well-known OWNER
+/// RIGHTS, `S-1-3-4`), with the system's `icacls`.
+fn grant_owner(path: &Path) -> anyhow::Result<()> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let icacls = Path::new(&root).join("System32").join("icacls.exe");
+    let out = std::process::Command::new(&icacls)
+        .arg(path)
+        .args(["/grant", "*S-1-3-4:(OI)(CI)F", "/Q"])
+        .output()
+        .with_context(|| format!("starting {}", icacls.display()))?;
+    if !out.status.success() {
+        bail!(
+            "giving the owner of {} the right to label it: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+    }
+    Ok(())
+}
+
+/// One try at the label; an error says the Windows error code.
+fn set_label(path: &Path, sddl: &str, reset: bool) -> Result<(), (u32, anyhow::Error)> {
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a valid NUL-terminated SDDL string; Windows LocalAlloc's the descriptor (freed below).
     let converted = unsafe {
@@ -146,9 +184,11 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
         )
     };
     if converted == 0 {
-        bail!("making the label {sddl}: error {}", unsafe {
-            GetLastError()
-        });
+        let code = unsafe { GetLastError() };
+        return Err((
+            code,
+            anyhow::anyhow!("making the label {sddl}: error {code}"),
+        ));
     }
     let mut present = 0;
     let mut defaulted = 0;
@@ -156,9 +196,10 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
     // SAFETY: `sd` is the valid descriptor made above; `sacl` points into it.
     let got = unsafe { GetSecurityDescriptorSacl(sd, &mut present, &mut sacl, &mut defaulted) };
     let result = if got == 0 {
-        Err(anyhow::anyhow!(
-            "reading the label {sddl}: error {}",
-            unsafe { GetLastError() }
+        let code = unsafe { GetLastError() };
+        Err((
+            code,
+            anyhow::anyhow!("reading the label {sddl}: error {code}"),
         ))
     } else {
         let name = wide(&path.display().to_string());
@@ -194,16 +235,22 @@ fn label(path: &Path, sddl: &str, reset: bool) -> anyhow::Result<()> {
         };
         let one = failed.load(Ordering::SeqCst);
         if err == 0 && one != 0 {
-            Err(anyhow::anyhow!(
-                "labeling {} for the sandbox ({sddl}): a file in it failed with error {one}",
-                path.display()
+            Err((
+                one,
+                anyhow::anyhow!(
+                    "labeling {} for the sandbox ({sddl}): a file in it failed with error {one}",
+                    path.display()
+                ),
             ))
         } else if err == 0 {
             Ok(())
         } else {
-            Err(anyhow::anyhow!(
-                "labeling {} for the sandbox ({sddl}): error {err}",
-                path.display()
+            Err((
+                err,
+                anyhow::anyhow!(
+                    "labeling {} for the sandbox ({sddl}): error {err}",
+                    path.display()
+                ),
             ))
         }
     };

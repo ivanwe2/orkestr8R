@@ -483,7 +483,9 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     points to stays yours. **Writes only:** reads and the network stay open (the `sandbox`
     event's `enforced` is `partial`; `network: false` is refused, since it can't be kept),
     and sandboxed jobs aren't kept apart from each other: any low-integrity process can write in a
-    sandboxed job's folders while they exist. A label on your `write` folders stays; when the run
+    sandboxed job's folders while they exist. Labeling takes the right to change a folder's owner, which a
+    second drive's permissions often don't give (`D:` gives users Modify): ork then grants the
+    folder's owner (you) full control on it, inherited, and labels it. A label on your `write` folders stays; when the run
     ends, the job's temp dir is removed and its worktree and build cache go back to medium, so a
     finished job's work can't be changed by a low process before you look at it.
     For full isolation on Windows, `docker`.
