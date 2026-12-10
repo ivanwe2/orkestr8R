@@ -466,6 +466,55 @@ async fn edit_file_needs_an_exact_unique_match() {
 }
 
 #[tokio::test]
+async fn edit_file_shows_the_closest_lines_when_old_isnt_found() {
+    let content = "intro\nork stats [--by model|role]\n                                           the scoreboard: per model and kind, how often its jobs pass and land;\nmore\n";
+    let s = Setup::new(&[("docs/cli.md", content)], &["docs/**"]);
+
+    let result = s
+        .call(
+            "edit_file",
+            json!({
+                "path": "docs/cli.md",
+                "old": "the  scoreboard:  per model and kind, how often its jobs pass and land;",
+                "new": "x"
+            }),
+        )
+        .await;
+
+    assert!(!result.ok, "{}", result.output);
+    assert!(
+        result.output.contains("not found in docs/cli.md"),
+        "{}",
+        result.output
+    );
+    assert!(
+        result.output.contains("the closest lines in the file:"),
+        "{}",
+        result.output
+    );
+    assert!(result.output.contains("3 │"), "{}", result.output);
+    assert!(
+        result.output.contains("(only the whitespace differs)"),
+        "{}",
+        result.output
+    );
+    assert_eq!(s.repo.read("docs/cli.md"), content, "unchanged");
+
+    let nowhere = s
+        .call(
+            "edit_file",
+            json!({ "path": "docs/cli.md", "old": "zzz qqq", "new": "x" }),
+        )
+        .await;
+    assert_refused(&nowhere, "not found in docs/cli.md");
+    assert!(
+        !nowhere.output.contains("the closest lines in the file:"),
+        "{}",
+        nowhere.output
+    );
+}
+
+#[tokio::test]
 async fn edit_file_keeps_crlf_line_endings() {
     let s = Setup::new(&[("win.txt", "a\r\nb\r\nc\r\n")], &["*.txt"]);
 
