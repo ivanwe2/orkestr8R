@@ -442,6 +442,9 @@ pub struct ScoreRow {
     /// Mean wall time of the jobs in `n` that recorded one (reports from before v0.1.1 have none), in
     /// minutes.
     pub avg_minutes: Option<f64>,
+    /// Mean time the checks of those jobs took (the sum of their `seconds`), in minutes: the rest
+    /// of `avg_minutes` is the model's.
+    pub avg_check_minutes: Option<f64>,
     /// Mean tokens in + out of the jobs in `n`.
     pub avg_tokens: Option<f64>,
     /// The sum of the costs the servers reported; `None` when none did.
@@ -717,6 +720,7 @@ fn score_row(
     let mut applied = 0u32;
     let mut discarded = 0u32;
     let mut minutes = 0.0;
+    let mut check_minutes = 0.0;
     let mut timed = 0u32;
     let mut tokens = 0u64;
     let mut cost = None;
@@ -755,6 +759,7 @@ fn score_row(
             // Old reports have no duration (0): left out, not counted as instant.
             if report.duration_s > 0.0 {
                 minutes += report.duration_s / 60.0;
+                check_minutes += report.checks.iter().map(|c| c.seconds).sum::<f64>() / 60.0;
                 timed += 1;
             }
             tokens += report.tokens.input + report.tokens.output;
@@ -783,6 +788,7 @@ fn score_row(
         passed: (n > 0).then(|| passed as f64 / n as f64),
         applied: (applied + discarded > 0).then(|| applied as f64 / (applied + discarded) as f64),
         avg_minutes: (timed > 0).then(|| minutes / f64::from(timed)),
+        avg_check_minutes: (timed > 0).then(|| check_minutes / f64::from(timed)),
         avg_tokens: (n > 0).then(|| tokens as f64 / n as f64),
         cost,
         errors,

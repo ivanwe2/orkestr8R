@@ -104,7 +104,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
             .unwrap_or(0)
             .max("model @ server".len());
         ctx.say(&format!(
-            "{:<w$}  {:<11}  {:>4}  {:>8}  {:>7}  {:>8}  {:>8}  {:>7}  {:>7}  {:>4}",
+            "{:<w$}  {:<11}  {:>4}  {:>8}  {:>7}  {:>8}  {:>8}  {:>9}  {:>7}  {:>7}  {:>4}",
             match args.by {
                 By::Model => "model @ server",
                 By::Role => "role",
@@ -115,6 +115,7 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
             "passed",
             "applied",
             "avg min",
+            "checks min",
             "tokens",
             "cost",
             "err",
@@ -128,13 +129,15 @@ pub async fn run(ctx: &CliContext, args: StatsArgs) -> anyhow::Result<CommandRes
                 " ".repeat(key_width)
             };
             ctx.say(&format!(
-                "{key:<w$}  {:<11}  {:>4}  {:>8}  {:>7}  {:>8}  {:>8}  {:>7}  {:>7}  {:>4}",
+                "{key:<w$}  {:<11}  {:>4}  {:>8}  {:>7}  {:>8}  {:>8}  {:>9}  {:>7}  {:>7}  {:>4}",
                 row.kind.as_deref().unwrap_or("all"),
                 row.n,
                 rate(row.first_try, row.few),
                 rate(row.passed, row.few),
                 rate(row.applied, row.few),
                 row.avg_minutes
+                    .map_or("-".to_string(), |m| format!("{m:.1}")),
+                row.avg_check_minutes
                     .map_or("-".to_string(), |m| format!("{m:.1}")),
                 tokens(row.avg_tokens),
                 row.cost.map_or("-".to_string(), money),
