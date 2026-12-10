@@ -96,15 +96,6 @@ async fn the_parent_lands_first_then_the_child() {
     let (parent, _) = run(&ws, "Sum", &[]).await;
     let (child, _) = run(&ws, "Mul", &["--base", &format!("ork/{parent}")]).await;
 
-    let (code, events, _) = ork(&ws, &["apply", &child]).await;
-    assert_eq!(code, exit::ERROR);
-    let error = events.last().unwrap()["error"].as_str().unwrap();
-    assert_eq!(
-        error,
-        format!("apply {parent} first: {child} starts from its work")
-    );
-    assert!(!read(&ws).contains("Sum"), "nothing landed");
-
     let (code, events, _) = ork(&ws, &["apply", &parent]).await;
     assert_eq!(code, exit::OK, "{events:?}");
     assert!(
@@ -143,6 +134,86 @@ async fn after_a_squashed_parent_the_child_is_squashed_too() {
     assert!(stderr.contains("applied as one commit"), "{stderr}");
     let calc = read(&ws);
     assert!(calc.contains("Sum") && calc.contains("Mul"), "{calc}");
+}
+
+#[tokio::test]
+async fn a_passed_child_applies_its_unapplied_parents_first() {
+    // The parent's edit doesn't make its check pass; the child, built on it, passes.
+    let (ws, _server) = workspace(edit(add_sum()).then(edit(add_mul()))).await;
+    let (code, events, _) = ork(
+        &ws,
+        &[
+            "run",
+            "--goal",
+            "Add Sum",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Nope -- src/calc.rs",
+            "--max-repairs",
+            "0",
+        ],
+    )
+    .await;
+    assert_eq!(code, exit::CHECKS_FAILED);
+    let parent = events[0]["job"].as_str().unwrap().to_string();
+    let (child, _) = run(&ws, "Mul", &["--base", &parent]).await;
+
+    let (code, events, stderr) = ork(&ws, &["apply", &child]).await;
+
+    assert_eq!(code, exit::OK, "{events:?}\n{stderr}");
+    let store = JobStore::new(&ws.repo);
+    assert_eq!(store.load(&parent).unwrap().status, JobStatus::Applied);
+    assert_eq!(store.load(&child).unwrap().status, JobStatus::Applied);
+    let calc = read(&ws);
+    assert!(calc.contains("Sum") && calc.contains("Mul"), "{calc}");
+    // The parent's commit is in the branch's history, before the child's (log: newest first).
+    let log = git(&ws.repo, &["log", "--format=%s"]);
+    let parent_at = log
+        .lines()
+        .position(|s| s.starts_with(&format!("ork({parent}):")))
+        .unwrap_or_else(|| panic!("no parent commit:\n{log}"));
+    let child_at = log
+        .lines()
+        .position(|s| s.starts_with(&format!("ork({child}):")))
+        .unwrap_or_else(|| panic!("no child commit:\n{log}"));
+    assert!(parent_at > child_at, "parent before child:\n{log}");
+}
+
+#[tokio::test]
+async fn a_failed_child_still_needs_its_parent_applied() {
+    let (ws, _server) = workspace(edit(add_sum()).then(edit(add_mul()))).await;
+    let (parent, _) = run(&ws, "Sum", &[]).await;
+    // The child's edit doesn't make its check pass.
+    let (code, events, _) = ork(
+        &ws,
+        &[
+            "run",
+            "--goal",
+            "Add Mul",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Nope -- src/calc.rs",
+            "--max-repairs",
+            "0",
+            "--base",
+            &parent,
+        ],
+    )
+    .await;
+    assert_eq!(code, exit::CHECKS_FAILED);
+    let child = events[0]["job"].as_str().unwrap().to_string();
+
+    let (code, events, _) = ork(&ws, &["apply", &child, "--force"]).await;
+
+    assert_eq!(code, exit::ERROR);
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert_eq!(
+        error,
+        format!("apply {parent} first: {child} starts from its work")
+    );
+    assert!(!read(&ws).contains("Sum"), "nothing landed");
 }
 
 #[tokio::test]

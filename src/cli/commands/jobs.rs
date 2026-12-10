@@ -320,6 +320,48 @@ pub async fn apply(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<CommandR
             other.as_str()
         ),
     }
+    // A passed child carries its parents' work: its checks ran on all of it, so the unapplied
+    // parents land first, the oldest first, failed ones included (no --force needed for them
+    // then). A discarded parent stops the walk: the check below gives its message.
+    if state.status == JobStatus::Passed && !args.patch {
+        let mut chain: Vec<String> = Vec::new();
+        let mut ancestor = state.clone();
+        // A chain is short; the bound only guards against a cycle in hand-edited state files.
+        for _ in 0..64 {
+            let (Some(Base::Job), Some(parent)) = (ancestor.base, ancestor.base_job.clone()) else {
+                break;
+            };
+            let parent_state = store.load(&parent)?;
+            if matches!(
+                parent_state.status,
+                JobStatus::Applied | JobStatus::Discarded
+            ) {
+                break;
+            }
+            chain.push(parent);
+            ancestor = parent_state;
+        }
+        if !chain.is_empty() {
+            chain.reverse();
+            let list = chain.join(", ");
+            ctx.say(&format!(
+                "{} carries the work of {list}: applying {list}, then {}",
+                state.id, state.id
+            ));
+            for parent in &chain {
+                Box::pin(apply(
+                    ctx,
+                    ApplyArgs {
+                        job: parent.clone(),
+                        squash: args.squash,
+                        patch: false,
+                        force: true,
+                    },
+                ))
+                .await?;
+            }
+        }
+    }
     let current = git.current_branch(&root).await?;
     if current == state.branch {
         bail!("you're on the job's branch ({current}); switch to the branch to apply it to");
