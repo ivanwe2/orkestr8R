@@ -16,6 +16,7 @@ pub mod grunt;
 pub mod io;
 pub mod jobs;
 pub mod mcp;
+pub mod merge;
 pub mod model;
 pub mod openrouter;
 pub mod orders;

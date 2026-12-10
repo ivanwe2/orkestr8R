@@ -481,7 +481,7 @@ impl Git {
     }
 
     /// The files git couldn't merge, from `git diff --name-only --diff-filter=U` in `root`.
-    async fn conflicted(&self, root: &Path) -> Vec<String> {
+    pub(crate) async fn conflicted(&self, root: &Path) -> Vec<String> {
         self.run(root, &["diff", "--name-only", "--diff-filter=U"])
             .await
             .map(|out| {
