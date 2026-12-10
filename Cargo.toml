@@ -52,7 +52,7 @@ seccompiler = "0.5.0"
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
 # Junctions: directory links on Windows that need no admin rights or developer mode (worktree.link).
 junction = "1.4.1"
 
