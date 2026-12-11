@@ -207,6 +207,10 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   It takes several ids: the losers of a comparison go in one go. Every id is checked first, so a
   bad one drops nothing.
 - `ork cancel JOB`: stop a queued or running job; it ends as `error`, reason `cancelled`.
+- `ork verify JOB [--role R]`: another model tries to break a passed job with a failing test
+  (`found`, exit 4: read its test with `ork diff VERIFIER`) or finds nothing (`held_up`). Worth it
+  for a change that's easy to get subtly wrong; in a plan, `"verify": true` does it before each
+  merge.
 - `ork recheck JOB [--check "CMD"]`: when the job looks right but a check of yours was wrong (a
   typo, a flag in the wrong place), run the corrected one in its worktree; the report and status
   follow, marked `rechecked`.
@@ -261,7 +265,7 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
-  `ork_discard`, `ork_ask`, `ork_answer`, and for plans `ork_plan` and `ork_plan_act`: the job
+  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, and for plans `ork_plan` and `ork_plan_act`: the job
   tools take a plan id too), for agents that work through tools; people register it once
   (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
   gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait` returns within 50 s: call it again while

@@ -257,6 +257,7 @@ impl RunService<'_> {
             open_questions: outcome.open_questions.clone(),
             reason: reason.clone(),
             rechecked: false,
+            verification: None,
         };
         store.write_report(&job.id, &report)?;
         // The escalation ladder: the next rung exists and is linked before this job's status is

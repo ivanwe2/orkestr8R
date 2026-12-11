@@ -949,6 +949,17 @@ async fn retire(
             }
         }
     }
+    // The verifiers: nothing of theirs lands.
+    for verifier in state.orders.iter().flat_map(|o| o.verifiers.iter()) {
+        if let Ok(v) = jobs.load(verifier)
+            && !matches!(
+                v.status,
+                crate::orders::JobStatus::Applied | crate::orders::JobStatus::Discarded
+            )
+        {
+            super::jobs::discard_one(ctx, git, root, &jobs, verifier).await?;
+        }
+    }
     let paths = plans.paths(&state.id);
     if paths.merge.exists() {
         let links = crate::worktree::load(&paths.links);

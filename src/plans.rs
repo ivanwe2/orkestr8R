@@ -23,6 +23,10 @@ pub struct PlanOrder {
     /// Ids of orders that must be merged first.
     #[serde(default)]
     pub needs: Vec<String>,
+    /// A verifier before its merge (v0.6 T09): `true`, `false` or `{ "role": NAME }`; wins over
+    /// the plan's `verify`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<crate::verify::VerifySetting>,
     #[serde(flatten)]
     pub order: Order,
 }
@@ -37,6 +41,9 @@ pub struct Plan {
     pub checks: Vec<String>,
     /// `head` (the default) or `worktree`. Not a job id.
     pub base: Option<String>,
+    /// A verifier for every order before its merge (v0.6 T09): `true` or `{ "role": NAME }`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify: Option<crate::verify::VerifySetting>,
     pub orders: Vec<PlanOrder>,
 }
 
@@ -126,6 +133,17 @@ pub fn validate(
             problems.push(format!("checks: {cmd}: {refused}"));
         } else if let Some(program) = missing(cmd) {
             problems.push(format!("checks: {cmd}: `{program}` isn't on PATH"));
+        }
+    }
+    // A verifier's role, when one is named, must exist.
+    let verify_roles = plan
+        .verify
+        .iter()
+        .chain(plan.orders.iter().filter_map(|o| o.verify.as_ref()))
+        .filter_map(|v| v.wanted().flatten());
+    for role in verify_roles {
+        if !config.roles.contains_key(&role) {
+            problems.push(format!("verify: role \"{role}\" isn't in roles"));
         }
     }
     if let Some(base) = &plan.base
@@ -377,6 +395,8 @@ pub enum OrderStatus {
     Running,
     /// Merged on the plan's branch, its plan checks running.
     Merging,
+    /// Its job passed; a verifier (another model) tries to break it before the merge.
+    Verifying,
     Merged,
     /// Stopped for the chief: `reason` says why.
     Held,
@@ -392,6 +412,7 @@ impl OrderStatus {
             OrderStatus::Ready => "ready",
             OrderStatus::Running => "running",
             OrderStatus::Merging => "merging",
+            OrderStatus::Verifying => "verifying",
             OrderStatus::Merged => "merged",
             OrderStatus::Held => "held",
             OrderStatus::Waiting => "waiting",
@@ -414,6 +435,12 @@ pub struct OrderState {
     /// Its commit on the plan's branch, once merged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The verifier of its current job, while it verifies and after (v0.6 T09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verifier: Option<String>,
+    /// Every verifier started for it, for whoever cleans up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verifiers: Vec<String>,
     /// The branch's tip before its merge, while it merges: a resumed plan goes back to it, since
     /// a merge nobody saw through may not have been checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,6 +462,8 @@ impl OrderState {
             job: None,
             jobs: Vec::new(),
             commit: None,
+            verifier: None,
+            verifiers: Vec::new(),
             tip_before: None,
             reason: None,
             detail: None,

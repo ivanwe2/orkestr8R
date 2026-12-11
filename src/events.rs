@@ -125,6 +125,15 @@ pub enum OrkEvent {
         seconds: f64,
         tail: String,
     },
+    /// A verifier's verdict on a job (v0.6): `held_up`, `found` (`test`: the files it wrote), or
+    /// `none` (it gave up or failed).
+    Verify {
+        job: String,
+        verifier: String,
+        verdict: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+    },
     /// The grunt asked a question (`ask`, v0.6): the job waits for `ork answer`.
     Asked {
         question: String,
@@ -473,6 +482,15 @@ impl EventSink for HumanSink {
                 format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
             }),
             OrkEvent::Asked { question } => Some(format!("  asks: {question}")),
+            OrkEvent::Verify {
+                job,
+                verifier,
+                verdict,
+                test,
+            } => Some(format!(
+                "  verifier {verifier} on {job}: {verdict}{}",
+                test.as_ref().map(|t| format!(" ({t})")).unwrap_or_default()
+            )),
             OrkEvent::Plan {
                 plan,
                 name,

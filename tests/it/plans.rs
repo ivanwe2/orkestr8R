@@ -797,3 +797,69 @@ async fn an_order_that_asks_makes_the_plan_wait_and_the_answer_finishes_it() {
     let state = wait_done(&ws, &id).await;
     assert_eq!(state["orders"][0]["status"], "merged");
 }
+
+// --- Verifiers in a plan (T09) -------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verifier_that_finds_something_holds_the_order() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        // The verifier (role b) breaks the order's check.
+        Script::new()
+            .tool_call(
+                "edit_file",
+                json!({ "path": "src/a.txt", "old": "AAA", "new": "nope" }),
+            )
+            .tool_call("finish", json!({ "summary": "found one" })),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({
+            "verify": { "role": "b" },
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+    )
+    .await;
+
+    let (_, result, _) = ork(&ws, &["plan", "status", &id]).await;
+    let a = &result["data"]["plan"]["orders"][0];
+    assert_eq!(a["status"], "held", "{a:#}");
+    assert_eq!(a["reason"], "verifier");
+    assert!(a["detail"].as_str().unwrap().contains("src/a.txt"), "{a:#}");
+    assert_eq!(a["verifiers"].as_array().unwrap().len(), 1);
+    // Nothing merged: the branch is where it started.
+    let state = &result["data"]["plan"];
+    let base = state["base_sha"].as_str().unwrap();
+    let tip = git(&ws.repo, &["rev-parse", &format!("ork/{id}")]);
+    assert_eq!(tip.trim(), base);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verifier_that_finds_nothing_lets_the_order_merge() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        Script::new().tool_call("finish", json!({ "summary": "it holds" })),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "orders": [{
+                "id": "a", "role": "grunt", "goal": "Write src/a.txt",
+                "write_scope": ["src/a.txt"],
+                "checks": ["git grep -q --untracked AAA -- src/a.txt"],
+                "verify": { "role": "b" },
+            }],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done");
+    let verify = &events[at(&events, |e| e["event"] == "verify")];
+    assert_eq!(verify["verdict"], "held_up");
+    assert!(at(&events, order_event("a", "verifying")) < at(&events, order_event("a", "merged")));
+}

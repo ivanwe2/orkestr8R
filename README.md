@@ -139,8 +139,8 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 
 ### Your agent delegates through MCP; models climb a ladder; an eval ranks them (v0.3)
 
-- **`ork mcp`**: ork as an MCP server with nine tools (`ork_delegate`, `ork_wait`, `ork_result`,
-  `ork_apply`, `ork_discard`, `ork_ask`, and `ork_plan`, `ork_plan_act`, `ork_answer` since v0.6), thin adapters over the same code as the CLI. With MCP
+- **`ork mcp`**: ork as an MCP server with ten tools (`ork_delegate`, `ork_wait`, `ork_result`,
+  `ork_apply`, `ork_discard`, `ork_ask`, and `ork_plan`, `ork_plan_act`, `ork_answer`, `ork_verify` since v0.6), thin adapters over the same code as the CLI. With MCP
   Tasks (Claude Code), `ork_delegate` returns a task that completes with the result when the job
   ends: the agent keeps working, no polling loop.
 - **`ork init --agent claude`** (or `codex`, `gemini`, `opencode`) registers `ork mcp` with your
@@ -260,7 +260,7 @@ instead: `ork skill install claude`.
 | `ork apply JOB` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes); drop it |
 | `ork refresh JOB` · `ork recheck JOB` | bring a stale job up to date; run its checks again |
 | `ork eval --role A --role B` | the eval suite on several roles, judged by hidden checks: a table |
-| `ork mcp` | the MCP server agents start (nine tools; MCP Tasks for `ork_delegate` and `ork_plan`) |
+| `ork mcp` | the MCP server agents start (ten tools; MCP Tasks for `ork_delegate` and `ork_plan`) |
 | `ork guide` | the guide for AI agents |
 | `ork update [--check]` | replace ork with the latest release |
 | `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |

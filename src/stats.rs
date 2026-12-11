@@ -328,6 +328,7 @@ impl JobStats {
             | OrkEvent::Routed { .. }
             // A plan's own events, never in a job's log.
             | OrkEvent::Asked { .. }
+            | OrkEvent::Verify { .. }
             | OrkEvent::Plan { .. }
             | OrkEvent::Order { .. }
             | OrkEvent::Merge { .. } => {}
