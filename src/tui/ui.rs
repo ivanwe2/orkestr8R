@@ -33,9 +33,10 @@ use ratatui::widgets::{
 
 use crate::events::short_count;
 use crate::orders::JobStatus;
+use crate::plans::{PlanState, PlanStatus};
 use crate::skill::{Agent, Installed};
 use crate::stats::{JobStats, Mark, ModelStats, Place, money};
-use crate::tui::app::{App, JobView, Pager, PagerKind, Screen, Tone, label};
+use crate::tui::app::{App, JobView, Pager, PagerKind, RowKind, Screen, Tone, label};
 use crate::tui::commands::Palette;
 use crate::tui::picker::{self, Picker};
 use crate::tui::theme::Theme;
@@ -325,11 +326,77 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
-    let rows: Vec<Row> = app
-        .jobs
+    let kinds = app.rows();
+    let rows: Vec<Row> = kinds
         .iter()
-        .enumerate()
-        .map(|(i, job)| {
+        .map(|kind| match *kind {
+            RowKind::Plan(p) => plan_row(t, &app.plans[p]),
+            RowKind::Job(i) => job_row(app, i),
+        })
+        .collect();
+    let header = Row::new(["", "ID", "STATUS", "AGE", "FILES", "GOAL"]).style(t.kicker());
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(1),
+            Constraint::Length(4),
+            Constraint::Length(11),
+            Constraint::Length(4),
+            Constraint::Length(8),
+            Constraint::Min(8),
+        ],
+    )
+    .header(header)
+    .column_spacing(1)
+    .highlight_symbol(Span::styled("▌", t.fg(t.amber)))
+    .block(block);
+    let selected = kinds.iter().position(|k| *k == RowKind::Job(app.selected));
+    let mut state = TableState::default().with_selected(selected);
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// A plan's own row (v0.6): its status, orders merged out of all, its id and name.
+fn plan_row<'a>(t: &Theme, plan: &PlanState) -> Row<'a> {
+    let (merged, all) = plan.merged();
+    let (text, color) = match plan.status {
+        PlanStatus::Running => ("PLAN", Some(t.green)),
+        PlanStatus::Waiting => ("WAITS", Some(t.amber)),
+        PlanStatus::Done => ("DONE", Some(t.amber)),
+        PlanStatus::Error => ("ERROR", Some(t.red)),
+        PlanStatus::Applied => ("APPLIED", None),
+        PlanStatus::Discarded => ("DISCARDED", None),
+    };
+    let pill = match color {
+        Some(color) => Span::styled(format!(" {text:<9} "), t.pill(color)),
+        None => Span::styled(format!(" {text:<9} "), t.pill_quiet()),
+    };
+    Row::new(vec![
+        Cell::from(Span::styled("▾", t.fg(t.amber))),
+        Cell::from(""),
+        Cell::from(pill),
+        Cell::from(""),
+        Cell::from(Span::styled(format!("{merged}/{all}"), t.fg(t.muted))),
+        Cell::from(Line::from(vec![
+            Span::styled(
+                format!("plan {}", plan.id),
+                t.fg(t.text).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                plan.name
+                    .as_ref()
+                    .map(|n| format!("  {}", crate::text::clean(n)))
+                    .unwrap_or_default(),
+                t.fg(t.muted),
+            ),
+        ])),
+    ])
+}
+
+fn job_row(app: &App, i: usize) -> Row<'static> {
+    let t = &app.theme;
+    let job = &app.jobs[i];
+    {
+        {
             let status = job.state.status;
             let marker = match status {
                 JobStatus::Running => Span::styled(spinner(app), t.fg(t.green)),
@@ -350,6 +417,26 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
                 .to_string();
             let gone = matches!(status, JobStatus::Applied | JobStatus::Discarded);
             let text = if gone { t.faint } else { t.text };
+            // A plan's job: its order first, indented under the plan's row, and how it stands.
+            let in_plan = app.in_plan(job);
+            let (order, note) = match &in_plan {
+                Some(p) => (
+                    Span::styled(format!("  {}: ", p.order), t.fg(t.muted)),
+                    p.note.as_ref().map(|n| {
+                        Span::styled(
+                            format!("  {n}"),
+                            t.fg(if p.stuck { t.red } else { t.muted }),
+                        )
+                    }),
+                ),
+                None => (Span::raw(""), None),
+            };
+            let mut goal_cell = vec![
+                order,
+                Span::styled(climb(job), t.fg(t.amber)),
+                Span::styled(crate::text::clean(&goal), t.fg(text)),
+            ];
+            goal_cell.extend(note);
             Row::new(vec![
                 Cell::from(marker),
                 Cell::from(Span::styled(
@@ -359,10 +446,7 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
                 Cell::from(status_pill(t, status, job.readonly)),
                 Cell::from(Span::styled(age(job, app), t.fg(t.muted))),
                 Cell::from(Span::styled(files, t.fg(t.muted))),
-                Cell::from(Line::from(vec![
-                    Span::styled(climb(job), t.fg(t.amber)),
-                    Span::styled(crate::text::clean(&goal), t.fg(text)),
-                ])),
+                Cell::from(Line::from(goal_cell)),
             ])
             // The selected row's colour goes under its cells, so the status pill keeps its
             // own (a highlight style would paint over it).
@@ -371,26 +455,8 @@ fn draw_jobs(frame: &mut Frame, app: &App, area: Rect) {
             } else {
                 Style::new()
             })
-        })
-        .collect();
-    let header = Row::new(["", "ID", "STATUS", "AGE", "FILES", "GOAL"]).style(t.kicker());
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(1),
-            Constraint::Length(4),
-            Constraint::Length(11),
-            Constraint::Length(4),
-            Constraint::Length(8),
-            Constraint::Min(8),
-        ],
-    )
-    .header(header)
-    .column_spacing(1)
-    .highlight_symbol(Span::styled("▌", t.fg(t.amber)))
-    .block(block);
-    let mut state = TableState::default().with_selected(Some(app.selected));
-    frame.render_stateful_widget(table, area, &mut state);
+        }
+    }
 }
 
 fn age(job: &JobView, app: &App) -> String {
@@ -1296,7 +1362,7 @@ fn draw_pager(frame: &mut Frame, app: &App, pager: &Pager, area: Rect) {
                 PagerKind::Diff => t.fg(diff_color(t, &line)),
                 PagerKind::Logs => t.fg(logs_color(t, &line)),
                 PagerKind::Doctor => t.fg(doctor_color(t, &line)),
-                PagerKind::Models | PagerKind::Stats => t.fg(t.text),
+                PagerKind::Models | PagerKind::Stats | PagerKind::Plan => t.fg(t.text),
                 PagerKind::Guide => guide_style(t, &line),
                 PagerKind::Help => help_style(t, &line),
             };

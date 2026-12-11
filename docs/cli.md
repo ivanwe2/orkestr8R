@@ -184,11 +184,16 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   lands as uncommitted changes;
 - jobs waiting for a slot show as `QUEUED` (`◌ n QUEUED` in the header) with `WAITING for a slot
   on SERVER · n ahead`; a job's clock runs from when it started, not while it waited;
+- a plan (v0.6) has a row of its own above its jobs: its status (`PLAN` while it runs, `WAITS` when
+  it waits for you, `DONE`), orders merged out of all, its id and name. Its jobs come right under
+  it, in the plan's order, each with its order's id, and `merged`, `held: REASON` (in red),
+  `asks` or `verifying` when that's how the order stands; a verifier's job says `verifier`;
 - `≈ 4.2M saved` in the header: the tokens of work the applied jobs did instead of you, the
   chief (`ork stats` has the estimate in full, against your own tokens on them);
 - `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/cancel`, `/diff`,
   `/logs` (a job id or the start of one, else the selected job), `/stats` (the scoreboard),
-  `/skill`, `/doctor`, `/models`, `/guide`,
+  `/plan ID` (only that plan's jobs, and its orders and events in the pager; `/plan` alone: every
+  job), `/skill`, `/doctor`, `/models`, `/guide`,
   `/theme [dark|light]`, `/help`, `/quit`. Tab completes; Enter runs the highlighted one;
 - the first time, when no agent has the skill, it asks which agents you use and runs
   `ork skill install` for the ones you pick (`/skill` asks again).

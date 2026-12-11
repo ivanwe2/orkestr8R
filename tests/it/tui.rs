@@ -1378,3 +1378,116 @@ fn the_header_counts_what_applied_jobs_saved_the_chief() {
     let s = screen(&app, 150, 40);
     assert!(s.contains("≈ 4.2M saved"), "{s}");
 }
+
+// --- Plans on the dashboard (v0.6 T13) -----------------------------------------------------------
+
+#[test]
+fn a_plan_shows_above_its_jobs_and_a_held_order_says_why() {
+    use orkestr8r::plans::{OrderStatus, Plan, PlanStatus, PlanStore};
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let plans = PlanStore::new(&repo.path);
+    let plan: Plan = serde_json::from_value(json!({
+        "name": "pagination",
+        "orders": [
+            { "id": "query", "goal": "Add the query", "write_scope": ["a"], "checks": ["x"] },
+            { "id": "api", "goal": "Expose it", "write_scope": ["b"], "checks": ["x"] },
+            { "id": "docs", "goal": "Document it", "write_scope": ["c"], "checks": ["x"] },
+        ],
+    }))
+    .unwrap();
+    let mut state = plans.create(&plan, "head", "abc123").unwrap();
+    // A loose job, older than the plan's.
+    let loose = store
+        .create(
+            &Order {
+                goal: "A loose job".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.set_status(&loose, JobStatus::Passed, None).unwrap();
+    let mut ids = Vec::new();
+    for (o, status) in [
+        ("query", JobStatus::Passed),
+        ("api", JobStatus::Running),
+        ("docs", JobStatus::FailedChecks),
+    ] {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let goal = plan
+            .orders
+            .iter()
+            .find(|p| p.id == o)
+            .unwrap()
+            .order
+            .goal
+            .clone();
+        let id = store
+            .create(
+                &Order {
+                    goal,
+                    ..Default::default()
+                },
+                "abc123",
+            )
+            .unwrap()
+            .id;
+        store.set_plan(&id, &state.id, o).unwrap();
+        if status == JobStatus::Running {
+            store.start(&id).unwrap();
+        } else {
+            store.set_status(&id, status, None).unwrap();
+        }
+        let s = state.order_mut(o).unwrap();
+        s.job = Some(id.clone());
+        s.jobs.push(id.clone());
+        ids.push(id);
+    }
+    state.order_mut("query").unwrap().status = OrderStatus::Merged;
+    state.order_mut("api").unwrap().status = OrderStatus::Running;
+    let docs = state.order_mut("docs").unwrap();
+    docs.status = OrderStatus::Held;
+    docs.reason = Some("failed_checks".into());
+    state.status = PlanStatus::Running;
+    plans.save(&mut state).unwrap();
+
+    let mut app = App::new(store.clone(), setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 140, 30);
+
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let plan_row = line(&format!("plan {}", state.id));
+    assert!(s.lines().nth(plan_row).unwrap().contains("pagination"));
+    assert!(s.lines().nth(plan_row).unwrap().contains("1/3"));
+    // Its jobs come right under it, in the plan's order, each with its order.
+    let (query, api, docs) = (line("query: "), line("api: "), line("docs: "));
+    assert_eq!(
+        (query, api, docs),
+        (plan_row + 1, plan_row + 2, plan_row + 3),
+        "\n{s}"
+    );
+    assert!(s.lines().nth(query).unwrap().contains("merged"));
+    assert!(
+        s.lines().nth(docs).unwrap().contains("held: failed"),
+        "\n{s}"
+    );
+    assert!(line("A loose job") > docs);
+
+    // `/plan ID`: only its jobs, and its events in the pager.
+    app.on_key(key(KeyCode::Char('/')));
+    typed(&mut app, &format!("plan {}", state.id));
+    app.on_key(key(KeyCode::Enter));
+    assert!(matches!(&app.screen, Screen::Pager(p) if p.kind == PagerKind::Plan));
+    assert_eq!(app.jobs.len(), 3, "the loose job is out of the list");
+    app.on_key(key(KeyCode::Esc));
+    app.on_key(key(KeyCode::Char('/')));
+    typed(&mut app, "plan");
+    app.on_key(key(KeyCode::Enter));
+    assert_eq!(app.jobs.len(), 4);
+}

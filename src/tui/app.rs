@@ -16,6 +16,7 @@ use crate::events::{EventLine, EventSink, HumanSink};
 use crate::io::SharedWriter;
 use crate::jobs::{Base, JobState, JobStore};
 use crate::orders::{JobStatus, OrderMode};
+use crate::plans::{OrderStatus, PlanState, PlanStore};
 use crate::skill::{Agent, Installed, Target};
 use crate::stats::{JobStats, Ledger, Place};
 use crate::tui::commands::{COMMANDS, Palette, Parsed};
@@ -232,8 +233,28 @@ pub struct Pager {
     pub top: usize,
 }
 
+/// A row of the job list: a plan's own row (v0.6), above its jobs, or a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    /// Index into `App::plans`.
+    Plan(usize),
+    /// Index into `App::jobs`.
+    Job(usize),
+}
+
+/// What a plan's job is to its plan: the order it runs, and how the order stands when that's worth
+/// saying (held and why, asks, verifying).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InPlan {
+    pub order: String,
+    pub note: Option<String>,
+    /// Held, or its grunt asks: it waits for you.
+    pub stuck: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PagerKind {
+    Plan,
     Diff,
     Logs,
     Doctor,
@@ -246,6 +267,7 @@ pub enum PagerKind {
 impl PagerKind {
     pub fn title(self) -> &'static str {
         match self {
+            PagerKind::Plan => "PLAN",
             PagerKind::Diff => "DIFF",
             PagerKind::Logs => "TRANSCRIPT",
             PagerKind::Doctor => "DOCTOR",
@@ -316,6 +338,10 @@ pub struct App {
     pub skills: Vec<Target>,
     /// The repo's folder name, for the status bar.
     pub repo: String,
+    /// The plans (v0.6), newest first; their jobs are grouped under them in the list.
+    pub plans: Vec<PlanState>,
+    /// `/plan ID`: the list shows only that plan's jobs.
+    pub focus: Option<String>,
 }
 
 impl App {
@@ -340,7 +366,93 @@ impl App {
             picker: None,
             skills: Vec::new(),
             repo: String::new(),
+            plans: Vec::new(),
+            focus: None,
         }
+    }
+
+    /// The list's rows: each plan's row comes above its jobs, which come together.
+    pub fn rows(&self) -> Vec<RowKind> {
+        let mut rows = Vec::with_capacity(self.jobs.len());
+        let mut last: Option<&str> = None;
+        for (i, job) in self.jobs.iter().enumerate() {
+            let plan = self.plan_of(job);
+            if let Some(plan) = plan
+                && last != Some(plan)
+                && let Some(p) = self.plans.iter().position(|s| s.id == plan)
+            {
+                rows.push(RowKind::Plan(p));
+            }
+            last = plan;
+            rows.push(RowKind::Job(i));
+        }
+        rows
+    }
+
+    /// The plan a job belongs to: its own, or the first rung's when it climbed.
+    fn plan_of<'a>(&'a self, job: &'a JobView) -> Option<&'a str> {
+        let mut state = &job.state;
+        for _ in 0..16 {
+            if let Some(plan) = state.plan.as_deref() {
+                return Some(plan);
+            }
+            let from = state.escalated_from.as_deref()?;
+            state = &self.jobs.iter().find(|j| j.state.id == from)?.state;
+        }
+        None
+    }
+
+    /// The order a plan's job runs, and how it stands.
+    pub fn in_plan(&self, job: &JobView) -> Option<InPlan> {
+        let plan = self
+            .plans
+            .iter()
+            .find(|p| Some(p.id.as_str()) == self.plan_of(job))?;
+        let id = job.state.id.as_str();
+        let mut first = &job.state;
+        for _ in 0..16 {
+            match first.escalated_from.as_deref() {
+                Some(from) => match self.jobs.iter().find(|j| j.state.id == from) {
+                    Some(j) => first = &j.state,
+                    None => break,
+                },
+                None => break,
+            }
+        }
+        let first = first.id.as_str();
+        if let Some(o) = plan
+            .orders
+            .iter()
+            .find(|o| o.verifiers.iter().any(|v| v == id))
+        {
+            return Some(InPlan {
+                order: o.id.clone(),
+                note: Some("verifier".into()),
+                stuck: false,
+            });
+        }
+        let o = plan
+            .orders
+            .iter()
+            .find(|o| o.jobs.iter().any(|j| j == first))?;
+        // Only its current attempt speaks for the order.
+        let current = o.job.as_deref() == Some(first);
+        let note = match o.status {
+            _ if !current => None,
+            OrderStatus::Held => Some(format!(
+                "held: {}",
+                o.reason.as_deref().unwrap_or("for you")
+            )),
+            OrderStatus::Waiting => Some("asks".into()),
+            OrderStatus::Verifying => Some("verifying".into()),
+            OrderStatus::Merged => Some("merged".into()),
+            _ => None,
+        };
+        Some(InPlan {
+            order: o.id.clone(),
+            stuck: current && matches!(o.status, OrderStatus::Held | OrderStatus::Waiting),
+            note,
+        })
     }
 
     /// The agents that have the skill, current or not.
@@ -377,6 +489,7 @@ impl App {
             }
         };
 
+        self.plans = PlanStore::new(self.store.root()).list().unwrap_or_default();
         let mut jobs = Vec::with_capacity(states.len());
         for state in states {
             let cached = self.read_job(&state);
@@ -392,6 +505,7 @@ impl App {
         }
         self.cache
             .retain(|id, _| jobs.iter().any(|job| &job.state.id == id));
+        let jobs = self.grouped(jobs);
 
         let mut ledger = Ledger::default();
         for job in &jobs {
@@ -409,6 +523,123 @@ impl App {
                 .position(|job| job.state.status == JobStatus::Running),
         };
         self.select(index.unwrap_or(self.selected.min(self.jobs.len().saturating_sub(1))));
+    }
+
+    /// The jobs in the list's order: newest first, a plan's jobs together where its newest one
+    /// is, in the plan's order of orders; with `/plan ID`, only that plan's.
+    fn grouped(&self, jobs: Vec<JobView>) -> Vec<JobView> {
+        let plan_of = |job: &JobView| -> Option<String> {
+            let mut state = &job.state;
+            for _ in 0..16 {
+                if let Some(plan) = &state.plan {
+                    return Some(plan.clone());
+                }
+                let from = state.escalated_from.as_deref()?;
+                state = &jobs.iter().find(|j| j.state.id == from)?.state;
+            }
+            None
+        };
+        let plans: Vec<Option<String>> = jobs.iter().map(plan_of).collect();
+        let rank = |job: &JobView, plan: &str| -> usize {
+            self.plans
+                .iter()
+                .find(|p| p.id == plan)
+                .and_then(|p| {
+                    p.orders.iter().position(|o| {
+                        o.jobs.contains(&job.state.id)
+                            || o.verifiers.contains(&job.state.id)
+                            || job.state.plan_order.as_deref() == Some(o.id.as_str())
+                    })
+                })
+                .unwrap_or(usize::MAX)
+        };
+        let mut out: Vec<JobView> = Vec::with_capacity(jobs.len());
+        let mut done: Vec<String> = Vec::new();
+        for (i, job) in jobs.iter().enumerate() {
+            match &plans[i] {
+                None => {
+                    if self.focus.is_none() {
+                        out.push(job.clone());
+                    }
+                }
+                Some(plan) if !done.contains(plan) => {
+                    done.push(plan.clone());
+                    if self.focus.as_ref().is_some_and(|f| f != plan) {
+                        continue;
+                    }
+                    let mut group: Vec<&JobView> = jobs
+                        .iter()
+                        .zip(&plans)
+                        .filter(|(_, p)| p.as_deref() == Some(plan.as_str()))
+                        .map(|(j, _)| j)
+                        .collect();
+                    // Stable: within an order, newest first as before.
+                    group.sort_by_key(|j| rank(j, plan));
+                    out.extend(group.into_iter().cloned());
+                }
+                Some(_) => {}
+            }
+        }
+        out
+    }
+
+    /// `/plan ID`: the list shows only that plan's jobs, and the pager its events; `/plan`: all.
+    fn focus_plan(&mut self, arg: Option<String>) {
+        let Some(id) = arg else {
+            self.focus = None;
+            self.refresh(self.now);
+            self.say("all jobs", Tone::Info);
+            return;
+        };
+        let matches: Vec<&PlanState> = self
+            .plans
+            .iter()
+            .filter(|p| p.id == id || p.id.starts_with(&id) || p.id[2..].starts_with(&id))
+            .collect();
+        let [plan] = matches.as_slice() else {
+            self.say(format!("no plan {id}"), Tone::Bad);
+            return;
+        };
+        let plan = (*plan).clone();
+        self.focus = Some(plan.id.clone());
+        self.refresh(self.now);
+        let (merged, all) = plan.merged();
+        let mut lines = vec![
+            format!(
+                "plan {}{} · {} · {merged} of {all} merged on {}",
+                plan.id,
+                plan.name
+                    .as_ref()
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default(),
+                plan.status.as_str(),
+                plan.branch
+            ),
+            String::new(),
+        ];
+        for o in &plan.orders {
+            let mut line = format!("  {:<12} {}", o.id, o.status.as_str());
+            if let Some(reason) = &o.reason {
+                line.push_str(&format!(": {reason}"));
+            }
+            lines.push(line);
+            if matches!(o.status, OrderStatus::Held | OrderStatus::Waiting)
+                && let Some(detail) = &o.detail
+            {
+                lines.extend(detail.lines().take(6).map(|l| format!("      {l}")));
+            }
+        }
+        lines.push(String::new());
+        let events =
+            std::fs::read_to_string(PlanStore::new(self.store.root()).paths(&plan.id).events)
+                .unwrap_or_default();
+        lines.extend(human_lines(&events));
+        self.screen = Screen::Pager(Pager {
+            kind: PagerKind::Plan,
+            job: plan.id.clone(),
+            lines,
+            top: 0,
+        });
     }
 
     fn read_job(&mut self, state: &JobState) -> &Cached {
@@ -665,6 +896,7 @@ impl App {
                 }
             }
             "help" => self.show_help(),
+            "plan" => self.focus_plan(arg),
             "quit" => return Some(Action::Quit),
             _ => {}
         }
