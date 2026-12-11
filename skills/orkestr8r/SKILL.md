@@ -32,4 +32,8 @@ cheapest cloud one (`ork route` shows where). Name a role when you know which mo
 
 Long runs: `ork run … --detach --json`, keep working, then `ork wait JOB --timeout 540 --json`.
 
+Several orders that land together, or one that needs another: a plan (`ork_plan`, or `ork plan
+run`): ork merges each passed order into one branch with your checks after each merge. A job
+that's `waiting` asked you a question: `ork answer JOB "…"`.
+
 Run `ork guide` for the commands, the order fields, long runs and how to read the report.

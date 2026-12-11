@@ -43,6 +43,10 @@ fields are the same as below.
 2. Read the report in the result. `ork_result` with `include_diff` shows the changes.
 3. `ork_apply`, or `ork_discard` (several ids at once: a comparison's losers).
 
+A report whose status is `waiting`: the grunt asked a question; `ork_answer` it. Several orders
+that land together: `ork_plan` (see Plans); the job tools take its id (`p-…`), and `ork_plan_act`
+makes your moves on it. `ork_verify` has another model try to break a passed job.
+
 `ork_ask` answers a question about files, read-only. Everything else (`ork stats`, `ork refresh`,
 `ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
 
@@ -228,6 +232,53 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
   `ork status JOB --json` instead.
 
+## Plans
+
+Send a plan instead of orders when two or more orders land together (a feature in pieces), or one
+needs another's work. ork runs each order as a job once what it `needs` is merged, merges each
+passed job into the plan's own branch one at a time, runs the plan's checks on the result after
+each merge, and gives you one branch to apply. Two jobs that each pass alone can break together:
+the plan's checks catch it before it lands.
+
+```json
+{ "name": "orders-pagination",
+  "checks": ["cargo test --all-features --test it -- orders::"],
+  "orders": [
+    { "id": "query", "goal": "…", "write_scope": ["src/orders/query.rs"], "checks": ["…"] },
+    { "id": "api", "needs": ["query"], "goal": "…", "write_scope": ["src/orders/api.rs"], "checks": ["…"] }
+  ] }
+```
+
+- Each order is a full order (the section above) plus `id` and `needs`. `ork plan check` finds
+  every problem before anything runs.
+- `needs` is for order: an order that uses another's code. Not for files: orders whose write
+  scopes may overlap never run side by side anyway (the second starts from the first's merge).
+- Keep the plan's `checks` as narrow as an order's: they run after every merge. Leave them out
+  and only each order's own checks run.
+- `"verify": true` (the plan's, or an order's) has another model try to break each passed order
+  with a failing test before it merges; a finding holds the order.
+- `"ask": false` on an order when nobody will be there to answer the grunt's questions.
+
+Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
+you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --timeout 540`. It ends
+`done` (exit 0): `ork plan apply ID` (`ork_apply` the plan id) lands its one branch. Or
+`waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID` (`ork_result`)
+says why and what to do:
+- **held: `failed_checks` or `gave_up`**: its job's report says why (`ork status JOB`). `ork plan
+  retry ID ORDER --context "what to do differently"` (`--role` for another model).
+- **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
+  context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
+  ORDER --needs FIX`.
+- **held: `verifier`**: read the verifier's test (`ork diff VERIFIER`). A real bug: retry the order
+  with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
+  changed the code under test, or tests the wrong thing): retry the order (a new verifier starts
+  fresh), or drop it and do that part yourself.
+- **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it.
+- `ork plan drop ID ORDER` gives up on an order and those that need it.
+
+Then `ork plan wait` again. Orders that don't need a held one go on meanwhile. A plan whose process
+died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
+
 ## Setup and the rest
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
@@ -254,14 +305,10 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   relative to where you are or to the repo root), with no tools and no
   worktree.
 - `ork guide`: this text.
-- `ork plan check PLAN.json`: validate a plan (orders with ids and `needs`, docs/cli.md) before
-  running it; `ork plan run PLAN.json [--detach]` runs it: each order as a job once what it needs
-  is merged, each passed job merged into the plan's branch with the plan's checks after each merge.
-  Exit 3 (`waiting`): an order is held for you. `ork plan status ID` says why and what to do:
-  `ork plan retry ID ORDER --context "…"`, `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`;
-  `ork plan wait ID` until it's done; `ork plan cancel ID` stops it. Then `ork plan apply ID` lands
-  the plan's one branch (`--squash`, `--patch`) or `ork plan discard ID` drops it; `ork plan
-  list` shows every plan.
+- Plans (above): `ork plan check PLAN.json`, `ork plan run PLAN.json [--detach]`, `ork plan status
+  ID`, `ork plan wait ID`, `ork plan retry ID ORDER --context "…"`, `ork plan drop ID ORDER`,
+  `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
+  `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the file reads stdin.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,

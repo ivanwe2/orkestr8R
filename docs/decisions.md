@@ -4,6 +4,19 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-11
 
+What building v0.6 settled (T01–T13; the rest is in docs/plan-v0.6.md's "settled in the build"):
+- **Ten MCP tools** (v0.3 had six): `ork_plan`, `ork_plan_act`, `ork_answer`, `ork_verify`. Plans
+  reuse the job tools for their ids (`p-…`) rather than adding wait/result/apply/discard of their
+  own; each description is context on every turn.
+- **A verifier has no repairs, no climb and no `ask`**: a repair would "fix" its own failing test.
+  A `held_up` verifier's job is discarded, a `found` one kept for its test.
+- **The plan's checks run in the merge worktree in the sandbox** (when the repo has one), and the
+  merge queue puts back whatever a check moved (the branch, HEAD, the `.git` file): the security
+  review of T02.
+- **A lock just let go can read as held for an instant** on Unix (a process forked by another
+  thread holds the file until its exec): the plan's and the merge queue's locks wait up to 0.5 s.
+- **The dashboard's plan rows aren't selectable**: every key acts on a job; `/plan ID` focuses one.
+
 - **The answer to `ask` is the call's tool result** (v0.6 T08), not a user message as the plan
   said: the chat protocol wants a result for every tool call before the next request. The resumed
   run is the same job and the same conversation, rebuilt from the transcript; its report adds up

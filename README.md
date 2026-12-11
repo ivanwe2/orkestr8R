@@ -208,6 +208,33 @@ run in it:
 { "sandbox": { "mode": "docker", "image": "rust:1.99.1", "network": false, "cache": ["/usr/local/cargo/registry"] } }
 ```
 
+### Plans and the merge queue (v0.6)
+
+Your agent sends one plan instead of orders one by one: orders with ids and `needs`, and checks
+for the whole plan. ork runs each order as a job once what it needs has merged, side by side where
+their write scopes don't overlap, then merges each passed job into the plan's own branch one at a
+time, with the plan's checks after each merge. Two changes that pass alone and break together are
+caught before they land; at the end you apply one branch.
+
+- **It stops and asks you** instead of guessing: a failed order, a conflict or broken plan checks
+  hold that order (the rest go on) until you retry it with more context, drop it, or add a fix
+  (`ork plan status`, `retry`, `drop`, `add`). A plan survives its process dying
+  (`--resume`).
+- **`ork apply A B C`** lands loose jobs through the same queue, each checked after its merge.
+- **A grunt can ask a question** (`waiting`, exit 3); `ork answer JOB "…"` resumes the same
+  conversation.
+- **Verifiers**: `ork verify JOB`, or `"verify": true` in a plan: another model tries to break a
+  passed change with a failing test.
+- Over MCP: `ork_plan`, `ork_plan_act`, `ork_answer`, `ork_verify`; the dashboard shows plans.
+
+```json
+{ "checks": ["cargo test -- orders::"],
+  "orders": [
+    { "id": "query", "goal": "Add page and page_size to OrderQuery", "write_scope": ["src/orders/query.rs"], "checks": ["cargo test -- orders::query"] },
+    { "id": "api", "needs": ["query"], "goal": "Expose them on GET /orders", "write_scope": ["src/orders/api.rs"], "checks": ["cargo test -- orders::api"] }
+  ] }
+```
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,
@@ -257,7 +284,9 @@ instead: `ork skill install claude`.
 | `ork jobs` · `ork status JOB` | every job; one job |
 | `ork stats` | the scoreboard: which model does which kind of order well |
 | `ork diff JOB` · `ork logs JOB` | the changes; the whole conversation with the model |
-| `ork apply JOB` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes); drop it |
+| `ork apply JOB…` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes; several through the merge queue); drop it |
+| `ork plan run PLAN.json` · `ork plan status/wait/retry/drop/add/apply ID` | plans: orders with needs, merged one at a time into one branch with checks after each |
+| `ork answer JOB "…"` · `ork verify JOB` | answer a grunt's question; have another model try to break a passed job |
 | `ork refresh JOB` · `ork recheck JOB` | bring a stale job up to date; run its checks again |
 | `ork eval --role A --role B` | the eval suite on several roles, judged by hidden checks: a table |
 | `ork mcp` | the MCP server agents start (ten tools; MCP Tasks for `ork_delegate` and `ork_plan`) |
@@ -267,14 +296,15 @@ instead: `ork skill install claude`.
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |
 
 Every command but `ork tui` takes `--json`: one event per line on stdout, the last one always `result`; exit codes
-0 done, 1 error, 4 checks failed or gave up. The contract is [docs/cli.md](docs/cli.md).
+0 done, 1 error, 3 waiting for you, 4 checks failed or gave up. The contract is [docs/cli.md](docs/cli.md).
 
 ## The dashboard
 
 Run `ork` in a repo and leave it open while your agent works in another terminal:
 
 - **jobs** as they run, a spinner on the running ones, each status as a coloured pill; queued ones
-  say which server they wait for and how many are ahead;
+  say which server they wait for and how many are ahead; a plan's jobs under its own row, each
+  with its order and why it's held;
 - **models**: the live speed in big digits beside an LED meter, and a ledger of every model the
   repo's jobs used: calls, tokens in and out, tokens per second, cost, local or cloud;
 - **the selected job**: a clock, the turn-by-turn track (▮ a turn, red if a tool failed, ◆ finish,
