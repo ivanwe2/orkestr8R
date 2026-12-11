@@ -423,7 +423,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
             if let Ok(Some(report)) = jobs.load_report(last) {
                 line.push_str(&format!(" · {:.1} min", report.duration_s / 60.0));
                 if let Some(cost) = report.cost.filter(|c| *c > 0.0) {
-                    line.push_str(&format!(" · ${cost:.2}"));
+                    line.push_str(&format!(" · {}", crate::stats::money(cost)));
                 }
             }
         }
@@ -997,9 +997,9 @@ async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
             state.id,
             status,
             if cost > 0.0 {
-                format!("${cost:.2}")
+                format!("{:<7}", crate::stats::money(cost))
             } else {
-                "     ".to_string()
+                " ".repeat(7)
             },
             state.name.as_deref().unwrap_or("")
         ));
