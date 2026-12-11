@@ -450,6 +450,28 @@ async fn a_plan_stopped_mid_merge_is_resumed_and_checked_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cost_under_a_cent_shows_to_four_places() {
+    // The v0.6 dogfood: jobs of $0.0023 showed as $0.00 in `ork plan status`.
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n").cost(0.0006)]).await;
+    let plan = json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] });
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let id = result["data"]["plan"]["id"].as_str().unwrap();
+
+    // Two replies at $0.0006 each.
+    for args in [vec!["plan", "status", id], vec!["plan", "list"]] {
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+        assert!(
+            out.stdout.contains("$0.0012"),
+            "{args:?}\n{}\n{}",
+            out.stdout,
+            out.stderr
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_detached_plan_runs_in_its_own_process() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
     let plan = json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] });
