@@ -1,7 +1,7 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::plans::scopes_may_overlap;
+use orkestr8r::plans::{detail_excerpt, scopes_may_overlap};
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
@@ -152,6 +152,41 @@ async fn a_bad_plan_says_every_problem_at_once() {
     ] {
         assert!(text.contains(word), "no {word:?} in:\n{text}");
     }
+}
+
+#[test]
+fn a_held_detail_shows_the_failures_not_the_tests_that_passed() {
+    // A check's output starts with the tests that passed (the v0.6 dogfood: `ork plan status`
+    // showed six ✔ lines and nothing of the failure).
+    let mut detail = String::from("node --test exited 1 after the merge:\n");
+    for i in 0..10 {
+        detail.push_str(&format!("✔ passes {i} (0.1ms)\n"));
+    }
+    detail.push_str("ℹ tests 11\n✖ failing tests:\n✖ slugPath: joins the parts (1ms)\n");
+    detail.push_str("  TypeError: undefined is not a function\n      at Array.map (<anonymous>)\n");
+    let shown = detail_excerpt(&detail, 6);
+    assert_eq!(
+        shown,
+        [
+            "node --test exited 1 after the merge:",
+            "✖ failing tests:",
+            "✖ slugPath: joins the parts (1ms)",
+            "  TypeError: undefined is not a function",
+        ]
+    );
+
+    // Nothing that looks like a failure: the last lines.
+    let quiet = "make exited 2 after the merge:\na\nb\nc\nd\ne\nf\ng\nh";
+    assert_eq!(
+        detail_excerpt(quiet, 3),
+        ["make exited 2 after the merge:", "f", "g", "h"]
+    );
+
+    // Short: all of it.
+    assert_eq!(
+        detail_excerpt("conflicts in src/a.rs\nmore", 6),
+        ["conflicts in src/a.rs", "more"]
+    );
 }
 
 #[test]

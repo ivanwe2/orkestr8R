@@ -626,7 +626,11 @@ impl App {
             if matches!(o.status, OrderStatus::Held | OrderStatus::Waiting)
                 && let Some(detail) = &o.detail
             {
-                lines.extend(detail.lines().take(6).map(|l| format!("      {l}")));
+                lines.extend(
+                    crate::plans::detail_excerpt(detail, 6)
+                        .into_iter()
+                        .map(|l| format!("      {l}")),
+                );
             }
         }
         lines.push(String::new());

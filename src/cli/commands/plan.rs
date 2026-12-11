@@ -447,7 +447,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         }
         if o.status == OrderStatus::Held {
             if let Some(detail) = &o.detail {
-                for detail_line in detail.lines().take(6) {
+                for detail_line in plans::detail_excerpt(detail, 6) {
                     ctx.say(&format!("      {detail_line}"));
                 }
             }
