@@ -58,7 +58,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
 - [x] T12 Apply a stack whose last job passed (#164)
 - [x] T13 The dashboard shows plans
-- [ ] T14 Guide, skill, README, decisions
+- [x] T14 Guide, skill, README, decisions
 - [ ] T15 Dogfood and release v0.6.0
 
 ```mermaid

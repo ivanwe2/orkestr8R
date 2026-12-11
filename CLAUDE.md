@@ -16,5 +16,7 @@ The notes are shared with other agents in AGENTS.md:
 - Leave the role out to let ork pick the cheapest model that is free (the local one when it's
   idle), or name one; `ork route` shows where an order would go.
 - Ask about big files with `ork_ask` instead of reading them.
-- `ork guide` has the rest: when to delegate, the order, reading the report.
+- Several orders that land together, or one that needs another: one plan (`ork_plan`), merged
+  into one branch with checks after each merge. A `waiting` job asked you: `ork_answer` it.
+- `ork guide` has the rest: when to delegate, the order, plans, reading the report.
 <!-- orkestr8r:end -->
