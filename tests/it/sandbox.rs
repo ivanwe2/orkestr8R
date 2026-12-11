@@ -9,6 +9,25 @@ use orkestr8r::sandbox::policy_for;
 use tempfile::TempDir;
 
 #[test]
+fn a_running_plan_keeps_its_containers() {
+    // The v0.6 dogfood: a job's start removed the plan's container, as a dead job's.
+    use orkestr8r::plans::{Plan, PlanStatus, PlanStore};
+    use orkestr8r::sandbox::is_live;
+    let temp = TempDir::new().unwrap();
+    let plans = PlanStore::new(temp.path());
+    let plan: Plan =
+        serde_json::from_value(serde_json::json!({ "orders": [{ "id": "a", "goal": "g" }] }))
+            .unwrap();
+    let mut state = plans.create(&plan, "head", "0").unwrap();
+    assert!(is_live(temp.path(), &state.id), "a running plan");
+    state.status = PlanStatus::Waiting;
+    plans.save(&mut state).unwrap();
+    assert!(!is_live(temp.path(), &state.id), "its process has ended");
+    assert!(!is_live(temp.path(), "p-zz99"), "no such plan");
+    assert!(!is_live(temp.path(), "zz99"), "no such job");
+}
+
+#[test]
 fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     let temp = TempDir::new().unwrap();
     // Resolved, as the policy keeps them (a temp folder can sit behind a link).
@@ -1225,6 +1244,94 @@ mod docker {
         let out = run_cli(&["discard", &job, "--json"], &ws.repo, ws.env.clone()).await;
         assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
         assert!(left(&key).is_empty(), "left behind: {:?}", left(&key));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_docker_plan_runs_its_checks_in_its_own_container() {
+        // The v0.6 dogfood: the order's job, started after the plan's container, removed it as a
+        // dead job's, and every plan check failed with "No such container".
+        if !engine_ready() {
+            return;
+        }
+        let server = FakeModelServer::start(
+            Script::new()
+                .tool_call(
+                    "write_file",
+                    json!({ "path": "src/a.txt", "content": "AAA\n" }),
+                )
+                .tool_call("finish", json!({ "summary": "done" })),
+        )
+        .await;
+        let ws = Workspace::with_config(config(&server.base_url()));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let plan = json!({
+            "checks": ["grep -q AAA src/a.txt"],
+            "orders": [{
+                "id": "a", "role": "grunt", "goal": "Write src/a.txt",
+                "write_scope": ["src/a.txt"], "checks": ["grep -q AAA src/a.txt"],
+                "max_repairs": 0,
+            }],
+        });
+        let file = ws.dir().join("plan.json");
+        std::fs::write(&file, plan.to_string()).unwrap();
+
+        let out = run_cli(
+            &["plan", "run", file.to_str().unwrap(), "--json"],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await;
+
+        let result = json_lines(&out.stdout).pop().unwrap();
+        assert_eq!(out.code, 0, "{result:#}\n{}", out.stderr);
+        assert_eq!(result["status"], "done", "{result:#}");
+    }
+
+    #[tokio::test]
+    async fn a_container_a_killed_plan_left_is_replaced_when_it_resumes() {
+        if !engine_ready() {
+            return;
+        }
+        use orkestr8r::plans::{Plan, PlanStore};
+        let ws = Workspace::with_config(config("http://127.0.0.1:9/v1"));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let key = orkestr8r::queue::repo_key(&ws.repo);
+        let plans = PlanStore::new(&ws.repo);
+        let plan: Plan =
+            serde_json::from_value(json!({ "orders": [{ "id": "a", "goal": "g" }] })).unwrap();
+        let state = plans.create(&plan, "head", "0").unwrap();
+        // What a killed plan process leaves: its container, and its plan still `running`, so the
+        // stale sweep keeps it.
+        let leftover = format!("ork-{key}-{}", state.id);
+        docker(&[
+            "run",
+            "-d",
+            "--rm",
+            "--label",
+            &format!("ork.repo={key}"),
+            "--name",
+            &leftover,
+            "alpine:3.20",
+            "tail",
+            "-f",
+            "/dev/null",
+        ]);
+        let config: OrkConfig = serde_json::from_value(config("http://127.0.0.1:9/v1")).unwrap();
+
+        let sandbox = orkestr8r::sandbox::prepare(
+            &config,
+            &ws.env,
+            &ws.repo,
+            &ws.repo,
+            &plans.paths(&state.id).dir,
+        );
+
+        assert!(sandbox.is_ok(), "{:#}", sandbox.err().unwrap());
+        drop(sandbox);
+        let _ = docker(&["rm", "-f", "-v", &leftover]);
+        let _ = docker(&["volume", "rm", "-f", &format!("{leftover}-target")]);
     }
 
     #[tokio::test]
