@@ -42,6 +42,11 @@ pub const COMMANDS: &[SlashCommand] = &[
         about: "the job's whole conversation with the model",
     },
     SlashCommand {
+        name: "plan",
+        args: "[plan]",
+        about: "only that plan's jobs, and its events; /plan alone: every job",
+    },
+    SlashCommand {
         name: "skill",
         args: "",
         about: "teach your agents to delegate (pick them)",

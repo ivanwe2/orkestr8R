@@ -57,7 +57,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T10 No climb when the failing checks fail on the base commit too (#161)
 - [x] T11 `edit_file` shows the closest lines when `old` isn't found (#163)
 - [x] T12 Apply a stack whose last job passed (#164)
-- [ ] T13 The dashboard shows plans
+- [x] T13 The dashboard shows plans
 - [ ] T14 Guide, skill, README, decisions
 - [ ] T15 Dogfood and release v0.6.0
 
@@ -711,7 +711,9 @@ applied: today it says "apply PARENT first", and a failed parent needs `--force`
 - **A plan row above its jobs:** its id, name and status pill, and orders merged out of all.
 - **Its jobs indented under it,** each with its order's id.
 - **A held order's row** says why.
-- **Keys:** `/plan ID` focuses one; Enter on a plan row shows its events.
+- **Keys:** `/plan ID` focuses one and shows its orders and events in the pager (*settled in the
+  build:* rather than Enter on a plan row, since plan rows aren't selectable: the selection stays on
+  jobs, as every key acts on a job); `/plan` alone shows every job again.
 - The graph is v0.7's.
 
 **Tests:** the TUI's render tests (`TestBackend`): a plan with a merged, a running and a held order
