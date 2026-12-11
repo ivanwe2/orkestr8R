@@ -253,6 +253,41 @@ fn is_prefix(prefix: &str, path: &str) -> bool {
         && prefix_parts.iter().zip(&path_parts).all(|(a, b)| a == b)
 }
 
+/// The lines of a held order's detail for a short view (`ork plan status`, the dashboard): all of
+/// it when it has at most `n + 1` lines; else its first line (what happened) and the first `n`
+/// lines after it that look like a failure, or its last `n` lines when none do. A check's output
+/// starts with the tests that passed, so its head says nothing.
+pub fn detail_excerpt(detail: &str, n: usize) -> Vec<&str> {
+    let lines: Vec<&str> = detail.lines().collect();
+    if lines.len() <= n + 1 {
+        return lines;
+    }
+    let rest = &lines[1..];
+    let failing: Vec<&str> = rest
+        .iter()
+        .copied()
+        .filter(|line| looks_failed(line))
+        .take(n)
+        .collect();
+    let mut shown = vec![lines[0]];
+    if failing.is_empty() {
+        shown.extend_from_slice(&rest[rest.len() - n..]);
+    } else {
+        shown.extend(failing);
+    }
+    shown
+}
+
+fn looks_failed(line: &str) -> bool {
+    if line.contains('✔') || line.trim_end().ends_with(" ok") {
+        return false;
+    }
+    let lower = line.to_lowercase();
+    ["error", "fail", "panic", "assert", "expected", "✖", "✗"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
 /// True when any glob of `a` and any glob of `b` may match the same path: one's literal part is a
 /// path prefix of the other's. Conservative: a false "may overlap" costs waiting, a missed one a
 /// conflict.
