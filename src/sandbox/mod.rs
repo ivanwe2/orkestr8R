@@ -351,8 +351,7 @@ fn docker(
         .filter(|link| link.kind != crate::worktree::LinkKind::Copy)
         .map(|link| (link.path.clone(), repo.join(&link.path)))
         .collect();
-    let store = crate::jobs::JobStore::new(repo);
-    let live = |id: &str| store.load(id).is_ok_and(|state| state.status.is_live());
+    let live = |id: &str| is_live(repo, id);
     let container = container::start(
         &config.sandbox,
         env,
@@ -385,6 +384,21 @@ fn docker(
         },
         container: Some(std::sync::Arc::new(container)),
     })
+}
+
+/// Whether job or plan `id` of `repo` may still use its containers: a job queued or running, or a
+/// plan running (its checks run in a container named for the plan, found dogfooding v0.6: a job's
+/// start took it for a dead job's and removed it). Anything else's are left over, and the next
+/// container's start removes them.
+pub fn is_live(repo: &Path, id: &str) -> bool {
+    if crate::plans::is_plan_id(id) {
+        return crate::plans::PlanStore::new(repo)
+            .load(id)
+            .is_ok_and(|state| state.status == crate::plans::PlanStatus::Running);
+    }
+    crate::jobs::JobStore::new(repo)
+        .load(id)
+        .is_ok_and(|state| state.status.is_live())
 }
 
 fn write_policy(file: &Path, policy: &Policy) -> anyhow::Result<()> {

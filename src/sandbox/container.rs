@@ -30,7 +30,8 @@
 //!   downloads), sharing the worktree and the build cache volume; the job's container starts
 //!   after, with the network as configured.
 //! - **Removed** when the job ends, however it ends (dropping the last handle to its
-//!   [`Container`]), by `ork discard`, and, when ork itself was killed, at the next job's start.
+//!   [`Container`]), by `ork discard`, and, when ork itself was killed, at the next job's start
+//!   (a running plan's, where its checks run, is kept: [`crate::sandbox::is_live`]).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -636,7 +637,16 @@ fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container>
         }
     }
     let args: Vec<&str> = plan.run.iter().map(String::as_str).collect();
-    let started = engine_run(engine, env, &args, PULL)?;
+    let mut started = engine_run(engine, env, &args, PULL)?;
+    // Its own name taken: a container a killed process left, of a job or plan that's still live
+    // (a plan resumed with `ork plan run --resume`), so the stale sweep kept it. It's ours: replace
+    // it.
+    if !started.status.success()
+        && String::from_utf8_lossy(&started.stderr).contains("already in use")
+    {
+        let _ = engine_run(engine, env, &["rm", "-f", &plan.name], QUICK);
+        started = engine_run(engine, env, &args, PULL)?;
+    }
     if !started.status.success() {
         bail!(
             "starting the job's container ({}): {}",

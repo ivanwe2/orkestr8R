@@ -675,9 +675,10 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     For full isolation on Windows, `docker`.
   - **Docker** (`mode: docker`, any OS with docker or podman): each job gets a container of
     `image`, started before its first command and removed when it ends (however it ends), by
-    `ork discard`, and, if ork was killed, when the repo's next job starts. Every command is a
-    `docker exec` into it (an exec costs about 0.25 s, a new container about 0.6 s), and its
-    programs are the image's: your PATH isn't checked for them. It sees:
+    `ork discard`, and, if ork was killed, when the repo's next job starts (a running plan's
+    container, where its checks run, is kept; a resumed plan replaces the one it left). Every
+    command is a `docker exec` into it (an exec costs about 0.25 s, a new container about 0.6 s),
+    and its programs are the image's: your PATH isn't checked for them. It sees:
     - the job's worktree, read-write (on Linux at its own path; on Windows at `/work/<job>`);
     - the repo's `.git`, **read-only**: git in the worktree finds it (on Windows through a `.git`
       file of ork's, read-only, over the worktree's, which names a Windows path), and your
