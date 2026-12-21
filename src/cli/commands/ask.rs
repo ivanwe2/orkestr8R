@@ -19,7 +19,7 @@ use crate::text;
 
 const SYSTEM: &str =
     "Answer the question about the files below. Be concise. Cite file:line where it helps.";
-/// The chars a prompt may hold at the smallest window ork has seen; below it, never less.
+/// Chars the prompt gets from a role at the default window; above it, more (see [`text::room`]).
 const FLOOR_CHARS: usize = 48_000;
 
 #[derive(Debug, Args)]
