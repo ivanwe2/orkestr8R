@@ -288,7 +288,20 @@ impl Git {
         let tracked = self
             .run(root, &["ls-files", "--", ":(top,icase).ork"])
             .await?;
-        if let Some(first) = tracked.lines().next() {
+        // Or under another name for the same folder: Windows takes `.ork.` and maybe `ORK~1` for `.ork`
+        // (git refuses the first there by default). So each tracked entry of the root is asked where it
+        // really is.
+        let real = |name: &str| dunce::canonicalize(root.join(name)).ok();
+        let top = self
+            .run(root, &["ls-tree", "-z", "--name-only", "HEAD"])
+            .await
+            .unwrap_or_default();
+        let ork = real(".ork");
+        let alias = || {
+            top.split('\0')
+                .find(|name| !name.is_empty() && ork.is_some() && real(name) == ork)
+        };
+        if let Some(first) = tracked.lines().next().or_else(alias) {
             bail!(
                 "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
                  it is, then take it out of the repository (git rm -r .ork, and commit)"
