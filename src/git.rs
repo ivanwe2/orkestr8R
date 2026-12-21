@@ -324,6 +324,7 @@ impl Git {
         base_sha: &str,
     ) -> anyhow::Result<()> {
         let path = path.to_string_lossy();
+        let _alone = worktrees_alone(root).await;
         self.run(
             root,
             &["worktree", "add", "-q", "-b", branch, &path, base_sha],
@@ -340,6 +341,7 @@ impl Git {
         sha: &str,
     ) -> anyhow::Result<()> {
         let path = path.to_string_lossy();
+        let _alone = worktrees_alone(root).await;
         self.run(root, &["worktree", "add", "-q", "--detach", &path, sha])
             .await?;
         Ok(())
@@ -495,6 +497,7 @@ impl Git {
     }
 
     pub async fn worktree_remove(&self, root: &Path, path: &Path) -> anyhow::Result<()> {
+        let _alone = worktrees_alone(root).await;
         self.run(
             root,
             &["worktree", "remove", "--force", &path.to_string_lossy()],
@@ -811,4 +814,21 @@ fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
         && ork.file_name()? == ".ork"
         && ork.join("jobs").join(id).is_dir();
     is_job.then(|| repo.to_path_buf())
+}
+
+/// Held while git adds or removes one of `root`'s worktrees, so only one ork process does at a time.
+/// Git doesn't lock its list of worktrees: an `add` reads every entry, and one that another `add` is
+/// still writing is fatal (8 of 600 failed, 24 at a time; none with this lock). A repo where the
+/// lock can't be made or had in a minute goes without: the clash is rare.
+async fn worktrees_alone(root: &Path) -> Option<std::fs::File> {
+    let dir = root.join(".ork");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::File::create(dir.join("worktrees.lock")).ok()?;
+    for _ in 0..3000 {
+        if file.try_lock().is_ok() {
+            return Some(file);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    None
 }

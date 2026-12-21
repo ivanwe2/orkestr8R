@@ -589,3 +589,26 @@ fn hook_files_are_the_ones_that_configure_hooks() {
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_worktree_is_added_or_removed_at_a_time() {
+    // Two at once, and git can read the other's half-written entry: fatal.
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let git = Git::new(ProcessRunner::new(Env::from_process()));
+    let head = git.head_sha(&repo.path).await.unwrap();
+    std::fs::create_dir_all(repo.path.join(".ork")).unwrap();
+    let held = std::fs::File::create(repo.path.join(".ork/worktrees.lock")).unwrap();
+    held.lock().unwrap();
+    let path = repo.path.join(".ork/worktrees/one");
+
+    let adding = tokio::spawn({
+        let (git, root, path) = (git.clone(), repo.path.clone(), path.clone());
+        async move { git.worktree_add(&root, &path, "ork/one", &head).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!path.exists(), "it waits while another is at it");
+    drop(held);
+
+    adding.await.unwrap().unwrap();
+    assert!(path.join("a.txt").is_file());
+}
