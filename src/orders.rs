@@ -1,6 +1,6 @@
 //! Orders (what the chief asks for) and reports (what comes back). Contracts: docs/cli.md.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -189,7 +189,11 @@ pub fn validate_but(
         }
     }
     for path in &order.paths {
-        if !root.join(path).is_file() && !comes_later(path) {
+        if !stays_inside(path) {
+            problems.push(format!(
+                "paths: {path} leads outside the repository (paths are relative to its root)"
+            ));
+        } else if !root.join(path).is_file() && !comes_later(path) {
             problems.push(format!(
                 "paths: {path} not found (paths are relative to the repo root)"
             ));
@@ -201,6 +205,14 @@ pub fn validate_but(
         }
     }
     problems
+}
+
+/// Whether `path` is relative and never goes up, judged by its text alone. A model writes paths too (a
+/// draft's), and on Windows only asking whether `\\server\share\x` exists already connects to that server.
+fn stays_inside(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

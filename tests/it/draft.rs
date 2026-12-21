@@ -278,3 +278,37 @@ fn a_draft_order_only_reads() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].starts_with("draft: "), "{problems:?}");
 }
+
+#[tokio::test]
+async fn a_path_out_of_the_repository_is_refused_whether_or_not_it_exists() {
+    let mut plan = good_plan();
+    let (ws, server) = drafting(Script::new()).await;
+    std::fs::write(ws.dir().join("outside.txt"), "x").unwrap();
+    let outside = ws.dir().join("outside.txt").display().to_string();
+    let mut paths = vec!["../outside.txt", "src/../../gone.txt", outside.as_str()];
+    // Asking Windows whether it exists would already connect to the server.
+    if cfg!(windows) {
+        paths.extend(["\\\\server\\share\\x", "//server/share/x", "C:x"]);
+    }
+    plan["orders"][0]["paths"] = json!(paths);
+    // Written by an order it needs: still not a path to look at.
+    plan["orders"][1]["write_scope"] = json!(["**"]);
+    let file = ws.dir().join("plan.json");
+    std::fs::write(&file, plan.to_string()).unwrap();
+
+    let out = run_cli(
+        &["plan", "check", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 1);
+    let error = json_lines(&out.stdout).pop().unwrap()["error"].to_string();
+    assert_eq!(
+        error.matches("leads outside the repository").count(),
+        paths.len(),
+        "{error}"
+    );
+    assert!(server.requests().is_empty());
+}
