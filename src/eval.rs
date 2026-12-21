@@ -308,25 +308,10 @@ pub async fn run_task(
 fn run_args(roles: &[String]) -> run::RunArgs {
     run::RunArgs {
         order: Some(PathBuf::from("-")),
-        goal: None,
-        context: None,
-        paths: Vec::new(),
-        scope: Vec::new(),
-        checks: Vec::new(),
-        readonly: false,
         roles: roles.to_vec(),
-        kind: None,
-        max_turns: None,
-        max_repairs: None,
-        max_minutes: None,
-        max_tokens: None,
-        max_cost: None,
-        escalate: false,
         // A single role is a background job too: the eval waits for it like the rest.
         detach: true,
-        wait: false,
-        timeout: None,
-        base: None,
+        ..Default::default()
     }
 }
 

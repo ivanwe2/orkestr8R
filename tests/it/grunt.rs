@@ -443,6 +443,7 @@ fn the_first_message_has_every_section() {
             ("src/gone.rs".into(), None),
         ],
         sandbox: None,
+        draft_brief: None,
     };
 
     let message = first_message::render(&order, &seed);

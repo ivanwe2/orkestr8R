@@ -26,6 +26,8 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
+ork plan draft "GOAL" [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--out FILE]
+                                           a model writes the plan (v0.7): a read-only job whose answer is a plan that validates
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
 ork plan run PLAN.json|- [--detach] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
@@ -250,6 +252,7 @@ examples below leave `ts` out after the first two.
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
 | `asked` | the grunt asked a question (`ask`, v0.6): `question`; the job is now `waiting` |
+| `draft` | a draft job handed in a plan (`ork plan draft`, v0.7): `job`, `ok`, `problems` (sent back with them, or kept with them after the third) |
 | `verify` | a verifier's verdict (v0.6): `job` (the verified one), `verifier` (its job), `verdict` (`held_up`, `found`, `none`), `test` (the files it wrote) |
 | `plan` | a plan started (v0.6): `plan`, `name`, `orders` (ids), `branch`, `base` |
 | `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
@@ -333,6 +336,7 @@ examples below leave `ts` out after the first two.
   is a problem with the order: refused before any job or model request.
 - **`mode: readonly`** removes every writing tool. Use it for investigations ("find every place
   that…"): the answer comes back in the summary.
+- **`draft`** (v0.7): a read-only order whose answer is a plan, set by `ork plan draft`.
 - **Planned:** `approve` (v0.2), and `id`, `needs`, `tier` for plans (iteration 3, docs/swarm.md).
 
 ## The report
@@ -422,7 +426,8 @@ A plan is an order file's shape plus `id` and `needs` per order, and checks for 
 id, a duplicate or malformed id, a `needs` naming no order, a cycle, a plan check the allow-list
 refuses or that isn't on PATH, a role that doesn't exist), or prints the orders in the order of
 their needs, each with what it needs and the orders it may overlap (write scopes that may overlap
-never run side by side).
+never run side by side). A file in `paths` that isn't there yet is fine when an order it needs,
+directly or through others, may write it.
 
 `ork plan run PLAN.json` checks the plan the same way, then runs it. It waits, like `ork run`, or
 with `--detach` it starts the plan's own process (`ork __plan ID`) and returns at once:
@@ -467,6 +472,17 @@ that waits has no process: the move starts one. `ork plan wait ID [--timeout S]`
 plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan as it is, marked
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
+
+**Drafts (v0.7).** `ork plan draft "GOAL"` has a model write the plan. It's a read-only job (kind
+`investigate`, routed like any other) that starts from HEAD, as a plan does, reads the code and hands
+in a plan with `finish`. ork checks it as `ork plan check` does, and refuses a field nothing reads
+(`depends_on` for `needs`). Problems go back to the model, all at once, in the same conversation; the
+third draft that still has some ends the job `gave_up` (exit 4).
+- The plan is written to `.ork/drafts/JOB.json`, valid or not, and with `--out` to that file too.
+- `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side), `problems`
+  (empty when it's valid). The job's report has `draft`: `file` and `problems`.
+- It never starts the plan. A plan that validates has sound ids, commands and paths; whether the
+  split and the tests are right is for whoever reads it. Then `ork plan run FILE`.
 
 **Verifiers.** `ork verify JOB [--role R]`, or `verify` in a plan (`true` or `{ "role": NAME }`,
 for every order; an order's own `verify`, `false` included, wins): after a change passes,

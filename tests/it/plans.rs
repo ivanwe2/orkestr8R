@@ -156,6 +156,48 @@ async fn a_bad_plan_says_every_problem_at_once() {
     }
 }
 
+#[tokio::test]
+async fn a_path_may_name_a_file_that_a_needed_order_writes() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let check = async |plan: Value| {
+        let file = ws.dir().join("plan.json");
+        std::fs::write(&file, plan.to_string()).unwrap();
+        let (code, result, _) = ork(&ws, &["plan", "check", file.to_str().unwrap()]).await;
+        (code, result["error"].to_string())
+    };
+    let order = |id: &str, scope: &str, needs: &[&str], paths: &[&str]| {
+        json!({
+            "id": id,
+            "needs": needs,
+            "goal": "Write it",
+            "paths": paths,
+            "write_scope": [scope],
+            "checks": ["git grep -q x"],
+        })
+    };
+
+    // Directly, and through another order: `src/new/*` may have the file by then.
+    let a = order("a", "src/new/*.rs", &[], &[]);
+    let b = order("b", "src/b.rs", &["a"], &["src/new/api.rs"]);
+    let c = order("c", "src/c.rs", &["b"], &["src/new/api.rs"]);
+    let (code, error) = check(json!({ "orders": [a, b, c] })).await;
+    assert_eq!(code, 0, "{error}");
+
+    // Nobody it needs writes it: `d` doesn't wait for `a`, and `e` names another folder.
+    let d = order("d", "src/d.rs", &[], &["src/new/api.rs"]);
+    let e = order("e", "src/e.rs", &["a"], &["src/old/api.rs"]);
+    let (code, error) = check(json!({ "orders": [a, d, e] })).await;
+    assert_eq!(code, 1);
+    assert!(
+        error.contains("d: paths: src/new/api.rs not found"),
+        "{error}"
+    );
+    assert!(
+        error.contains("e: paths: src/old/api.rs not found"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_held_detail_shows_the_failures_not_the_tests_that_passed() {
     // A check's output starts with the tests that passed (the v0.6 dogfood: `ork plan status`

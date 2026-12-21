@@ -65,24 +65,8 @@ pub async fn run(ctx: &CliContext, args: VerifyArgs) -> anyhow::Result<CommandRe
     // The verifier is a job like any other, built on the verified one; it runs here.
     let run_args = super::run::RunArgs {
         order: Some(file),
-        goal: None,
-        context: None,
-        paths: Vec::new(),
-        scope: Vec::new(),
-        checks: Vec::new(),
-        readonly: false,
-        roles: Vec::new(),
-        kind: None,
-        max_turns: None,
-        max_repairs: None,
-        max_minutes: None,
-        max_tokens: None,
-        max_cost: None,
-        escalate: false,
-        detach: false,
-        wait: false,
-        timeout: None,
         base: Some(id.to_string()),
+        ..Default::default()
     };
     let ran = super::run::run(ctx, run_args).await?;
     let verifier_id = ran.job.clone().context("the verifier's job didn't start")?;

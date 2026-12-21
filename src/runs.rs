@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::checks::{CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
+use crate::draft::Drafter;
 use crate::env::Env;
 use crate::events::{EventLine, EventSink, OrkEvent};
 use crate::git::Git;
@@ -139,6 +140,18 @@ impl RunService<'_> {
         if order.mode == OrderMode::Write && order.ask != Some(false) {
             tools = tools.with_ask();
         }
+        // A draft (v0.7): the same loop, but its `finish` hands in a plan, judged by its form.
+        let mut drafter = order.draft.then(|| Drafter {
+            job: &job.id,
+            repo: store.root(),
+            worktree: &ctx.root,
+            policy: ctx.policy.clone(),
+            config: self.config,
+            env: ctx.runner.env(),
+            events,
+            tries: 0,
+            last: None,
+        });
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
         // Answered (`ork answer`): the conversation goes on from its transcript.
         let earlier = answered(store, &job.id)?;
@@ -146,7 +159,10 @@ impl RunService<'_> {
             grunt = grunt.with_resume(resume.clone());
         }
         let earlier = earlier.and_then(|(_, report)| report);
-        let outcome = grunt.run(order, &ctx, &mut judge).await;
+        let outcome = match &mut drafter {
+            Some(drafter) => grunt.run(order, &ctx, drafter).await,
+            None => grunt.run(order, &ctx, &mut judge).await,
+        };
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
@@ -177,13 +193,15 @@ impl RunService<'_> {
             .unwrap_or_default();
 
         let failure = judge.last.as_ref().and_then(|run| run.failure.as_ref());
+        let bad_draft = drafter.as_ref().and_then(Drafter::failure);
         let (status, reason) = match outcome.end {
-            LoopEnd::Finished => match failure {
-                Some(failure) => (
+            LoopEnd::Finished => match (failure, bad_draft) {
+                (Some(failure), _) => (
                     JobStatus::FailedChecks,
                     Some(format!("{} exited {}", failure.cmd, failure.exit)),
                 ),
-                None => (JobStatus::Passed, None),
+                (None, Some(reason)) => (JobStatus::GaveUp, Some(reason)),
+                (None, None) => (JobStatus::Passed, None),
             },
             LoopEnd::GaveUp => (JobStatus::GaveUp, outcome.reason.clone()),
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
@@ -224,7 +242,11 @@ impl RunService<'_> {
         let report = Report {
             job: job.id.clone(),
             status,
-            summary: outcome.summary.clone().unwrap_or_default(),
+            summary: match outcome.summary {
+                // The plan is in its file: the report keeps the words around it.
+                Some(summary) if order.draft => crate::draft::split(&summary).0,
+                summary => summary.unwrap_or_default(),
+            },
             files_changed,
             checks: judge.last.map(|run| run.results).unwrap_or_default(),
             repairs_used: judge.repairs_used,
@@ -258,6 +280,7 @@ impl RunService<'_> {
             reason: reason.clone(),
             rechecked: false,
             verification: None,
+            draft: drafter.and_then(|drafter| drafter.last),
         };
         store.write_report(&job.id, &report)?;
         // The escalation ladder: the next rung exists and is linked before this job's status is

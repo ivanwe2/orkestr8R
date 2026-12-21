@@ -12,6 +12,7 @@ mod checks;
 mod compare;
 mod config;
 mod doctor;
+mod draft;
 mod escalation;
 mod eval;
 mod follow;

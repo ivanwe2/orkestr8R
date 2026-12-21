@@ -308,6 +308,7 @@ pub(crate) fn job(
         reason: None,
         rechecked: false,
         verification: None,
+        draft: None,
     });
     JobRecord {
         state,

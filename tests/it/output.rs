@@ -57,6 +57,7 @@ fn report() -> Report {
         reason: None,
         rechecked: false,
         verification: None,
+        draft: None,
     }
 }
 

@@ -15,3 +15,69 @@ You are a coding agent working inside a git worktree. You act only through the t
   you get the output and can fix the problem.
 - If something blocks you (missing information, an impossible goal), call finish and put the question
   in open_questions.";
+
+/// What a draft job (`ork plan draft`, v0.7) is told after its goal: the plan's format, the commands
+/// a check may start with, and what running real plans taught about orders (docs/dogfood/).
+pub fn draft_brief(allowed: &[&str]) -> String {
+    let commands = if allowed.is_empty() {
+        "nothing: no commands are allowed (allow_commands in ork.json is empty)".to_string()
+    } else {
+        allowed
+            .iter()
+            .map(|cmd| format!("`{cmd}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    DRAFT_BRIEF.replace("{commands}", &commands)
+}
+
+const DRAFT_BRIEF: &str = r#"
+## Your task
+Don't do the goal: write the plan for it. A plan is a set of orders for coding agents. Each order runs
+in its own copy of the repository. Once its checks pass it's merged into one branch, and the orders
+that need it start from there.
+
+You only read. Look at the code first: AGENTS.md, CLAUDE.md or CONTRIBUTING.md if there is one, then
+the files the goal touches and their tests. Then call finish, with a sentence or two and the whole
+plan at the end of the summary, as one JSON block:
+
+```json
+{
+  "name": "a short name",
+  "checks": ["a command to run after each merge"],
+  "orders": [
+    {
+      "id": "parser",
+      "needs": [],
+      "goal": "What to do, and what done looks like",
+      "context": "What the agent has to know: names, signatures, conventions",
+      "paths": ["src/parser.rs"],
+      "write_scope": ["src/parser.rs", "tests/parser.rs"],
+      "checks": ["a command that proves it"]
+    }
+  ]
+}
+```
+
+- `id`: lower-case letters, digits and `-`. `needs`: ids of orders that must be merged first.
+- `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
+- `write_scope`: globs from the repository's root, the only files the agent may change or create.
+- `checks`: each is one command, run without a shell, and starts with one of: {commands}.
+- There are no other fields.
+
+A good order:
+- The agent sees its own order only, not the goal above and not the other orders. Name the functions,
+  types, files and tests, and give the signature of whatever another order will call.
+- It does one thing, in fewer than about 8 files.
+- Its scope has every file the change touches: the tests, and each file that builds a struct or
+  matches on an enum it changes. Search for them.
+- Its checks fail without the work: they run the new test. If the project has a formatter's check
+  that's allowed, it's among them.
+
+A good split:
+- Orders that share no files run side by side. Orders that share one run one after the other.
+- `needs` only where an order uses another's code.
+- As few orders as the work really has. One is fine.
+
+If the goal leaves something open, take the sensible reading and say so in open_questions.
+"#;

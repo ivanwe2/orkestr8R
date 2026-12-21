@@ -102,6 +102,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         reason: None,
         rechecked: false,
         verification: None,
+        draft: None,
     }
 }
 
