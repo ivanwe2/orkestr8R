@@ -1,7 +1,7 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::plans::scopes_may_overlap;
+use orkestr8r::plans::{in_order, is_plan_id, scopes_may_overlap};
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
@@ -862,4 +862,44 @@ async fn a_verifier_that_finds_nothing_lets_the_order_merge() {
     let verify = &events[at(&events, |e| e["event"] == "verify")];
     assert_eq!(verify["verdict"], "held_up");
     assert!(at(&events, order_event("a", "verifying")) < at(&events, order_event("a", "merged")));
+}
+
+// --- in_order and is_plan_id ----------------------------------------------------------------------
+
+fn plan_from(orders: Value) -> orkestr8r::plans::Plan {
+    serde_json::from_value(json!({ "orders": orders })).unwrap()
+}
+
+fn ids<'a>(orders: &[&'a orkestr8r::plans::PlanOrder]) -> Vec<&'a str> {
+    orders.iter().map(|o| o.id.as_str()).collect()
+}
+
+#[test]
+fn in_order_puts_every_order_after_what_it_needs() {
+    let plan = plan_from(json!([
+        { "id": "c", "goal": "g", "needs": ["a"] },
+        { "id": "b", "goal": "g" },
+        { "id": "a", "goal": "g" },
+    ]));
+    // c waits for a; among b and a, the plan's own order picks b first.
+    assert_eq!(ids(&in_order(&plan)), vec!["b", "a", "c"]);
+}
+
+#[test]
+fn in_order_keeps_the_plan_order_when_nothing_is_needed() {
+    let plan = plan_from(json!([
+        { "id": "a", "goal": "g" },
+        { "id": "b", "goal": "g" },
+        { "id": "c", "goal": "g" },
+    ]));
+    assert_eq!(ids(&in_order(&plan)), vec!["a", "b", "c"]);
+}
+
+#[test]
+fn is_plan_id_takes_p_and_a_job_like_id() {
+    assert!(is_plan_id("p-k7f2"));
+    assert!(!is_plan_id("k7f2"));
+    assert!(!is_plan_id("p-"));
+    assert!(!is_plan_id("p-K7F2"));
+    assert!(!is_plan_id("q-k7f2"));
 }
