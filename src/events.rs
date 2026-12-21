@@ -125,6 +125,13 @@ pub enum OrkEvent {
         seconds: f64,
         tail: String,
     },
+    /// The warm build cache a job or plan starts on (v0.7): `waiting` for another job that builds it,
+    /// `building` it, `built`, or `reused`; `seconds` since it asked.
+    Warm {
+        key: String,
+        status: String,
+        seconds: f64,
+    },
     /// A verifier's verdict on a job (v0.6): `held_up`, `found` (`test`: the files it wrote), or
     /// `none` (it gave up or failed).
     Verify {
@@ -488,6 +495,13 @@ impl EventSink for HumanSink {
                 format!("  setup ✓ {cmd}  {seconds:.1}s")
             } else {
                 format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
+            }),
+            OrkEvent::Warm {
+                status, seconds, ..
+            } => Some(match status.as_str() {
+                "building" => "  building the warm build cache (once; jobs start from it)".into(),
+                "waiting" => "  waiting for the warm build cache another job builds".into(),
+                other => format!("  warm build cache: {other}  {seconds:.1}s"),
             }),
             OrkEvent::Asked { question } => Some(format!("  asks: {question}")),
             OrkEvent::Draft { ok, problems, .. } => Some(if *ok {

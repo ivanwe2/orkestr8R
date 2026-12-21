@@ -8,15 +8,18 @@
 //!   (git in the worktree works, but the job can't rewrite its history, hooks or config, the way
 //!   out T01 closes natively; no `GIT_DIR` is set, which would take over the git of every command,
 //!   a test suite's own temp repos included: found dogfooding); the build cache (`CARGO_TARGET_DIR`) in a
-//!   volume of the job's own (fast: a bind mount crosses into Docker Desktop's VM); each
+//!   volume of the job's own (fast: a bind mount crosses into Docker Desktop's VM), on the repo's
+//!   warm cache when it has one (a read-only layer under it: [`crate::warm`]); each
 //!   `sandbox.cache` path in a named volume of the repo's, kept from one job to the next,
 //!   written by setup and read-only to the job's commands (as your caches are natively: a job
 //!   can't plant something in it for the next job to build); each `worktree.link` folder,
 //!   read-only, where the link is. Nothing else of your machine.
 //! - **Paths:** on Linux everything is at its own path, so a path in the output means the same
 //!   inside and out, and the worktree's `.git` file leads to the repo. On Windows the worktree is
-//!   at `/work/<job>` and `.git` at `/ork/git`, and ork mounts a `.git` file of its own over the
+//!   at `/work/repo` and `.git` at `/ork/git`, and ork mounts a `.git` file of its own over the
 //!   worktree's (read-only), naming `/ork/git/worktrees/<name>`: the one it has names a Windows path.
+//!   The same path for every job, since the compiler's incremental cache is only good at the path it
+//!   was made at: with the warm cache, a job's first lint and tests take 24 s so, 71 s otherwise.
 //! - **Its user:** on Linux the commands run as you (your uid and gid), so what they write in the
 //!   worktree is yours; rootless podman maps that itself (`--userns=keep-id`). On Windows, as
 //!   root: Docker Desktop's file sharing makes the files yours anyway.
@@ -37,16 +40,22 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
 
 use crate::config::SandboxConfig;
 use crate::env::Env;
+use crate::warm::Seed;
 
 /// The build cache inside (`CARGO_TARGET_DIR`).
 pub const TARGET: &str = "/ork/target";
+/// The warm cache's volume inside: under [`TARGET`] as its lower layer, and mounted here so the
+/// engine knows it's in use.
+const SEED: &str = "/ork/seed";
+/// The worktree inside, on Windows.
+const WORK: &str = "/work/repo";
 /// The repo's `.git` inside, on Windows (on Linux it's at its own path).
 const GIT_INSIDE: &str = "/ork/git";
 /// A quick engine call: `version`, `ps`, `rm`.
@@ -96,8 +105,10 @@ pub struct Inputs {
     pub user: Option<(u32, u32)>,
     /// Rootless podman: `--userns=keep-id` (it maps your uid itself).
     pub keep_id: bool,
-    /// The Windows layout inside (`/work/<job>`); else each at its own path.
+    /// The Windows layout inside ([`WORK`]); else each at its own path.
     pub windows: bool,
+    /// The warm cache its build cache starts on.
+    pub seed: Option<Seed>,
 }
 
 /// What [`start`] runs, worked out without running anything.
@@ -109,6 +120,8 @@ pub struct Plan {
     pub run: Vec<String>,
     /// The job's build cache volume: made first (labeled, so a leftover is found).
     pub volume: Option<String>,
+    /// The warm cache's volume, when the job starts on one: `volume` is then a layer over it.
+    pub seed: Option<String>,
     /// Host path → its path inside, the longest host path first.
     pub map: Vec<(PathBuf, String)>,
     /// Set inside for every command.
@@ -133,10 +146,7 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
     let name = format!("{job_name}{}", inputs.role.suffix());
     let common = inputs.repo.join(".git");
     let (worktree_in, git_in) = if inputs.windows {
-        (
-            format!("/work/{}{}", inputs.job, inputs.role.suffix()),
-            GIT_INSIDE.to_string(),
-        )
+        (WORK.to_string(), GIT_INSIDE.to_string())
     } else {
         (slash(&inputs.worktree), slash(&common))
     };
@@ -168,8 +178,22 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
     mount(bind(&inputs.worktree, &worktree_in, false));
     mount(bind(&common, &git_in, true));
     // The job's build cache: one volume for its setup and its own container; the base run's is
-    // anonymous, gone with it.
-    let volume = (inputs.role != Role::Base).then(|| format!("{job_name}-target"));
+    // anonymous, gone with it, unless it's a layer over the warm cache (that one needs a name).
+    let volume = match inputs.role {
+        Role::Base => inputs.seed.is_some().then(|| format!("{name}-target")),
+        Role::Job | Role::Setup => Some(format!("{job_name}-target")),
+    };
+    let seed = inputs
+        .seed
+        .as_ref()
+        .map(|seed| seed_volume(&key, &seed.key));
+    if let Some(seed) = &seed {
+        mount(format!(
+            "type=volume,{},{},readonly",
+            csv("src", seed),
+            csv("dst", SEED)
+        ));
+    }
     mount(match &volume {
         Some(volume) => format!("type=volume,{},{}", csv("src", volume), csv("dst", TARGET)),
         None => format!("type=volume,{}", csv("dst", TARGET)),
@@ -245,6 +269,7 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
         image,
         run,
         volume,
+        seed,
         map,
         env,
         user,
@@ -342,6 +367,17 @@ pub fn cache_volume(key: &str, path: &str) -> String {
     format!("ork-cache-{key}-{hex}")
 }
 
+/// The volume of the repo `key`'s warm cache `seed`: the build cache volume of its "job".
+fn seed_volume(key: &str, seed: &str) -> String {
+    format!("ork-{key}-{}-target", crate::warm::job(seed))
+}
+
+/// The volume that takes a job's own writes, when its build cache `volume` is a layer over the warm
+/// one.
+fn upper_volume(volume: &str) -> String {
+    format!("{}-upper", volume.trim_end_matches("-target"))
+}
+
 /// A started container. Dropping the last handle removes it (and its build cache volume, for the
 /// job's own), so no early return can leave one running.
 #[derive(Debug)]
@@ -354,6 +390,8 @@ pub struct Container {
     env: Env,
     /// The pid of what the init runs (`tail`): the one process a sweep spares.
     idle: String,
+    /// Why it couldn't start on the warm cache it was given: its build cache is empty.
+    pub cold: Option<String>,
 }
 
 impl Container {
@@ -396,6 +434,32 @@ impl Container {
         );
     }
 
+    /// The time inside, in seconds.
+    pub fn clock(&self) -> anyhow::Result<u64> {
+        let out = self.ask(&["date", "+%s"])?;
+        out.trim()
+            .parse()
+            .with_context(|| format!("the container's clock says {:?}", out.trim()))
+    }
+
+    /// How big its build cache is, in MB; 0 when the image can't say.
+    pub fn cache_mb(&self) -> u64 {
+        self.ask(&["du", "-sm", TARGET])
+            .ok()
+            .and_then(|out| out.split_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// What a command of ork's own prints inside.
+    fn ask(&self, argv: &[&str]) -> anyhow::Result<String> {
+        let args = [&["exec", self.name()], argv].concat();
+        let out = engine_run(&self.engine, &self.env, &args, QUICK)?;
+        if !out.status.success() {
+            bail!("{} in the container: {}", argv[0], last_line(&out.stderr));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     /// A container like this one for another worktree: the base run's.
     pub fn sibling(&self, worktree: &Path) -> anyhow::Result<Container> {
         let worktree = dunce::canonicalize(worktree)
@@ -419,15 +483,18 @@ impl Drop for Container {
             QUICK,
         );
         // The job's build cache goes with the job's container; setup's container shares it.
-        if self.inputs.role == Role::Job
-            && let Some(volume) = &self.plan.volume
-        {
-            let _ = engine_run(
-                &self.engine,
-                &self.env,
-                &["volume", "rm", "-f", volume],
-                QUICK,
-            );
+        if self.inputs.role != Role::Setup {
+            remove_cache(&self.engine, &self.env, &self.plan);
+        }
+    }
+}
+
+/// Removes a container's build cache volume, and the layer that took its writes.
+fn remove_cache(engine: &Path, env: &Env, plan: &Plan) {
+    if let Some(volume) = &plan.volume {
+        let upper = upper_volume(volume);
+        for volume in [volume, &upper] {
+            let _ = engine_run(engine, env, &["volume", "rm", "-f", volume], QUICK);
         }
     }
 }
@@ -532,6 +599,7 @@ pub fn start(
     role: Role,
     links: &[(String, PathBuf)],
     scratch: &Path,
+    seed: Option<Seed>,
     live: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<Container> {
     let engine = engine(config, env)?;
@@ -573,6 +641,7 @@ pub fn start(
         user,
         keep_id,
         windows: cfg!(windows),
+        seed,
     };
     launch(&engine, env, inputs)
 }
@@ -608,33 +677,128 @@ fn user_for(engine: &Path, env: &Env, worktree: &Path) -> (Option<(u32, u32)>, b
     }
 }
 
+/// Starts the container: on the warm cache when it's given one, else (or when that can't be done)
+/// with an empty build cache. Only a container that wouldn't start cold either is an error.
 fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container> {
+    if inputs.seed.is_none() {
+        return launch_one(engine, env, inputs);
+    }
+    let cold = Inputs {
+        seed: None,
+        ..inputs.clone()
+    };
+    let plan = plan(&inputs)?;
+    launch_one(engine, env, inputs).or_else(|why| {
+        // What the try left: its volumes can't be started on.
+        let _ = engine_run(engine, env, &["rm", "-f", "-v", &plan.name], QUICK);
+        remove_cache(engine, env, &plan);
+        let mut container = launch_one(engine, env, cold)?;
+        container.cold = Some(format!("{why:#}"));
+        Ok(container)
+    })
+}
+
+/// Makes the job's build cache a layer over the warm one: reads fall through to `seed`, writes go to
+/// a volume of the job's own (overlayfs, mounted by the engine when the container starts).
+fn layer(
+    engine: &Path,
+    env: &Env,
+    inputs: &Inputs,
+    plan: &Plan,
+    volume: &str,
+    seed: &str,
+) -> anyhow::Result<()> {
+    if !volume_exists(engine, env, seed) {
+        bail!("the warm cache's volume {seed} is gone");
+    }
+    let upper = upper_volume(volume);
+    make_volume(engine, env, inputs, &upper, &[])?;
+    // overlayfs wants two folders on one filesystem: the layer, and a work folder of its own.
+    let args = [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--mount",
+        &format!("type=volume,src={upper},dst=/upper"),
+        &plan.image,
+        "mkdir",
+        "-p",
+        "/upper/layer",
+        "/upper/work",
+    ];
+    let made = engine_run(engine, env, &args, PULL)?;
+    if !made.status.success() {
+        bail!("making its layer: {}", last_line(&made.stderr));
+    }
+    let at = |volume: &str| -> anyhow::Result<String> {
+        let args = ["volume", "inspect", "--format", "{{.Mountpoint}}", volume];
+        let out = engine_run(engine, env, &args, QUICK)?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        // The options are one list with commas, and a lower layer's paths are split at colons.
+        if !path.starts_with('/') || path.contains([',', ':']) {
+            bail!("the engine keeps {volume} at {path:?}");
+        }
+        Ok(path)
+    };
+    let (seed, upper) = (at(seed)?, at(&upper)?);
+    let layers = format!("o=lowerdir={seed},upperdir={upper}/layer,workdir={upper}/work");
+    let options = ["type=overlay", "device=overlay", &layers];
+    make_volume(engine, env, inputs, volume, &options)
+}
+
+fn volume_exists(engine: &Path, env: &Env, volume: &str) -> bool {
+    engine_run(engine, env, &["volume", "inspect", volume], QUICK)
+        .is_ok_and(|out| out.status.success())
+}
+
+/// Whether the finished seed `job` of `repo` still has its volume (`docker volume prune` takes it).
+pub fn has_seed(config: &crate::config::OrkConfig, env: &Env, repo: &Path, job: &str) -> bool {
+    let volume = format!("ork-{}-{job}-target", crate::queue::repo_key(repo));
+    engine(&config.sandbox, env).is_ok_and(|engine| volume_exists(&engine, env, &volume))
+}
+
+/// Makes a volume of the job's, labeled so a leftover is found; one that's there is left as it is.
+fn make_volume(
+    engine: &Path,
+    env: &Env,
+    inputs: &Inputs,
+    volume: &str,
+    options: &[&str],
+) -> anyhow::Result<()> {
+    let labels = [
+        format!("ork.repo={}", crate::queue::repo_key(&inputs.repo)),
+        format!("ork.job={}", inputs.job),
+    ];
+    let mut args = vec!["volume", "create"];
+    args.extend(labels.iter().flat_map(|label| ["--label", label]));
+    args.extend(options.iter().flat_map(|option| ["--opt", option]));
+    args.push(volume);
+    let made = engine_run(engine, env, &args, QUICK)?;
+    if !made.status.success() {
+        bail!(
+            "making the build cache volume {volume}: {}",
+            last_line(&made.stderr)
+        );
+    }
+    Ok(())
+}
+
+fn launch_one(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container> {
     let plan = plan(&inputs)?;
     if let Some((file, text)) = &plan.git_file {
         std::fs::write(file, text).with_context(|| format!("writing {}", file.display()))?;
     }
-    let key = crate::queue::repo_key(&inputs.repo);
-    if let Some(volume) = &plan.volume {
-        let made = engine_run(
-            engine,
-            env,
-            &[
-                "volume",
-                "create",
-                "--label",
-                &format!("ork.repo={key}"),
-                "--label",
-                &format!("ork.job={}", inputs.job),
-                volume,
-            ],
-            QUICK,
-        )?;
-        if !made.status.success() {
-            bail!(
-                "making the build cache volume {volume}: {}",
-                last_line(&made.stderr)
-            );
+    // A build cache that's there already is the setup container's, or a stopped plan's: its layer
+    // is made and its sources are dated.
+    let mut on_new_layer = false;
+    match (&plan.volume, &plan.seed) {
+        (Some(volume), Some(seed)) if !volume_exists(engine, env, volume) => {
+            layer(engine, env, &inputs, &plan, volume, seed)?;
+            on_new_layer = true;
         }
+        (Some(volume), _) => make_volume(engine, env, &inputs, volume, &[])?,
+        (None, _) => {}
     }
     let args: Vec<&str> = plan.run.iter().map(String::as_str).collect();
     let mut started = engine_run(engine, env, &args, PULL)?;
@@ -661,6 +825,7 @@ fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container>
         inputs,
         env: env.clone(),
         idle: String::new(),
+        cold: None,
     };
     // The idle process: the init's one child, before any command runs (field 4 of a process's
     // `stat` is its parent's pid).
@@ -690,6 +855,12 @@ fn launch(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Container>
         // Best effort: a cache folder that isn't there yet is made by its tool, as the user.
         let _ = engine_run(engine, env, &args, QUICK);
     }
+    // Before any command: every source newer than all of the seed (crate::warm says why). By the
+    // latest of the clocks: yours, the container's now, and the container's when the seed was done.
+    if on_new_layer && let Some(seed) = &container.inputs.seed {
+        let inside = UNIX_EPOCH + Duration::from_secs(container.clock()?.max(seed.clock));
+        crate::warm::freshen(&container.inputs.worktree, inside.max(SystemTime::now()))?;
+    }
     Ok(container)
 }
 
@@ -698,11 +869,15 @@ fn remove_stale(engine: &Path, env: &Env, key: &str, live: &dyn Fn(&str) -> bool
     let prefix = format!("ork-{key}-");
     let job_of = |name: &str| -> Option<String> {
         let rest = name.strip_prefix(&prefix)?;
-        let rest = ["-setup", "-base", "-target"]
-            .iter()
-            .find_map(|suffix| rest.strip_suffix(suffix))
-            .unwrap_or(rest);
-        Some(rest.to_string())
+        // `<job>`, `<job>-base`, `<job>-target`, `<job>-base-upper`…
+        let less = |rest: &'_ str, of: [&str; 2]| {
+            of.iter()
+                .find_map(|suffix| rest.strip_suffix(suffix))
+                .unwrap_or(rest)
+                .to_string()
+        };
+        let rest = less(rest, ["-target", "-upper"]);
+        Some(less(&rest, ["-setup", "-base"]))
     };
     let filter = format!("label=ork.repo={key}");
     let listed = |args: &[&str]| -> Vec<String> {
@@ -738,12 +913,11 @@ pub fn remove_job(config: &SandboxConfig, env: &Env, repo: &Path, job: &str) {
         let container = format!("{name}{}", role.suffix());
         let _ = engine_run(&engine, env, &["rm", "-f", "-v", &container], QUICK);
     }
-    let _ = engine_run(
-        &engine,
-        env,
-        &["volume", "rm", "-f", &format!("{name}-target")],
-        QUICK,
-    );
+    // A layer before the volume that takes its writes.
+    for volume in ["-target", "-upper", "-base-target", "-base-upper"] {
+        let volume = format!("{name}{volume}");
+        let _ = engine_run(&engine, env, &["volume", "rm", "-f", &volume], QUICK);
+    }
 }
 
 /// Runs the engine to the end, or until `timeout` (killed: an error).

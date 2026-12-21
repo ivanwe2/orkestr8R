@@ -639,6 +639,8 @@ async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<Comman
     let sandbox_dir = root.join(".ork").join("apply").join(format!("{suffix}.d"));
     std::fs::create_dir_all(&sandbox_dir)
         .with_context(|| format!("creating {}", sandbox_dir.display()))?;
+    let events = &*ctx.events;
+    crate::warm::ensure(&config, &ctx.env, &root, &sandbox_dir, events, &ctx.cancel).await?;
     let sandbox = crate::sandbox::prepare(&config, &ctx.env, &root, &worktree, &sandbox_dir)?;
     let finish = sandbox.as_ref().map(|sandbox| {
         let cache = crate::worktree::cargo_target(&ctx.env, &worktree);

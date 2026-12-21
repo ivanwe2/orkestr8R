@@ -361,6 +361,26 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
     }
 }
 
+/// The warm build cache (`worktree.warm`), for the sandbox's line; empty when there's none to have.
+fn warm_cache(ctx: &CliContext, config: &crate::config::OrkConfig) -> String {
+    let root = match crate::config::repo_root(&ctx.cwd) {
+        Some(root) if !config.worktree.warm.is_empty() => root,
+        _ => return String::new(),
+    };
+    let Some(record) = crate::warm::records(&root).into_iter().next() else {
+        return " · warm cache not built yet: the first job builds it".into();
+    };
+    let commit = &record.commit[..record.commit.len().min(7)];
+    match record.failed {
+        Some(why) => format!(" · warm cache couldn't be built from {commit}: {why}"),
+        None => format!(
+            " · warm cache built from {commit} in {:.0} s ({:.1} GB)",
+            record.seconds,
+            record.size_mb as f64 / 1000.0
+        ),
+    }
+}
+
 /// The sandbox (v0.5): off, or what this machine enforces, or why it can't run.
 fn check_sandbox(ctx: &CliContext, config: &crate::config::OrkConfig) -> Check {
     let sandbox = &config.sandbox;
@@ -378,7 +398,11 @@ fn check_sandbox(ctx: &CliContext, config: &crate::config::OrkConfig) -> Check {
                 } else {
                     format!("image {image} not here yet: the first job pulls it")
                 };
-                Check::pass("sandbox", format!("docker · {engine} answers · {image}"))
+                let warm = warm_cache(ctx, config);
+                Check::pass(
+                    "sandbox",
+                    format!("docker · {engine} answers · {image}{warm}"),
+                )
             }
             Err(err) => Check::fail(
                 "sandbox",

@@ -324,6 +324,7 @@ impl JobStats {
             OrkEvent::Start { .. }
             | OrkEvent::Setup { .. }
             | OrkEvent::Sandbox { .. }
+            | OrkEvent::Warm { .. }
             | OrkEvent::Escalated { .. }
             | OrkEvent::Routed { .. }
             // A plan's own events, never in a job's log.

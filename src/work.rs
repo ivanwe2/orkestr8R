@@ -134,7 +134,7 @@ async fn run(
     service.run(&order, &job, store, token).await
 }
 
-/// `worktree.link` and `worktree.setup`: the links (recorded in `links.json`, for whoever removes
+/// `worktree.link`, `worktree.warm` and `worktree.setup`: the links (recorded in `links.json`, for whoever removes
 /// the worktree), then each setup command in the worktree, one `setup` event each. A failing one
 /// ends the job as `error` before any model request.
 async fn prepare(
@@ -157,6 +157,10 @@ async fn prepare(
         }
         crate::worktree::save(&store.paths(id).links, &links)?;
     }
+    // The warm build cache, before the job's first container: built here when it's the first job to
+    // need it, waited for when another builds it. No slot is held meanwhile.
+    let job_dir = store.paths(id).dir;
+    crate::warm::ensure(config, env, store.root(), &job_dir, events, token).await?;
     if wanted.setup.is_empty() {
         return Ok(());
     }
@@ -165,6 +169,7 @@ async fn prepare(
     if let Some(sandbox) =
         crate::sandbox::for_setup(config, env, store.root(), &worktree, &store.paths(id).dir)?
     {
+        sandbox.say_cold(events);
         process = process.with_sandbox(sandbox);
     }
     let runner = CheckRunner::new(

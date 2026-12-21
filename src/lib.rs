@@ -36,5 +36,6 @@ pub mod tools;
 pub mod tui;
 pub mod user_env;
 pub mod verify;
+pub mod warm;
 pub mod work;
 pub mod worktree;

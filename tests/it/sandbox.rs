@@ -857,7 +857,7 @@ async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
 
 /// Docker mode (T04). The plan tests run everywhere; the engine tests need docker with Linux
 /// images (Linux CI has it and they don't skip there; Windows runners only run Windows images).
-mod docker {
+pub mod docker {
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::Duration;
@@ -892,6 +892,7 @@ mod docker {
             user: Some((1000, 1000)),
             keep_id: false,
             windows,
+            seed: None,
         }
     }
 
@@ -999,7 +1000,7 @@ mod docker {
             has(
                 &plan.run,
                 &format!(
-                    "type=bind,src={},dst=/work/j1/.git,readonly",
+                    "type=bind,src={},dst=/work/repo/.git,readonly",
                     file.display()
                 )
             ),
@@ -1009,7 +1010,7 @@ mod docker {
         assert!(
             plan.run
                 .iter()
-                .any(|arg| arg.ends_with("dst=/work/j1/node_modules,readonly")),
+                .any(|arg| arg.ends_with("dst=/work/repo/node_modules,readonly")),
             "{:?}",
             plan.run
         );
@@ -1017,7 +1018,7 @@ mod docker {
         let args = plan
             .exec_args(&cwd, &["cargo".into(), "test".into()], "7")
             .unwrap();
-        assert_eq!(&args[..3], ["exec", "-w", "/work/j1/src"]);
+        assert_eq!(&args[..3], ["exec", "-w", "/work/repo/src"]);
         assert!(
             args.windows(2).any(|w| w == ["-u", "1000:1000"]),
             "{args:?}"
@@ -1102,7 +1103,7 @@ mod docker {
 
     /// Docker with Linux images here? On Linux CI it must be: the tests don't skip there. GitHub's own
     /// variable, not `CI`: ork sets that for every command, and a job's sandbox has no docker.
-    fn engine_ready() -> bool {
+    pub fn engine_ready() -> bool {
         let ready = Command::new("docker")
             .args(["info", "--format", "{{.OSType}}"])
             .output()
@@ -1119,13 +1120,13 @@ mod docker {
         ready
     }
 
-    fn docker(args: &[&str]) -> String {
+    pub fn docker(args: &[&str]) -> String {
         let out = Command::new("docker").args(args).output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
     /// This repo's containers and volumes, by name.
-    fn left(key: &str) -> Vec<String> {
+    pub fn left(key: &str) -> Vec<String> {
         let filter = format!("label=ork.repo={key}");
         let mut names: Vec<String> = Vec::new();
         for listed in [
@@ -1137,7 +1138,7 @@ mod docker {
         names
     }
 
-    fn config(ws_url: &str) -> serde_json::Value {
+    pub fn config(ws_url: &str) -> serde_json::Value {
         json!({
             "servers": { "box": { "url": ws_url } },
             "roles": { "grunt": { "server": "box", "model": "fake-model" } },
