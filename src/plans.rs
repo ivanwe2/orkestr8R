@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
 use crate::jobs::write_atomic;
 use crate::orders::{self, Order, OrderMode};
 use crate::process::CommandPolicy;
+use crate::tools::guard::scope_set;
 
 /// One order of a plan: an order (docs/cli.md) plus its `id` and `needs`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -99,7 +101,13 @@ pub fn validate(
                 o.id
             ));
         }
-        for problem in orders::validate(&o.order, root, policy) {
+        // A file that isn't there yet is fine when an order this one needs may write it.
+        let written_before: Vec<_> = all_needed(plan, o)
+            .iter()
+            .filter_map(|needed| scope_set(&needed.order.write_scope).ok())
+            .collect();
+        let comes_later = |path: &str| written_before.iter().any(|scope| scope.is_match(path));
+        for problem in orders::validate_but(&o.order, root, policy, comes_later) {
             problems.push(format!("{}: {problem}", o.id));
         }
         for cmd in &o.order.checks {
@@ -153,6 +161,51 @@ pub fn validate(
         problems.push("base: head or worktree".to_string());
     }
     problems
+}
+
+/// The keys of `plan` that no field takes, which reading it would drop without a word: an order
+/// with `depends_on` instead of `needs` would run too early.
+pub fn unknown_fields(plan: &Value) -> Vec<String> {
+    let mut unknown = Vec::new();
+    // Only the keys matter here: a value of the wrong type is an error when the plan is read.
+    let _: Result<Plan, _> = serde_ignored::deserialize(plan, |path| {
+        unknown.push(format!("{path}: not a field of a plan"));
+    });
+    // An order is flattened into its plan order, where serde_ignored can't see: its keys alone.
+    for (i, order) in plan["orders"].as_array().into_iter().flatten().enumerate() {
+        let Some(mut fields) = order.as_object().cloned() else {
+            continue;
+        };
+        let id = fields.remove("id");
+        let id = id.as_ref().and_then(Value::as_str).map(str::to_string);
+        for own in ["needs", "verify"] {
+            fields.remove(own);
+        }
+        let _: Result<Order, _> = serde_ignored::deserialize(Value::Object(fields), |path| {
+            unknown.push(format!(
+                "{}: {path}: not a field of an order",
+                id.clone().unwrap_or_else(|| format!("orders[{i}]"))
+            ));
+        });
+    }
+    unknown
+}
+
+/// Every order `order` needs, directly or through others.
+fn all_needed<'a>(plan: &'a Plan, order: &'a PlanOrder) -> Vec<&'a PlanOrder> {
+    let mut found: Vec<&PlanOrder> = Vec::new();
+    let mut next: Vec<&str> = order.needs.iter().map(String::as_str).collect();
+    while let Some(id) = next.pop() {
+        // Seen already, or a cycle back to where it started (a problem of its own).
+        if id == order.id || found.iter().any(|o| o.id == id) {
+            continue;
+        }
+        if let Some(needed) = plan.orders.iter().find(|o| o.id == id) {
+            next.extend(needed.needs.iter().map(String::as_str));
+            found.push(needed);
+        }
+    }
+    found
 }
 
 /// The first cycle in the needs, as its path (`a → b → a`), by depth-first search. `None` when the
@@ -299,6 +352,34 @@ pub fn scopes_may_overlap(a: &[String], b: &[String]) -> bool {
             is_prefix(la, lb) || is_prefix(lb, la)
         })
     })
+}
+
+/// The pairs of `orders` (their positions) whose write scopes may overlap: they never run side by
+/// side.
+pub fn overlaps(orders: &[&PlanOrder]) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    for (i, a) in orders.iter().enumerate() {
+        for (j, b) in orders.iter().enumerate().skip(i + 1) {
+            if scopes_may_overlap(&a.order.write_scope, &b.order.write_scope) {
+                pairs.push((i, j));
+            }
+        }
+    }
+    pairs
+}
+
+/// What's worth knowing about a valid plan before it runs (`ork plan check`, `ork plan draft`).
+pub fn notes(plan: &Plan) -> Vec<String> {
+    let orders = in_order(plan);
+    overlaps(&orders)
+        .into_iter()
+        .map(|(i, j)| {
+            format!(
+                "{} and {} may overlap (write_scope): they won't run side by side",
+                orders[i].id, orders[j].id
+            )
+        })
+        .collect()
 }
 
 /// The chief's moves on a plan (T04), as `ork plan retry`, `drop` and `add` leave them.

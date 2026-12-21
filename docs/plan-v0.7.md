@@ -44,7 +44,7 @@ The same rules as docs/plan-v0.6.md:
 
 ## Progress
 
-- [ ] T01 `ork plan draft`: a model writes the plan · explain
+- [x] T01 `ork plan draft`: a model writes the plan · explain
 - [ ] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
 - [ ] T03 How wide a plan is, and how wide it ran
 - [ ] T04 `ork ask` and the first message use the model's context (#185)
@@ -154,8 +154,8 @@ measure with. For any server, ork needs:
 
 - Runs in the foreground, like `ork run`. Exit 0 with a valid plan; 4 when the model gave up or no
   draft validated (the last one is kept, with its problems).
-- `result.data`: `{ "job", "file", "plan", "notes" }`. `notes` are `ork plan check`'s: scopes that may
-  overlap, and how wide the plan is (T03).
+- `result.data`: `{ "job", "file", "plan", "notes", "problems" }`. `notes` are
+  `ork plan check`'s: scopes that may overlap, and how wide the plan is (T03).
 - For people: each order's id, needs, scope and goal's first line, the notes, then the next command.
 
 ### Config
@@ -213,12 +213,19 @@ measure with. For any server, ork needs:
 3. **`finish`:** a `FinishHandler` (`src/grunt/mod.rs`, as the checks use) takes the last ```` ```json ````
    block of the summary, parses it as a `Plan` and runs `plans::validate`.
    - Problems go back as the finish's result (`Reject`), all at once, and the model fixes them in the
-     same conversation. After three rejections the job is `gave_up`.
-   - A valid plan is written to `.ork/drafts/<job>.json`, or `--out`.
+     same conversation. When the third draft still has some, the job is `gave_up`.
+   - The plan is written to `.ork/drafts/<job>.json`, valid or not; `--out` gets it too.
 4. **A file that doesn't exist yet:** `plans::validate` refuses a `paths` entry that isn't there. It's
    fine when an order it needs, directly or through others, may write it (its scope matches). The v0.6
    dogfood's plan had to leave such a file out.
-5. **Explain:**
+5. **Settled in the build:**
+   - A draft starts from HEAD, as `ork plan run` does, not from uncommitted work: the model reads what
+     the orders will get.
+   - A field nothing reads is a problem in a draft. `depends_on` instead of `needs` would otherwise be
+     dropped without a word, and the order would run too early. `ork plan check` stays as it was.
+   - The report keeps the words around the plan, and `draft: { file, problems }`; the plan is in its
+     file.
+6. **Explain:**
    - why a draft is the same loop with another `FinishHandler` (a trait: the loop knows only accepted
      or rejected);
    - why problems go back into the conversation instead of a new try;

@@ -18,7 +18,7 @@ use crate::orders::{self, JobStatus, Order, OrderMode, Report};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::work;
 
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct RunArgs {
     /// An order file (JSON, see docs/cli.md), or - to read it from stdin; the flags override its
     /// fields
@@ -82,6 +82,9 @@ pub struct RunArgs {
     /// changes, else head
     #[arg(long)]
     pub base: Option<String>,
+    /// `ork plan draft`: the answer is a plan, which that command shows (no summary here).
+    #[arg(skip)]
+    pub draft: bool,
 }
 
 pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
@@ -344,7 +347,9 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     } else {
         result
     };
-    if let Some(report) = &result.report {
+    if let Some(report) = &result.report
+        && !args.draft
+    {
         print_summary(ctx, report, order.mode == OrderMode::Readonly);
     }
     Ok(result)
@@ -452,6 +457,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     if args.readonly {
         order.mode = OrderMode::Readonly;
     }
+    order.draft |= args.draft;
     if let [role] = args.roles.as_slice() {
         order.role = Some(role.clone());
     }

@@ -7,6 +7,7 @@ pub mod agents;
 pub mod checks;
 pub mod cli;
 pub mod config;
+pub mod draft;
 pub mod env;
 pub mod escalation;
 pub mod eval;

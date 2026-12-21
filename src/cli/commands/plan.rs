@@ -25,6 +25,8 @@ pub struct PlanArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum PlanCommand {
+    /// Have a model write the plan: it reads the code and hands in a plan that validates
+    Draft(DraftArgs),
     /// Validate a plan: its orders, what they need, what may not run side by side
     Check(CheckArgs),
     /// Run a plan: its branch, its orders as what they need merges, the merge queue
@@ -47,6 +49,28 @@ pub enum PlanCommand {
     Discard(PlanIdArg),
     /// Every plan, newest first
     List,
+}
+
+#[derive(Debug, Args)]
+pub struct DraftArgs {
+    /// What you want done, as you'd say it: the whole thing, not one order
+    pub goal: String,
+    /// Constraints and conventions, in plain words
+    #[arg(long)]
+    pub context: Option<String>,
+    /// A file to show the model up front, relative to where you are or to the repo root (repeat for
+    /// more)
+    #[arg(long = "path")]
+    pub paths: Vec<String>,
+    /// The role that writes it (default: picked from routing.pool, else grunt)
+    #[arg(long, value_name = "NAME")]
+    pub role: Option<String>,
+    /// The draft's budget in US dollars (paid roles)
+    #[arg(long, value_name = "USD")]
+    pub max_cost: Option<f64>,
+    /// Where the plan goes, relative to where you are (default: .ork/drafts/JOB.json)
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -139,6 +163,7 @@ pub struct CheckArgs {
 
 pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResult> {
     match args.command {
+        PlanCommand::Draft(args) => draft(ctx, args).await,
         PlanCommand::Check(args) => check(ctx, args).await,
         PlanCommand::Run(args) => run_plan(ctx, args).await,
         PlanCommand::Status(args) => status(ctx, args).await,
@@ -185,6 +210,108 @@ fn read_checked(
     Ok(plan)
 }
 
+/// `ork plan draft`: a read-only job whose answer is a plan (src/draft.rs). It runs here, like
+/// `ork run`; the plan it hands in is a file to read, edit and start with `ork plan run`.
+async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResult> {
+    let run_args = super::run::RunArgs {
+        goal: Some(args.goal),
+        context: args.context,
+        paths: args.paths,
+        roles: args.role.into_iter().collect(),
+        max_cost: args.max_cost,
+        readonly: true,
+        // Where a plan starts too, unless it says otherwise: the model reads what its orders get.
+        base: Some("head".into()),
+        draft: true,
+        ..Default::default()
+    };
+    let mut result = super::run::run(ctx, run_args).await?;
+    let Some(report) = &result.report else {
+        return Ok(result);
+    };
+    let root = Git::new(ProcessRunner::new(ctx.env.clone()))
+        .repo_root(&ctx.cwd)
+        .await?;
+    let drafted = report.draft.clone().unwrap_or_default();
+    let text = match &drafted.file {
+        Some(file) => Some(
+            std::fs::read_to_string(root.join(file))
+                .with_context(|| format!("reading the draft, {file}"))?,
+        ),
+        None => None,
+    };
+    // `--out`: the plan goes there as well.
+    let file = match (&args.out, &text) {
+        (Some(out), Some(text)) => {
+            let path = ctx.cwd.join(out);
+            std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+            Some(out.display().to_string())
+        }
+        _ => drafted.file.clone(),
+    };
+    let plan: Option<Plan> = text.as_deref().and_then(|t| serde_json::from_str(t).ok());
+    let passed = result.exit_code == crate::cli::exit::OK;
+    let mut notes = Vec::new();
+
+    ctx.say(&format!("{} · {}", report.status.as_str(), report.job));
+    if !report.summary.is_empty() {
+        ctx.say(&report.summary);
+    }
+    if let Some(reason) = &report.reason {
+        ctx.say(&format!("reason: {reason}"));
+    }
+    if let (Some(plan), true) = (&plan, passed) {
+        for o in plans::in_order(plan) {
+            say_order(ctx, o);
+        }
+        notes = plans::notes(plan);
+        for note in &notes {
+            ctx.say(note);
+        }
+    }
+    for problem in &drafted.problems {
+        ctx.say(&format!("✗ {problem}"));
+    }
+    for question in &report.open_questions {
+        ctx.say(&format!("? {question}"));
+    }
+    match &file {
+        Some(file) if passed => ctx.say(&format!(
+            "next: read {file} against the code, change what's wrong, then ork plan run {file}"
+        )),
+        Some(file) => ctx.say(&format!(
+            "the last draft: {file} · once it's fixed: ork plan check {file}"
+        )),
+        None => ctx.say(&format!(
+            "no draft · ork logs {} says how it went",
+            report.job
+        )),
+    }
+
+    result.data = Some(json!({
+        "job": report.job,
+        "file": file,
+        // As it was written, not as it was read: with the fields it left out left out.
+        "plan": text.as_deref().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()),
+        "notes": notes,
+        "problems": drafted.problems,
+    }));
+    Ok(result)
+}
+
+/// One order of a draft, for people: its id, what it needs, what it may change, its goal's start.
+fn say_order(ctx: &CliContext, o: &PlanOrder) {
+    let needs = if o.needs.is_empty() {
+        String::new()
+    } else {
+        format!(" · needs {}", o.needs.join(", "))
+    };
+    ctx.say(&format!("{}{needs}", o.id));
+    let goal = o.order.goal.trim().lines().next().unwrap_or_default();
+    ctx.say(&format!("  {}", crate::text::ellipsize(goal, 100)));
+    ctx.say(&format!("  changes {}", o.order.write_scope.join(", ")));
+}
+
 async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResult> {
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
     let root = git.repo_root(&ctx.cwd).await?;
@@ -193,24 +320,19 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
     let plan = read_checked(ctx, &args.file, &root, config)?;
 
     let orders = plans::in_order(&plan);
-    let mut may_overlap: Vec<Vec<String>> = vec![Vec::new(); orders.len()];
     for o in &orders {
         ctx.say(&o.id);
         if !o.needs.is_empty() {
             ctx.say(&format!("  needs {}", o.needs.join(", ")));
         }
     }
-    for (i, a) in orders.iter().enumerate() {
-        for (j, b) in orders.iter().enumerate().skip(i + 1) {
-            if plans::scopes_may_overlap(&a.order.write_scope, &b.order.write_scope) {
-                ctx.say(&format!(
-                    "{} and {} may overlap (write_scope): they won't run side by side",
-                    a.id, b.id
-                ));
-                may_overlap[i].push(b.id.clone());
-                may_overlap[j].push(a.id.clone());
-            }
-        }
+    for note in plans::notes(&plan) {
+        ctx.say(&note);
+    }
+    let mut may_overlap: Vec<Vec<String>> = vec![Vec::new(); orders.len()];
+    for (i, j) in plans::overlaps(&orders) {
+        may_overlap[i].push(orders[j].id.clone());
+        may_overlap[j].push(orders[i].id.clone());
     }
 
     let data = json!({

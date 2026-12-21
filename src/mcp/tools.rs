@@ -512,27 +512,13 @@ impl OrkServer {
         };
         let stdin = serde_json::to_string(&order).unwrap_or_default();
         let run_args = run::RunArgs {
+            // It carries the rest: the goal, the limits, `escalate`.
             order: Some(PathBuf::from("-")),
-            goal: None,
-            context: None,
-            paths: Vec::new(),
-            scope: Vec::new(),
-            checks: Vec::new(),
-            readonly: false,
             roles: args.role.into_iter().chain(args.roles).collect(),
-            kind: None,
-            max_turns: None,
-            max_repairs: None,
-            max_minutes: None,
-            max_tokens: None,
-            max_cost: None,
-            // The order carries it.
-            escalate: false,
             // A tool call never waits for a job: ork_wait does, in short steps.
             detach: true,
-            wait: false,
-            timeout: None,
             base: args.base,
+            ..Default::default()
         };
         let ctx = self.context(Some(&stdin));
         settle(&ctx, run::run(&ctx, run_args)).await

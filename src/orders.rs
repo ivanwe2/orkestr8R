@@ -62,6 +62,10 @@ pub struct Order {
     /// `false` for an order nobody will be there to answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<bool>,
+    /// A read-only order whose answer is a plan (`ork plan draft`, v0.7): `finish` is accepted when
+    /// the plan in its summary validates.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
 }
 
 /// The kinds of order the chief can name (`--kind`): the scoreboard compares models per kind.
@@ -128,6 +132,17 @@ impl JobStatus {
 /// Every problem with `order`, at once (the chief fixes them all in one go). `root` is the repo
 /// root its paths are relative to; `policy` is the command allow-list its checks must pass.
 pub fn validate(order: &Order, root: &Path, policy: &CommandPolicy) -> Vec<String> {
+    validate_but(order, root, policy, |_| false)
+}
+
+/// [`validate`], where a file in `paths` that isn't there yet is fine when `comes_later` says so (in a
+/// plan: an order it needs may write it).
+pub fn validate_but(
+    order: &Order,
+    root: &Path,
+    policy: &CommandPolicy,
+    comes_later: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut problems = Vec::new();
     if order.goal.trim().is_empty() {
         problems.push("goal: required".to_string());
@@ -145,6 +160,12 @@ pub fn validate(order: &Order, root: &Path, policy: &CommandPolicy) -> Vec<Strin
                     .to_string(),
             );
         }
+    }
+    if order.draft && (order.mode != OrderMode::Readonly || !order.checks.is_empty()) {
+        problems.push(
+            "draft: a draft only reads, and its plan is its check (mode: readonly, no checks)"
+                .to_string(),
+        );
     }
     if order.max_tokens == Some(0) {
         problems.push("max_tokens: must be more than 0".to_string());
@@ -168,7 +189,7 @@ pub fn validate(order: &Order, root: &Path, policy: &CommandPolicy) -> Vec<Strin
         }
     }
     for path in &order.paths {
-        if !root.join(path).is_file() {
+        if !root.join(path).is_file() && !comes_later(path) {
             problems.push(format!(
                 "paths: {path} not found (paths are relative to the repo root)"
             ));
@@ -253,4 +274,7 @@ pub struct Report {
     /// What a verifier made of it (`ork verify`, or a plan's `verify`; v0.6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<crate::verify::Verification>,
+    /// A draft job (`ork plan draft`, v0.7): the plan it handed in, and what's wrong with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<crate::draft::Draft>,
 }

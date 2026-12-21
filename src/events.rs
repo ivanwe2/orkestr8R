@@ -138,6 +138,14 @@ pub enum OrkEvent {
     Asked {
         question: String,
     },
+    /// A draft job handed in a plan (`ork plan draft`, v0.7): accepted, or sent back with these
+    /// problems.
+    Draft {
+        job: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        problems: Vec<String>,
+    },
     /// A plan started (v0.6): its orders, the branch they're merged into, what it starts from.
     Plan {
         plan: String,
@@ -482,6 +490,11 @@ impl EventSink for HumanSink {
                 format!("  setup ✗ {cmd}  exit {exit}  {seconds:.1}s")
             }),
             OrkEvent::Asked { question } => Some(format!("  asks: {question}")),
+            OrkEvent::Draft { ok, problems, .. } => Some(if *ok {
+                "  draft ✓ the plan validates".to_string()
+            } else {
+                format!("  draft ✗ {}", problems.join("; "))
+            }),
             OrkEvent::Verify {
                 job,
                 verifier,
