@@ -45,7 +45,7 @@ The same rules as docs/plan-v0.6.md:
 ## Progress
 
 - [x] T01 `ork plan draft`: a model writes the plan · explain
-- [ ] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
+- [x] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
 - [ ] T03 How wide a plan is, and how wide it ran
 - [x] T04 `ork ask` and the first message use the model's context (#185)
 - [ ] T05 The warm build cache · explain
@@ -250,7 +250,9 @@ measure with. For any server, ork needs:
 
 **Details**
 - `ork_plan_draft { goal, context?, paths?, role?, max_cost? }`: a task (MCP Tasks, as `ork_plan`), or
-  the job's id at once. Its result has the file and the plan.
+  the job's id at once. Its report has the file, not the plan: the chief reads the file to edit it, and
+  would otherwise read the plan twice.
+- It's `ork plan draft --detach`, new here: the tool stays an adapter, and a person gets it too.
 - `ork_plan { plan }` or `{ file }`, exactly one. `file` is relative to the repo root and must be
   inside it.
 - The descriptions say: read the draft against the code, edit the file, then run it.

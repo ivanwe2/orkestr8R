@@ -69,8 +69,12 @@ pub struct DraftArgs {
     #[arg(long, value_name = "USD")]
     pub max_cost: Option<f64>,
     /// Where the plan goes, relative to where you are (default: .ork/drafts/JOB.json)
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "detach")]
     pub out: Option<PathBuf>,
+    /// Write it in the background: print the job id and return at once (ork wait JOB: its report
+    /// names the plan's file)
+    #[arg(long)]
+    pub detach: bool,
 }
 
 #[derive(Debug, Args)]
@@ -212,7 +216,7 @@ fn read_checked(
 
 /// `ork plan draft`: a read-only job whose answer is a plan (src/draft.rs). It runs here, like
 /// `ork run`; the plan it hands in is a file to read, edit and start with `ork plan run`.
-async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResult> {
+pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResult> {
     let run_args = super::run::RunArgs {
         goal: Some(args.goal),
         context: args.context,
@@ -223,11 +227,12 @@ async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResul
         // Where a plan starts too, unless it says otherwise: the model reads what its orders get.
         base: Some("head".into()),
         draft: true,
+        detach: args.detach,
         ..Default::default()
     };
     let mut result = super::run::run(ctx, run_args).await?;
     let Some(report) = &result.report else {
-        return Ok(result);
+        return Ok(result); // in the background
     };
     let root = Git::new(ProcessRunner::new(ctx.env.clone()))
         .repo_root(&ctx.cwd)

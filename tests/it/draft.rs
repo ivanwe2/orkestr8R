@@ -226,6 +226,29 @@ async fn out_puts_the_plan_where_you_say() {
     assert_eq!(written, good_plan());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn in_the_background_the_job_says_where_the_plan_is() {
+    let (ws, _server) = drafting(hands_in(&good_plan())).await;
+
+    let (code, events, stderr) = draft(&ws, &["--detach"]).await;
+    let started = events.last().unwrap();
+    assert_eq!(code, 0, "{started:#}\n{stderr}");
+    assert_eq!(started["status"], "queued");
+    let job = started["job"].as_str().unwrap();
+
+    let args = ["wait", job, "--timeout", "60"];
+    let waited = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    assert_eq!(waited.code, 0, "{}{}", waited.stdout, waited.stderr);
+    let status = run_cli(&["status", job], &ws.repo, ws.env.clone()).await;
+    let file = format!(".ork/drafts/{job}.json");
+    assert!(
+        status.stdout.contains(&format!("draft: {file}")),
+        "{}",
+        status.stdout
+    );
+    assert!(ws.repo.join(file).is_file());
+}
+
 #[test]
 fn the_plan_is_found_in_a_summary_with_or_without_its_fence() {
     let plan = "{\n  \"orders\": []\n}";

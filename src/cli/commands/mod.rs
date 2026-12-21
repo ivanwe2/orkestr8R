@@ -37,10 +37,19 @@ pub fn load_config(ctx: &CliContext) -> anyhow::Result<LoadedConfig> {
     Ok(loaded)
 }
 
+/// Whether `path` is a Windows network path (`\\server\share\x`), judged by its text: only asking
+/// whether it exists connects to that server, and signs in to it. An agent's paths come here too.
+pub fn on_another_machine(path: &str) -> bool {
+    cfg!(windows) && path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\'])
+}
+
 /// A file path someone typed, relative to where they are (`cwd`), as a path relative to the repo
 /// root with `/` (what orders store). `None` when it isn't a file under `cwd`, or isn't inside the
 /// repo: the caller then takes it as relative to the root already.
 pub fn repo_relative(path: &str, cwd: &std::path::Path, root: &std::path::Path) -> Option<String> {
+    if on_another_machine(path) {
+        return None;
+    }
     let file = dunce::canonicalize(cwd.join(path)).ok()?;
     if !file.is_file() {
         return None;

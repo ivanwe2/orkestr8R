@@ -1,5 +1,6 @@
-//! `ork mcp` (v0.3 T01): the ten tools (`ork_plan`, `ork_plan_act`, `ork_answer` and `ork_verify` since v0.6), driven by rmcp's own client, in process over a pipe, and
-//! once through the real binary over stdio.
+//! `ork mcp` (v0.3 T01): the eleven tools (`ork_plan`, `ork_plan_act`, `ork_answer` and `ork_verify`
+//! since v0.6, `ork_plan_draft` since v0.7), driven by rmcp's own client, in process over a pipe, and once
+//! through the real binary over stdio.
 
 use std::time::Duration;
 
@@ -89,7 +90,7 @@ async fn wait_for(client: &Client, job: &str) -> Value {
 }
 
 #[tokio::test]
-async fn tools_list_has_the_ten_tools() {
+async fn tools_list_has_the_eleven_tools() {
     let server = FakeModelServer::start(Script::new()).await;
     let ws = workspace(&server);
     let client = connect(&ws).await;
@@ -108,6 +109,7 @@ async fn tools_list_has_the_ten_tools() {
             "ork_discard",
             "ork_plan",
             "ork_plan_act",
+            "ork_plan_draft",
             "ork_result",
             "ork_verify",
             "ork_wait"
@@ -259,7 +261,7 @@ async fn ork_mcp_speaks_mcp_on_stdio() {
     let client = ().serve(transport).await.expect("the handshake");
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
     let info = client.peer_info().expect("the server's info");
     assert_eq!(
         info.server_info.as_ref().map(|server| server.name.as_str()),
@@ -546,4 +548,160 @@ async fn with_tasks_a_plan_is_a_task_that_completes_when_it_is_done() {
     let result: CallToolResult = serde_json::from_value(Value::Object(result)).unwrap();
     let content = result.structured_content.expect("structured content");
     assert_eq!(content["status"], "done", "{content}");
+}
+
+// --- Drafts (v0.7 T02) ---------------------------------------------------------------------------
+
+/// A draft job's one reply: `plan` in a JSON block at the end of `finish`'s summary.
+fn hands_in(plan: &Value) -> Script {
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": format!("Two orders.\n```json\n{plan:#}\n```") }),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drafted_plan_runs_from_its_file() {
+    let script = hands_in(&two_orders()).then(adds_sum()).then(writes_b());
+    let server = FakeModelServer::start(script).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    // The job's id at once; its report says where the plan is.
+    let (error, started) = call(
+        &client,
+        "ork_plan_draft",
+        json!({ "goal": "Add Sum, and b" }),
+    )
+    .await;
+    assert!(!error, "{started}");
+    assert_eq!(started["status"], "queued", "{started}");
+    let drafted = wait_for(&client, started["job"].as_str().unwrap()).await;
+    assert_eq!(drafted["status"], "passed", "{drafted}");
+    let file = drafted["report"]["draft"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&written).unwrap(),
+        two_orders()
+    );
+
+    let (error, started) = call(&client, "ork_plan", json!({ "file": file })).await;
+    assert!(!error, "{started}");
+    let id = started["data"]["plan"]["id"].as_str().unwrap().to_string();
+    let waited = wait_plan(&client, &id).await;
+    assert_eq!(waited["status"], "done", "{waited}");
+}
+
+#[tokio::test]
+async fn ork_plan_takes_one_plan_from_inside_the_repo() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let plan = two_orders();
+    std::fs::write(ws.dir().join("outside.json"), plan.to_string()).unwrap();
+    let outside = ws.dir().join("outside.json").display().to_string();
+
+    for (args, says) in [
+        (json!({}), "give one of"),
+        (json!({ "plan": plan, "file": "plan.json" }), "give one of"),
+        (
+            json!({ "file": "../outside.json" }),
+            "outside the repository",
+        ),
+        (json!({ "file": outside }), "outside the repository"),
+        (json!({ "file": ".git/config" }), "off limits"),
+        (json!({ "file": "gone.json" }), "can't read the plan"),
+    ] {
+        let (error, result) = call(&client, "ork_plan", args.clone()).await;
+        assert!(error, "{args}: {result}");
+        let message = result["error"].as_str().unwrap();
+        assert!(message.contains(says), "{args}: {message}");
+    }
+    assert!(!ws.repo.join(".ork/plans").exists(), "nothing started");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_tasks_a_draft_is_a_task_that_completes_with_its_report() {
+    use rmcp::model::{CallToolResponse, CallToolResult, TaskPayload};
+    let server = FakeModelServer::start(hands_in(&two_orders())).await;
+    let ws = workspace(&server);
+    let client = connect_with_tasks(&ws).await;
+
+    let args = json!({ "goal": "Add Sum, and b" });
+    let params = CallToolRequestParams::new("ork_plan_draft")
+        .with_arguments(args.as_object().unwrap().clone());
+    let created = match client.call_tool_once(params).await.expect("a response") {
+        CallToolResponse::Task(created) => created,
+        other => panic!("expected a task, got {other:?}"),
+    };
+    let task = settled(&client, &created.task.task_id, 60).await;
+
+    let TaskPayload::Completed { result } = task.payload else {
+        panic!("expected a completed task, got {:?}", task.payload);
+    };
+    let result: CallToolResult = serde_json::from_value(Value::Object(result)).unwrap();
+    let content = result.structured_content.expect("structured content");
+    let file = content["report"]["draft"]["file"].as_str().unwrap();
+    assert!(ws.repo.join(file).is_file(), "{content}");
+}
+
+#[tokio::test]
+async fn a_plan_file_your_config_calls_secret_is_refused() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+        "secrets": { "deny": ["private/**"] },
+    }));
+    ws.write("private/plan.json", &two_orders().to_string());
+    let client = connect(&ws).await;
+
+    let args = json!({ "file": "private/plan.json" });
+    let (error, result) = call(&client, "ork_plan", args).await;
+
+    assert!(error, "{result}");
+    let message = result["error"].as_str().unwrap();
+    assert!(message.contains("is a secret file"), "{message}");
+}
+
+/// Only asking Windows whether such a path exists would connect to the server and sign in to it.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_path_on_another_machine_is_refused_by_its_text() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    for path in [r"\\server\share\x", "//server/share/x", r"\/server\share\x"] {
+        assert!(orkestr8r::cli::commands::on_another_machine(path), "{path}");
+        for (tool, args) in [
+            ("ork_plan", json!({ "file": path })),
+            ("ork_plan_draft", json!({ "goal": "x", "paths": [path] })),
+            ("ork_ask", json!({ "question": "x", "paths": [path] })),
+        ] {
+            let started = std::time::Instant::now();
+            let (error, result) = call(&client, tool, args).await;
+            assert!(error, "{tool} {path}: {result}");
+            let message = result["error"].as_str().unwrap();
+            assert!(
+                message.contains("outside the repository")
+                    || message.contains("on another machine"),
+                "{tool} {path}: {message}"
+            );
+            // A look-up of a server that isn't there takes seconds.
+            assert!(started.elapsed() < Duration::from_secs(5), "{tool} {path}");
+        }
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_local_path_isnt_on_another_machine() {
+    for path in ["src/a.rs", "../a.rs", "/tmp/a.rs", r"C:\repo\a.rs", "", "/"] {
+        assert!(
+            !orkestr8r::cli::commands::on_another_machine(path),
+            "{path}"
+        );
+    }
 }

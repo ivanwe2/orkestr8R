@@ -1,7 +1,8 @@
-//! The ten tools. Each one builds the arguments of an ork command and calls the command's own
+//! The eleven tools. Each one builds the arguments of an ork command and calls the command's own
 //! function, in a context that captures its output; the command's `result` is the tool's result.
 //! A plan (v0.6) goes in with `ork_plan`; `ork_wait`, `ork_result`, `ork_apply` and `ork_discard`
 //! take its id (`p-…`) as well as a job's, and `ork_plan_act` makes the chief's moves on it.
+//! `ork_plan_draft` (v0.7) has a model write the plan, as a file that `ork_plan` takes.
 //!
 //! `#[tool_router]` collects the `#[tool]` methods of the impl block into a router: their names,
 //! their doc comments as descriptions, and the JSON Schema of their `Parameters<T>`, which
@@ -16,6 +17,7 @@
 
 use std::path::PathBuf;
 
+use anyhow::Context;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -36,6 +38,8 @@ use crate::cli::commands::{ask, follow, jobs, plan, run, verify};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::env::Env;
 use crate::orders::{Order, OrderMode};
+use crate::secrets::Secrets;
+use crate::tools::PathGuard;
 
 /// Codex gives a tool call 60 s by default: a wait returns well before that.
 const MAX_WAIT_S: u64 = 50;
@@ -44,7 +48,7 @@ const DEFAULT_DIFF_LINES: usize = 300;
 /// How often a client should poll a task: a job takes minutes.
 const TASK_POLL_MS: u64 = 5_000;
 
-const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Several orders that land together, or one that needs another: ork_plan. Run `ork guide` for when to delegate and how to write an order.";
+const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Several orders that land together, or one that needs another: ork_plan (ork_plan_draft has a model write it). Run `ork guide` for when to delegate and how to write an order.";
 
 /// The server: where it was started (the agent's project) and how to start a command there.
 #[derive(Clone)]
@@ -142,8 +146,26 @@ pub struct DelegateArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlanArgs {
     /// The plan: { "name", "checks" (run after each merge), "base", "orders": [ an order's fields
-    /// plus "id" and "needs" (ids that must be merged first) ] }. `ork guide` says how.
-    pub plan: Value,
+    /// plus "id" and "needs" (ids that must be merged first) ] }. `ork guide` says how. Or `file`.
+    pub plan: Option<Value>,
+    /// Instead of `plan`: a file in the repo that has it, relative to its root (a draft's, once
+    /// you've read and edited it)
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlanDraftArgs {
+    /// The whole thing you want done, as you'd say it: the model splits it into orders
+    pub goal: String,
+    /// Constraints and conventions, in plain words
+    pub context: Option<String>,
+    /// Files to show the model up front
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The role that writes it (default: picked from routing.pool)
+    pub role: Option<String>,
+    /// The draft's budget in US dollars (paid roles)
+    pub max_cost: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -390,6 +412,14 @@ impl OrkServer {
         tool_result(self.start_plan(args).await)
     }
 
+    /// Have a model write the plan: it reads the code, splits the goal into orders and hands in a
+    /// plan that validates. Returns the job id; ork_wait it, and its report's draft.file is the
+    /// plan. Nothing runs yet: read it against the code, edit the file, then ork_plan with `file`.
+    #[tool]
+    async fn ork_plan_draft(&self, Parameters(args): Parameters<PlanDraftArgs>) -> CallToolResult {
+        tool_result(self.draft_plan(args).await)
+    }
+
     /// Your moves on a plan that waits: retry a held order (with context, a role, needs), drop an
     /// order and what needs it, add an order (a fix), or cancel the plan.
     #[tool]
@@ -524,13 +554,13 @@ impl OrkServer {
         settle(&ctx, run::run(&ctx, run_args)).await
     }
 
-    /// With MCP Tasks: the job is submitted as usual, and the answer is a task that watches it. The
+    /// With MCP Tasks: a job is submitted as usual (`started`: an order's, a comparison's or a
+    /// draft's), and the answer is a task that watches it. The
     /// task completes with `ork wait`'s result whatever the job's status (the agent reads the
     /// report), follows an escalation to the last rung, and `tasks/cancel` runs `ork cancel`. A
     /// comparison is one task, done when every sibling has ended. TTL: none (rmcp's default of 5
     /// minutes would fail most real jobs).
-    async fn delegate_as_task(&self, args: DelegateArgs) -> CallToolResponse {
-        let started = self.delegate(args).await;
+    fn jobs_as_task(&self, started: CommandResult) -> CallToolResponse {
         if started.status == "error" {
             return tool_result(started).into();
         }
@@ -563,16 +593,49 @@ impl OrkServer {
 }
 
 impl OrkServer {
-    /// `ork plan run - --detach` with the plan.
+    /// `ork plan run --detach` with the plan, or the file that has it.
     async fn start_plan(&self, args: PlanArgs) -> CommandResult {
-        let stdin = args.plan.to_string();
-        let run_args = plan::RunArgs {
-            file: Some(PathBuf::from("-")),
+        let stdin = args.plan.as_ref().map(Value::to_string);
+        let ctx = self.context(stdin.as_deref());
+        settle(&ctx, async {
+            let file = match (&args.plan, &args.file) {
+                (Some(_), None) => PathBuf::from("-"),
+                (None, Some(file)) => self.plan_file(file)?,
+                _ => anyhow::bail!("give one of plan (the JSON) and file (a path in the repo)"),
+            };
+            let run_args = plan::RunArgs {
+                file: Some(file),
+                detach: true,
+                resume: None,
+            };
+            plan::run_plan(&ctx, run_args).await
+        })
+        .await
+    }
+
+    /// `file` in the repo. The guard that a job's tools go through judges it: the agent may be held
+    /// to its project, and this tool shouldn't read elsewhere for it.
+    fn plan_file(&self, file: &str) -> anyhow::Result<PathBuf> {
+        let root = crate::config::repo_root(&self.cwd).context("not in a git repository")?;
+        let rules = crate::config::load(&self.cwd, &self.env)?.config.secrets;
+        PathGuard::new(&root, &[], Secrets::new(&rules.deny, &rules.allow)?)?
+            .resolve(file, false)
+            .map_err(anyhow::Error::msg)
+    }
+
+    /// `ork plan draft --detach`.
+    async fn draft_plan(&self, args: PlanDraftArgs) -> CommandResult {
+        let draft_args = plan::DraftArgs {
+            goal: args.goal,
+            context: args.context,
+            paths: args.paths,
+            role: args.role,
+            max_cost: args.max_cost,
+            out: None,
             detach: true,
-            resume: None,
         };
-        let ctx = self.context(Some(&stdin));
-        settle(&ctx, plan::run_plan(&ctx, run_args)).await
+        let ctx = self.context(None);
+        settle(&ctx, plan::draft(&ctx, draft_args)).await
     }
 
     /// With MCP Tasks, as `ork_delegate`: the plan starts as usual, and the task completes with
@@ -692,8 +755,8 @@ impl ServerHandler for OrkServer {
         .with_instructions(INSTRUCTIONS)
     }
 
-    /// `ork_delegate` and `ork_plan` from a client that supports MCP Tasks become tasks; every other
-    /// call goes to the router as before.
+    /// From a client that supports MCP Tasks, the calls that start work become tasks; every other call
+    /// goes to the router as before.
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
@@ -706,7 +769,13 @@ impl ServerHandler for OrkServer {
             let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
             let args: DelegateArgs = serde_json::from_value(arguments)
                 .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
-            return Ok(self.delegate_as_task(args).await);
+            return Ok(self.jobs_as_task(self.delegate(args).await));
+        }
+        if request.name == "ork_plan_draft" && tasks {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: PlanDraftArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.jobs_as_task(self.draft_plan(args).await));
         }
         if request.name == "ork_verify" && tasks {
             let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
