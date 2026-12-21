@@ -340,7 +340,7 @@ this repo from each start (2026-12-22, docker on Ivan's laptop, one build at a t
      dependencies (`*.lock`, `*-lock.json`, `Cargo.toml`, `rust-toolchain*`…). The same key is reused.
    - One build per key: a file lock, and other jobs wait for it.
    - A warm command that fails is a warning (`warm_failed`), and the job starts cold. It isn't tried
-     again from the same commit.
+     again from the same commit for an hour.
 2. **The layer:** each container's build cache is an overlayfs volume: the seed read-only underneath, a
    volume of the job's own on top. So is the base run's, and a plan's.
 3. **Never stale:** before the first command, every file in the worktree is dated later than anything

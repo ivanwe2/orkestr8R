@@ -254,6 +254,21 @@ async fn a_plans_checks_and_a_base_run_start_on_the_seed_too() {
 }
 
 #[tokio::test]
+async fn a_read_only_job_doesnt_wait_for_a_build() {
+    if !engine_ready() {
+        return;
+    }
+    let (ws, _server) = warmed(&[WARM], 1).await;
+    let args = ["run", "--readonly", "--goal", "Look", "--json"];
+
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let events = json_lines(&out.stdout);
+    assert_eq!(out.code, 0, "{events:#?}");
+    assert_eq!(warm(&events), Vec::<&str>::new());
+}
+
+#[tokio::test]
 async fn a_cache_whose_volume_was_pruned_is_built_again() {
     if !engine_ready() {
         return;

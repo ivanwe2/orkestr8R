@@ -651,7 +651,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     - A job's files are dated newer than all of it, so a build tool rebuilds your own code and takes
       only the dependencies from it (#83).
     - If it can't be built, or the engine can't mount it (as an overlayfs volume), the job starts cold
-      with a `warm_failed` warning. A failed build is tried again once your HEAD moves.
+      with a `warm_failed` warning. A failed build is tried again after an hour, or once your
+      HEAD moves. A read-only job, which runs nothing, doesn't wait for one.
     - `ork doctor` shows it. It's the volume `ork-<repo>-seed-<key>-target`; taking `warm` out of the
       config removes it at the next job's start, but deleting the repo doesn't.
   - The build cache: with `CARGO_TARGET_DIR` set (an absolute path), each worktree's commands

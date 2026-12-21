@@ -22,7 +22,7 @@ use crate::env::Env;
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
-use crate::orders::{JobStatus, Report};
+use crate::orders::{JobStatus, OrderMode, Report};
 use crate::process::CommandPolicy;
 use crate::process::detach::{self, Detached};
 use crate::queue::{self, Queue};
@@ -159,8 +159,12 @@ async fn prepare(
     }
     // The warm build cache, before the job's first container: built here when it's the first job to
     // need it, waited for when another builds it. No slot is held meanwhile.
-    let job_dir = store.paths(id).dir;
-    crate::warm::ensure(config, env, store.root(), &job_dir, events, token).await?;
+    // Not for a job that runs nothing: a read-only one with no checks.
+    let order = store.load_order(id)?;
+    if order.mode == OrderMode::Write || !order.checks.is_empty() {
+        let job_dir = store.paths(id).dir;
+        crate::warm::ensure(config, env, store.root(), &job_dir, events, token).await?;
+    }
     if wanted.setup.is_empty() {
         return Ok(());
     }

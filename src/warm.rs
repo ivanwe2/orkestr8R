@@ -46,6 +46,9 @@ const LAYOUT: &str = "1";
 /// How often a job looks whether the seed another one builds is there.
 const LOOK: Duration = Duration::from_millis(500);
 
+/// How long a build that failed isn't tried again from the same commit: it may have been the network.
+const FAILED_FOR: chrono::Duration = chrono::Duration::hours(1);
+
 /// A seed, as a container starts on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seed {
@@ -66,7 +69,7 @@ pub struct Record {
     pub size_mb: u64,
     #[serde(default)]
     pub clock: u64,
-    /// Why it couldn't be built. It's tried again once your HEAD has moved.
+    /// Why it couldn't be built. It's tried again once your HEAD has moved, or after an hour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
 }
@@ -205,14 +208,16 @@ async fn get(
     let file = record_file(root, &job);
     if let Some(record) = read(&file) {
         match (&record.failed, record.seed()) {
-            (Some(why), _) if record.commit == head => {
+            (Some(why), _)
+                if record.commit == head && Utc::now() - record.built_at < FAILED_FOR =>
+            {
                 anyhow::bail!("it couldn't be built from this commit: {why}")
             }
             (None, Some(seed)) if crate::sandbox::container::has_seed(config, env, root, &job) => {
                 say("reused");
                 return Ok(seed);
             }
-            // Its volume is gone (`docker volume prune`), or HEAD has moved since it failed.
+            // Its volume is gone (`docker volume prune`), or it failed a while or a commit ago.
             _ => {}
         }
     }

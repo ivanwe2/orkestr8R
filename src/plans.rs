@@ -670,7 +670,14 @@ pub fn width(intervals: &[(DateTime<Utc>, DateTime<Utc>)]) -> PlanWidth {
         })
         .map(|pair| seconds(pair[0], pair[1]))
         .sum();
-    let of_wall = |s: f64| if wall_s > 0.0 { s / wall_s } else { 0.0 };
+    // (An empty sum is -0.0, which would be shown as "-0%".)
+    let of_wall = |s: f64| {
+        if s > 0.0 && wall_s > 0.0 {
+            s / wall_s
+        } else {
+            0.0
+        }
+    };
     PlanWidth {
         wall_s,
         job_s,
