@@ -1,0 +1,219 @@
+//! The scheduler's `ready`: which pending orders may start now, given what has merged and
+//! which scopes are busy. Pure: plans and states are built from JSON, no files, git or server.
+
+use orkestr8r::plans::{OrderStatus, Plan, PlanState, Request, with_dependents, with_requests};
+use orkestr8r::scheduler::ready;
+use serde_json::{Value, json};
+
+/// A plan from its orders array: each `{ "id", "goal", "needs", "write_scope" }`.
+fn plan(orders: Value) -> Plan {
+    serde_json::from_value(json!({ "orders": orders })).unwrap()
+}
+
+/// A plan state from `(id, status)` pairs, in the plan's order.
+fn state(orders: &[(&str, &str)]) -> PlanState {
+    serde_json::from_value(json!({
+        "id": "p-test",
+        "status": "running",
+        "branch": "ork/p-test",
+        "base": "head",
+        "base_sha": "abc123",
+        "orders": orders
+            .iter()
+            .map(|(id, status)| json!({ "id": id, "status": status }))
+            .collect::<Vec<_>>(),
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
+}
+
+fn ready_ids<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a str> {
+    ready(plan, state)
+        .iter()
+        .map(|o| o.id.as_str())
+        .collect::<Vec<_>>()
+}
+
+#[test]
+fn pending_orders_with_no_needs_and_disjoint_scopes_all_come_back_in_plan_order() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/b.rs"] },
+        { "id": "c", "goal": "g", "needs": [], "write_scope": ["docs/c.md"] },
+    ]));
+    let state = state(&[("a", "pending"), ("b", "pending"), ("c", "pending")]);
+
+    assert_eq!(ready_ids(&plan, &state), ["a", "b", "c"]);
+}
+
+#[test]
+fn an_order_whose_need_is_not_merged_does_not_come_back_until_it_is() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": ["a"], "write_scope": ["src/b.rs"] },
+    ]));
+
+    let pending = state(&[("a", "pending"), ("b", "pending")]);
+    assert_eq!(ready_ids(&plan, &pending), ["a"]);
+
+    let merged = state(&[("a", "merged"), ("b", "pending")]);
+    assert_eq!(ready_ids(&plan, &merged), ["b"]);
+}
+
+#[test]
+fn of_two_pending_orders_whose_scopes_may_overlap_only_the_first_comes_back() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/**"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+    ]));
+    let state = state(&[("a", "pending"), ("b", "pending")]);
+
+    assert_eq!(ready_ids(&plan, &state), ["a"]);
+}
+
+#[test]
+fn a_busy_order_keeps_an_overlapping_pending_order_out() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/**"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+    ]));
+
+    for busy in ["running", "waiting", "verifying", "merging"] {
+        let state = state(&[("a", busy), ("b", "pending")]);
+        assert_eq!(ready_ids(&plan, &state), Vec::<&str>::new(), "{busy}");
+    }
+}
+
+#[test]
+fn held_dropped_and_merged_orders_never_come_back() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+    ]));
+
+    for status in ["held", "dropped", "merged"] {
+        let state = state(&[("a", status)]);
+        assert_eq!(ready_ids(&plan, &state), Vec::<&str>::new(), "{status}");
+    }
+}
+
+/// A chain `a ← b ← c` (c needs b, b needs a) and an unrelated `x`.
+fn chain_plan() -> Plan {
+    plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": ["a"], "write_scope": ["src/b.rs"] },
+        { "id": "c", "goal": "g", "needs": ["b"], "write_scope": ["src/c.rs"] },
+        { "id": "x", "goal": "g", "needs": [], "write_scope": ["docs/x.md"] },
+    ]))
+}
+
+#[test]
+fn dependents_are_the_order_itself_then_what_needs_it_directly_or_through_others() {
+    let plan = chain_plan();
+
+    assert_eq!(with_dependents(&plan, "a"), ["a", "b", "c"]);
+    assert_eq!(with_dependents(&plan, "b"), ["b", "c"]);
+    assert_eq!(with_dependents(&plan, "c"), ["c"]);
+    // Unrelated orders are left out.
+    assert_eq!(with_dependents(&plan, "x"), ["x"]);
+}
+
+#[test]
+fn retry_puts_a_held_order_back_to_pending_appends_its_needs_and_replaces_its_role() {
+    let mut plan = chain_plan();
+    let mut state = state(&[("a", "held"), ("b", "pending"), ("c", "pending")]);
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![Request::Retry {
+            order: "a".into(),
+            role: Some("merc".into()),
+            context: None,
+            needs: vec!["fix".into()],
+        }],
+    );
+
+    assert_eq!(state.order("a").unwrap().status, OrderStatus::Pending);
+    assert_eq!(plan.orders[0].order.role.as_deref(), Some("merc"));
+    assert_eq!(plan.orders[0].needs, ["fix"]);
+    // The others are untouched.
+    assert_eq!(state.order("b").unwrap().status, OrderStatus::Pending);
+    assert_eq!(plan.orders[1].order.role, None);
+    assert_eq!(plan.orders[1].needs, ["a"]);
+    assert_eq!(plan.orders[3].needs, Vec::<String>::new());
+}
+
+#[test]
+fn drop_marks_the_order_and_everything_that_needs_it_dropped_but_leaves_a_merged_one() {
+    let mut plan = chain_plan();
+    let mut state = state(&[
+        ("a", "merged"),
+        ("b", "running"),
+        ("c", "pending"),
+        ("x", "ready"),
+    ]);
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![Request::Drop { order: "a".into() }],
+    );
+
+    assert_eq!(state.order("a").unwrap().status, OrderStatus::Merged);
+    assert_eq!(state.order("b").unwrap().status, OrderStatus::Dropped);
+    assert_eq!(state.order("c").unwrap().status, OrderStatus::Dropped);
+    assert_eq!(state.order("x").unwrap().status, OrderStatus::Ready);
+}
+
+#[test]
+fn add_appends_a_new_order_to_the_plan_and_the_state_as_pending() {
+    let mut plan = chain_plan();
+    let mut state = state(&[("a", "merged")]);
+    let added: orkestr8r::plans::PlanOrder = serde_json::from_value(json!({
+        "id": "d", "goal": "g", "needs": ["a"], "write_scope": ["src/d.rs"],
+    }))
+    .unwrap();
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![Request::Add {
+            order: Box::new(added),
+        }],
+    );
+
+    assert_eq!(
+        plan.orders
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b", "c", "x", "d"]
+    );
+    let d = state.order("d").expect("the new order is in the state");
+    assert_eq!(d.status, OrderStatus::Pending);
+    assert_eq!(state.merged(), (1, 2));
+}
+
+#[test]
+fn add_ignores_an_id_the_plan_already_has() {
+    let mut plan = chain_plan();
+    let mut state = state(&[("a", "merged"), ("b", "pending")]);
+    let clash: orkestr8r::plans::PlanOrder = serde_json::from_value(json!({
+        "id": "a", "goal": "other", "needs": [], "write_scope": ["src/zz.rs"],
+    }))
+    .unwrap();
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![Request::Add {
+            order: Box::new(clash),
+        }],
+    );
+
+    assert_eq!(plan.orders.len(), 4);
+    assert_eq!(plan.orders[0].order.goal, "g");
+    assert_eq!(state.orders.len(), 2);
+    assert_eq!(state.order("a").unwrap().status, OrderStatus::Merged);
+}
