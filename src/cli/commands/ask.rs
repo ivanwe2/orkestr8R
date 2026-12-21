@@ -40,6 +40,9 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     let mut files = Vec::new();
     let mut missing = Vec::new();
     for path in &args.paths {
+        if super::on_another_machine(&path.to_string_lossy()) {
+            bail!("refused: {} is on another machine", path.display());
+        }
         let here = ctx.cwd.join(path);
         let found = if here.is_file() {
             Some(here)

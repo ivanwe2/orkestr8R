@@ -617,7 +617,8 @@ impl OrkServer {
     /// to its project, and this tool shouldn't read elsewhere for it.
     fn plan_file(&self, file: &str) -> anyhow::Result<PathBuf> {
         let root = crate::config::repo_root(&self.cwd).context("not in a git repository")?;
-        PathGuard::new(&root, &[], Secrets::new(&[], &[])?)?
+        let rules = crate::config::load(&self.cwd, &self.env)?.config.secrets;
+        PathGuard::new(&root, &[], Secrets::new(&rules.deny, &rules.allow)?)?
             .resolve(file, false)
             .map_err(anyhow::Error::msg)
     }

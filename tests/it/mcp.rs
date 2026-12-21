@@ -644,3 +644,64 @@ async fn with_tasks_a_draft_is_a_task_that_completes_with_its_report() {
     let file = content["report"]["draft"]["file"].as_str().unwrap();
     assert!(ws.repo.join(file).is_file(), "{content}");
 }
+
+#[tokio::test]
+async fn a_plan_file_your_config_calls_secret_is_refused() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+        "secrets": { "deny": ["private/**"] },
+    }));
+    ws.write("private/plan.json", &two_orders().to_string());
+    let client = connect(&ws).await;
+
+    let args = json!({ "file": "private/plan.json" });
+    let (error, result) = call(&client, "ork_plan", args).await;
+
+    assert!(error, "{result}");
+    let message = result["error"].as_str().unwrap();
+    assert!(message.contains("is a secret file"), "{message}");
+}
+
+/// Only asking Windows whether such a path exists would connect to the server and sign in to it.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_path_on_another_machine_is_refused_by_its_text() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    for path in [r"\\server\share\x", "//server/share/x", r"\/server\share\x"] {
+        assert!(orkestr8r::cli::commands::on_another_machine(path), "{path}");
+        for (tool, args) in [
+            ("ork_plan", json!({ "file": path })),
+            ("ork_plan_draft", json!({ "goal": "x", "paths": [path] })),
+            ("ork_ask", json!({ "question": "x", "paths": [path] })),
+        ] {
+            let started = std::time::Instant::now();
+            let (error, result) = call(&client, tool, args).await;
+            assert!(error, "{tool} {path}: {result}");
+            let message = result["error"].as_str().unwrap();
+            assert!(
+                message.contains("outside the repository")
+                    || message.contains("on another machine"),
+                "{tool} {path}: {message}"
+            );
+            // A look-up of a server that isn't there takes seconds.
+            assert!(started.elapsed() < Duration::from_secs(5), "{tool} {path}");
+        }
+    }
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_local_path_isnt_on_another_machine() {
+    for path in ["src/a.rs", "../a.rs", "/tmp/a.rs", r"C:\repo\a.rs", "", "/"] {
+        assert!(
+            !orkestr8r::cli::commands::on_another_machine(path),
+            "{path}"
+        );
+    }
+}
