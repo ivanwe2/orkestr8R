@@ -22,9 +22,9 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.6.0 is released (docs/plan-v0.6.md, plans and the merge queue; earlier: docs/plan-v0.5.md,
-docs/plan-v0.4.md, docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md). v0.7 isn't planned yet:
-subagents (#186) or the war room (#31) first; plan it with Ivan.**
+**v0.7 is planned: work from docs/plan-v0.7.md (one goal in, one checked branch out). v0.6.0 is
+released (docs/plan-v0.6.md; earlier: docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md,
+docs/plan-v0.2.md, docs/plan-v0.1.md).**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.

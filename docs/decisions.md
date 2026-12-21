@@ -4,6 +4,16 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-21
 
+v0.7, planned (docs/plan-v0.7.md), from Ivan's answers and ork's own numbers:
+- **The theme is one goal in, one checked branch out; the war room moves to v0.8.** It's meaningful
+  when Ivan can type one sentence for a real feature, walk away, and come back to one tested branch of
+  five or more orders, with three or more agents running at least half the time (Ivan: "that's exactly
+  what I was envisioning").
+- **No scouts for grunts**, though they were proposed first: jobs' contexts peak at 29k tokens
+  (median). The bottlenecks measured are the chief writing orders and each job's cold build.
+- **The local server is Ivan's to change** (several slots, maybe not llama.cpp): ork asks only for the
+  OpenAI API with tool calls and usage, listed in the plan.
+
 - **v0.6.0**: the dogfood (docs/dogfood/v0.6.md) ran real plans on this repo and the scratch repo,
   and found four bugs, each fixed before the release (#181, #182, #183, #187). Two only showed in
   docker mode with slow checks, so CI now runs a whole plan in docker mode.
