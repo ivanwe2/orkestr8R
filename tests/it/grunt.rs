@@ -52,6 +52,7 @@ struct Options {
     transcript: Transcript,
     context_tokens: u32,
     write_nudge_after: Option<u32>,
+    turn_nudge_after: Option<u32>,
 }
 
 impl Default for Options {
@@ -62,6 +63,7 @@ impl Default for Options {
             transcript: Transcript::discard(),
             context_tokens: 32_768,
             write_nudge_after: None,
+            turn_nudge_after: None,
         }
     }
 }
@@ -92,6 +94,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         token_budget: options.order.max_tokens,
         cost_budget: options.order.max_cost,
         write_nudge_after: options.write_nudge_after,
+        turn_nudge_after: options.turn_nudge_after,
     };
     let mut grunt = GruntLoop::new(
         &client,
