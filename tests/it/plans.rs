@@ -1,7 +1,7 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::plans::{in_order, is_plan_id, scopes_may_overlap};
+use orkestr8r::plans::{PlanStore, Request, in_order, is_plan_id, scopes_may_overlap};
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
@@ -902,4 +902,98 @@ fn is_plan_id_takes_p_and_a_job_like_id() {
     assert!(!is_plan_id("p-"));
     assert!(!is_plan_id("p-K7F2"));
     assert!(!is_plan_id("q-k7f2"));
+}
+
+fn request_store() -> (tempfile::TempDir, PlanStore) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = PlanStore::new(dir.path());
+    (dir, store)
+}
+
+fn drop_a() -> Request {
+    Request::Drop { order: "a".into() }
+}
+
+fn retry_b() -> Request {
+    Request::Retry {
+        order: "b".into(),
+        role: None,
+        context: None,
+        needs: vec![],
+    }
+}
+
+#[test]
+fn request_writes_one_json_file_per_request() {
+    let (_dir, store) = request_store();
+    store.request("p-test", &drop_a()).unwrap();
+    store.request("p-test", &retry_b()).unwrap();
+
+    let files: Vec<_> = std::fs::read_dir(store.paths("p-test").requests)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|path| path.extension().is_some_and(|ext| ext == "json")));
+    let parsed: Vec<Request> = files
+        .iter()
+        .map(|path| serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap())
+        .collect();
+    assert_eq!(parsed.len(), 2);
+    assert!(parsed.contains(&drop_a()));
+    assert!(parsed.contains(&retry_b()));
+}
+
+#[test]
+fn pending_requests_returns_them_oldest_first_and_leaves_them() {
+    let (_dir, store) = request_store();
+    store.request("p-test", &drop_a()).unwrap();
+    store.request("p-test", &retry_b()).unwrap();
+
+    assert_eq!(store.pending_requests("p-test"), vec![drop_a(), retry_b()]);
+    // Still there: a second look sees the same, and the files remain.
+    assert_eq!(store.pending_requests("p-test"), vec![drop_a(), retry_b()]);
+    assert_eq!(
+        std::fs::read_dir(store.paths("p-test").requests)
+            .unwrap()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn take_requests_returns_them_oldest_first_as_ok_and_removes_them() {
+    let (_dir, store) = request_store();
+    store.request("p-test", &drop_a()).unwrap();
+    store.request("p-test", &retry_b()).unwrap();
+
+    assert_eq!(
+        store.take_requests("p-test"),
+        vec![Ok(drop_a()), Ok(retry_b())]
+    );
+    assert!(store.take_requests("p-test").is_empty());
+    assert_eq!(
+        std::fs::read_dir(store.paths("p-test").requests)
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn take_requests_reports_a_file_that_isnt_valid_json_naming_the_file() {
+    let (_dir, store) = request_store();
+    let requests = store.paths("p-test").requests;
+    std::fs::create_dir_all(&requests).unwrap();
+    let bad = requests.join("00000000000000000001-bad.json");
+    std::fs::write(&bad, "{not json").unwrap();
+    store.request("p-test", &drop_a()).unwrap();
+
+    let taken = store.take_requests("p-test");
+    assert_eq!(taken.len(), 2);
+    let err = taken[0].as_ref().unwrap_err();
+    assert!(err.contains(&bad.display().to_string()), "{err}");
+    assert_eq!(taken[1], Ok(drop_a()));
+    // The bad file is taken too.
+    assert!(store.take_requests("p-test").is_empty());
 }
