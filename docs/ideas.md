@@ -35,8 +35,8 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 | Idea | Assessment | Where |
 |---|---|---|
-| **Subagents ("agentmaxxing")**: many agents at once, started by more than the chief | Width is there (plans, several models, the merge queue). Missing, smallest first: more slots on the local server, read-only scouts for a grunt, a plan drafted by a model, sub-orders that write, other agent CLIs as workers. | proposed for v0.7, #186 |
-| **Use the new local model's long context** (Muse Glimmer 1.5, 512K) | `ork ask` and an order's `paths` are cut at fixed sizes, whatever the model: derive them from `context_tokens`. | #185 |
+| **Subagents ("agentmaxxing")**: many agents at once, started by more than the chief | Width is there (plans, several models, the merge queue). Missing, smallest first: a plan drafted by a model, several slots on the local server, then sub-orders that write and other agent CLIs as workers. Scouts for a grunt: measured, not needed now. | v0.7 T01, T02, T06; the rest #186 |
+| **Use the new local model's long context** (Muse Glimmer 1.5, 512K) | `ork ask` and an order's `paths` are cut at fixed sizes, whatever the model: derive them from `context_tokens`. | v0.7 T04, #185 |
 
 ### 2026-12-09
 
@@ -45,7 +45,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | shipped in v0.5 |
 | **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. | #143 |
 | **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | shipped in v0.6 |
-| **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.7, #31 |
+| **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.8, #31 (the notifications: v0.7 T09) |
 
 ### 2026-12-06
 
