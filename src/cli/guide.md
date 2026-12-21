@@ -303,7 +303,8 @@ died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
   compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
-  worktree.
+  worktree. A role with a larger `context_tokens` is shown more of each file, so ask it about
+  several big files at once.
 - `ork guide`: this text.
 - Plans (above): `ork plan check PLAN.json`, `ork plan run PLAN.json [--detach]`, `ork plan status
   ID`, `ork plan wait ID`, `ork plan retry ID ORDER --context "…"`, `ork plan drop ID ORDER`,

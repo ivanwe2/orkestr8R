@@ -7,8 +7,9 @@ use crate::text;
 use crate::tools::{ToolContext, list_dir};
 
 const TREE_ENTRIES: usize = 200;
-const MAX_LINES_PER_FILE: usize = 400;
-const MAX_FILE_CHARS: usize = 40_000;
+/// Chars the `## Files` section gets from a role at the default window; above it, more (see
+/// [`crate::text::room`]).
+const FILE_CHARS: usize = 40_000;
 
 /// What the first message shows of the repository.
 #[derive(Debug, Clone, Default)]
@@ -49,8 +50,9 @@ pub async fn seed(order: &Order, ctx: &ToolContext) -> Seed {
     }
 }
 
-/// The message, in Markdown sections.
-pub fn render(order: &Order, seed: &Seed) -> String {
+/// The message, in Markdown sections. The `## Files` section is cut to fit the job's role's context
+/// window (`context_tokens`): today's caps at the default 32,768, more in proportion above it.
+pub fn render(order: &Order, seed: &Seed, context_tokens: u32) -> String {
     let mut out = format!("## Goal\n{}\n", order.goal.trim());
 
     if let Some(context) = order.context.as_deref().filter(|c| !c.trim().is_empty()) {
@@ -74,13 +76,14 @@ pub fn render(order: &Order, seed: &Seed) -> String {
 
     if !seed.contents.is_empty() {
         out += "\n## Files\n";
-        let mut room = MAX_FILE_CHARS;
+        let (chars, lines_per_file) = text::room(context_tokens, FILE_CHARS);
+        let mut room = chars;
         for (path, content) in &seed.contents {
             let Some(content) = content else {
                 out += &format!("\n### {path}\n(not found)\n");
                 continue;
             };
-            let (numbered, cut_lines) = text::numbered(content, 1, MAX_LINES_PER_FILE);
+            let (numbered, cut_lines) = text::numbered(content, 1, lines_per_file);
             let (block, cut_chars) = text::cut(&numbered, room);
             room -= block.chars().count();
             let newline = if block.ends_with('\n') || block.is_empty() {

@@ -546,6 +546,9 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   every request: keep it at 1 there unless the models share a group.
 - `roles.<name>`: `server`, `model`; `context_tokens` (32768), `temperature` (0.2),
   `max_output_tokens` (8192).
+  - `context_tokens` is also the window the role's files are cut to: `ork ask` and a job's first
+    message show at most 48,000 chars (40,000 for a job's `paths`) and 400 lines a file at 32768,
+    and both grow in proportion above it.
   - `thinking`: `true`/`false` turns a reasoning model's thinking on or off; left out, the server's
     default. OpenRouter gets `reasoning: {enabled: true}` / `{effort: "none"}` (models whose
     reasoning is mandatory reject `none`); llama.cpp, llama-swap, vLLM and SGLang get
