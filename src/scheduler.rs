@@ -32,7 +32,7 @@ use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::events::{EventSink, FileSink, OrkEvent};
 use crate::git::Git;
-use crate::jobs::{Base, JobStore};
+use crate::jobs::{BEAT, Base, JobStore};
 use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
@@ -42,11 +42,10 @@ use crate::plans::{
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::text;
+use crate::work::AbortOnDrop;
 
 /// How often the loop looks at its jobs when nothing moved.
 const TICK: Duration = Duration::from_millis(500);
-/// The heartbeat, every this many ticks (10 s).
-const BEAT_EVERY: u32 = 20;
 
 /// The orders that may start now, in the plan's order: `pending` or `ready`, everything they need
 /// `merged`, and no running or merging order (nor one picked before them here) whose scope may
@@ -94,6 +93,19 @@ pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
     out
 }
 
+/// The plan's heartbeat, from a task of its own until the guard drops, as a job's is: the loop below
+/// stops at each merge while the plan's checks run, and a build of a few minutes there read as a
+/// dead process (found dogfooding v0.6).
+fn heartbeat(plans: PlanStore, id: String) -> AbortOnDrop {
+    AbortOnDrop(tokio::spawn(async move {
+        let mut beat = tokio::time::interval(BEAT);
+        loop {
+            beat.tick().await;
+            let _ = plans.beat(&id);
+        }
+    }))
+}
+
 /// Runs plan `id` until nothing can move: `done`, `waiting` (something is held), or `error`
 /// (cancelled, or the plan itself failed). The caller holds the plan's lock.
 pub async fn run(
@@ -108,6 +120,7 @@ pub async fn run(
     let jobs = JobStore::new(root);
     let mut plan = plans.load_plan(id)?;
     let mut state = plans.load(id)?;
+    let _beating = heartbeat(plans.clone(), id.to_string());
     let paths = plans.paths(id);
     let git = Git::new(ProcessRunner::new(env.clone()));
     let mut queue =
@@ -149,7 +162,6 @@ pub async fn run(
     plans.save(&mut state)?;
     plans.clear_cancel(id);
 
-    let mut tick: u32 = 0;
     let end = loop {
         if cancel.is_cancelled() || plans.cancel_requested(id) {
             // Its running jobs stop too; their work stays on their branches.
@@ -163,10 +175,6 @@ pub async fn run(
             }
             break (PlanStatus::Error, Some("cancelled".to_string()));
         }
-        if tick.is_multiple_of(BEAT_EVERY) {
-            plans.beat(id)?;
-        }
-        tick = tick.wrapping_add(1);
         // 0. The chief's moves since the last look.
         let mut moved = apply_requests(&plans, &jobs, &mut plan, &mut state, events)?;
 
