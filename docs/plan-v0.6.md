@@ -59,7 +59,7 @@ The same rules as docs/plan-v0.5.md:
 - [x] T12 Apply a stack whose last job passed (#164)
 - [x] T13 The dashboard shows plans
 - [x] T14 Guide, skill, README, decisions
-- [ ] T15 Dogfood and release v0.6.0
+- [x] T15 Dogfood and release v0.6.0
 
 ```mermaid
 flowchart LR
@@ -101,7 +101,8 @@ T10, T11 and T12 depend on nothing and can go first, to the local model.
   - `add` sends a new order into the plan (a fix).
   - A plan with something held, or a question waiting, is `waiting`: exit code 3.
 - **Resume.** The plan runs in its own background process. If it dies, `ork plan run --resume ID`
-  (or any `ork plan` command, which notices a stale heartbeat) picks up from the plan's state file.
+  picks up from the plan's state file. So do a move on it (`retry`, `drop`, `add`) and `ork answer`;
+  `ork plan status` and `wait` only say that it died.
 - **At the end** one branch, `ork/p-<id>`, lands like a job (`ork plan apply`: a merge, one commit,
   or uncommitted changes).
 - **`ork apply A B C`** lands several finished jobs through the same merge queue: one at a time, each

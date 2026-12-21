@@ -2,6 +2,16 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-21
+
+- **v0.6.0**: the dogfood (docs/dogfood/v0.6.md) ran real plans on this repo and the scratch repo,
+  and found four bugs, each fixed before the release (#181, #182, #183, #187). Two only showed in
+  docker mode with slow checks, so CI now runs a whole plan in docker mode.
+- **A plan is live as a job is**: `running` keeps its container, and its heartbeat is a task of its
+  own, not a step of its loop.
+- **Muse Glimmer 1.5 30B replaces Qwen4 35B as the local model** in Ivan's pool (his pick): one local
+  role in the pool per box, since two would make llama-swap load models back and forth.
+
 ## 2026-12-11
 
 What building v0.6 settled (T01–T13; the rest is in docs/plan-v0.6.md's "settled in the build"):

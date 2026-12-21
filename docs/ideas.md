@@ -31,6 +31,13 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-21
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **Subagents ("agentmaxxing")**: many agents at once, started by more than the chief | Width is there (plans, several models, the merge queue). Missing, smallest first: more slots on the local server, read-only scouts for a grunt, a plan drafted by a model, sub-orders that write, other agent CLIs as workers. | proposed for v0.7, #186 |
+| **Use the new local model's long context** (Muse Glimmer 1.5, 512K) | `ork ask` and an order's `paths` are cut at fixed sizes, whatever the model: derive them from `context_tokens`. | #185 |
+
 ### 2026-12-09
 
 | Idea | Assessment | Where |
@@ -52,7 +59,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | Idea | Assessment | Where |
 |---|---|---|
 | **A "tokens saved" counter for the chief** (the frontier model driving ork) | Worth it: it's the case for delegating, in numbers. It can only be an estimate, and must say so (`≈`): a job's tokens minus what the chief spent on it (the order it wrote, the report and diff it read; ork has that text, ≈ bytes / 4). At the chief's price (a `chief` price in the user config) it's dollars. Count applied jobs only, since a redone job saved nothing. In `ork stats` and the dashboard header. Built: `ork stats` (the estimate, and dollars with `chief` prices) and a `≈ N saved` pill on the dashboard. | #81 |
-| **A task's cost shown in ork** | Mostly there: in the report, the dashboard's job line and `ork stats`. Missing from `ork jobs`, `ork status` and the end of `ork run`. Small. | #82 |
+| **A task's cost shown in ork** | Everywhere now: the report, the dashboard, `ork stats`, `ork jobs`, `ork status`, the end of `ork run`, and plans. | shipped, #82 |
 | **A couple of mercenaries, used side by side** | Yes: the bake-off showed three cheap cloud models doing real orders for cents. Keep sending real orders to several to fill the scoreboard; #80 makes it one command. | the user config (`mercenary`, `merc-deepseek`, `merc-qwen`), #80 |
 
 ### 2026-11-27

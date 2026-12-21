@@ -35,18 +35,14 @@
 </p>
 
 > [!NOTE]
-> **v0.5.0 is out (December 2026): the sandbox.** Turn it on for a repo (`ork init --sandbox
-> native`, or `docker`) and the model's commands and the checks run confined:
-> - on Linux, Landlock and seccomp: writes only in the job's folders, your home unreadable, the
->   network off if you say so;
-> - on Windows, the low integrity level: writes only;
-> - in Docker, a container per job.
->
-> `ork update` replaces ork with the latest release, and `ork ask` is routed like an order. The
-> dogfood ran real orders under each sandbox and fixed what it found
-> ([docs/dogfood/v0.5.md](docs/dogfood/v0.5.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases); from now on, `ork update`. Every
-> idea is in [docs/ideas.md](docs/ideas.md).
+> **v0.6.0 is out (December 2026): plans and the merge queue.** Your agent sends several orders as
+> one plan. ork runs them side by side where their files don't overlap, merges each one with checks
+> after it, and hands back one branch. It stops and asks when something breaks. Also new: a grunt can
+> ask a question, another model can try to break a change before it lands, and `ork apply A B C`
+> lands loose jobs one by one. The dogfood found four bugs, all fixed
+> ([docs/dogfood/v0.6.md](docs/dogfood/v0.6.md)). Downloads for Linux and Windows are on the
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases), or run `ork update`. Every idea is
+> in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
