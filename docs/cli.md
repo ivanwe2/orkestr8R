@@ -427,7 +427,8 @@ id, a duplicate or malformed id, a `needs` naming no order, a cycle, a plan chec
 refuses or that isn't on PATH, a role that doesn't exist), or prints the orders in the order of
 their needs, each with what it needs and the orders it may overlap (write scopes that may overlap
 never run side by side). A file in `paths` that isn't there yet is fine when an order it needs,
-directly or through others, may write it.
+directly or through others, may write it. It ends with how wide the plan is, `at most 3 side by
+side` (`result.data.width`): the most orders that would run at once if every job took the same time.
 
 `ork plan run PLAN.json` checks the plan the same way, then runs it. It waits, like `ork run`, or
 with `--detach` it starts the plan's own process (`ork __plan ID`) and returns at once:
@@ -447,6 +448,11 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
 - **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
   worktree is removed. `waiting` (exit 3) when the rest are held or need a held order. `error`
   (exit 1) when the plan itself failed or was cancelled. The result's `data.plan` is the state.
+- **How wide it ran.** When it stops, `data.plan.width` has `wall_s` (from its first job's start to its
+  last one's end), `job_s` (every job's time added up: retries, escalations and verifiers too),
+  `average` (`job_s / wall_s`) and `share_3` (the share of `wall_s` with three or more jobs running).
+  `ork plan status`, `wait` and `run` say it in a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at
+  once · 3 or more for 52%`.
 - **Resume.** The plan's state is written after every step (`.ork/plans/<id>/state.json`, with
   `plan.json`, `events.jsonl`, `lock`, `heartbeat`, `worker.log`). If its process dies,
   `ork plan run --resume ID` carries on: jobs that ended meanwhile are merged, and a merge nobody
@@ -481,7 +487,8 @@ third draft that still has some ends the job `gave_up` (exit 4).
 - It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
   `ork wait JOB`, whose report says where the plan is.
 - The plan is written to `.ork/drafts/JOB.json`, valid or not, and with `--out` to that file too.
-- `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side), `problems`
+- `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side, and how wide
+  the plan is), `problems`
   (empty when it's valid). The job's report has `draft`: `file` and `problems`.
 - It never starts the plan. A plan that validates has sound ids, commands and paths; whether the
   split and the tests are right is for whoever reads it. Then `ork plan run FILE`.

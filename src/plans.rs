@@ -371,7 +371,7 @@ pub fn overlaps(orders: &[&PlanOrder]) -> Vec<(usize, usize)> {
 /// What's worth knowing about a valid plan before it runs (`ork plan check`, `ork plan draft`).
 pub fn notes(plan: &Plan) -> Vec<String> {
     let orders = in_order(plan);
-    overlaps(&orders)
+    let mut notes: Vec<String> = overlaps(&orders)
         .into_iter()
         .map(|(i, j)| {
             format!(
@@ -379,7 +379,46 @@ pub fn notes(plan: &Plan) -> Vec<String> {
                 orders[i].id, orders[j].id
             )
         })
-        .collect()
+        .collect();
+    notes.push(format!("at most {} side by side", widest(plan)));
+    notes
+}
+
+/// The most orders the scheduler would run at once if every job took the same time: the biggest
+/// batch [`crate::scheduler::ready`] gives, starting from every order `pending` and merging each
+/// batch before the next. 0 for a plan with no orders.
+pub fn widest(plan: &Plan) -> usize {
+    let mut state = PlanState {
+        id: "p-widest".to_string(),
+        name: None,
+        status: PlanStatus::Running,
+        branch: "ork/p-widest".to_string(),
+        base: "head".to_string(),
+        base_sha: String::new(),
+        orders: plan
+            .orders
+            .iter()
+            .map(|o| OrderState::pending(&o.id))
+            .collect(),
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+        finished_at: None,
+        reason: None,
+        width: None,
+    };
+    let mut widest = 0;
+    loop {
+        let batch = crate::scheduler::ready(plan, &state);
+        if batch.is_empty() {
+            return widest;
+        }
+        widest = widest.max(batch.len());
+        for o in &batch {
+            if let Some(s) = state.order_mut(&o.id) {
+                s.status = OrderStatus::Merged;
+            }
+        }
+    }
 }
 
 /// The chief's moves on a plan (T04), as `ork plan retry`, `drop` and `add` leave them.
@@ -587,6 +626,59 @@ impl OrderState {
     }
 }
 
+/// How wide a plan ran, once it ends (docs/plan-v0.7.md): from its jobs' start and end times,
+/// verifiers and every retry included.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PlanWidth {
+    /// The earliest start to the latest end, seconds.
+    pub wall_s: f64,
+    /// Every interval added up, seconds.
+    pub job_s: f64,
+    /// `job_s / wall_s`: how many jobs ran at once on average.
+    pub average: f64,
+    /// The share of `wall_s` (0 to 1) on which three or more ran at once.
+    pub share_3: f64,
+}
+
+/// How wide a plan ran, from its jobs' starts and ends (0 for all when none ran, or in no time).
+pub fn width(intervals: &[(DateTime<Utc>, DateTime<Utc>)]) -> PlanWidth {
+    // Every start and end is a place the count can change; between two of them it holds.
+    let mut bounds: Vec<DateTime<Utc>> = intervals
+        .iter()
+        .flat_map(|(start, end)| [*start, *end])
+        .collect();
+    bounds.sort();
+    bounds.dedup();
+    let seconds = |from: DateTime<Utc>, to: DateTime<Utc>| {
+        (to - from).num_milliseconds().max(0) as f64 / 1000.0
+    };
+    let wall_s = match (bounds.first(), bounds.last()) {
+        (Some(first), Some(last)) => seconds(*first, *last),
+        _ => 0.0,
+    };
+    let job_s: f64 = intervals
+        .iter()
+        .map(|(start, end)| seconds(*start, *end))
+        .sum();
+    let three_s: f64 = bounds
+        .windows(2)
+        .filter(|pair| {
+            let running = |(start, end): &&(DateTime<Utc>, DateTime<Utc>)| {
+                *start <= pair[0] && *end >= pair[1]
+            };
+            intervals.iter().filter(running).count() >= 3
+        })
+        .map(|pair| seconds(pair[0], pair[1]))
+        .sum();
+    let of_wall = |s: f64| if wall_s > 0.0 { s / wall_s } else { 0.0 };
+    PlanWidth {
+        wall_s,
+        job_s,
+        average: of_wall(job_s),
+        share_3: of_wall(three_s),
+    }
+}
+
 /// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on
 /// from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -608,6 +700,9 @@ pub struct PlanState {
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// How wide the plan ran, once it ends (v0.7 T03).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<PlanWidth>,
 }
 
 impl PlanState {
@@ -728,6 +823,7 @@ impl PlanStore {
             updated_at: now,
             finished_at: None,
             reason: None,
+            width: None,
             id,
         };
         self.save(&mut state)?;

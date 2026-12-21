@@ -395,6 +395,14 @@ impl JobStore {
         Ok((current, climbed))
     }
 
+    /// `id` and every job it climbed through, first to last: each rung of its escalation ladder.
+    pub fn ladder(&self, id: &str) -> Vec<String> {
+        let climbed = self.last_rung(id).map(|(_, climbed)| climbed);
+        std::iter::once(id.to_string())
+            .chain(climbed.unwrap_or_default())
+            .collect()
+    }
+
     /// Puts the job in `group` (see [`JobState::group`]).
     pub fn set_group(&self, id: &str, group: &str) -> anyhow::Result<JobState> {
         let mut state = self.load_raw(id)?;

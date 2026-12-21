@@ -46,7 +46,7 @@ The same rules as docs/plan-v0.6.md:
 
 - [x] T01 `ork plan draft`: a model writes the plan · explain
 - [x] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
-- [ ] T03 How wide a plan is, and how wide it ran
+- [x] T03 How wide a plan is, and how wide it ran
 - [x] T04 `ork ask` and the first message use the model's context (#185)
 - [ ] T05 The warm build cache · explain
 - [ ] T06 `ork doctor --parallel N`: what the local server can take
@@ -274,8 +274,8 @@ docs/cli.md.
   the same time. Simulate it with `scheduler::ready`: start all that's ready, merge them all, repeat.
 - `ork plan check` says it: `at most 3 side by side`.
 - When a plan ends, `width` (Contracts) from its jobs' start and end times, verifiers and every retry
-  included. `ork plan status` adds a line: `5 orders in 14 min · 31 min of work · 2.2 at once · 3 or
-  more for 52%`.
+  included. `ork plan status` adds a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at once ·
+  3 or more for 52%`. A plan that goes on (a retry, `--resume`) is measured again when it next stops.
 
 **Tests:** `widest` for a chain (1), three independent orders (3), and two that overlap plus one free
 (2); `width` from hand-written intervals, with a gap and an overlap.
