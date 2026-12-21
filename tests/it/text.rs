@@ -46,3 +46,35 @@ fn clean_escapes_esc_lone_cr_and_del_but_keeps_newline_tab_and_crlf() {
 
     assert_eq!(out, "\\u{1b}[31m\r\n\t\\u{7f}\\r");
 }
+
+#[test]
+fn room_at_the_default_window_is_todays_caps() {
+    assert_eq!(text::room(32_768, 48_000), (48_000, 400));
+}
+
+#[test]
+fn room_below_the_default_window_is_todays_caps() {
+    assert_eq!(text::room(0, 48_000), (48_000, 400));
+}
+
+#[test]
+fn room_never_goes_below_the_floor() {
+    assert_eq!(text::room(1_024, 48_000), (48_000, 400));
+}
+
+#[test]
+fn room_grows_in_proportion_above_the_default_window() {
+    assert_eq!(text::room(65_536, 48_000), (96_000, 800));
+}
+
+#[test]
+fn room_grows_the_first_message_floor_too() {
+    assert_eq!(text::room(131_072, 40_000), (160_000, 1_600));
+}
+
+#[test]
+fn room_does_not_overflow_on_a_huge_window() {
+    let (chars, lines) = text::room(u32::MAX, 48_000);
+
+    assert!(chars >= 48_000 && lines >= 400);
+}
