@@ -289,9 +289,14 @@ impl Git {
             .run(root, &["ls-files", "--", ":(top,icase).ork"])
             .await?;
         // Or under another name for the same folder: Windows takes `.ork.` and maybe `ORK~1` for `.ork`
-        // (git refuses the first there by default). So each tracked entry of the root is asked where it
-        // really is.
-        let real = |name: &str| dunce::canonicalize(root.join(name)).ok();
+        // (git refuses the first there by default). So each tracked folder of the root is asked where it
+        // really is. Never a link: it's not where ork writes, and following one the repo chose could
+        // lead to another machine.
+        let real = |name: &str| {
+            let path = root.join(name);
+            let kind = path.symlink_metadata().ok()?.file_type();
+            kind.is_dir().then(|| dunce::canonicalize(path).ok())?
+        };
         let top = self
             .run(root, &["ls-tree", "-z", "--name-only", "HEAD"])
             .await

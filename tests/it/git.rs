@@ -647,30 +647,38 @@ async fn a_repo_with_its_own_ork_folder_is_refused() {
     assert!(!ws.repo.join(".ork/jobs").exists());
 }
 
+/// Windows drops the trailing dot, so git would check this out into `.ork` (it refuses the name there
+/// unless it's told not to).
+#[cfg(windows)]
 #[tokio::test]
 async fn another_name_for_the_ork_folder_is_refused_too() {
     let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
     std::fs::create_dir(repo.path.join(".ork")).unwrap();
-    // Windows drops the trailing dot, so this would be checked out into `.ork` (git refuses the name
-    // there unless it's told not to). Elsewhere, a link.
-    #[cfg(windows)]
-    {
-        let blob = repo.git(&["rev-parse", "HEAD:a.txt"]);
-        let entry = format!("100644,{},.ork./worktrees.lock", blob.trim());
-        repo.git(&["config", "core.protectNTFS", "false"]);
-        repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(".ork", repo.path.join("alias")).unwrap();
-        repo.git(&["add", "alias"]);
-    }
-    let git = new_git();
-    git.claim_ork_dir(&repo.path).await.unwrap(); // not in a commit yet
+    let blob = repo.git(&["rev-parse", "HEAD:a.txt"]);
+    let entry = format!("100644,{},.ork./worktrees.lock", blob.trim());
+    repo.git(&["config", "core.protectNTFS", "false"]);
+    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
     repo.git(&["commit", "-qm", "theirs"]);
 
-    let refused = git.claim_ork_dir(&repo.path).await.unwrap_err();
+    let refused = new_git().claim_ork_dir(&repo.path).await.unwrap_err();
 
     let refused = refused.to_string();
-    assert!(refused.contains("this repository tracks"), "{refused}");
+    assert!(
+        refused.contains("this repository tracks .ork."),
+        "{refused}"
+    );
+}
+
+/// Following a link the repo chose could lead anywhere, another machine included.
+#[cfg(unix)]
+#[tokio::test]
+async fn looking_for_the_ork_folder_follows_no_link() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    std::fs::create_dir(repo.path.join(".ork")).unwrap();
+    std::os::unix::fs::symlink(".ork", repo.path.join("link")).unwrap();
+    repo.git(&["add", "link"]);
+    repo.git(&["commit", "-qm", "a link"]);
+
+    // Followed, it would be found to be `.ork`, and refused.
+    new_git().claim_ork_dir(&repo.path).await.unwrap();
 }

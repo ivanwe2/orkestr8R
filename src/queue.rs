@@ -198,7 +198,10 @@ impl Queue {
     pub fn hold_claim(&self, name: &str) -> Option<Claim> {
         let path = self.dir.join("claims").join(name);
         let file = OpenOptions::new().write(true).open(&path).ok()?;
-        file.try_lock().ok()?;
+        // Another ork that looks at the claims has its lock for an instant.
+        if !crate::jobs::lock_briefly(&file) {
+            return None;
+        }
         Some(Claim {
             file: Some(file),
             path,
