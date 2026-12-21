@@ -14,6 +14,10 @@ v0.7, planned (docs/plan-v0.7.md), from Ivan's answers and ork's own numbers:
 - **The local server is Ivan's to change** (several slots, maybe not llama.cpp): ork asks only for the
   OpenAI API with tool calls and usage, listed in the plan.
 
+- **Debug builds keep line tables only** (`[profile.dev] debug`). Ivan asked whether Rust builds wear an
+  SSD out. Measured, two builds side by side with 6 CPUs each: a cold test build wrote 3.1 GB, 2.0 GB
+  with line tables (133 s and 118 s); one edited line and a rebuild wrote 1.3 GB, 0.7 GB with them.
+  Backtraces keep their file and line.
 - **v0.6.0**: the dogfood (docs/dogfood/v0.6.md) ran real plans on this repo and the scratch repo,
   and found four bugs, each fixed before the release (#181, #182, #183, #187). Two only showed in
   docker mode with slow checks, so CI now runs a whole plan in docker mode.

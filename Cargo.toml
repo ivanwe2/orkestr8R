@@ -62,6 +62,11 @@ axum = "0.8.9"
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "transport-child-process"] }
 tempfile = "3.27.0"
 
+# Backtraces keep their file and line; a debugger loses the variables. Full debug info writes 60%
+# more to the disk per build, and is slower (docs/decisions.md, 2026-12-21).
+[profile.dev]
+debug = "line-tables-only"
+
 [lints.rust]
 # Two Windows-only modules allow it, reviewed: src/process/no_inherit.rs and src/sandbox/windows.rs
 # (docs/decisions.md).
