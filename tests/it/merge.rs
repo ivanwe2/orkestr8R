@@ -116,7 +116,8 @@ async fn jobs_that_change_different_files_merge_one_commit_each() {
     assert_eq!(s.show(&format!("{BRANCH}:b.txt")), "b2\n");
     // Your checkout is untouched.
     assert_eq!(s.repo.git(&["rev-parse", "HEAD"]).trim(), s.base);
-    assert_eq!(s.repo.read("a.txt"), "a\n");
+    // (Line endings aside: in ork's sandbox git may have a Windows checkout's autocrlf.)
+    assert_eq!(s.repo.read("a.txt").replace('\r', ""), "a\n");
 }
 
 #[tokio::test]

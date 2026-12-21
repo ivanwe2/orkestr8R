@@ -1100,7 +1100,8 @@ mod docker {
         );
     }
 
-    /// Docker with Linux images here? On Linux CI it must be: the tests don't skip there.
+    /// Docker with Linux images here? On Linux CI it must be: the tests don't skip there. GitHub's own
+    /// variable, not `CI`: ork sets that for every command, and a job's sandbox has no docker.
     fn engine_ready() -> bool {
         let ready = Command::new("docker")
             .args(["info", "--format", "{{.OSType}}"])
@@ -1110,7 +1111,7 @@ mod docker {
             });
         if !ready {
             assert!(
-                !(cfg!(target_os = "linux") && std::env::var_os("CI").is_some()),
+                !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
                 "Linux CI needs docker for the docker-mode tests"
             );
             eprintln!("skipped: no docker with Linux images here");
