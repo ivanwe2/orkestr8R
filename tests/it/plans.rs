@@ -305,6 +305,7 @@ fn width_is_the_wall_time_the_work_and_the_share_with_three_or_more() {
 
     let width = plan_width(&[(start, start + chrono::Duration::minutes(10)); 2]);
     assert_eq!(width.average, 2.0);
+    assert_eq!(format!("{:.0}%", width.share_3 * 100.0), "0%", "never -0%");
     // Nothing ran, or in no time at all: no division by zero.
     assert_eq!(plan_width(&[]).average, 0.0);
     assert_eq!(plan_width(&[(start, start)]).share_3, 0.0);

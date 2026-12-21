@@ -48,7 +48,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
 - [x] T03 How wide a plan is, and how wide it ran
 - [x] T04 `ork ask` and the first message use the model's context (#185)
-- [ ] T05 The warm build cache · explain
+- [x] T05 The warm build cache · explain
 - [ ] T06 `ork doctor --parallel N`: what the local server can take
 - [ ] T07 An environment problem isn't the order's fault; merge the same job again
 - [ ] T08 `recover`: a plan fixes a broken merge by itself, once · explain
@@ -76,8 +76,7 @@ exists, and it's a small, real run of the whole path.
 - **You give a goal, a model drafts the plan.** `ork plan draft "GOAL"` runs a read-only job that
   reads the repo and answers with a plan file. ork validates it, and sends what's wrong back to the
   model until it passes. It never runs by itself: the chief reads it, edits it and starts it.
-- **Jobs start warm.** One build of the base commit's dependencies is kept per repo, and each job gets
-  a copy.
+- **Jobs start warm.** One build of your HEAD is kept per repo, and every job starts on it.
 - **The local server takes several jobs**, as many as it was measured to handle.
 - **A plan needs you less.** It checks whether a broken plan check is the change's fault. With
   `recover`, it runs an order that broke the merge once more, with what went wrong. When it needs you,
@@ -86,7 +85,7 @@ exists, and it's a small, real run of the whole path.
 **Done when:**
 1. The test at the top passes on a real feature of this repo or another of Ivan's (T11).
 2. A drafted plan runs with only the chief's edits, and the edits are counted.
-3. A job's first build in this repo takes at most 60 s from a warm cache, its copy included (88 s cold
+3. A job's first build in this repo takes at most 60 s from a warm cache (88 s cold
    and alone, 130 to 163 s cold with two jobs building).
 4. An order that breaks the merge recovers by itself in a real plan.
 5. A notification reaches Ivan's phone when a plan waits, and when it's done.
@@ -139,8 +138,11 @@ measure with. For any server, ork needs:
   it by path, instead of writing the whole plan out again.
 - **The warm cache is built from your code only**, never from a job's: a job could leave something in
   it for the next one to build (the rule v0.5 set for `sandbox.cache`).
-- **Every source is newer than the copied cache.** Build tools trust an output newer than its source,
-  so a job could test another commit's code (#83). ork touches the worktree's files after the copy.
+- **Every source is newer than the warm cache.** Build tools trust an output newer than its source,
+  so a job could test another commit's code (#83). ork dates the worktree's files before the job's
+  first command.
+- **The warm cache is shared under each job, not copied to it** (settled building T05, by measuring): a
+  copy writes more to the disk than the build it saves.
 - **Recovery is for what a merge breaks** (`conflict`, `plan_checks`, `verifier`). An order that fails
   its own checks has `escalate`.
 - **A notification carries no work:** the plan's name and id, counts and order ids. Never a goal, a
@@ -187,7 +189,7 @@ measure with. For any server, ork needs:
 | Event | Fields |
 |---|---|
 | `draft` | `job`, `ok`, `problems` (when it was sent back) |
-| `warm` | `key`, `built` (or reused), `seconds`, `copied_s` |
+| `warm` | `key`, `status` (`waiting`, `building`, `built`, `reused`), `seconds` |
 | `order` | as in v0.6; `reason: "recover"` when it's started again by itself |
 | `notify` | `on`, `ok` (never the URL) |
 
@@ -307,48 +309,62 @@ limit, with the `truncated` warning; at the default, the existing tests pass unc
 
 **Branch** `feat/warm-cache` · **Depends on** nothing · **Who** frontier
 
-**Files:** a new `src/warm.rs`, `src/worktree.rs`, `src/sandbox/container.rs`, `src/config.rs`,
-`src/work.rs`, `src/scheduler.rs`, tests in `tests/it/warm.rs`, docs/cli.md.
+**Files:** a new `src/warm.rs`, `src/sandbox/container.rs`, `src/config.rs`, `src/work.rs`,
+`src/scheduler.rs`, `src/process/runner.rs`, tests in `tests/it/warm.rs`, docs/cli.md.
 
-Measured by hand on this repo (2026-12-21, docker, one build at a time): 88 s cold, 220 crates
-compiled; 42 s from a copied cache, one crate compiled. A clean cache is 2.3 GB; copying 12 GB took
-45 s.
+**Settled in the build, by measuring.** The plan was a copy of the cache per job. Lint and tests of
+this repo from each start (2026-12-22, docker on Ivan's laptop, one build at a time):
 
-On the disk, a cold build of the tests writes 2.0 GB (3.1 GB before debug builds kept line tables
-only), about what a copy of the cache writes: a copy per job is no extra wear.
+| Start from | Time | Written to the disk |
+|---|---|---|
+| nothing | 113 s | 2.5 GB |
+| a copy, each job at its own path (the plan) | 71 s | 3.4 GB |
+| a copy, every job at the same path | 26 s | 3.2 GB |
+| **a shared layer, at the same path** | **24 s** | **1.7 GB** |
+
+- **Shared, not copied:** the plan said a copy was no extra wear on the SSD. It is.
+- **One path for every job** (`/work/repo`, on Windows): the compiler's incremental cache is only good
+  at the path it was made at. On Linux a worktree stays at its own path in its container (paths in
+  the output mean the same outside), so there only the dependencies are saved.
+- **`CARGO_INCREMENTAL=1` for every command:** ork sets `CI=true`, and cargo turns its incremental cache
+  off when it sees that. So each job built the whole crate again after every edit.
+- **From your HEAD, not the job's base commit:** in a plan that commit has a model's work in it.
+- **Docker mode only.** Natively it would save only the dependencies, and nobody here runs it so: in
+  docs/ideas.md.
 
 **Details**
-1. **The seed:** when `worktree.warm` is set, its commands run once in a clean worktree of the job's
-   base commit, where `worktree.setup` runs (in docker mode, the setup container). What they leave in
-   the build cache is the seed.
-   - Its key is a hash of the commands, the image, and the lock and toolchain files at the repo root
-     (`*.lock`, `*-lock.json`, `go.sum`, `rust-toolchain*`). The same key is reused.
-   - One build per key: a lock file, and other jobs wait for it.
-   - A warm command that fails is a warning (`warm_failed`), and the job starts cold.
-2. **The copy:** each job's build cache starts as a copy of the seed, before its first command. So does
-   a plan's merge worktree.
-   - Docker: a volume, `ork-seed-<repo>-<key>`, copied by a short container.
-   - Natively: a folder beside the jobs' own (`worktree::cargo_target`). Without a
-     `CARGO_TARGET_DIR` there's no separate cache, so no seed: `warm` says so once.
-3. **Never stale:** after the copy, the modification time of every tracked file in the worktree is set
-   to now. Every source is then newer than every copied output.
-4. **Cleaning up:** a new key's seed replaces the repo's older ones, unless a copy is being made from
-   them. `ork doctor` shows the seed and its size.
+1. **The seed:** when `worktree.warm` is set, `worktree.setup`'s commands and then its own run once, in
+   a clean worktree of your HEAD, in a setup container (the network is on). What they leave in the
+   build cache is the seed.
+   - Its key is a hash of the commands, the image, and the files at the repo's root that decide the
+     dependencies (`*.lock`, `*-lock.json`, `Cargo.toml`, `rust-toolchain*`…). The same key is reused.
+   - One build per key: a file lock, and other jobs wait for it.
+   - A warm command that fails is a warning (`warm_failed`), and the job starts cold. It isn't tried
+     again from the same commit for an hour.
+2. **The layer:** each container's build cache is an overlayfs volume: the seed read-only underneath, a
+   volume of the job's own on top. So is the base run's, and a plan's.
+3. **Never stale:** before the first command, every file in the worktree is dated later than anything
+   in the seed: the latest of this machine's clock, the container's, and the container's when the seed
+   was done.
+4. **Cleaning up:** a new key's seed replaces the older ones, once no container is on them. `ork doctor`
+   shows the seed and its size.
 5. **Explain:**
    - what a build tool trusts (file times), and how that goes wrong with a shared cache (#83);
-   - why a copy per job and not one shared cache;
+   - why a layer of its own per job, and not one cache all of them write;
    - why only your code may fill the seed.
 
-**Tests** (`ork-testtool` as the warm command where a real compiler isn't needed):
-- the seed is built once for two jobs with the same key, and again when a lock file changes;
-- a job's cache starts with what the seed has, and what a job writes doesn't reach the seed;
-- **the trap:** a seed built after the worktree was made, from another commit; the job's files are
-  still newer than every copied file;
-- a failing warm command starts the job cold, with the warning;
-- in docker (Linux CI): the seed volume is copied, and an old one is removed.
+**Tests** (`cp`, `grep` and `test` stand in for a compiler):
+- the seed is built once for two jobs at once, reused by the next, and built again when a lock file
+  changes; the old one is gone then;
+- a job finds what the seed has, and what a job writes doesn't reach the seed;
+- **the trap:** a worktree made before the seed; the job's files are still newer than all of it (seen
+  to fail without the dating);
+- a failing warm command starts the job cold, with the warning, and isn't run again for the next;
+- a plan's checks and a base run start on it too; a pruned volume is built again;
+- not in docker mode: the warning.
 
-**Acceptance:** `cargo test --all-features --test it -- warm:: sandbox::`, and by hand on this repo:
-the first build of a job in 60 s or less, the copy included.
+**Acceptance:** `cargo test --all-features --test it -- warm:: sandbox::` (with docker, as on Linux CI),
+and by hand on this repo: the first build of a job in 60 s or less.
 
 ### T06 · `ork doctor --parallel N`: what the local server can take
 

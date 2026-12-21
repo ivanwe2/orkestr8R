@@ -53,6 +53,8 @@ const PASS_PREFIXES: &[&str] = &["DOTNET_"];
 /// Set for every command: no colours, no prompts, no telemetry.
 pub(crate) const SET: &[(&str, &str)] = &[
     ("CI", "true"),
+    // `CI` turns cargo's incremental cache off, and a job builds again after every edit (v0.7 T05).
+    ("CARGO_INCREMENTAL", "1"),
     ("NO_COLOR", "1"),
     ("TERM", "dumb"),
     ("CARGO_TERM_COLOR", "never"),

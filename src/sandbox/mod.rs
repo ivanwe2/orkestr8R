@@ -130,6 +130,16 @@ impl Sandbox {
         vars
     }
 
+    /// Says so when its container was given the warm cache and couldn't start on it.
+    pub fn say_cold(&self, events: &dyn crate::events::EventSink) {
+        if let Some(why) = self.container.as_ref().and_then(|c| c.cold.as_ref()) {
+            events.emit(&crate::events::OrkEvent::Warning {
+                code: "warm_failed".into(),
+                message: format!("starting without the warm build cache: {why}"),
+            });
+        }
+    }
+
     /// For the model's first message: where its commands can write, and the network.
     pub fn note(&self) -> String {
         if let Some(container) = &self.container {
@@ -361,6 +371,7 @@ fn docker(
         role,
         &links,
         job_dir,
+        crate::warm::of_job(job_dir),
         &live,
     )?;
     let policy = Policy {
@@ -386,11 +397,15 @@ fn docker(
     })
 }
 
-/// Whether job or plan `id` of `repo` may still use its containers: a job queued or running, or a
+/// Whether job, plan or warm cache `id` of `repo` may still use its containers and volumes: a seed
+/// that's finished or being built (src/warm.rs), a job queued or running, or a
 /// plan running (its checks run in a container named for the plan, found dogfooding v0.6: a job's
 /// start took it for a dead job's and removed it). Anything else's are left over, and the next
 /// container's start removes them.
 pub fn is_live(repo: &Path, id: &str) -> bool {
+    if let Some(live) = crate::warm::is_live(repo, id) {
+        return live;
+    }
     if crate::plans::is_plan_id(id) {
         return crate::plans::PlanStore::new(repo)
             .load(id)

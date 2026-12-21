@@ -589,3 +589,96 @@ fn hook_files_are_the_ones_that_configure_hooks() {
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_worktree_is_added_or_removed_at_a_time() {
+    // Two at once, and git can read the other's half-written entry: fatal.
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let git = Git::new(ProcessRunner::new(Env::from_process()));
+    let head = git.head_sha(&repo.path).await.unwrap();
+    std::fs::create_dir_all(repo.path.join(".ork")).unwrap();
+    let held = std::fs::File::create(repo.path.join(".ork/worktrees.lock")).unwrap();
+    held.lock().unwrap();
+    let path = repo.path.join(".ork/worktrees/one");
+
+    let adding = tokio::spawn({
+        let (git, root, path) = (git.clone(), repo.path.clone(), path.clone());
+        async move { git.worktree_add(&root, &path, "ork/one", &head).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!path.exists(), "it waits while another is at it");
+    drop(held);
+
+    adding.await.unwrap().unwrap();
+    assert!(path.join("a.txt").is_file());
+}
+
+#[tokio::test]
+async fn a_repo_with_its_own_ork_folder_is_refused() {
+    // A cloned repo could keep a link there, under a name ork writes, to a file of yours.
+    let ws = crate::support::workspace::Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let path = ws.write(".ork/worktrees.lock", "theirs\n");
+    run_git(&ws.repo, &["add", "-f", ".ork"]);
+    run_git(&ws.repo, &["commit", "-qm", "theirs"]);
+    let plan = r#"{"orders":[{"id":"a","goal":"g","write_scope":["a"],"checks":["git grep x"]}]}"#;
+    std::fs::write(ws.dir().join("plan.json"), plan).unwrap();
+    let plan = ws.dir().join("plan.json").display().to_string();
+
+    let run = [
+        "run",
+        "--goal",
+        "g",
+        "--scope",
+        "a",
+        "--check",
+        "git grep x",
+    ];
+    for args in [&run[..], &["plan", "run", &plan]] {
+        let out = crate::support::cli::run_cli(args, &ws.repo, ws.env.clone()).await;
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stdout);
+        assert!(
+            out.stderr
+                .contains("this repository tracks .ork/worktrees.lock"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "theirs\n");
+    assert!(!ws.repo.join(".ork/jobs").exists());
+}
+
+/// Windows drops the trailing dot, so git would check this out into `.ork` (it refuses the name there
+/// unless it's told not to).
+#[cfg(windows)]
+#[tokio::test]
+async fn another_name_for_the_ork_folder_is_refused_too() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    std::fs::create_dir(repo.path.join(".ork")).unwrap();
+    let blob = repo.git(&["rev-parse", "HEAD:a.txt"]);
+    let entry = format!("100644,{},.ork./worktrees.lock", blob.trim());
+    repo.git(&["config", "core.protectNTFS", "false"]);
+    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    repo.git(&["commit", "-qm", "theirs"]);
+
+    let refused = new_git().claim_ork_dir(&repo.path).await.unwrap_err();
+
+    let refused = refused.to_string();
+    assert!(
+        refused.contains("this repository tracks .ork."),
+        "{refused}"
+    );
+}
+
+/// Following a link the repo chose could lead anywhere, another machine included.
+#[cfg(unix)]
+#[tokio::test]
+async fn looking_for_the_ork_folder_follows_no_link() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    std::fs::create_dir(repo.path.join(".ork")).unwrap();
+    std::os::unix::fs::symlink(".ork", repo.path.join("link")).unwrap();
+    repo.git(&["add", "link"]);
+    repo.git(&["commit", "-qm", "a link"]);
+
+    // Followed, it would be found to be `.ork`, and refused.
+    new_git().claim_ork_dir(&repo.path).await.unwrap();
+}

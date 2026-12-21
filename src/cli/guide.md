@@ -139,7 +139,7 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   in your home). With `sandbox.network: false` they have no network (on Linux not even
   localhost): a check that downloads or starts a server needs it on. In `docker` mode they run in
   the image, with its programs, not yours (`ork run` doesn't look for them on your PATH); on
-  Windows the worktree is `/work/<job>` in there, so paths in their output look like that;
+  Windows the worktree is `/work/repo` in there, so paths in their output look like that;
   dependencies come from `worktree.setup`, which has the network.
 
 ## Running it
@@ -300,7 +300,8 @@ died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With
   `CARGO_TARGET_DIR` set, each job builds in its own dir under it, so a Rust job's first build
-  compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
+  compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first). In `docker` mode
+  `worktree.warm` spares every job that: a build of the repo's HEAD each one starts on.
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
   worktree. A role with a larger `context_tokens` is shown more of each file, so ask it about

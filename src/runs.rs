@@ -91,6 +91,7 @@ impl RunService<'_> {
                 missing: sandbox.probe.missing.clone(),
                 network: sandbox.policy.network,
             });
+            sandbox.say_cold(events);
             if sandbox.probe.enforced != "full" {
                 events.emit(&OrkEvent::Warning {
                     code: "sandbox_partial".into(),

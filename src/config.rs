@@ -130,6 +130,8 @@ pub struct ChiefConfig {
 pub struct WorktreeConfig {
     pub link: Vec<String>,
     pub setup: Vec<String>,
+    /// Commands that fill the build cache every job starts from (v0.7, docker mode).
+    pub warm: Vec<String>,
 }
 
 /// `deny` adds secret-file patterns (from any config file; they add up); `allow` makes exceptions,

@@ -350,3 +350,20 @@ fn a_claim_nobody_holds_goes_stale() {
     assert!(queue.is_free(1).free, "a worker that never came");
     assert!(!server_dir(state.path()).join("claims").join("r-a").exists());
 }
+
+#[test]
+fn a_claim_someone_looks_at_for_a_moment_can_still_be_held() {
+    let state = TempDir::new().unwrap();
+    let queue = quick(state.path());
+    queue.claim("r-a").unwrap();
+    let path = server_dir(state.path()).join("claims").join("r-a");
+    let looking = std::fs::File::options().write(true).open(path).unwrap();
+    looking.lock().unwrap();
+    let look = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(looking);
+    });
+
+    assert!(queue.hold_claim("r-a").is_some());
+    look.join().unwrap();
+}

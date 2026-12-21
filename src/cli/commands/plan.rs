@@ -382,7 +382,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
         (None, Some(file)) => {
             let plan = read_checked(ctx, file, &root, &config)?;
             crate::sandbox::check(&config.sandbox, &ctx.env)?;
-            git.add_exclude(&root, ".ork/").await?;
+            git.claim_ork_dir(&root).await?;
             let head = git
                 .head_sha(&root)
                 .await

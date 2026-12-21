@@ -281,6 +281,41 @@ impl Git {
         }))
     }
 
+    /// Makes `.ork/` ork's own: out of `git status`, and an error when the repo has files of its own in
+    /// it. What ork writes there has known names, and a repo you cloned could keep a link under one
+    /// of them, to a file of yours.
+    pub async fn claim_ork_dir(&self, root: &Path) -> anyhow::Result<()> {
+        let tracked = self
+            .run(root, &["ls-files", "--", ":(top,icase).ork"])
+            .await?;
+        // Or under another name for the same folder: Windows takes `.ork.` and maybe `ORK~1` for `.ork`
+        // (git refuses the first there by default). So each tracked folder of the root is asked where it
+        // really is. Never a link: it's not where ork writes, and following one the repo chose could
+        // lead to another machine.
+        let real = |name: &str| {
+            let path = root.join(name);
+            let kind = path.symlink_metadata().ok()?.file_type();
+            kind.is_dir().then(|| dunce::canonicalize(path).ok())?
+        };
+        let top = self
+            .run(root, &["ls-tree", "-z", "--name-only", "HEAD"])
+            .await
+            .unwrap_or_default();
+        let ork = real(".ork");
+        let alias = || {
+            top.split('\0')
+                .find(|name| !name.is_empty() && ork.is_some() && real(name) == ork)
+        };
+        if let Some(first) = tracked.lines().next().or_else(alias) {
+            bail!(
+                "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
+                 it is, then take it out of the repository (git rm -r .ork, and commit)"
+            );
+        }
+        self.add_exclude(root, ".ork/").await?;
+        Ok(())
+    }
+
     /// Adds `pattern` to `<git common dir>/info/exclude` unless a line already says it, so `.ork/`
     /// stays out of `git status` without touching the user's `.gitignore`. Returns whether it
     /// added the line.
@@ -324,6 +359,7 @@ impl Git {
         base_sha: &str,
     ) -> anyhow::Result<()> {
         let path = path.to_string_lossy();
+        let _alone = worktrees_alone(root).await;
         self.run(
             root,
             &["worktree", "add", "-q", "-b", branch, &path, base_sha],
@@ -340,6 +376,7 @@ impl Git {
         sha: &str,
     ) -> anyhow::Result<()> {
         let path = path.to_string_lossy();
+        let _alone = worktrees_alone(root).await;
         self.run(root, &["worktree", "add", "-q", "--detach", &path, sha])
             .await?;
         Ok(())
@@ -495,6 +532,7 @@ impl Git {
     }
 
     pub async fn worktree_remove(&self, root: &Path, path: &Path) -> anyhow::Result<()> {
+        let _alone = worktrees_alone(root).await;
         self.run(
             root,
             &["worktree", "remove", "--force", &path.to_string_lossy()],
@@ -811,4 +849,26 @@ fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
         && ork.file_name()? == ".ork"
         && ork.join("jobs").join(id).is_dir();
     is_job.then(|| repo.to_path_buf())
+}
+
+/// Held while git adds or removes one of `root`'s worktrees, so only one ork process does at a time.
+/// Git doesn't lock its list of worktrees: an `add` reads every entry, and one that another `add` is
+/// still writing is fatal (8 of 600 failed, 24 at a time; none with this lock). A repo where the
+/// lock can't be made or had in a minute goes without: the clash is rare.
+async fn worktrees_alone(root: &Path) -> Option<std::fs::File> {
+    let dir = root.join(".ork");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("worktrees.lock"))
+        .ok()?;
+    for _ in 0..3000 {
+        if file.try_lock().is_ok() {
+            return Some(file);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    None
 }

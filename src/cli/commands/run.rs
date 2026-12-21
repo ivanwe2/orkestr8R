@@ -173,13 +173,15 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
             problems.push(format!("checks: {check}: `{}` isn't on PATH", argv[0]));
         }
     }
-    // The setup commands (worktree.setup) are allowed and found the same way, now.
-    for cmd in &config.worktree.setup {
+    // The setup and warm commands are allowed and found the same way, now.
+    let wanted = &config.worktree;
+    let setup = wanted.setup.iter().map(|cmd| ("setup", cmd));
+    for (what, cmd) in setup.chain(wanted.warm.iter().map(|cmd| ("warm", cmd))) {
         match policy.check(cmd) {
-            Err(refused) => problems.push(format!("worktree.setup: {cmd}: {refused}")),
+            Err(refused) => problems.push(format!("worktree.{what}: {cmd}: {refused}")),
             Ok(argv) if here && crate::process::find(&argv[0], runner.env(), &root).is_none() => {
                 problems.push(format!(
-                    "worktree.setup: {cmd}: `{}` isn't on PATH",
+                    "worktree.{what}: {cmd}: `{}` isn't on PATH",
                     argv[0]
                 ))
             }
@@ -212,7 +214,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
     warnings.extend(routing_warnings);
-    git.add_exclude(&root, ".ork/").await?;
+    git.claim_ork_dir(&root).await?;
     let head = git
         .head_sha(&root)
         .await
