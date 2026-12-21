@@ -34,6 +34,7 @@ mod processes;
 mod run;
 mod sandbox;
 mod scaffold;
+mod scheduler;
 mod setup;
 mod skill;
 mod snapshot;
