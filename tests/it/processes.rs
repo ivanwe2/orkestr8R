@@ -332,6 +332,11 @@ async fn commands_run_in_ci_mode() {
         .unwrap();
 
     assert_eq!(result.output, "true");
+
+    // `CI` alone would turn cargo's incremental cache off.
+    let spec = spec(&["env", "CARGO_INCREMENTAL"], Duration::from_secs(30));
+    let result = runner().run(spec, &CancellationToken::new()).await.unwrap();
+    assert_eq!(result.output, "1");
 }
 
 #[test]

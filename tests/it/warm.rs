@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use orkestr8r::warm::{freshen, key};
 use serde_json::{Value, json};
 
-use crate::sandbox::docker::{config, engine_ready, left};
+use crate::sandbox::docker::{config, docker, engine_ready, left};
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
 use crate::support::temp_repo::TempRepo;
@@ -65,7 +65,7 @@ fn every_file_of_a_worktree_is_dated_and_nothing_behind_a_link() {
 
 /// A repo in docker mode whose warm commands are `warm`, with a model that changes nothing in each
 /// of `jobs` jobs.
-async fn warmed(warm: &[&str], jobs: usize) -> (Workspace, FakeModelServer) {
+async fn warmed(warm: &[&str], jobs: usize) -> (Warmed, FakeModelServer) {
     let done = || Script::new().tool_call("finish", json!({ "summary": "done" }));
     let script = (1..jobs).fold(done(), |script, _| script.then(done()));
     let server = FakeModelServer::start(script).await;
@@ -73,7 +73,26 @@ async fn warmed(warm: &[&str], jobs: usize) -> (Workspace, FakeModelServer) {
     ws.write("seed.txt", "from your code\n");
     ws.write("Cargo.lock", "one\n");
     ws.commit("initial");
-    (ws, server)
+    (Warmed(ws), server)
+}
+
+/// The workspace, whose seeds leave docker with it: nothing else would remove a deleted repo's.
+struct Warmed(Workspace);
+
+impl std::ops::Deref for Warmed {
+    type Target = Workspace;
+
+    fn deref(&self) -> &Workspace {
+        &self.0
+    }
+}
+
+impl Drop for Warmed {
+    fn drop(&mut self) {
+        for volume in volumes(&self.0) {
+            docker(&["volume", "rm", "-f", &volume]);
+        }
+    }
 }
 
 fn with_warm(url: &str, warm: &[&str]) -> Value {
@@ -243,7 +262,7 @@ async fn a_cache_whose_volume_was_pruned_is_built_again() {
     let (code, events) = job(&ws, &[HAS_SEED]).await;
     assert_eq!(code, 0, "{events:#?}");
     for volume in volumes(&ws) {
-        crate::sandbox::docker::docker(&["volume", "rm", "-f", &volume]);
+        docker(&["volume", "rm", "-f", &volume]);
     }
     assert_eq!(volumes(&ws), Vec::<String>::new());
 
