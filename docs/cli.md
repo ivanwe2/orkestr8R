@@ -251,6 +251,7 @@ examples below leave `ts` out after the first two.
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |
+| `warm` | the warm build cache a job or plan starts on (`worktree.warm`, v0.7): `key`, `status` (`waiting` for another job that builds it, `building`, `built`, `reused`), `seconds` since it asked |
 | `asked` | the grunt asked a question (`ask`, v0.6): `question`; the job is now `waiting` |
 | `draft` | a draft job handed in a plan (`ork plan draft`, v0.7): `job`, `ok`, `problems` (sent back with them, or kept with them after the third) |
 | `verify` | a verifier's verdict (v0.6): `job` (the verified one), `verifier` (its job), `verdict` (`held_up`, `found`, `none`), `test` (the files it wrote) |
@@ -636,6 +637,23 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     for a slot), e.g. `npm ci`. Allowed by `allow_commands` and found on PATH at submit, like
     checks; each gives a `setup` event; one that fails ends the job as `error`
     (`setup: npm ci exited 1`) before any model request. Timeout: `check_timeout_seconds`.
+  - `warm` (v0.7, docker mode): commands that fill the build cache every job starts on, so none
+    builds from nothing, e.g. `["cargo clippy --all-targets", "cargo test --no-run"]`: the
+    commands your checks run, with the same flags. From `allow_commands`, like `setup`.
+    - They run once, after `setup`'s, on your HEAD in a worktree and a container of their own. What
+      they leave in `CARGO_TARGET_DIR` is a read-only layer under each job's own build cache (and a
+      plan's, and a base run's): a job sees it, and its writes go to its own layer. Never a job's or a
+      plan's code: what a build leaves, the next job runs.
+    - Built again when the image, the commands or a file at the repo's root that decides the
+      dependencies changes (`*.lock`, `*-lock.json`, `Cargo.toml`, `.cargo`, `package.json`, `go.mod`,
+      `go.sum`, `rust-toolchain*`), not at every commit. The first job builds it and the others wait
+      (a `warm` event); the old one goes once nothing runs on it.
+    - A job's files are dated newer than all of it, so a build tool rebuilds your own code and takes
+      only the dependencies from it (#83).
+    - If it can't be built, or the engine can't mount it (as an overlayfs volume), the job starts cold
+      with a `warm_failed` warning. A failed build is tried again once your HEAD moves.
+    - `ork doctor` shows it. It's the volume `ork-<repo>-seed-<key>-target`; taking `warm` out of the
+      config removes it at the next job's start, but deleting the repo doesn't.
   - The build cache: with `CARGO_TARGET_DIR` set (an absolute path), each worktree's commands
     build in their own dir under it, `<it>/ork/<worktree>-<hash>`, removed with the worktree (the
     job records your dir in `.ork/jobs/<id>/cache`, so it's found from any shell). A
@@ -707,12 +725,13 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     container, where its checks run, is kept; a resumed plan replaces the one it left). Every
     command is a `docker exec` into it (an exec costs about 0.25 s, a new container about 0.6 s),
     and its programs are the image's: your PATH isn't checked for them. It sees:
-    - the job's worktree, read-write (on Linux at its own path; on Windows at `/work/<job>`);
+    - the job's worktree, read-write (on Linux at its own path; on Windows at `/work/repo`);
     - the repo's `.git`, **read-only**: git in the worktree finds it (on Windows through a `.git`
       file of ork's, read-only, over the worktree's, which names a Windows path), and your
       `core.autocrlf` is passed on; no `GIT_DIR` is set, so a command's own repos (a test suite's)
       stay its own;
-    - the build cache (`CARGO_TARGET_DIR=/ork/target`) in a volume of the job's own;
+    - the build cache (`CARGO_TARGET_DIR=/ork/target`) in a volume of the job's own, on the repo's warm
+      one with `worktree.warm`;
     - each `cache` path in a named volume of the repo's, kept from one job to the next: written by
       `worktree.setup`, **read-only** to the job's commands (as your caches are natively);
     - each `worktree.link` folder, read-only, where the link is;

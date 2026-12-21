@@ -2,6 +2,16 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-22
+
+- **Jobs share one warm build cache as a read-only layer; it isn't copied to each** (v0.7 T05). The plan
+  said copies, and that they cost the SSD nothing extra. Measured, lint and tests of this repo: from
+  nothing 113 s and 2.5 GB written; from a copy 26 s and 3.2 GB; on a shared layer 24 s and 1.7 GB.
+- **On Windows every container has its worktree at `/work/repo`**, not `/work/<job>`: the compiler's
+  incremental cache is only good at the path it was made at (71 s without it).
+- **Commands get `CARGO_INCREMENTAL=1`**: ork sets `CI=true` for them, which turns that cache off.
+- **The warm cache is built from HEAD**, not from the job's base commit: a plan's has a model's work in it.
+
 ## 2026-12-21
 
 v0.7, planned (docs/plan-v0.7.md), from Ivan's answers and ork's own numbers:
