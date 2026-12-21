@@ -505,6 +505,45 @@ async fn a_detached_plan_runs_in_its_own_process() {
     assert!(events.contains(r#""event":"merge""#), "{events}");
 }
 
+// Its check is ork-testtool's sleep, which is only built with --features testtool.
+#[cfg(feature = "testtool")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_keeps_its_heartbeat_while_its_checks_run() {
+    // The v0.6 dogfood: the plan's checks built for minutes after a merge, and `ork plan wait` said
+    // the process was gone.
+    let (mut ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let config = ws.dir().join("ork.json");
+    let mut allowed: Value =
+        serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    allowed["allow_commands"] = json!(["git grep", "ork-testtool"]);
+    std::fs::write(&config, allowed.to_string()).unwrap();
+    let tool = std::path::Path::new(env!("CARGO_BIN_EXE_ork-testtool"));
+    let mut path = vec![tool.parent().unwrap().to_path_buf()];
+    path.extend(std::env::split_paths(
+        ws.env.get("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(path).unwrap();
+    ws.env = ws.env.clone().with("PATH", path.to_string_lossy());
+    let plan = json!({
+        // Longer than the 10 s between two beats.
+        "checks": ["ork-testtool sleep 12"],
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let id = result["data"]["plan"]["id"].as_str().unwrap();
+    let beat = std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/heartbeat"))).unwrap();
+    let time = |text: &str| chrono::DateTime::parse_from_rfc3339(text.trim()).unwrap();
+    let merging = &events[at(&events, order_event("a", "merging"))];
+    assert!(
+        time(&beat) > time(merging["ts"].as_str().unwrap()),
+        "no beat since the merge began: {beat}, {merging}"
+    );
+}
+
 // --- The chief's moves (T04) ---------------------------------------------------------------------
 
 async fn ork(ws: &Workspace, args: &[&str]) -> (i32, Value, String) {
