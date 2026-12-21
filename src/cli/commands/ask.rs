@@ -170,7 +170,7 @@ async fn record(
     let Ok(root) = git.repo_root(&ctx.cwd).await else {
         return Ok(());
     };
-    git.add_exclude(&root, ".ork/").await?;
+    git.claim_ork_dir(&root).await?;
     JobStore::new(&root).record_ask(&AskRecord {
         at: chrono::Utc::now(),
         role: role.to_string(),

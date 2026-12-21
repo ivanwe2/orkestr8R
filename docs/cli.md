@@ -624,6 +624,9 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   depth) and adds up over the files; `allow` makes exceptions and counts only from your own file (a
   repo's is dropped with an `allow_ignored` warning). Order `paths` and `ork ask --path` refuse them
   too. Commands and checks aren't covered: they can read anything.
+- `.ork/` is ork's own folder in the repo, kept out of git. A repo that tracks files in it is refused by
+  `ork run`, `ork plan run` and the rest that start work: a cloned one could keep a link there, under a
+  name ork writes, to a file of yours.
 - `worktree`: what a job's worktree needs beyond git's files (it has only tracked files).
   - `link`: untracked paths of your checkout, relative to the repo, inside it, not `.git` or
     `.ork`. A directory is linked (a symlink on Unix, a junction on Windows: no admin rights

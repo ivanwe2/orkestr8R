@@ -612,3 +612,37 @@ async fn one_worktree_is_added_or_removed_at_a_time() {
     adding.await.unwrap().unwrap();
     assert!(path.join("a.txt").is_file());
 }
+
+#[tokio::test]
+async fn a_repo_with_its_own_ork_folder_is_refused() {
+    // A cloned repo could keep a link there, under a name ork writes, to a file of yours.
+    let ws = crate::support::workspace::Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let path = ws.write(".ork/worktrees.lock", "theirs\n");
+    run_git(&ws.repo, &["add", "-f", ".ork"]);
+    run_git(&ws.repo, &["commit", "-qm", "theirs"]);
+    let plan = r#"{"orders":[{"id":"a","goal":"g","write_scope":["a"],"checks":["git grep x"]}]}"#;
+    std::fs::write(ws.dir().join("plan.json"), plan).unwrap();
+    let plan = ws.dir().join("plan.json").display().to_string();
+
+    let run = [
+        "run",
+        "--goal",
+        "g",
+        "--scope",
+        "a",
+        "--check",
+        "git grep x",
+    ];
+    for args in [&run[..], &["plan", "run", &plan]] {
+        let out = crate::support::cli::run_cli(args, &ws.repo, ws.env.clone()).await;
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stdout);
+        assert!(
+            out.stderr
+                .contains("this repository tracks .ork/worktrees.lock"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "theirs\n");
+    assert!(!ws.repo.join(".ork/jobs").exists());
+}

@@ -191,7 +191,11 @@ async fn get(
 
     let job = job(&key);
     std::fs::create_dir_all(dir(root)).context("creating .ork/warm")?;
-    let lock = std::fs::File::create(dir(root).join(format!("{job}.lock")))
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir(root).join(format!("{job}.lock")))
         .context("creating the seed's lock")?;
     let mut waited = false;
     while lock.try_lock().is_err() {

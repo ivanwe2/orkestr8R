@@ -214,7 +214,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
     warnings.extend(routing_warnings);
-    git.add_exclude(&root, ".ork/").await?;
+    git.claim_ork_dir(&root).await?;
     let head = git
         .head_sha(&root)
         .await

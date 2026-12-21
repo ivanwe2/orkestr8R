@@ -281,6 +281,23 @@ impl Git {
         }))
     }
 
+    /// Makes `.ork/` ork's own: out of `git status`, and an error when the repo has files of its own in
+    /// it. What ork writes there has known names, and a repo you cloned could keep a link under one
+    /// of them, to a file of yours.
+    pub async fn claim_ork_dir(&self, root: &Path) -> anyhow::Result<()> {
+        let tracked = self
+            .run(root, &["ls-files", "--", ":(top,icase).ork"])
+            .await?;
+        if let Some(first) = tracked.lines().next() {
+            bail!(
+                "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
+                 it is, then take it out of the repository (git rm -r .ork, and commit)"
+            );
+        }
+        self.add_exclude(root, ".ork/").await?;
+        Ok(())
+    }
+
     /// Adds `pattern` to `<git common dir>/info/exclude` unless a line already says it, so `.ork/`
     /// stays out of `git status` without touching the user's `.gitignore`. Returns whether it
     /// added the line.
@@ -823,7 +840,12 @@ fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
 async fn worktrees_alone(root: &Path) -> Option<std::fs::File> {
     let dir = root.join(".ork");
     std::fs::create_dir_all(&dir).ok()?;
-    let file = std::fs::File::create(dir.join("worktrees.lock")).ok()?;
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("worktrees.lock"))
+        .ok()?;
     for _ in 0..3000 {
         if file.try_lock().is_ok() {
             return Some(file);
