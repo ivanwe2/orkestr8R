@@ -111,6 +111,43 @@ async fn big_files_are_cut_with_a_warning() {
 }
 
 #[tokio::test]
+async fn a_wider_window_shows_more_lines() {
+    let server = FakeModelServer::start(Script::new().text("ok")).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model", "context_tokens": 65536 } },
+        "allow_commands": [],
+    }));
+    let long: String = (1..=900).map(|i| format!("line {i}\n")).collect();
+    ws.write("long.txt", &long);
+
+    let out = run_cli(
+        &["ask", "?", "--path", "long.txt", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    let events = json_lines(&out.stdout);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "warning" && e["code"] == "truncated"),
+        "{events:?}"
+    );
+    let user = server.requests()[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        user.contains("  800 │ line 800\n```"),
+        "capped at 800 lines"
+    );
+    assert!(!user.contains("line 801"));
+}
+
+#[tokio::test]
 async fn a_missing_file_exits_1_before_asking() {
     let server = FakeModelServer::start(Script::new().text("never")).await;
     let ws = Workspace::new(&server.base_url(), &[]);

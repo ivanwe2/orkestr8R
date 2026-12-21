@@ -237,7 +237,11 @@ impl<'a> GruntLoop<'a> {
                 self.push(
                     &mut messages,
                     0,
-                    WireMessage::user(first_message::render(order, &seed)),
+                    WireMessage::user(first_message::render(
+                        order,
+                        &seed,
+                        self.settings.context_tokens,
+                    )),
                 );
             }
         }

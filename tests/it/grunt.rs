@@ -446,7 +446,7 @@ fn the_first_message_has_every_section() {
         draft_brief: None,
     };
 
-    let message = first_message::render(&order, &seed);
+    let message = first_message::render(&order, &seed, 32_768);
 
     assert_eq!(
         message,
@@ -465,13 +465,41 @@ fn a_readonly_first_message_says_so() {
         ..Default::default()
     };
 
-    let message = first_message::render(&order, &Seed::default());
+    let message = first_message::render(&order, &Seed::default(), 32_768);
 
     assert!(
         message.contains("## Files you may change\nNone: this is a read-only order."),
         "{message}"
     );
     assert!(message.contains("## Checks\nNone.\n"));
+}
+
+/// A bigger window shows more: at 65,536 the caps double, so a 900-line file reaches line 800.
+#[test]
+fn a_bigger_window_shows_more_of_each_file() {
+    let order = Order {
+        paths: vec!["src/calc.rs".into()],
+        ..order()
+    };
+    let seed = Seed {
+        contents: vec![(
+            "src/calc.rs".into(),
+            Some((1..=900).map(|i| format!("line {i}\n")).collect::<String>()),
+        )],
+        ..Default::default()
+    };
+
+    let message = first_message::render(&order, &seed, 65_536);
+
+    assert!(message.contains("  800 │ line 800\n"), "{message}");
+    assert!(!message.contains("line 801"), "{message}");
+    assert!(message.contains("(truncated; use read_file)"), "{message}");
+    // The whole message stays inside the section's 80,000 chars (40,000 doubled).
+    assert!(
+        message.chars().count() < 80_000,
+        "{} chars",
+        message.chars().count()
+    );
 }
 
 /// Each fake reply reports 100 tokens in and 20 out: 120 a turn.
