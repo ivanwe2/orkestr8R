@@ -186,6 +186,14 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
             line += &format!(" · {}", crate::stats::money(cost));
         }
         ctx.say(&line);
+        if let Some(draft) = &report.draft {
+            for problem in &draft.problems {
+                ctx.say(&format!("✗ {problem}"));
+            }
+            if let Some(file) = &draft.file {
+                ctx.say(&format!("draft: {file}"));
+            }
+        }
     }
 
     Ok(result)

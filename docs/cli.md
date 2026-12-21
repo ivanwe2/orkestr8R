@@ -26,7 +26,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
-ork plan draft "GOAL" [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--out FILE]
+ork plan draft "GOAL" [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--out FILE | --detach]
                                            a model writes the plan (v0.7): a read-only job whose answer is a plan that validates
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
 ork plan run PLAN.json|- [--detach] · ork plan run --resume ID [--detach]
@@ -478,6 +478,8 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 in a plan with `finish`. ork checks it as `ork plan check` does, and refuses a field nothing reads
 (`depends_on` for `needs`). Problems go back to the model, all at once, in the same conversation; the
 third draft that still has some ends the job `gave_up` (exit 4).
+- It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
+  `ork wait JOB`, whose report says where the plan is.
 - The plan is written to `.ork/drafts/JOB.json`, valid or not, and with `--out` to that file too.
 - `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side), `problems`
   (empty when it's valid). The job's report has `draft`: `file` and `problems`.
@@ -808,7 +810,8 @@ the plan ids (`p-…`) go through the job tools.
 | `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
 | `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
-| `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`) | `ork plan run - --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
+| `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
+| `ork_plan_draft` (v0.7) | `goal`, `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
@@ -821,7 +824,7 @@ the plan ids (`p-…`) go through the job tools.
 
 **MCP Tasks.** The server advertises the `io.modelcontextprotocol/tasks` extension. A client that
 declares it (Claude Code does) gets a *task* for `ork_delegate` instead of a job id: the job is
-submitted as usual, and the client polls `tasks/get`. `ork_plan` too: its task completes with
+submitted as usual, and the client polls `tasks/get`. `ork_plan_draft` is the same. `ork_plan` too: its task completes with
 `ork plan wait`'s result when the plan is `done`, waits for you, or failed; `tasks/cancel` cancels
 the plan.
 
