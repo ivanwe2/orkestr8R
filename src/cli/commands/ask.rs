@@ -19,8 +19,8 @@ use crate::text;
 
 const SYSTEM: &str =
     "Answer the question about the files below. Be concise. Cite file:line where it helps.";
-const MAX_LINES_PER_FILE: usize = 400;
-const MAX_TOTAL_CHARS: usize = 48_000;
+/// Chars the prompt gets from a role at the default window; above it, more (see [`text::room`]).
+const FLOOR_CHARS: usize = 48_000;
 
 #[derive(Debug, Args)]
 pub struct AskArgs {
@@ -106,7 +106,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     };
     let (client, role) = ModelClient::for_role(config, &role_name, &ctx.env)?;
 
-    let (prompt, truncated) = render(&args.question, &files)?;
+    let (prompt, truncated) = render(&args.question, &files, role.context_tokens)?;
     if !truncated.is_empty() {
         ctx.emit(OrkEvent::Warning {
             code: "truncated".into(),
@@ -183,23 +183,27 @@ async fn record(
     Ok(())
 }
 
-/// The user message: the question, then each file with numbered lines, within the caps. Returns
-/// the files that were cut.
-/// The question, then each file numbered under its name, cut to fit.
-fn render(question: &str, files: &[(String, PathBuf)]) -> anyhow::Result<(String, Vec<String>)> {
+/// The question, then each file numbered under its name, cut to fit the answering role's context
+/// window. Returns the files that were cut.
+fn render(
+    question: &str,
+    files: &[(String, PathBuf)],
+    context_tokens: u32,
+) -> anyhow::Result<(String, Vec<String>)> {
+    let (max_total_chars, max_lines_per_file) = text::room(context_tokens, FLOOR_CHARS);
     let mut prompt = format!("{question}\n");
     let mut truncated = Vec::new();
 
     for (name, file) in files {
         let name = name.clone();
-        let room = MAX_TOTAL_CHARS.saturating_sub(prompt.chars().count());
+        let room = max_total_chars.saturating_sub(prompt.chars().count());
         if room == 0 {
             truncated.push(name);
             continue;
         }
         let bytes = std::fs::read(file)?;
         let content = String::from_utf8_lossy(&bytes);
-        let (numbered, cut_lines) = text::numbered(&content, 1, MAX_LINES_PER_FILE);
+        let (numbered, cut_lines) = text::numbered(&content, 1, max_lines_per_file);
         let (block, cut_chars) = text::cut(&numbered, room);
         if cut_lines || cut_chars {
             truncated.push(name.clone());

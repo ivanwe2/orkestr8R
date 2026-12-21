@@ -47,7 +47,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T01 `ork plan draft`: a model writes the plan · explain
 - [ ] T02 Drafts over MCP: `ork_plan_draft`, and `ork_plan` from a file
 - [ ] T03 How wide a plan is, and how wide it ran
-- [ ] T04 `ork ask` and the first message use the model's context (#185)
+- [x] T04 `ork ask` and the first message use the model's context (#185)
 - [ ] T05 The warm build cache · explain
 - [ ] T06 `ork doctor --parallel N`: what the local server can take
 - [ ] T07 An environment problem isn't the order's fault; merge the same job again
@@ -294,6 +294,7 @@ in `src/text.rs`, tests in `tests/it/ask.rs` and `tests/it/grunt.rs`, docs/cli.m
   - `lines_per_file` grows by the same factor from 400.
 - `ask` uses the answering role's `context_tokens`; the first message, the job's role's.
 - A role at or below the default gets exactly today's text.
+- Built through ork from a cheap cloud model's draft, not Muse's: the box was off (docs/dogfood/v0.7.md).
 
 **Tests:** at 65,536, a 900-line file is cut after line 800 in both; the total stays under the new
 limit, with the `truncated` warning; at the default, the existing tests pass unchanged.
@@ -385,6 +386,13 @@ docs/cli.md.
 - **Whose fault:** when a plan check fails after a merge and the merge is undone, that check runs once
   more on the branch without it. If it fails there the same way (`checks::alike`), the order is held
   for a new reason, `environment`: "fails on the plan's branch without this change too".
+- **Before the first merge:** the plan's checks also run once on the plan's branch as it starts, in the
+  merge worktree, while the first orders work. One that fails there makes the plan wait at once
+  (`environment`), before a model has worked for nothing; the build it does is one the first merge
+  needs anyway. Found building T04: a plan check that can't pass in the sandbox came up only after
+  the first order was done.
+- **`ork plan retry ID ORDER --plan-check "CMD"…`** replaces the plan's checks for the merges to come.
+  Until now a wrong plan check meant discarding the plan and its good work.
 - **`ork plan retry ID ORDER --same-job`:** merges the job it already has, with no new job. For a held
   order whose job passed (`conflict`, `plan_checks`, `environment`). Over MCP: `same_job: true` on
   `ork_plan_act`'s retry. In the v0.6 dogfood, #183's bug made three good jobs run again.
@@ -393,7 +401,8 @@ docs/cli.md.
 
 **Tests:** a check that also fails on the branch holds the order as `environment`; one that passes
 there holds it as `plan_checks`; `--same-job` merges with no new job once the check passes; it's
-refused for an order whose job failed; the conflict's message names the branch.
+refused for an order whose job failed; the conflict's message names the branch; a plan check that
+  fails on the plan's own start is said before any order is merged; `--plan-check` replaces it.
 
 **Acceptance:** `cargo test --all-features --test it -- plans:: merge::`
 

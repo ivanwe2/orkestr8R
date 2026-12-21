@@ -33,6 +33,31 @@ pub fn clean(text: &str) -> String {
     out
 }
 
+/// The model's context window at which orkestr8R's caps were set: at or below it, the caps are
+/// what `ork` has always cut at, so a small window behaves exactly as today.
+const BASE_WINDOW: u32 = 32_768;
+/// Lines per file at `BASE_WINDOW`; above it the limit grows in proportion to the window.
+const BASE_LINES: usize = 400;
+
+/// The size caps for a model with `context_tokens` of context: `(total chars allowed, lines per
+/// file)`. At or below `BASE_WINDOW` these are the caps ork has always cut at, whatever
+/// `floor_chars` is; above it both grow in proportion to the window, never below `floor_chars`
+/// and `BASE_LINES`.
+pub fn room(context_tokens: u32, floor_chars: usize) -> (usize, usize) {
+    let window = u64::from(BASE_WINDOW);
+    let chars = u64::from(context_tokens)
+        .saturating_mul(u64::try_from(floor_chars).unwrap_or(u64::MAX))
+        / window;
+    let chars = usize::try_from(chars)
+        .unwrap_or(usize::MAX)
+        .max(floor_chars);
+    let lines = u64::from(context_tokens)
+        .saturating_mul(u64::try_from(BASE_LINES).unwrap_or(u64::MAX))
+        / window;
+    let lines = usize::try_from(lines).unwrap_or(usize::MAX).max(BASE_LINES);
+    (chars, lines)
+}
+
 /// `text` cut to at most `max` chars (on a char boundary), and whether it was cut.
 pub fn cut(text: &str, max: usize) -> (&str, bool) {
     match text.char_indices().nth(max) {
