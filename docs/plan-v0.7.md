@@ -304,6 +304,9 @@ Measured by hand on this repo (2026-12-21, docker, one build at a time): 88 s co
 compiled; 42 s from a copied cache, one crate compiled. A clean cache is 2.3 GB; copying 12 GB took
 45 s.
 
+On the disk, a cold build of the tests writes 2.0 GB (3.1 GB before debug builds kept line tables
+only), about what a copy of the cache writes: a copy per job is no extra wear.
+
 **Details**
 1. **The seed:** when `worktree.warm` is set, its commands run once in a clean worktree of the job's
    base commit, where `worktree.setup` runs (in docker mode, the setup container). What they leave in
