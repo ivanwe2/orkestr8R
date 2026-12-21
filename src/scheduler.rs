@@ -37,7 +37,7 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, Request,
+    OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, Request,
     scopes_may_overlap, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
@@ -106,6 +106,25 @@ fn heartbeat(plans: PlanStore, id: String) -> AbortOnDrop {
     }))
 }
 
+/// How wide the plan ran: an interval for every job it started, each retry, each rung of an
+/// escalation and each verifier (v0.7 T03). A job that never started, or can't be read, has none;
+/// one still running ends now.
+pub fn measured_width(jobs: &JobStore, state: &PlanState) -> PlanWidth {
+    let now = chrono::Utc::now();
+    let intervals: Vec<_> = state
+        .orders
+        .iter()
+        .flat_map(|order| order.jobs.iter().chain(&order.verifiers))
+        .flat_map(|first| jobs.ladder(first))
+        .filter_map(|id| jobs.load_raw(&id).ok())
+        .filter_map(|job| {
+            let start = job.started_at?;
+            Some((start, job.finished_at.unwrap_or(now).max(start)))
+        })
+        .collect();
+    crate::plans::width(&intervals)
+}
+
 /// Runs plan `id` until nothing can move: `done`, `waiting` (something is held), or `error`
 /// (cancelled, or the plan itself failed). The caller holds the plan's lock.
 pub async fn run(
@@ -159,6 +178,7 @@ pub async fn run(
     state.status = PlanStatus::Running;
     state.reason = None;
     state.finished_at = None;
+    state.width = None;
     plans.save(&mut state)?;
     plans.clear_cancel(id);
 
@@ -481,6 +501,7 @@ pub async fn run(
     state.reason = end.1;
     if state.status != PlanStatus::Running {
         state.finished_at = Some(chrono::Utc::now());
+        state.width = Some(measured_width(&jobs, &state));
     }
     plans.save(&mut state)?;
     // Done: the merge worktree goes (the branch is what lands). Waiting: it stays, for a retry.

@@ -13,7 +13,9 @@ use crate::config::{self, OrkConfig};
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::jobs::JobStore;
-use crate::plans::{self, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, Request};
+use crate::plans::{
+    self, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, Request,
+};
 use crate::process::detach::{self, Detached};
 use crate::process::{CommandPolicy, ProcessRunner};
 
@@ -346,6 +348,7 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
             "needs": o.needs,
             "may_overlap": may_overlap[i],
         })).collect::<Vec<_>>(),
+        "width": plans::widest(&plan),
     });
     Ok(CommandResult::ok_with(data))
 }
@@ -493,6 +496,9 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
                 .unwrap_or_default()
         ),
     });
+    if let Some(width) = &state.width {
+        ctx.say(&width_line(all, width));
+    }
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
 }
@@ -589,9 +595,24 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
             ));
         }
     }
+    if let Some(width) = &state.width {
+        ctx.say(&width_line(all, width));
+    }
     Ok(
         CommandResult::new(state.status.as_str(), state.status.exit_code())
             .with_data(json!({ "plan": state, "stale": stale })),
+    )
+}
+
+/// How wide a plan ran, one line for people (`ork plan status`): `5 orders in 14.0 min · 31.2 min of
+/// work · 2.2 at once · 3 or more for 52%`.
+fn width_line(all: usize, width: &PlanWidth) -> String {
+    format!(
+        "  {all} orders in {:.1} min · {:.1} min of work · {:.1} at once · 3 or more for {:.0}%",
+        width.wall_s / 60.0,
+        width.job_s / 60.0,
+        width.average,
+        width.share_3 * 100.0
     )
 }
 
@@ -1109,8 +1130,7 @@ async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
             .orders
             .iter()
             .flat_map(|o| o.jobs.iter())
-            .filter_map(|first| jobs.last_rung(first).ok().map(|(_, c)| (first.clone(), c)))
-            .flat_map(|(first, climbed)| std::iter::once(first).chain(climbed))
+            .flat_map(|first| jobs.ladder(first))
             .filter_map(|job| jobs.load_report(&job).ok().flatten())
             .filter_map(|report| report.cost)
             .sum();

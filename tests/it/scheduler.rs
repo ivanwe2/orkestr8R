@@ -1,9 +1,16 @@
 //! The scheduler's `ready`: which pending orders may start now, given what has merged and
-//! which scopes are busy. Pure: plans and states are built from JSON, no files, git or server.
+//! which scopes are busy. Pure: plans and states are built from JSON, no git or server (and no files but
+//! `measured_width`'s jobs).
 
-use orkestr8r::plans::{OrderStatus, Plan, PlanState, Request, with_dependents, with_requests};
-use orkestr8r::scheduler::ready;
+use orkestr8r::jobs::JobStore;
+use orkestr8r::orders::Order;
+use orkestr8r::plans::{
+    OrderStatus, Plan, PlanState, Request, widest, with_dependents, with_requests,
+};
+use orkestr8r::scheduler::{measured_width, ready};
 use serde_json::{Value, json};
+
+use crate::support::temp_repo::TempRepo;
 
 /// A plan from its orders array: each `{ "id", "goal", "needs", "write_scope" }`.
 fn plan(orders: Value) -> Plan {
@@ -216,4 +223,85 @@ fn add_ignores_an_id_the_plan_already_has() {
     assert_eq!(plan.orders[0].order.goal, "g");
     assert_eq!(state.orders.len(), 2);
     assert_eq!(state.order("a").unwrap().status, OrderStatus::Merged);
+}
+
+// --- `widest` (v0.7 T03) ------------------------------------------------------------------------
+
+#[test]
+fn a_chain_of_needs_runs_one_order_at_a_time() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": ["a"], "write_scope": ["src/b.rs"] },
+        { "id": "c", "goal": "g", "needs": ["b"], "write_scope": ["src/c.rs"] },
+    ]));
+
+    assert_eq!(widest(&plan), 1);
+}
+
+#[test]
+fn three_independent_orders_run_three_at_a_time() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/b.rs"] },
+        { "id": "c", "goal": "g", "needs": [], "write_scope": ["docs/c.md"] },
+    ]));
+
+    assert_eq!(widest(&plan), 3);
+}
+
+#[test]
+fn two_orders_whose_scopes_may_overlap_wait_for_each_other() {
+    // a and b write the same folder, so they never run side by side; c is free.
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/**"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/b.rs"] },
+        { "id": "c", "goal": "g", "needs": [], "write_scope": ["docs/c.md"] },
+    ]));
+
+    assert_eq!(widest(&plan), 2);
+}
+
+#[test]
+fn a_plan_with_no_orders_is_no_wider_than_zero() {
+    assert_eq!(widest(&plan(json!([]))), 0);
+}
+
+// --- `measured_width` ----------------------------------------------------------------------------
+
+#[test]
+fn every_job_a_plan_started_counts_in_its_width() {
+    let repo = TempRepo::new();
+    let jobs = JobStore::new(&repo.path);
+    // A job that ran from minute `from` to minute `to`; its id.
+    let start = chrono::Utc::now();
+    let job = |from: i64, to: i64| {
+        let id = jobs.create(&Order::default(), "abc").unwrap().id;
+        let mut state = jobs.load_raw(&id).unwrap();
+        state.started_at = Some(start + chrono::Duration::minutes(from));
+        state.finished_at = Some(start + chrono::Duration::minutes(to));
+        let json = serde_json::to_vec(&state).unwrap();
+        std::fs::write(jobs.paths(&id).state, json).unwrap();
+        id
+    };
+    // `a`: a first try, a retry that climbed to a stronger role, and that job's verifier.
+    let (first, retry, climbed, verifier) = (job(0, 10), job(10, 20), job(20, 30), job(30, 40));
+    jobs.link_escalation(&retry, &climbed).unwrap();
+    assert_eq!(jobs.ladder(&retry), [retry.clone(), climbed]);
+    // A state file someone edited: nothing outside the jobs is looked at.
+    assert!(jobs.ladder("../../elsewhere").is_empty());
+    // `b`: one job all the way, and one that never started.
+    let (whole, queued) = (
+        job(0, 40),
+        jobs.create(&Order::default(), "abc").unwrap().id,
+    );
+    let mut state = state(&[("a", "merged"), ("b", "merged")]);
+    let a = state.order_mut("a").unwrap();
+    a.jobs = vec![first, retry];
+    a.verifiers = vec![verifier];
+    state.order_mut("b").unwrap().jobs = vec![whole, queued];
+
+    let width = measured_width(&jobs, &state);
+
+    assert_eq!((width.wall_s, width.job_s), (2400.0, 4800.0));
+    assert_eq!((width.average, width.share_3), (2.0, 0.0));
 }

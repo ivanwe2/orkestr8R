@@ -3,6 +3,7 @@
 
 use orkestr8r::plans::{
     PlanStore, Request, detail_excerpt, in_order, is_plan_id, scopes_may_overlap,
+    width as plan_width,
 };
 use serde_json::{Value, json};
 
@@ -77,6 +78,19 @@ async fn a_good_plan_lists_its_orders_by_their_needs() {
         .collect();
     overlaps.sort();
     assert_eq!(overlaps, ["api", "query"]);
+    assert_eq!(result["data"]["width"], 1);
+
+    let out = run_cli(
+        &["plan", "check", file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert!(
+        out.stdout.contains("at most 1 side by side"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[tokio::test]
@@ -269,6 +283,33 @@ fn scopes_may_overlap_by_their_literal_parts() {
     ));
 }
 
+#[test]
+fn width_is_the_wall_time_the_work_and_the_share_with_three_or_more() {
+    let start = chrono::Utc::now();
+    let minutes = |jobs: &[(i64, i64)]| {
+        let at = |minute| start + chrono::Duration::minutes(minute);
+        let intervals: Vec<_> = jobs.iter().map(|(from, to)| (at(*from), at(*to))).collect();
+        let width = plan_width(&intervals);
+        (width.wall_s / 60.0, width.job_s / 60.0, width.share_3)
+    };
+
+    // One after the other, then a gap with nothing running: 20 minutes of work in 30.
+    assert_eq!(minutes(&[(0, 10), (20, 30)]), (30.0, 20.0, 0.0));
+    // Three at once from minute 5 to 10, out of 20.
+    assert_eq!(minutes(&[(0, 10), (0, 20), (5, 10)]), (20.0, 35.0, 0.25));
+    // Four at once count once; one that ends as another starts isn't beside it.
+    assert_eq!(
+        minutes(&[(0, 10), (0, 10), (0, 10), (0, 10), (10, 20), (10, 20)]),
+        (20.0, 60.0, 0.5)
+    );
+
+    let width = plan_width(&[(start, start + chrono::Duration::minutes(10)); 2]);
+    assert_eq!(width.average, 2.0);
+    // Nothing ran, or in no time at all: no division by zero.
+    assert_eq!(plan_width(&[]).average, 0.0);
+    assert_eq!(plan_width(&[(start, start)]).share_3, 0.0);
+}
+
 // --- ork plan run (T03) --------------------------------------------------------------------------
 
 /// A grunt that writes `path` with `content`, then finishes.
@@ -400,6 +441,59 @@ async fn a_plan_runs_its_orders_by_their_needs_and_merges_each() {
     let out = run_cli(&["apply", job], &ws.repo, ws.env.clone()).await;
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("lands with the plan"), "{}", out.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_plan_says_how_wide_it_ran() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let plan = json!({
+        "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let width = &result["data"]["plan"]["width"];
+    for field in ["wall_s", "job_s", "average", "share_3"] {
+        assert!(width[field].is_f64(), "no {field} in {width:#}");
+    }
+    assert!(width["wall_s"].as_f64().unwrap() > 0.0, "{width:#}");
+    // Two jobs, each of which ran: more work than wall time only when they overlapped.
+    assert!(width["job_s"].as_f64().unwrap() > 0.0, "{width:#}");
+    assert!(
+        (width["average"].as_f64().unwrap()
+            - width["job_s"].as_f64().unwrap() / width["wall_s"].as_f64().unwrap())
+        .abs()
+            < 0.001,
+        "{width:#}"
+    );
+
+    // `ork plan status` says it in one line; `ork plan wait` carries it.
+    let id = result["data"]["plan"]["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("2 orders in")
+            && out.stdout.contains("min of work")
+            && out.stdout.contains("at once")
+            && out.stdout.contains("3 or more for"),
+        "{}",
+        out.stdout
+    );
+    let (code, waited, _) = ork(&ws, &["plan", "wait", id]).await;
+    assert_eq!(code, 0);
+    assert!(
+        waited["data"]["plan"]["width"]["wall_s"].is_f64(),
+        "{waited:#}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
