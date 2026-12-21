@@ -48,6 +48,9 @@ pub const NUDGE_BUDGET: &str = "You have used 80% of this job's budget. Finish n
 pub const NUDGE_REREAD: &str = "You have read these files before; their old output was trimmed from the history to fit the context. Don't read them again in full: write your change now, and read only the few lines you need.";
 /// The user message once the grunt has read for many turns without writing a file (#152).
 pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
+/// The user message once a read-only job has used 80% of its turns. A write order that runs out leaves
+/// its changes behind; a read-only one that never calls `finish` leaves nothing at all.
+pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
 /// Turns without a write before NUDGE_WRITE, in an order that can write.
 pub const WRITE_NUDGE_AFTER: u32 = 12;
 
@@ -143,22 +146,26 @@ pub struct LoopSettings {
     /// Turns without a write_file or edit_file call before the one NUDGE_WRITE; `None`: never, as
     /// in a read-only order.
     pub write_nudge_after: Option<u32>,
+    /// Turns before the one NUDGE_TURNS, in a read-only order; `None`: never.
+    pub turn_nudge_after: Option<u32>,
 }
 
 impl LoopSettings {
     /// The order's limits where it sets them, else the config's defaults; the role's model
     /// settings.
     pub fn new(order: &Order, config: &OrkConfig, role: &RoleConfig) -> Self {
+        let max_turns = order.max_turns.unwrap_or(config.defaults.max_turns);
+        let writes = order.mode == crate::orders::OrderMode::Write;
         Self {
-            max_turns: order.max_turns.unwrap_or(config.defaults.max_turns),
+            max_turns,
             max_minutes: order.max_minutes.unwrap_or(config.defaults.max_minutes),
             temperature: role.temperature,
             max_tokens: role.max_output_tokens,
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
-            write_nudge_after: (order.mode == crate::orders::OrderMode::Write)
-                .then_some(WRITE_NUDGE_AFTER),
+            write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
+            turn_nudge_after: (!writes).then_some(max_turns * 4 / 5),
         }
     }
 }
@@ -267,6 +274,21 @@ impl<'a> GruntLoop<'a> {
             if reread_now {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_REREAD));
                 reread_now = false;
+            }
+            if self
+                .settings
+                .turn_nudge_after
+                .is_some_and(|after| turn == after + 1)
+            {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "turn_budget".into(),
+                    message: format!(
+                        "{} of {} turns used: the grunt is told to finish",
+                        turn - 1,
+                        self.settings.max_turns
+                    ),
+                });
+                self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
             }
             if turn > first_turn {
                 if wrote {

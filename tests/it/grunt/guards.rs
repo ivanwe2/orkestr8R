@@ -2,7 +2,9 @@
 
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
-use orkestr8r::grunt::{AcceptAll, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_WRITE, REPEAT_NOTE};
+use orkestr8r::grunt::{
+    AcceptAll, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE, REPEAT_NOTE,
+};
 use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
 
@@ -568,4 +570,43 @@ mod context_keeper {
             "26 characters of broken JSON before the 500"
         );
     }
+}
+
+#[tokio::test]
+async fn near_its_last_turn_a_readonly_job_is_told_to_finish() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs", "start": 1 }))
+        .tool_call("finish", finish("what I know"));
+    let options = Options {
+        turn_nudge_after: Some(2),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let told = |request: usize| {
+        run.messages(request)
+            .iter()
+            .filter(|m| m["role"] == "user" && m["content"] == NUDGE_TURNS)
+            .count()
+    };
+    // From the third request on, and only once.
+    assert_eq!((told(1), told(2), told(3)), (0, 1, 1));
+    assert!(warning_codes(&run.events).contains(&"turn_budget".to_string()));
+
+    // At 80% of its turns, and only for an order that leaves nothing behind.
+    let after = |mode| {
+        let order = Order {
+            mode,
+            max_turns: Some(40),
+            ..order()
+        };
+        let settings = LoopSettings::new(&order, &OrkConfig::default(), &RoleConfig::default());
+        settings.turn_nudge_after
+    };
+    assert_eq!(after(OrderMode::Readonly), Some(32));
+    assert_eq!(after(OrderMode::Write), None);
 }
