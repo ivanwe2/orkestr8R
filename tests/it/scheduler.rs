@@ -286,6 +286,9 @@ fn every_job_a_plan_started_counts_in_its_width() {
     // `a`: a first try, a retry that climbed to a stronger role, and that job's verifier.
     let (first, retry, climbed, verifier) = (job(0, 10), job(10, 20), job(20, 30), job(30, 40));
     jobs.link_escalation(&retry, &climbed).unwrap();
+    assert_eq!(jobs.ladder(&retry), [retry.clone(), climbed]);
+    // A state file someone edited: nothing outside the jobs is looked at.
+    assert!(jobs.ladder("../../elsewhere").is_empty());
     // `b`: one job all the way, and one that never started.
     let (whole, queued) = (
         job(0, 40),
