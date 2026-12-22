@@ -20,6 +20,16 @@ pub struct RecordedNotify {
     pub body: String,
 }
 
+impl RecordedNotify {
+    /// The header's value, whatever its case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 struct Shared {
     status: u16,
     location: Option<String>,

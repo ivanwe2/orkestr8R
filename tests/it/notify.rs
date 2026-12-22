@@ -7,7 +7,6 @@ use chrono::Duration;
 use orkestr8r::config::{self, NotifyConfig, OrkConfig};
 use orkestr8r::env::Env;
 use orkestr8r::events::OrkEvent;
-use orkestr8r::jobs::JobStore;
 use orkestr8r::notify::{
     NotifyKind, job_notification, notify_job, notify_plan, plan_notification, send, should_send,
     url_ok,
@@ -17,6 +16,7 @@ use orkestr8r::plans::{OrderStatus, Plan, PlanState, PlanStatus, PlanStore};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::background::wait_for_status;
 use crate::support::cli::run_cli;
 use crate::support::events::CollectSink;
 use crate::support::fake_notify::FakeNotifyServer;
@@ -257,17 +257,6 @@ fn should_send_needs_a_url_and_the_kind_in_on() {
 
 // --- Sending ------------------------------------------------------------------------------------
 
-fn header<'a>(
-    request: &'a crate::support::fake_notify::RecordedNotify,
-    name: &str,
-) -> Option<&'a str> {
-    request
-        .headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
 #[tokio::test]
 async fn send_posts_the_body_with_title_and_bearer_token() {
     let server = FakeNotifyServer::start().await;
@@ -291,11 +280,11 @@ async fn send_posts_the_body_with_title_and_bearer_token() {
     assert_eq!(requests[0].method, "POST");
     assert_eq!(requests[0].path, "/notify");
     assert_eq!(
-        header(&requests[0], "title"),
+        requests[0].header("title"),
         Some("plan-tests waits for you")
     );
     assert_eq!(
-        header(&requests[0], "authorization"),
+        requests[0].header("authorization"),
         Some("Bearer secret-token")
     );
     assert_eq!(requests[0].body, "p-1 · held: a · 1 of 3 merged · 14 min");
@@ -322,7 +311,7 @@ async fn send_without_a_token_sends_no_authorization() {
     let sink = CollectSink::default();
 
     assert!(send(&config, &Env::default(), NotifyKind::Done, "t", "b", &sink).await);
-    assert_eq!(header(&server.requests()[0], "authorization"), None);
+    assert_eq!(server.requests()[0].header("authorization"), None);
 }
 
 #[tokio::test]
@@ -597,20 +586,6 @@ async fn wait_plan_status(ws: &Workspace, id: &str, status: &str) -> Value {
     }
 }
 
-/// Waits for a job's status (up to 60 s).
-async fn wait_job_status(ws: &Workspace, id: &str, status: JobStatus) {
-    let store = JobStore::new(&ws.repo);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !store.load(id).is_ok_and(|s| s.status == status) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "job {id} never became {}",
-            status.as_str()
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-}
-
 /// A plan with one order writing `path` with `content`, checked by finding it there.
 fn plan_order(id: &str, path: &str, content: &str) -> Value {
     json!({
@@ -665,17 +640,6 @@ async fn run_detached(ws: &Workspace, extra: &[&str]) -> String {
         .to_string()
 }
 
-fn header_of<'a>(
-    request: &'a crate::support::fake_notify::RecordedNotify,
-    name: &str,
-) -> Option<&'a str> {
-    request
-        .headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
 /// Whether `events` has a `notify` event for `on` with the given `ok` (the `ts` sits between
 /// `event` and `on` in a written line, so the two halves are checked apart).
 fn has_notify(events: &str, on: &str, ok: bool) -> bool {
@@ -706,9 +670,9 @@ async fn a_detached_plan_that_is_done_notifies_once() {
 
     assert_eq!(request.method, "POST");
     assert_eq!(request.path, "/notify");
-    assert_eq!(header_of(&request, "title"), Some("notify-plan is done"));
+    assert_eq!(request.header("title"), Some("notify-plan is done"));
     let bearer = format!("Bearer {TOKEN}");
-    assert_eq!(header_of(&request, "authorization"), Some(bearer.as_str()));
+    assert_eq!(request.header("authorization"), Some(bearer.as_str()));
     assert!(
         request
             .body
@@ -749,7 +713,7 @@ async fn a_detached_plan_that_waits_notifies_once() {
     let request = exactly_one(&notify).await;
 
     let title = format!("{id} waits for you");
-    assert_eq!(header_of(&request, "title"), Some(title.as_str()));
+    assert_eq!(request.header("title"), Some(title.as_str()));
     assert!(
         request
             .body
@@ -780,11 +744,11 @@ async fn a_detached_job_that_passes_notifies_once() {
     ws.commit("calc");
     let id = run_detached(&ws, &[]).await;
 
-    wait_job_status(&ws, &id, JobStatus::Passed).await;
+    wait_for_status(&ws, &id, JobStatus::Passed).await;
     let request = exactly_one(&notify).await;
 
     assert_eq!(
-        header_of(&request, "title"),
+        request.header("title"),
         Some(format!("{id} is done").as_str())
     );
     assert!(
@@ -817,11 +781,11 @@ async fn a_detached_job_that_asks_notifies_once() {
     ws.commit("calc");
     let id = run_detached(&ws, &[]).await;
 
-    wait_job_status(&ws, &id, JobStatus::Waiting).await;
+    wait_for_status(&ws, &id, JobStatus::Waiting).await;
     let request = exactly_one(&notify).await;
 
     assert_eq!(
-        header_of(&request, "title"),
+        request.header("title"),
         Some(format!("{id} waits for you").as_str())
     );
     assert!(
@@ -838,6 +802,44 @@ async fn a_detached_job_that_asks_notifies_once() {
         std::fs::read_to_string(ws.repo.join(format!(".ork/jobs/{id}/events.jsonl"))).unwrap();
     assert!(has_notify(&events, "waiting", true), "{events}");
     assert_no_secret(&events, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_job_sends_nothing() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(Script::new().delay(20_000)).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let id = run_detached(&ws, &[]).await;
+    wait_for_status(&ws, &id, JobStatus::Running).await;
+
+    let out = run_cli(&["cancel", &id], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    wait_for_status(&ws, &id, JobStatus::Error).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
+}
+
+/// The plan stands still and nobody would know: its process couldn't even start on it.
+#[tokio::test]
+async fn a_plan_whose_process_stops_with_an_error_notifies() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let plan: Plan =
+        serde_json::from_value(json!({ "orders": [plan_order("a", "src/a.txt", "AAA")] })).unwrap();
+    // No commit has this name.
+    let state = PlanStore::new(&ws.repo)
+        .create(&plan, "head", &"0".repeat(40))
+        .unwrap();
+
+    let out = run_cli(&["__plan", &state.id], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 1, "{}\n{}", out.stdout, out.stderr);
+    let requests = notify.requests();
+    assert_eq!(requests.len(), 1, "{requests:#?}");
+    let title = format!("{} failed", state.id);
+    assert_eq!(requests[0].header("title"), Some(title.as_str()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -904,25 +906,6 @@ async fn a_foreground_plan_sends_nothing() {
     assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
     assert_no_secret(&out.stdout, &notify.url());
     assert_no_secret(&out.stderr, &notify.url());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_plan_that_waits_sends_nothing_for_its_jobs() {
-    // The plan's own job ends (failed_checks) and the plan waits: only the plan notifies.
-    let notify = FakeNotifyServer::start().await;
-    let server = FakeModelServer::start(writes("src/f.txt", "nope\n")).await;
-    let ws = notify_workspace(&server, &notify.url());
-    let id = run_plan_detached(
-        &ws,
-        json!({ "orders": [plan_order("f", "src/f.txt", "FFF")] }),
-    )
-    .await;
-
-    wait_plan_status(&ws, &id, "waiting").await;
-    let request = exactly_one(&notify).await;
-    let title = format!("{id} waits for you");
-    assert_eq!(header_of(&request, "title"), Some(title.as_str()));
-    assert!(request.body.contains("held: f"), "{}", request.body);
 }
 
 #[tokio::test(flavor = "multi_thread")]

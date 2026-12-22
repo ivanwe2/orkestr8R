@@ -44,27 +44,20 @@ pub async fn run(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandResu
     }
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let result = work::run_job(&store, id, &config, &ctx.env, None, ctx.cancel.clone()).await;
+    // An escalated job ran its whole ladder in here: one message, under the id it was started as,
+    // with what its last rung came to. A plan speaks for its own jobs, and a job you cancelled
+    // tells you nothing new.
+    let ended = store.last_rung(id).ok().and_then(|(last, _)| {
+        let state = store.load(&last).ok()?;
+        let of_a_plan = store.load(id).ok()?.plan.is_some();
+        let cancelled = state.reason.as_deref() == Some("cancelled");
+        (!of_a_plan && !cancelled).then_some((last, state.status))
+    });
+    // Nobody waits for the message: an answer may start the job's next worker meanwhile.
     drop(lock);
-    if let Ok(state) = store.load(id)
-        && state.plan.is_none()
-        && (!state.status.is_live() || state.status == JobStatus::Waiting)
-    {
-        // An escalated job ran its whole ladder inside this one process: notify once, for the
-        // job `id` was started as, with the last rung's status and duration.
-        let (last, _) = store
-            .last_rung(id)
-            .unwrap_or_else(|_| (id.to_string(), Vec::new()));
-        let status = if last == id {
-            state.status
-        } else {
-            store.load(&last).map(|s| s.status).unwrap_or(state.status)
-        };
-        let duration = store
-            .load_report(&last)
-            .ok()
-            .flatten()
-            .map(|report| report.duration_s)
-            .unwrap_or(0.0);
+    if let Some((last, status)) = ended {
+        let report = store.load_report(&last).ok().flatten();
+        let duration = report.map_or(0.0, |report| report.duration_s);
         let events = FileSink::new(store.paths(&last).events);
         crate::notify::notify_job(&config, &ctx.env, id, status, duration, &events).await;
     }

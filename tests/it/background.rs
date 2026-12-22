@@ -217,7 +217,7 @@ async fn detach(
     (out, id)
 }
 
-async fn wait_for_status(ws: &Workspace, id: &str, status: JobStatus) {
+pub async fn wait_for_status(ws: &Workspace, id: &str, status: JobStatus) {
     let store = JobStore::new(&ws.repo);
     wait_until(60, &format!("{id} to be {}", status.as_str()), || {
         store.load(id).is_ok_and(|s| s.status == status)

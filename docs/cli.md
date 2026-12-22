@@ -92,7 +92,9 @@ check (last in the list); plain `ork doctor` sends nothing. With no `notify.url`
 and nothing is sent; a failed send fails only that check, never the others. The test message is
 `ork test notification` / `ork doctor --notify: notifications are on`.
 
-**Notifications (v0.7).** `notify` in the user file only: a repo's `ork.json` can't set it, so a
+**Notifications (v0.7).** One message when a plan that runs in the background waits for you, is done or
+stops with an error, and when a background job that isn't a plan's ends or asks. What runs in the
+foreground sends none, nor does what you cancel. `notify` goes in the user file only: a repo's `ork.json` can't set it, so a
 cloned repo can't choose where your messages go. `url` is the ntfy-style endpoint, `key_env` (optional)
 names the variable holding the bearer token, and `on` lists which kinds to send (`waiting`, `done`,
 `error`); `on` defaults to all three. Sends go only to `https`, or to `http` on a private or local

@@ -565,17 +565,6 @@ fn notify_config(server: &FakeModelServer, notify: Value) -> Value {
     })
 }
 
-fn notify_header<'a>(
-    request: &'a crate::support::fake_notify::RecordedNotify,
-    name: &str,
-) -> Option<&'a str> {
-    request
-        .headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
 #[tokio::test]
 async fn doctor_notify_sends_exactly_one_test_message() {
     let server =
@@ -599,16 +588,13 @@ async fn doctor_notify_sends_exactly_one_test_message() {
     assert_eq!(requests.len(), 1, "exactly one test message");
     assert_eq!(requests[0].method, "POST");
     assert_eq!(requests[0].path, "/notify");
-    assert_eq!(
-        notify_header(&requests[0], "title"),
-        Some("ork test notification")
-    );
+    assert_eq!(requests[0].header("title"), Some("ork test notification"));
     assert_eq!(
         requests[0].body,
         "ork doctor --notify: notifications are on"
     );
     assert_eq!(
-        notify_header(&requests[0], "authorization"),
+        requests[0].header("authorization"),
         Some("Bearer test-token")
     );
     // the notify event carries only `on` and `ok`, never the URL or token
