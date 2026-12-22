@@ -1492,3 +1492,193 @@ fn a_plan_shows_above_its_jobs_and_a_held_order_says_why() {
     app.on_key(key(KeyCode::Enter));
     assert_eq!(app.jobs.len(), 4);
 }
+
+#[test]
+fn a_draft_job_reads_draft_in_place_of_its_status() {
+    use orkestr8r::orders::OrderMode;
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let draft = store
+        .create(
+            &Order {
+                goal: "Draft a plan for pagination".into(),
+                mode: OrderMode::Readonly,
+                draft: true,
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.start(&draft).unwrap();
+    let plain = store
+        .create(
+            &Order {
+                goal: "A plain job".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.start(&plain).unwrap();
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 140, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let draft_row = line(&draft);
+    assert!(s.lines().nth(draft_row).unwrap().contains("DRAFT"), "\n{s}");
+    assert!(
+        !s.lines().nth(draft_row).unwrap().contains("RUNNING"),
+        "\n{s}"
+    );
+    // The spinner still shows while it runs.
+    assert!(
+        s.lines()
+            .nth(draft_row)
+            .unwrap()
+            .chars()
+            .any(|c| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(c)),
+        "\n{s}"
+    );
+    let plain_row = line(&plain);
+    assert!(
+        s.lines().nth(plain_row).unwrap().contains("RUNNING"),
+        "\n{s}"
+    );
+    assert!(
+        !s.lines().nth(plain_row).unwrap().contains("DRAFT"),
+        "\n{s}"
+    );
+}
+
+#[test]
+fn a_recovered_order_says_so_in_its_job_row() {
+    use orkestr8r::plans::{OrderStatus, Plan, PlanStatus, PlanStore};
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let plans = PlanStore::new(&repo.path);
+    let plan: Plan = serde_json::from_value(json!({
+        "name": "pagination",
+        "orders": [
+            { "id": "query", "goal": "Add the query", "write_scope": ["a"], "checks": ["x"] },
+            { "id": "api", "goal": "Expose it", "write_scope": ["b"], "checks": ["x"] },
+        ],
+    }))
+    .unwrap();
+    let mut state = plans.create(&plan, "head", "abc123").unwrap();
+    let mut ids = Vec::new();
+    for (o, status) in [("query", JobStatus::Passed), ("api", JobStatus::Running)] {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let goal = plan
+            .orders
+            .iter()
+            .find(|p| p.id == o)
+            .unwrap()
+            .order
+            .goal
+            .clone();
+        let id = store
+            .create(
+                &Order {
+                    goal,
+                    ..Default::default()
+                },
+                "abc123",
+            )
+            .unwrap()
+            .id;
+        store.set_plan(&id, &state.id, o).unwrap();
+        if status == JobStatus::Running {
+            store.start(&id).unwrap();
+        } else {
+            store.set_status(&id, status, None).unwrap();
+        }
+        let s = state.order_mut(o).unwrap();
+        s.job = Some(id.clone());
+        s.jobs.push(id.clone());
+        ids.push(id);
+    }
+    state.order_mut("query").unwrap().status = OrderStatus::Merged;
+    state.order_mut("query").unwrap().recovered = 1;
+    state.order_mut("api").unwrap().status = OrderStatus::Running;
+    state.status = PlanStatus::Running;
+    plans.save(&mut state).unwrap();
+
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let query = line("query: ");
+    assert!(
+        s.lines().nth(query).unwrap().contains("recovered 1x"),
+        "\n{s}"
+    );
+    let api = line("api: ");
+    assert!(!s.lines().nth(api).unwrap().contains("recovered"), "\n{s}");
+}
+
+#[test]
+fn an_ended_plan_row_appends_its_width() {
+    use orkestr8r::plans::{OrderStatus, Plan, PlanStatus, PlanStore, PlanWidth};
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let plans = PlanStore::new(&repo.path);
+    let plan: Plan = serde_json::from_value(json!({
+        "name": "pagination",
+        "orders": [
+            { "id": "query", "goal": "Add the query", "write_scope": ["a"], "checks": ["x"] },
+        ],
+    }))
+    .unwrap();
+    let mut state = plans.create(&plan, "head", "abc123").unwrap();
+    let id = store
+        .create(
+            &Order {
+                goal: "Add the query".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.set_plan(&id, &state.id, "query").unwrap();
+    store.set_status(&id, JobStatus::Passed, None).unwrap();
+    let order = state.order_mut("query").unwrap();
+    order.job = Some(id.clone());
+    order.jobs.push(id);
+    order.status = OrderStatus::Merged;
+    state.status = PlanStatus::Done;
+    state.width = Some(PlanWidth {
+        wall_s: 600.0,
+        job_s: 900.0,
+        average: 1.5,
+        share_3: 0.25,
+    });
+    plans.save(&mut state).unwrap();
+
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 300, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let plan_row = line(&format!("plan {}", state.id));
+    assert!(
+        s.lines()
+            .nth(plan_row)
+            .unwrap()
+            .contains("10.0 min · 15.0 min of work · 1.5 at once · 3 or more for 25%"),
+        "\n{s}"
+    );
+}

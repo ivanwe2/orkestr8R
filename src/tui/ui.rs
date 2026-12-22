@@ -289,7 +289,10 @@ fn climb(job: &JobView) -> String {
     }
 }
 
-fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool) -> Span<'a> {
+fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool, draft: bool) -> Span<'a> {
+    if draft {
+        return Span::styled(format!(" {:<9} ", "DRAFT"), t.pill(t.amber));
+    }
     if readonly && status == JobStatus::Passed {
         return Span::styled(format!(" {:<9} ", "ANSWERED"), t.pill_quiet());
     }
@@ -370,25 +373,38 @@ fn plan_row<'a>(t: &Theme, plan: &PlanState) -> Row<'a> {
         Some(color) => Span::styled(format!(" {text:<9} "), t.pill(color)),
         None => Span::styled(format!(" {text:<9} "), t.pill_quiet()),
     };
+    let mut goal = vec![
+        Span::styled(
+            format!("plan {}", plan.id),
+            t.fg(t.text).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            plan.name
+                .as_ref()
+                .map(|n| format!("  {}", crate::text::clean(n)))
+                .unwrap_or_default(),
+            t.fg(t.muted),
+        ),
+    ];
+    if let Some(width) = &plan.width {
+        goal.push(Span::styled(
+            format!(
+                "  ·  {:.1} min · {:.1} min of work · {:.1} at once · 3 or more for {:.0}%",
+                width.wall_s / 60.0,
+                width.job_s / 60.0,
+                width.average,
+                width.share_3 * 100.0,
+            ),
+            t.fg(t.muted),
+        ));
+    }
     Row::new(vec![
         Cell::from(Span::styled("▾", t.fg(t.amber))),
         Cell::from(""),
         Cell::from(pill),
         Cell::from(""),
         Cell::from(Span::styled(format!("{merged}/{all}"), t.fg(t.muted))),
-        Cell::from(Line::from(vec![
-            Span::styled(
-                format!("plan {}", plan.id),
-                t.fg(t.text).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                plan.name
-                    .as_ref()
-                    .map(|n| format!("  {}", crate::text::clean(n)))
-                    .unwrap_or_default(),
-                t.fg(t.muted),
-            ),
-        ])),
+        Cell::from(Line::from(goal)),
     ])
 }
 
@@ -443,7 +459,7 @@ fn job_row(app: &App, i: usize) -> Row<'static> {
                     job.state.id.clone(),
                     t.fg(text).add_modifier(Modifier::BOLD),
                 )),
-                Cell::from(status_pill(t, status, job.readonly)),
+                Cell::from(status_pill(t, status, job.readonly, job.draft)),
                 Cell::from(Span::styled(age(job, app), t.fg(t.muted))),
                 Cell::from(Span::styled(files, t.fg(t.muted))),
                 Cell::from(Line::from(goal_cell)),
