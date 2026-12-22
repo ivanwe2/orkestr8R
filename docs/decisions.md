@@ -4,6 +4,13 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-23
 
+- **The war room is a page that asks, not a socket that pushes** (v0.8 T01): `GET /api/state` once a second,
+  about 40 ms for 150 jobs. There's no connection to lose when a phone sleeps, and no daemon.
+- **Its key goes in a header, never in a cookie or the address** (v0.8 T01): cookies on localhost go to every
+  port of it. The link has it after the `#`, which browsers don't send. A new one at every start.
+- **The page can't start work or bring a command** (v0.8 T01): `add` and `--plan-check` are left out. A
+  stolen link can land or throw away work that exists, not run programs.
+- **The built page is committed** (`assets/web/`), so `cargo build` and the release need no Node.
 - **v0.7.0 is released** (Ivan): everything in docs/plan-v0.7.md. Its main test, one sentence in and one
   checked branch out, gave the war room: 14 orders in 51 minutes, the full suite green. One of its three
   marks was missed and the release says so: three or more agents ran for 22% of the time, not 50%

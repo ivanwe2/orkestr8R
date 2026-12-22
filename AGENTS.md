@@ -22,9 +22,9 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.7.0 is released (docs/plan-v0.7.md, one goal in, one checked branch out; earlier:
-docs/plan-v0.6.md, docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md, docs/plan-v0.2.md,
-docs/plan-v0.1.md). v0.8 isn't planned yet: the war room (#31) is next; plan it with Ivan.**
+**Work from docs/plan-v0.8.md (the war room, `ork serve`). v0.7.0 is released (docs/plan-v0.7.md;
+earlier: docs/plan-v0.6.md, docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md,
+docs/plan-v0.2.md, docs/plan-v0.1.md).**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.
@@ -66,9 +66,10 @@ Ivan sets the value above. It decides who merges a PR into `main`:
 | `src/` | one Rust package: the library (the grunt loop, tools, orders and reports, jobs, worktrees, checks, the model client) and the `ork` binary |
 | `src/cli/` | `ork`: every command, `--json` events; `ork mcp` (the MCP server over stdio) from v0.2 |
 | `src/tui/` | `ork tui`: the live view for people (ratatui); its numbers come from `src/stats.rs`, which the web UI will share |
+| `src/web/`, `web/`, `assets/web/` | `ork serve`, the war room: the server and its API (`src/web/`); the page in React and TypeScript (`web/`: `npm run check` and `npm run build`), built into `assets/web/`, which is committed and compiled into `ork`. Look at the page after a change: its tests see no layout |
 | `tests/it/` | one integration-test binary: unit-level tests, and end-to-end runs of the loop against a fake model server; `ork-testtool` (feature `testtool`) for process tests |
 | `skills/orkestr8r/SKILL.md` | the Agent Skill that points agents to `ork guide`; compiled into `ork`, which installs it (`ork skill install`) |
-| `scripts/` | `dcargo.sh` (cargo in Docker), `build-windows.sh` (a native `ork.exe` without MSVC) |
+| `scripts/` | `dcargo.sh` (cargo in Docker), `build-windows.sh` (a native `ork.exe` without MSVC), `sandbox.Dockerfile` (the image ork's own jobs run in here: Rust and Node) |
 | `.github/` | CI, the release workflow (on `v*` tags), Dependabot, issue and PR templates |
 | `docs/` | the plan and the contracts |
 
