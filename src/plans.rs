@@ -700,6 +700,15 @@ pub struct OrderState {
     /// `recovered` in one go: a plan that stops here and is resumed starts that job, once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<String>,
+    /// After its merge broke something: the files the plan's other orders changed since its job
+    /// started. What it broke may be in them, and its own scope was written before they were there. Its
+    /// next jobs may change them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_scope: Vec<String>,
+    /// The plan's check that its merge failed: its next jobs run it themselves, and get to fix what it
+    /// says, for as long as the plan has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also_check: Option<String>,
 }
 
 impl OrderState {
@@ -718,6 +727,8 @@ impl OrderState {
             detail: None,
             recovered: 0,
             recovery: None,
+            also_scope: Vec::new(),
+            also_check: None,
         }
     }
 }

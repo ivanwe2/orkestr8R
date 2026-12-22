@@ -507,10 +507,15 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
 - **Recovery.** With `recover`, an order that would be held for `conflict`, `plan_checks` or `verifier`
   runs again by itself first: a new job, from the branch as it is now, told what broke (the
   conflicted files, the check and the end of its output, or the verifier's test), what the last
-  attempt changed (its diff, up to 400 lines, without secret files) and which orders were merged since that one started. Its
-  `order` events say `reason: "recover"`, and `recovered` counts it. Out of recoveries, the order is
+  attempt changed (its diff, up to 400 lines, without secret files) and which orders were merged since
+  that one started. Its `order` events say `reason: "recover"`, and `recovered` counts it. Out of recoveries, the order is
   held as above. Never for `environment`, nor for a job that failed by itself. An order's `max_cost` is
   per job, so each recovery may spend it again.
+- **After a broken merge an order may do more**, whether `recover` or `ork plan retry` starts its next
+  job: what it broke may be in files that weren't there when its scope was written. Its write scope
+  gets the files that the plan's other orders changed since its last job started (`also_scope` in the
+  state), so never more than the plan's orders may change together, and never a secret file. And it runs
+  the plan's check that failed as one of its own (`also_check`), as long as the plan has that check.
 - **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
   worktree is removed. `waiting` (exit 3) when the rest are held or need a held order. `error`
   (exit 1) when the plan itself failed or was cancelled. The result's `data.plan` is the state.

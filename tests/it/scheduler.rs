@@ -69,6 +69,20 @@ fn an_order_whose_need_is_not_merged_does_not_come_back_until_it_is() {
 }
 
 #[test]
+fn an_order_that_broke_the_merge_takes_the_files_the_others_changed_too() {
+    let plan = plan(json!([
+        { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/a.rs"] },
+        { "id": "b", "goal": "g", "needs": [], "write_scope": ["src/b.rs"] },
+    ]));
+    let mut state = state(&[("a", "running"), ("b", "pending")]);
+    assert_eq!(ready_ids(&plan, &state), ["b"]);
+
+    state.orders[0].also_scope = vec!["src/b.rs".into()];
+
+    assert!(ready_ids(&plan, &state).is_empty());
+}
+
+#[test]
 fn of_two_pending_orders_whose_scopes_may_overlap_only_the_first_comes_back() {
     let plan = plan(json!([
         { "id": "a", "goal": "g", "needs": [], "write_scope": ["src/**"] },

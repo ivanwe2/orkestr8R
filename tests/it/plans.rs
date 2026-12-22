@@ -1110,6 +1110,15 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
         Script::new()
             .delay(2_000)
             .then(rewrites_base("other"))
+            // What it broke may be in what the others changed: it can go there too now.
+            .then(
+                Script::new()
+                    .tool_call("read_file", json!({ "path": "src/side.txt" }))
+                    .tool_call(
+                        "edit_file",
+                        json!({ "path": "src/side.txt", "old": "SIDE", "new": "SIDE, other" }),
+                    ),
+            )
             .then(rewrites_base("base other")),
         writes("src/side.txt", "SIDE\n"),
     ])
@@ -1139,12 +1148,16 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
         .unwrap();
     assert_eq!(again["reason"], "recover");
     // What the second job is told: its own context, what broke, the last change, what else landed.
-    let context = job_order(&ws, &jobs[1]).context.unwrap();
+    let again = job_order(&ws, &jobs[1]);
+    assert_eq!(again.write_scope, ["src/base.txt", "src/side.txt"]);
+    assert!(again.checks.iter().any(|c| c == BASE), "{:?}", again.checks);
+    let context = again.context.unwrap();
     for part in [
         "Keep it short.",
         "exited 1 after the merge",
         "+other",
         "- side: Write src/side.txt",
+        "is one of your checks now",
     ] {
         assert!(context.contains(part), "no {part:?} in:\n{context}");
     }
@@ -1155,6 +1168,56 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
         kept.orders[0].order.context.as_deref(),
         Some("Keep it short.")
     );
+    assert_eq!(kept.orders[0].order.write_scope, ["src/base.txt"]);
+}
+
+/// The chief's retry gets the same: its job would meet the same wall.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_a_broken_merge_may_change_what_the_others_changed() {
+    let (ws, _servers) = plan_workspace(vec![
+        Script::new()
+            .delay(2_000)
+            .then(rewrites_base("other"))
+            .then(rewrites_base("another other"))
+            .then(rewrites_base("base other")),
+        writes("src/side.txt", "SIDE\n"),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "checks": [BASE], "orders": [
+            order("breaks", "grunt", "src/base.txt", "other", &[]),
+            order("side", "b", "src/side.txt", "SIDE", &[]),
+        ]}),
+    )
+    .await;
+
+    // This one still breaks it, and its own checks say so: nothing to merge and undo.
+    let (code, _, stderr) = ork(&ws, &["plan", "retry", &id, "breaks"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, waited, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "90"]).await;
+    assert_eq!(code, 3, "{waited:#}");
+    let breaks = &waited["data"]["plan"]["orders"][0];
+    assert_eq!(breaks["reason"], "failed_checks");
+    let again = job_order(&ws, &breaks["job"]);
+    assert_eq!(again.write_scope, ["src/base.txt", "src/side.txt"]);
+    assert_eq!(again.checks.last().unwrap(), BASE);
+
+    // A check the plan no longer has is none of the job's either.
+    let other = "git grep -q --untracked other -- src/base.txt";
+    let args = ["plan", "retry", &id, "breaks", "--plan-check", other];
+    let (code, _, stderr) = ork(&ws, &args).await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, &id).await;
+    let last = job_order(
+        &ws,
+        state["orders"][0]["jobs"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap(),
+    );
+    assert!(!last.checks.iter().any(|c| c == BASE), "{:?}", last.checks);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1174,9 +1237,10 @@ async fn an_order_that_breaks_the_merge_again_is_held() {
     assert_eq!(code, 3, "{result:#}\n{stderr}");
     let state = &result["data"]["plan"];
     let breaks = &state["orders"][0];
+    // The second runs the plan's check itself, so it never got to the merge.
     assert_eq!(
         (&breaks["status"], &breaks["reason"]),
-        (&json!("held"), &json!("plan_checks"))
+        (&json!("held"), &json!("failed_checks"))
     );
     assert_eq!(breaks["recovered"], 1);
     let first = breaks["jobs"][0].as_str().unwrap();
