@@ -290,7 +290,13 @@ fn climb(job: &JobView) -> String {
 }
 
 fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool, draft: bool) -> Span<'a> {
-    if draft {
+    // One that failed says how it failed, like any other.
+    if draft
+        && matches!(
+            status,
+            JobStatus::Queued | JobStatus::Running | JobStatus::Passed
+        )
+    {
         return Span::styled(format!(" {:<9} ", "DRAFT"), t.pill(t.amber));
     }
     if readonly && status == JobStatus::Passed {

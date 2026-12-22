@@ -451,11 +451,10 @@ impl App {
             OrderStatus::Merged => Some("merged".into()),
             _ => None,
         };
-        let note = match (note, o.recovered) {
-            (Some(note), 0) => Some(note),
-            (Some(note), n) => Some(format!("{note} · recovered {n}x")),
-            (None, 0) => None,
-            (None, n) => Some(format!("recovered {n}x")),
+        let recovered = (current && o.recovered > 0).then(|| format!("recovered {}x", o.recovered));
+        let note = match (note, recovered) {
+            (Some(note), Some(recovered)) => Some(format!("{note} · {recovered}")),
+            (note, recovered) => note.or(recovered),
         };
         Some(InPlan {
             order: o.id.clone(),
