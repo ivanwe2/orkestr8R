@@ -165,7 +165,10 @@ pub struct RoleConfig {
     pub model: String,
     pub context_tokens: u32,
     pub temperature: f64,
-    pub max_output_tokens: u32,
+    /// The most tokens one reply may have, thinking included. `None`: from `context_tokens`
+    /// ([`RoleConfig::reply_tokens`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
     /// A reasoning model's thinking: on, off, or `None` (the server's default).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<bool>,
@@ -192,13 +195,23 @@ impl Default for RoleConfig {
             model: String::new(),
             context_tokens: 32_768,
             temperature: 0.2,
-            max_output_tokens: 8_192,
+            max_output_tokens: None,
             thinking: None,
             extra_body: None,
             max_cost: None,
             escalate_to: None,
             benchmark: None,
         }
+    }
+}
+
+impl RoleConfig {
+    /// The cap on one reply: `max_output_tokens`, else an eighth of the context, 8,192 to 32,768.
+    /// A model that thinks spends most of a reply before its tool call; the old messages are
+    /// trimmed at three quarters of the context, so an eighth always fits.
+    pub fn reply_tokens(&self) -> u32 {
+        self.max_output_tokens
+            .unwrap_or_else(|| (self.context_tokens / 8).clamp(8_192, 32_768))
     }
 }
 
@@ -624,7 +637,7 @@ impl OrkConfig {
             positive(
                 &mut problems,
                 &format!("{path}.max_output_tokens"),
-                role.max_output_tokens.into(),
+                role.reply_tokens().into(),
             );
             if role.temperature.is_nan() || role.temperature < 0.0 {
                 problems.push(format!("{path}.temperature: must be 0 or more"));

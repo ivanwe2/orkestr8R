@@ -121,7 +121,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         messages: vec![WireMessage::system(SYSTEM), WireMessage::user(prompt)],
         tools: vec![],
         temperature: role.temperature,
-        max_tokens: role.max_output_tokens,
+        max_tokens: role.reply_tokens(),
     };
     let reply = tokio::select! {
         reply = client.chat(&request) => reply?,

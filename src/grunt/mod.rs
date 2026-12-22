@@ -136,7 +136,7 @@ pub struct LoopSettings {
     pub max_turns: u32,
     pub max_minutes: u32,
     pub temperature: f64,
-    /// The cap on one reply's output (the role's `max_output_tokens`).
+    /// The cap on one reply's output (`RoleConfig::reply_tokens`).
     pub max_tokens: u32,
     pub context_tokens: u32,
     /// The whole job's budget, tokens in + out over every request; `None` = none.
@@ -160,7 +160,7 @@ impl LoopSettings {
             max_turns,
             max_minutes: order.max_minutes.unwrap_or(config.defaults.max_minutes),
             temperature: role.temperature,
-            max_tokens: role.max_output_tokens,
+            max_tokens: role.reply_tokens(),
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),

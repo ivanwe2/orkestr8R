@@ -701,6 +701,41 @@ async fn a_tool_call_the_server_could_not_parse_is_repaired_like_a_malformed_one
     );
 }
 
+/// A reply that hits its token limit inside a call: the call goes back as JSON, or a server that
+/// parses the history's calls (llama-server) refuses every request after it (the v0.7 dogfood).
+#[tokio::test]
+async fn a_call_cut_off_mid_json_goes_back_to_the_server_as_json() {
+    let cut = r#"{"path": "src/sum.rs", "content": "pub fn su"#;
+    let script = Script::new()
+        .raw(
+            &json!({
+                "choices": [{ "finish_reason": "length", "message": { "role": "assistant",
+                    "tool_calls": [{ "id": "c1", "type": "function",
+                        "function": { "name": "write_file", "arguments": cut } }] } }],
+                "usage": { "prompt_tokens": 10, "completion_tokens": 8192 }
+            })
+            .to_string(),
+        )
+        .tool_call("finish", finish("Added sum"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let second = run.messages(1);
+    let call = second.iter().find(|m| m["role"] == "assistant").unwrap();
+    let sent = call["tool_calls"][0]["function"]["arguments"]
+        .as_str()
+        .unwrap();
+    let sent: serde_json::Value = serde_json::from_str(sent).expect("arguments that parse");
+    assert_eq!(sent["cut_off"], cut);
+    // And the grunt is told what happened to it.
+    let last = second.last().unwrap();
+    assert!(
+        last["content"].as_str().unwrap().contains("cut off"),
+        "{last}"
+    );
+}
+
 #[tokio::test]
 async fn three_refused_tool_calls_in_a_row_give_up() {
     let script = Script::new()

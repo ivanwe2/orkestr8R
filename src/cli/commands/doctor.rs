@@ -80,8 +80,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
                     hint,
                 ));
             }
-            checks
-                .push(check_tool_calling(&client, role.temperature, role.max_output_tokens).await);
+            checks.push(check_tool_calling(&client, role.temperature, role.reply_tokens()).await);
         }
         Some(Err(err)) => {
             checks.push(Check::fail(
