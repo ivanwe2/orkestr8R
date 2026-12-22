@@ -108,6 +108,8 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **More for the war room** (2026-12-23) | Start work from the page (a goal, a draft): it would let whoever has the link run programs, so it needs more than a link. Several repos on one page. The full transcript. A light theme. | after v0.8 |
+| **A picture as a check** (2026-12-23) | The page's 191 tests passed while its header was unreadable on a phone: jsdom has no layout. A headless browser in the sandbox, and a model that can see, could catch it. | open |
 | **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Let the job name the file, and let `ork plan retry` widen the scope and start from the last job's commit. | #203 |
 | **`ork ask` isn't routed**: with the box off it fails, and it's the tool the rules point agents to (the v0.4 dogfood) | Route it like an order of kind `investigate`, without a claim. | v0.5 T06 |
 | **Updating ork on Windows**: the installed `ork.exe` is locked while an agent's `ork mcp` runs (the v0.4 release) | `ork update`: download the release, rename the running file aside, move the new one in. | v0.5 T07 |

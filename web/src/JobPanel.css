@@ -1,0 +1,272 @@
+.job-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.job-panel-header {
+  min-width: 0;
+}
+
+.job-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.job-panel-id {
+  font-weight: 700;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-title {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.job-panel-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px 16px;
+  min-width: 0;
+}
+
+.job-panel-meta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.job-panel-meta dt {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.job-panel-meta dd {
+  overflow-wrap: anywhere;
+}
+
+.job-panel-reason {
+  margin-top: 10px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-plan {
+  margin-top: 10px;
+  min-height: 40px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+
+.job-panel-moves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.job-panel-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.job-panel-question {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-answer-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.job-panel-answer-input {
+  min-height: 72px;
+  resize: vertical;
+  width: 100%;
+  min-width: 0;
+}
+
+.job-panel-apply {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.job-panel-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.job-panel-mode-select {
+  min-height: 40px;
+  max-width: 100%;
+}
+
+.job-panel-lands {
+  color: var(--muted);
+}
+
+.job-panel-track,
+.job-panel-diff {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.job-panel-summary p,
+.job-panel-questions li,
+.job-panel-goal-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.job-panel-questions ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.job-panel-checks ul,
+.job-panel-files ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.job-panel-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.job-panel-check-cmd {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.job-panel-check-passed {
+  color: var(--skin);
+}
+
+.job-panel-check-failed {
+  color: var(--bad);
+}
+
+.job-panel-check-seconds {
+  color: var(--muted);
+}
+
+.job-panel-check-tail {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 8px;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: auto;
+  max-height: 320px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.job-panel-check-output {
+  flex-basis: 100%;
+}
+
+.job-panel-check-output summary {
+  cursor: pointer;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.job-panel-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: baseline;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.job-panel-file-path {
+  overflow-wrap: anywhere;
+}
+
+.job-panel-file-added {
+  color: var(--skin);
+}
+
+.job-panel-file-removed {
+  color: var(--bad);
+}
+
+.job-panel-goal summary {
+  cursor: pointer;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.job-panel-lines {
+  margin: 0;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -25,6 +25,11 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - Send notifications only to a `notify.url` from your own user file, with the token from the
   variable its `key_env` names. A message carries only ids, counts and order ids — never a goal, a
   path, code or output — and sends go only to `https` or a private/local address, with no redirects.
+- Keep the war room (`ork serve`, v0.8) to who has its link. It listens on 127.0.0.1 only, and every
+  request for data or for a move needs a random token, new at each start, in a header. The token is
+  after the link's `#`, which browsers don't send, so it's in no log or `Referer`. There are no cookies
+  and no CORS headers, so another site's page can't use yours. The page can't start work or bring a
+  command to run. Whoever does have the link can apply, discard and answer, as you can.
 - Keep secret files from the model: the tools never read, write or grep `.env` files (not
   `.env.example`), private keys (`*.pem`, `*.key`, `id_rsa`, …), `.npmrc`, `.netrc`, `.pgpass`,
   `.git-credentials` or `*.tfvars`, however a path or a link leads there. Your config can add

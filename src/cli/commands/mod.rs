@@ -13,6 +13,7 @@ pub mod models;
 pub mod plan;
 pub mod route;
 pub mod run;
+pub mod serve;
 pub mod skill;
 pub mod stats;
 pub mod tui;

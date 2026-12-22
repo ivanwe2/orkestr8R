@@ -1,0 +1,102 @@
+/* The layout: the list, and what's open beside it (on a phone, instead of it). */
+
+.app {
+  min-height: 100vh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+.app-dim {
+  opacity: 0.6;
+}
+
+.app-offline {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--accent);
+  color: var(--ground);
+  padding: 8px 20px;
+}
+
+.app-main {
+  padding: 16px 20px;
+}
+
+.app-work {
+  display: grid;
+  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.app-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.app-models {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.app-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+}
+
+.app-diff > .diff-view {
+  width: 100%;
+}
+
+.app-message {
+  padding: 12px 0;
+  color: var(--muted);
+}
+
+.app > .app-message {
+  padding: 20px;
+}
+
+.app-error {
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.app-back {
+  display: none;
+  margin-bottom: 12px;
+}
+
+/* The list scrolls by itself, so what's open stays in sight. */
+@media (min-width: 900px) {
+  .app-list {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 899px) {
+  .app-main {
+    padding: 12px;
+  }
+
+  .app-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-work:not(.app-work-open) .app-detail,
+  .app-work-open .app-list {
+    display: none;
+  }
+
+  .app-back {
+    display: inline-flex;
+  }
+}

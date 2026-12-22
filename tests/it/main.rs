@@ -48,6 +48,7 @@ mod tools;
 mod tui;
 mod verify;
 mod warm;
+mod web;
 // runs ork-testtool as the fake release's new binary
 #[cfg(feature = "testtool")]
 mod update;

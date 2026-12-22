@@ -1,0 +1,257 @@
+/* One plan: header, moves, the graph passed in, and the picked (or held/waiting) orders. */
+
+.plan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.plan-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.plan-panel-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-panel-name {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.plan-panel-merged {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.plan-panel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.plan-panel-branch {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-checks {
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-reason {
+  font-size: 13px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-width {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-moves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-panel-apply {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-panel-field {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.plan-panel-apply select {
+  min-height: 40px;
+  max-width: 100%;
+}
+
+.plan-panel-stopped {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-graph {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.plan-panel-orders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plan-panel-order {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.plan-panel-order-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-panel-order-id {
+  font-weight: 700;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-job {
+  min-height: 40px;
+  font-size: 12px;
+}
+
+.plan-panel-goal {
+  max-height: 9.5em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.plan-panel-needs {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-order-reason {
+  font-size: 12px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-detail {
+  margin: 0;
+  padding: 8px;
+  max-height: 12em;
+  overflow: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-order-moves {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plan-panel-asks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.plan-panel-retry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.plan-panel-retry-title {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.plan-panel-retry textarea,
+.plan-panel-retry input[type="text"] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.plan-panel-retry textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.plan-panel-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.plan-panel-retry button[type="submit"] {
+  align-self: flex-start;
+}
+
+.plan-panel-error {
+  font-size: 12px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
