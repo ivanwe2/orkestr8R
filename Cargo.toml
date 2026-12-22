@@ -25,11 +25,15 @@ testtool = []
 
 [dependencies]
 anyhow = "1.0.105"
+# `ork serve`: the war room's HTTP server (v0.8).
+axum = "0.8.9"
 clap = { version = "4.6.9", features = ["derive"] }
 dunce = "1.0.5"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 fastrand = "2.5.0"
 globset = "0.4.22"
+# The war room's token comes from the operating system's random numbers.
+getrandom = "0.4.3"
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 process-wrap = { version = "11.0.0", features = ["tokio1"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
@@ -57,7 +61,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 junction = "1.4.1"
 
 [dev-dependencies]
-axum = "0.8.9"
 # The MCP tests drive `ork mcp` as a client would.
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "transport-child-process"] }
 tempfile = "3.27.0"
