@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use orkestr8r::agents::RULES;
 use orkestr8r::cli::{self, commands::guide::GUIDE, exit};
 use orkestr8r::env::Env;
 
@@ -62,6 +63,37 @@ fn the_skill_points_to_ork_guide() {
     );
     assert!(skill.contains("delegate") || skill.contains("Delegate"));
     assert!(skill.contains("ork guide"));
+}
+
+#[test]
+fn the_guide_covers_the_v0_7_plan_features() {
+    for needle in [
+        "ork plan draft",
+        "recover",
+        "--same-job",
+        "worktree.warm",
+        "notify",
+        "--parallel",
+    ] {
+        assert!(
+            GUIDE.contains(needle),
+            "the guide doesn't mention `{needle}`"
+        );
+    }
+}
+
+#[test]
+fn the_skill_and_rules_mention_drafting() {
+    let skill = repo_file("skills/orkestr8r/SKILL.md");
+
+    assert!(
+        skill.contains("draft"),
+        "the skill doesn't mention drafting"
+    );
+    assert!(
+        RULES.contains("draft"),
+        "the rules block doesn't mention drafting"
+    );
 }
 
 #[tokio::test]

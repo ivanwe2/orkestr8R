@@ -202,6 +202,8 @@ pub const RULES: &str = "\
 - Ask about big files with `ork_ask` instead of reading them.
 - Several orders that land together, or one that needs another: one plan (`ork_plan`), merged
   into one branch with checks after each merge. A `waiting` job asked you: `ork_answer` it.
+- Start a plan from a draft (`ork_plan_draft`): read it against the code, edit the file, then run
+  it. Never run a draft unread.
 - `ork guide` has the rest: when to delegate, the order, plans, reading the report.";
 
 /// How `ork mcp` gets registered with an agent.

@@ -36,4 +36,7 @@ Several orders that land together, or one that needs another: a plan (`ork_plan`
 run`): ork merges each passed order into one branch with your checks after each merge. A job
 that's `waiting` asked you a question: `ork answer JOB "…"`.
 
+Start a plan from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`), read it against the code,
+edit the file, then `ork plan check` and `ork plan run` it. Never run a draft unread.
+
 Run `ork guide` for the commands, the order fields, long runs and how to read the report.
