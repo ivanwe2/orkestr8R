@@ -116,8 +116,8 @@ pub struct ModelReply {
 }
 
 impl ModelReply {
-    /// The assistant message to append to the history: the cleaned text plus the tool calls
-    /// exactly as received (fallback calls with their generated ids).
+    /// The assistant message to append to the history: the cleaned text plus the tool calls as
+    /// received (fallback calls with their generated ids), unless one isn't JSON ([`sendable`]).
     pub fn to_message(&self) -> WireMessage {
         let tool_calls = (!self.tool_calls.is_empty()).then(|| {
             self.tool_calls
@@ -127,7 +127,7 @@ impl ModelReply {
                     kind: "function".into(),
                     function: WireFunctionCall {
                         name: call.name.clone(),
-                        arguments: call.arguments.clone(),
+                        arguments: sendable(&call.arguments),
                     },
                 })
                 .collect()
@@ -139,4 +139,18 @@ impl ModelReply {
             tool_call_id: None,
         }
     }
+}
+
+/// A call's arguments as they go back to the server: always JSON. A reply that hits its token limit
+/// inside a call leaves half a JSON text, and llama-server reads the calls in the history as JSON:
+/// it then refused every request after that one, until the job gave up (found dogfooding v0.7).
+fn sendable(arguments: &str) -> String {
+    if serde_json::from_str::<serde_json::Value>(arguments).is_ok() {
+        return arguments.to_string();
+    }
+    if arguments.trim().is_empty() {
+        return "{}".to_string();
+    }
+    let start: String = arguments.chars().take(200).collect();
+    serde_json::json!({ "cut_off": start }).to_string()
 }

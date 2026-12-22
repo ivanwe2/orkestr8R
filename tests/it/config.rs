@@ -68,6 +68,21 @@ fn grunt_config(model: &str) -> Value {
     })
 }
 
+/// One reply may have more tokens when the context is large (a model that thinks needs them), and
+/// never fewer than before; a number of your own wins.
+#[test]
+fn a_reply_may_be_an_eighth_of_the_context() {
+    let role = |context_tokens, max_output_tokens| orkestr8r::config::RoleConfig {
+        context_tokens,
+        max_output_tokens,
+        ..Default::default()
+    };
+    assert_eq!(role(32_768, None).reply_tokens(), 8_192);
+    assert_eq!(role(131_072, None).reply_tokens(), 16_384);
+    assert_eq!(role(1_000_000, None).reply_tokens(), 32_768);
+    assert_eq!(role(131_072, Some(4_096)).reply_tokens(), 4_096);
+}
+
 #[test]
 fn later_files_win_and_defaults_fill_the_rest() {
     let setup = Setup::new();
