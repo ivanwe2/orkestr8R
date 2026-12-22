@@ -9,6 +9,7 @@ use clap::Args;
 
 use crate::cli::{CliContext, CommandResult};
 use crate::config;
+use crate::events::FileSink;
 use crate::git::Git;
 use crate::jobs::JobStore;
 use crate::orders::JobStatus;
@@ -43,6 +44,22 @@ pub async fn run(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandResu
     }
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let result = work::run_job(&store, id, &config, &ctx.env, None, ctx.cancel.clone()).await;
+    // An escalated job ran its whole ladder in here: one message, under the id it was started as,
+    // with what its last rung came to. A plan speaks for its own jobs, and a job you cancelled
+    // tells you nothing new.
+    let ended = store.last_rung(id).ok().and_then(|(last, _)| {
+        let state = store.load(&last).ok()?;
+        let of_a_plan = store.load(id).ok()?.plan.is_some();
+        let cancelled = state.reason.as_deref() == Some("cancelled");
+        (!of_a_plan && !cancelled).then_some((last, state.status))
+    });
+    // Nobody waits for the message: an answer may start the job's next worker meanwhile.
     drop(lock);
+    if let Some((last, status)) = ended {
+        let report = store.load_report(&last).ok().flatten();
+        let duration = report.map_or(0.0, |report| report.duration_s);
+        let events = FileSink::new(store.paths(&last).events);
+        crate::notify::notify_job(&config, &ctx.env, id, status, duration, &events).await;
+    }
     Ok(result)
 }

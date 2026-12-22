@@ -16,9 +16,12 @@ use orkestr8r::plans::{OrderStatus, Plan, PlanState, PlanStatus, PlanStore};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::background::wait_for_status;
+use crate::support::cli::run_cli;
 use crate::support::events::CollectSink;
 use crate::support::fake_notify::FakeNotifyServer;
-use crate::support::fake_server::unreachable_url;
+use crate::support::fake_server::{FakeModelServer, Script, unreachable_url};
+use crate::support::workspace::{Workspace, json_lines};
 
 // --- Message text -------------------------------------------------------------------------------
 
@@ -254,17 +257,6 @@ fn should_send_needs_a_url_and_the_kind_in_on() {
 
 // --- Sending ------------------------------------------------------------------------------------
 
-fn header<'a>(
-    request: &'a crate::support::fake_notify::RecordedNotify,
-    name: &str,
-) -> Option<&'a str> {
-    request
-        .headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
 #[tokio::test]
 async fn send_posts_the_body_with_title_and_bearer_token() {
     let server = FakeNotifyServer::start().await;
@@ -288,11 +280,11 @@ async fn send_posts_the_body_with_title_and_bearer_token() {
     assert_eq!(requests[0].method, "POST");
     assert_eq!(requests[0].path, "/notify");
     assert_eq!(
-        header(&requests[0], "title"),
+        requests[0].header("title"),
         Some("plan-tests waits for you")
     );
     assert_eq!(
-        header(&requests[0], "authorization"),
+        requests[0].header("authorization"),
         Some("Bearer secret-token")
     );
     assert_eq!(requests[0].body, "p-1 · held: a · 1 of 3 merged · 14 min");
@@ -319,7 +311,7 @@ async fn send_without_a_token_sends_no_authorization() {
     let sink = CollectSink::default();
 
     assert!(send(&config, &Env::default(), NotifyKind::Done, "t", "b", &sink).await);
-    assert_eq!(header(&server.requests()[0], "authorization"), None);
+    assert_eq!(server.requests()[0].header("authorization"), None);
 }
 
 #[tokio::test]
@@ -530,4 +522,450 @@ fn validate_names_a_bad_notify_url_and_kind() {
     config.notify.url = "https://ntfy.sh/topic".to_string();
     config.notify.on = vec!["waiting".to_string()];
     assert!(!config.validate().iter().any(|p| p.starts_with("notify.")));
+}
+
+// --- Background runs (T09) -----------------------------------------------------------------------
+//
+// The background process is the real binary (Workspace sets ORK_EXE), so these run `plan run
+// --detach` / `run --detach` and poll the fake notify server for the request.
+
+const TOKEN: &str = "notify-test-token";
+
+/// A workspace whose grunt is `server`, with notifications pointed at `notify_url` and
+/// `NTFY_TOKEN` set in its env.
+fn notify_workspace(server: &FakeModelServer, notify_url: &str) -> Workspace {
+    let mut ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+        "notify": { "url": notify_url, "key_env": "NTFY_TOKEN" },
+    }));
+    ws.env.set("NTFY_TOKEN", TOKEN);
+    ws.write("src/base.txt", "base\n");
+    ws.commit("initial");
+    ws
+}
+
+/// Polls `server` up to 10 s for its first request, then waits 300 ms more and asserts there is
+/// exactly one. Returns it.
+async fn exactly_one(server: &FakeNotifyServer) -> crate::support::fake_notify::RecordedNotify {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while server.requests().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no notification arrived"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let requests = server.requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "expected exactly one notification: {requests:#?}"
+    );
+    requests.into_iter().next().unwrap()
+}
+
+/// Waits for a plan's state file to reach `status` (up to 90 s), returning the state.
+async fn wait_plan_status(ws: &Workspace, id: &str, status: &str) -> Value {
+    let path = ws.repo.join(format!(".ork/plans/{id}/state.json"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    loop {
+        let state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if state["status"] == status {
+            return state;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "plan {id} never became {status}: {state:#}\n{}",
+            std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/worker.log")))
+                .unwrap_or_default()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+/// A plan with one order writing `path` with `content`, checked by finding it there.
+fn plan_order(id: &str, path: &str, content: &str) -> Value {
+    json!({
+        "id": id,
+        "goal": format!("Write {path}"),
+        "write_scope": [path],
+        "checks": [format!("git grep -q --untracked {content} -- {path}")],
+        "max_repairs": 0,
+    })
+}
+
+fn writes(path: &str, content: &str) -> Script {
+    Script::new()
+        .tool_call("write_file", json!({ "path": path, "content": content }))
+        .tool_call("finish", json!({ "summary": "done" }))
+}
+
+async fn run_plan_detached(ws: &Workspace, plan: Value) -> String {
+    let file = ws.dir().join("plan.json");
+    std::fs::write(&file, serde_json::to_string_pretty(&plan).unwrap()).unwrap();
+    let out = run_cli(
+        &["plan", "run", file.to_str().unwrap(), "--detach", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    json_lines(&out.stdout).last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn run_detached(ws: &Workspace, extra: &[&str]) -> String {
+    let mut args = vec![
+        "run",
+        "--goal",
+        "Add Sum to src/calc.rs",
+        "--scope",
+        "src/**",
+        "--check",
+        "git grep --untracked -q Sum -- src/calc.rs",
+        "--detach",
+        "--json",
+    ];
+    args.extend_from_slice(extra);
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    json_lines(&out.stdout).first().unwrap()["job"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Whether `events` has a `notify` event for `on` with the given `ok` (the `ts` sits between
+/// `event` and `on` in a written line, so the two halves are checked apart).
+fn has_notify(events: &str, on: &str, ok: bool) -> bool {
+    events.lines().any(|line| {
+        line.contains(r#""event":"notify""#) && line.contains(&format!(r#""on":"{on}","ok":{ok}"#))
+    })
+}
+
+fn assert_no_secret(text: &str, url: &str) {
+    assert!(!text.contains(url), "the URL leaked into:\n{text}");
+    assert!(!text.contains(TOKEN), "the token leaked into:\n{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_plan_that_is_done_notifies_once() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(writes("src/a.txt", "AAA\n")).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let id = run_plan_detached(
+        &ws,
+        json!({ "name": "notify-plan", "orders": [plan_order("a", "src/a.txt", "AAA")] }),
+    )
+    .await;
+
+    let state = wait_plan_status(&ws, &id, "done").await;
+    assert_eq!(state["status"], "done");
+    let request = exactly_one(&notify).await;
+
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/notify");
+    assert_eq!(request.header("title"), Some("notify-plan is done"));
+    let bearer = format!("Bearer {TOKEN}");
+    assert_eq!(request.header("authorization"), Some(bearer.as_str()));
+    assert!(
+        request
+            .body
+            .starts_with(&format!("{id} · done · 1 of 1 merged · ")),
+        "{}",
+        request.body
+    );
+    assert!(
+        !request.body.contains("AAA"),
+        "no goal or content: {}",
+        request.body
+    );
+    let events =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/events.jsonl"))).unwrap();
+    assert!(has_notify(&events, "done", true), "{events}");
+    assert_no_secret(&events, &notify.url());
+    assert_no_secret(
+        &std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/worker.log")))
+            .unwrap_or_default(),
+        &notify.url(),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_plan_that_waits_notifies_once() {
+    let notify = FakeNotifyServer::start().await;
+    // The grunt writes the wrong thing: its check fails, no repairs, no climb.
+    let server = FakeModelServer::start(writes("src/f.txt", "nope\n")).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let id = run_plan_detached(
+        &ws,
+        json!({ "orders": [plan_order("f", "src/f.txt", "FFF")] }),
+    )
+    .await;
+
+    let state = wait_plan_status(&ws, &id, "waiting").await;
+    assert_eq!(state["orders"][0]["status"], "held");
+    let request = exactly_one(&notify).await;
+
+    let title = format!("{id} waits for you");
+    assert_eq!(request.header("title"), Some(title.as_str()));
+    assert!(
+        request
+            .body
+            .starts_with(&format!("{id} · held: f · 0 of 1 merged · ")),
+        "{}",
+        request.body
+    );
+    let events =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/events.jsonl"))).unwrap();
+    assert!(has_notify(&events, "waiting", true), "{events}");
+    assert_no_secret(&events, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_job_that_passes_notifies_once() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call(
+                "edit_file",
+                json!({ "path": "src/calc.rs", "old": "    1\n}", "new": "    1\n}\n\npub fn Sum(a: i32, b: i32) -> i32 { a + b }" }),
+            )
+            .tool_call("finish", json!({ "summary": "Added Sum" })),
+    )
+    .await;
+    let ws = notify_workspace(&server, &notify.url());
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("calc");
+    let id = run_detached(&ws, &[]).await;
+
+    wait_for_status(&ws, &id, JobStatus::Passed).await;
+    let request = exactly_one(&notify).await;
+
+    assert_eq!(
+        request.header("title"),
+        Some(format!("{id} is done").as_str())
+    );
+    assert!(
+        request.body.starts_with(&format!("{id} · passed")),
+        "{}",
+        request.body
+    );
+    assert!(!request.body.contains("Sum"), "no goal: {}", request.body);
+    let events =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/jobs/{id}/events.jsonl"))).unwrap();
+    assert!(has_notify(&events, "done", true), "{events}");
+    assert_no_secret(&events, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_job_that_asks_notifies_once() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call("ask", json!({ "question": "What should the function be called?" }))
+            .tool_call(
+                "edit_file",
+                json!({ "path": "src/calc.rs", "old": "    1\n}", "new": "    1\n}\n\npub fn Sum(a: i32, b: i32) -> i32 { a + b }" }),
+            )
+            .tool_call("finish", json!({ "summary": "added Sum" })),
+    )
+    .await;
+    let ws = notify_workspace(&server, &notify.url());
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("calc");
+    let id = run_detached(&ws, &[]).await;
+
+    wait_for_status(&ws, &id, JobStatus::Waiting).await;
+    let request = exactly_one(&notify).await;
+
+    assert_eq!(
+        request.header("title"),
+        Some(format!("{id} waits for you").as_str())
+    );
+    assert!(
+        request.body.starts_with(&format!("{id} · waiting")),
+        "{}",
+        request.body
+    );
+    assert!(
+        !request.body.contains("What should"),
+        "no question: {}",
+        request.body
+    );
+    let events =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/jobs/{id}/events.jsonl"))).unwrap();
+    assert!(has_notify(&events, "waiting", true), "{events}");
+    assert_no_secret(&events, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_job_sends_nothing() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(Script::new().delay(20_000)).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let id = run_detached(&ws, &[]).await;
+    wait_for_status(&ws, &id, JobStatus::Running).await;
+
+    let out = run_cli(&["cancel", &id], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    wait_for_status(&ws, &id, JobStatus::Error).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
+}
+
+/// The plan stands still and nobody would know: its process couldn't even start on it.
+#[tokio::test]
+async fn a_plan_whose_process_stops_with_an_error_notifies() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let plan: Plan =
+        serde_json::from_value(json!({ "orders": [plan_order("a", "src/a.txt", "AAA")] })).unwrap();
+    // No commit has this name.
+    let state = PlanStore::new(&ws.repo)
+        .create(&plan, "head", &"0".repeat(40))
+        .unwrap();
+
+    let out = run_cli(&["__plan", &state.id], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 1, "{}\n{}", out.stdout, out.stderr);
+    let requests = notify.requests();
+    assert_eq!(requests.len(), 1, "{requests:#?}");
+    let title = format!("{} failed", state.id);
+    assert_eq!(requests[0].header("title"), Some(title.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreground_job_sends_nothing() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call(
+                "edit_file",
+                json!({ "path": "src/calc.rs", "old": "    1\n}", "new": "    1\n}\n\npub fn Sum(a: i32, b: i32) -> i32 { a + b }" }),
+            )
+            .tool_call("finish", json!({ "summary": "Added Sum" })),
+    )
+    .await;
+    let ws = notify_workspace(&server, &notify.url());
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("calc");
+
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Add Sum to src/calc.rs",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Sum -- src/calc.rs",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
+    assert_no_secret(&out.stdout, &notify.url());
+    assert_no_secret(&out.stderr, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreground_plan_sends_nothing() {
+    let notify = FakeNotifyServer::start().await;
+    let server = FakeModelServer::start(writes("src/a.txt", "AAA\n")).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let file = ws.dir().join("plan.json");
+    std::fs::write(
+        &file,
+        serde_json::to_string_pretty(&json!({ "orders": [plan_order("a", "src/a.txt", "AAA")] }))
+            .unwrap(),
+    )
+    .unwrap();
+
+    let out = run_cli(
+        &["plan", "run", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
+    assert_no_secret(&out.stdout, &notify.url());
+    assert_no_secret(&out.stderr, &notify.url());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_connection_leaves_the_plan_done_with_a_warning() {
+    let url = unreachable_url().await;
+    let server = FakeModelServer::start(writes("src/a.txt", "AAA\n")).await;
+    let ws = notify_workspace(&server, &url);
+    let id = run_plan_detached(
+        &ws,
+        json!({ "orders": [plan_order("a", "src/a.txt", "AAA")] }),
+    )
+    .await;
+
+    let state = wait_plan_status(&ws, &id, "done").await;
+    assert_eq!(state["status"], "done");
+    // The warning lands just after the state does; poll for it.
+    let events_path = ws.repo.join(format!(".ork/plans/{id}/events.jsonl"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let events = loop {
+        let events = std::fs::read_to_string(&events_path).unwrap_or_default();
+        if events.contains(r#""code":"notify_failed""#) {
+            break events;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no notify_failed in:\n{events}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!(has_notify(&events, "done", false), "{events}");
+    assert_no_secret(&events, &url);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_leaves_the_plan_done_with_a_warning() {
+    let notify = FakeNotifyServer::start_with(302, Some("http://127.0.0.1:9/notify")).await;
+    let server = FakeModelServer::start(writes("src/a.txt", "AAA\n")).await;
+    let ws = notify_workspace(&server, &notify.url());
+    let id = run_plan_detached(
+        &ws,
+        json!({ "orders": [plan_order("a", "src/a.txt", "AAA")] }),
+    )
+    .await;
+
+    let state = wait_plan_status(&ws, &id, "done").await;
+    assert_eq!(state["status"], "done");
+    let events_path = ws.repo.join(format!(".ork/plans/{id}/events.jsonl"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let events = loop {
+        let events = std::fs::read_to_string(&events_path).unwrap_or_default();
+        if events.contains(r#""code":"notify_failed""#) {
+            break events;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no notify_failed in:\n{events}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!(has_notify(&events, "done", false), "{events}");
+    assert_eq!(notify.requests().len(), 1, "the redirect was not followed");
+    assert_no_secret(&events, &notify.url());
 }

@@ -705,6 +705,60 @@ async fn another_name_for_the_ork_folder_is_refused_too() {
     );
 }
 
+#[test]
+fn is_ork_name_matches_windows_names_for_dot_ork() {
+    for name in [
+        ".ork",
+        ".ORK",
+        ".Ork",
+        ".ork.",
+        ".ORK . .",
+        ".ork  ",
+        ".ork::$INDEX_ALLOCATION",
+        ".ork:stream",
+        ".ork. :stream",
+        "ork~1",
+        "ORK~12",
+        "Ork~0",
+    ] {
+        assert!(orkestr8r::git::is_ork_name(name), "{name:?}");
+    }
+    for name in [
+        ".orkestra",
+        "ork",
+        ".ork2",
+        "ork~x",
+        "my.ork",
+        "ork~",
+        ".ork/x",
+        ".ork-",
+        "",
+    ] {
+        assert!(!orkestr8r::git::is_ork_name(name), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_tracked_link_named_dot_ork_dot_is_refused() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let blob = repo.git(&["rev-parse", "HEAD:a.txt"]);
+    repo.git(&["config", "core.protectNTFS", "false"]);
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{},.ork.", blob.trim()),
+    ]);
+    repo.git(&["commit", "-qm", "a link named .ork."]);
+
+    let err = new_git().claim_ork_dir(&repo.path).await.unwrap_err();
+
+    assert!(
+        err.to_string().contains("this repository tracks .ork."),
+        "{err}"
+    );
+}
+
 /// Following a link the repo chose could lead anywhere, another machine included.
 #[cfg(unix)]
 #[tokio::test]
