@@ -353,6 +353,208 @@ async fn doctor_names_a_missing_key() {
     );
 }
 
+fn probe_script(replies: usize) -> Script {
+    (0..replies).fold(Script::new(), |script, _| {
+        script.tool_call("probe", json!({ "value": "ok", "summary": "Foxes." }))
+    })
+}
+
+fn parallel_result(stdout: &str) -> Value {
+    let result = json_lines(stdout).pop().unwrap();
+    assert_eq!(result["event"], "result");
+    result["data"]["parallel"].clone()
+}
+
+#[tokio::test]
+async fn the_parallel_probe_advises_the_largest_level_that_scales() {
+    // 1 warmup + 1 + 2 + 4 probe replies
+    let server = FakeModelServer::start_delayed(probe_script(8), 150, false).await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(
+        &["doctor", "--role", "grunt", "--parallel", "4", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let parallel = parallel_result(&out.stdout);
+    assert_eq!(parallel["role"], "grunt");
+    assert_eq!(parallel["server"], "box");
+    assert_eq!(parallel["advice"], 4);
+    assert_eq!(parallel["config"], "servers.box.max_concurrent = 4");
+    let levels = parallel["levels"].as_array().unwrap();
+    let ns: Vec<_> = levels
+        .iter()
+        .map(|level| level["n"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ns, [1, 2, 4]);
+    for level in levels {
+        assert_eq!(level["tool_calls_ok"], level["n"]);
+        assert_eq!(level["requests"], level["n"]);
+        assert_eq!(
+            level["tokens_per_second"].as_array().unwrap().len(),
+            level["n"].as_u64().unwrap() as usize
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_parallel_probe_advises_one_when_the_server_answers_in_turn() {
+    let server = FakeModelServer::start_delayed(probe_script(8), 150, true).await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(
+        &["doctor", "--role", "grunt", "--parallel", "4", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let parallel = parallel_result(&out.stdout);
+    assert_eq!(parallel["advice"], 1);
+    assert_eq!(parallel["config"], "servers.box.max_concurrent = 1");
+}
+
+#[tokio::test]
+async fn the_parallel_probe_counts_wrong_tool_calls() {
+    // The warmup, then n=1 with no summary, then n=2 with one call of another tool.
+    let script = probe_script(1)
+        .tool_call("probe", json!({ "value": "ok", "summary": "" }))
+        .then(probe_script(1))
+        .tool_call("other", json!({ "value": "ok", "summary": "Foxes." }));
+    let server = FakeModelServer::start_delayed(script, 150, false).await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(
+        &["doctor", "--role", "grunt", "--parallel", "2", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let parallel = parallel_result(&out.stdout);
+    let levels = parallel["levels"].as_array().unwrap();
+    assert_eq!(levels[0]["tool_calls_ok"], 0);
+    assert_eq!(levels[1]["tool_calls_ok"], 1);
+}
+
+#[tokio::test]
+async fn the_parallel_probe_never_advises_a_level_that_lost_a_request() {
+    let server = FakeModelServer::start_delayed(
+        probe_script(3).status(400).then(probe_script(9)),
+        150,
+        false,
+    )
+    .await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(
+        &["doctor", "--parallel", "4", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let parallel = parallel_result(&out.stdout);
+    assert_eq!(parallel["advice"], 1);
+    let levels = parallel["levels"].as_array().unwrap();
+    assert_eq!(levels.len(), 2, "it stops there");
+    assert_eq!(levels[1]["failed"], 1);
+}
+
+#[test]
+fn the_advice_moves_up_when_the_total_is_a_fifth_more_than_at_the_level_advised() {
+    use orkestr8r::cli::commands::doctor::{Level, advised};
+    let level = |n, total| Level {
+        n,
+        total,
+        failed: 0,
+    };
+
+    assert_eq!(
+        advised(&[level(1, 80.0), level(2, 94.0), level(4, 112.0)]),
+        4
+    );
+    assert_eq!(
+        advised(&[level(1, 80.0), level(2, 110.0), level(4, 120.0)]),
+        2
+    );
+    assert_eq!(
+        advised(&[level(1, 80.0), level(2, 60.0), level(4, 90.0)]),
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_parallel_probe_refuses_a_cloud_server() {
+    let ws = Workspace::with_config(json!({
+        "servers": { "cloud": { "url": "https://api.openai.com/v1" } },
+        "roles": { "grunt": { "server": "cloud", "model": "gpt-5" } },
+        "allow_commands": ["git status"],
+    }));
+
+    let out = run_cli(
+        &["doctor", "--role", "grunt", "--parallel", "4", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert!(
+        result["error"].as_str().unwrap().contains("cloud"),
+        "{result:#?}"
+    );
+}
+
+#[tokio::test]
+async fn server_check_warns_when_context_tokens_exceeds_the_reported_limit() {
+    for meta in [
+        json!({ "meta": { "n_ctx": 8192 } }),
+        json!({ "context_length": 8192 }),
+        json!({ "max_model_len": 8192 }),
+    ] {
+        let server = FakeModelServer::with_models_meta(
+            Script::new().tool_call("ping", json!({ "value": "pong" })),
+            &[("fake-model", meta)],
+        )
+        .await;
+        let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+        let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, exit::OK, "{}", out.stdout);
+        let found = checks(&out.stdout);
+        let server_check = check(&found, "server");
+        assert_eq!(server_check["ok"], true, "{server_check}");
+        let hint = server_check["hint"].as_str().unwrap();
+        assert!(hint.contains("roles.grunt.context_tokens"), "{hint}");
+        assert!(hint.contains("8192"), "{hint}");
+        assert!(hint.contains("32768"), "{hint}");
+    }
+}
+
+#[tokio::test]
+async fn server_check_stays_quiet_when_the_reported_limit_fits() {
+    let server = FakeModelServer::with_models_meta(
+        Script::new().tool_call("ping", json!({ "value": "pong" })),
+        &[("fake-model", json!({ "meta": { "n_ctx": 65536 } }))],
+    )
+    .await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(check(&checks(&out.stdout), "server").get("hint").is_none());
+}
+
 #[tokio::test]
 async fn models_lists_the_roles() {
     let server = FakeModelServer::start(Script::new()).await;

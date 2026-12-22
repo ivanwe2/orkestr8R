@@ -13,7 +13,7 @@ ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
-ork doctor [--role NAME]                   is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox)
+ork doctor [--role NAME] [--parallel N]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
@@ -82,7 +82,36 @@ ork                                        alone, in a terminal: the same as ork
 **`ork doctor`** also checks the role's server key: when the key variable isn't set in this
 environment it says so, and on Windows whether it's set for your user (then a new terminal sees it).
 It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, OpenCode) and whether
-`ork mcp` is registered with each; `ork init --agent NAME` registers it.
+`ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
+reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
+`max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
+carries a hint naming both numbers: the role asks for more context than one slot has.
+
+**`ork doctor --role R --parallel N`** probes what a local server can take, instead of the checks
+above. After one small warmup request (not measured, so a server that loads models on demand
+loads this one first), it sends levels of 1, 2, 4, … requests at once, doubling up to N (plus N
+itself when N isn't a power of two). Each request has a different ~4,000-token prompt and one
+`probe` tool to call. It prints a row per level: seconds, tokens per second per request and in
+total, and how many called the tool correctly. Then it advises a `servers.<name>.max_concurrent`
+for the user config: it goes up a level when that one's total tokens/sec is at least a fifth more
+than at the level advised so far. A level that loses a request is never advised, and is the last one
+tried. Run it while the server has nothing else to do. A cloud server is refused (exit 1, no
+requests sent): it has no slots to measure and costs money. With `--json`, `result.data.parallel` has `role`,
+`server`, `levels` (each with `n`, `seconds`, `tokens_per_second`, `total_tokens_per_second`,
+`tool_calls_ok`, `requests`, `failed`), `advice` and `config`. N is 1 to 64.
+
+**What ork needs from a server** (any OpenAI-compatible one):
+
+| Need | Why |
+|---|---|
+| `GET /v1/models` answers within 2 s and lists the model's id | routing decides from it whether the server is up |
+| `POST /v1/chat/completions`, not streamed, with `tools` and `tool_choice: "auto"`, answering with `tool_calls` | the loop is tool calls. On vLLM that's a start option (`--enable-auto-tool-choice` with the model's `--tool-call-parser`) |
+| `usage.prompt_tokens` and `usage.completion_tokens` | context trimming and token budgets read them |
+| `chat_template_kwargs` accepted | only when a role sets `thinking` |
+| `reasoning_content` or `reasoning`, if it splits thinking out | either works |
+
+Context per slot: 128K is plenty (p90 of past jobs: 51k). A role's `context_tokens` must fit in
+one slot; `servers.<name>.max_concurrent` in the user config is the number of slots.
 
 **`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
 events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
