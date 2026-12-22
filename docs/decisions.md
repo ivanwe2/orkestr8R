@@ -4,6 +4,10 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-22
 
+- **ork's own notifications are an optional extra, not part of what v0.7 has to show** (Ivan: Claude Code
+  "can be the driver with the notifications"). The chief waits on a plan and says when it needs you or is
+  done; `notify` (T09) helps only when no chief's session is open, and stays off by default. The war
+  room's access (below, 2026-12-09) doesn't change.
 - **Jobs share one warm build cache as a read-only layer; it isn't copied to each** (v0.7 T05). The plan
   said copies, and that they cost the SSD nothing extra. Measured, lint and tests of this repo: from
   nothing 113 s and 2.5 GB written; from a copy 26 s and 3.2 GB; on a shared layer 24 s and 1.7 GB.

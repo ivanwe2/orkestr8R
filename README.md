@@ -37,11 +37,11 @@
 > [!NOTE]
 > **v0.7.0 is out (December 2026): one goal in, one checked branch out.** `ork plan draft` turns a
 > sentence into a plan that your agent reads, edits and starts. Jobs start on a warm build of your
-> code, `ork doctor --parallel` measures how many agents your server can take, a plan can recover once
-> from a broken merge, and your phone says when it needs you. A good part of v0.7 was written by three
-> agents of a local 30B model, side by side ([docs/dogfood/v0.7.md](docs/dogfood/v0.7.md)). Downloads
-> for Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases), or
-> run `ork update`. Every idea is in [docs/ideas.md](docs/ideas.md).
+> code, `ork doctor --parallel` measures how many agents your server can take, and a plan can recover
+> once from a broken merge. A good part of v0.7 was written by three agents of a local 30B model, side by
+> side ([docs/dogfood/v0.7.md](docs/dogfood/v0.7.md)). Downloads for Linux and Windows are on the
+> [releases page](https://github.com/ivanwe2/orkestr8R/releases), or run `ork update`. Every idea is in
+> [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -243,8 +243,9 @@ caught before they land; at the end you apply one branch.
 - **Recovery.** `"recover": N` (0 to 2) retries an order that breaks the merge by itself, once or
   twice, and tells it what broke. When the problem was the environment and not the change,
   `ork plan retry --same-job` merges the job it already has.
-- **A call when it needs you.** With `notify` in your user config, a background plan or job that waits
-  for you or ends sends a message to your phone (ntfy). `ork doctor --notify` sends a test one.
+- **Notifications, if you want them** (off by default). Your agent already tells you when a plan waits or
+  ends. For plans that outlive its session, `notify` in your user config sends a message to an
+  ntfy-style address; `ork doctor --notify` sends a test one.
 
 ## Quickstart
 

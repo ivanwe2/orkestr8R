@@ -80,7 +80,7 @@ exists, and it's a small, real run of the whole path.
 - **The local server takes several jobs**, as many as it was measured to handle.
 - **A plan needs you less.** It checks whether a broken plan check is the change's fault. With
   `recover`, it runs an order that broke the merge once more, with what went wrong. When it needs you,
-  or is done, your phone says so.
+  or is done, the chief says so; `notify` is an optional extra for when no chief is there.
 
 **Done when:**
 1. The test at the top passes on a real feature of this repo or another of Ivan's (T11).
@@ -88,7 +88,9 @@ exists, and it's a small, real run of the whole path.
 3. A job's first build in this repo takes at most 60 s from a warm cache (88 s cold
    and alone, 130 to 163 s cold with two jobs building).
 4. An order that breaks the merge recovers by itself in a real plan.
-5. A notification reaches Ivan's phone when a plan waits, and when it's done.
+
+A fifth, a notification on Ivan's phone, was dropped on 2026-12-22: Claude Code drives the plans and
+does the notifying. T09 stays as an option, off by default.
 
 ## Versions
 
@@ -509,8 +511,7 @@ followed; the URL and the token are in no event or log.
    with several.
 3. **Warm and cold:** the first build of a job in this repo, both ways.
 4. **Recovery:** two orders that break together, with `recover: 1`.
-5. **A notification** on Ivan's phone for a plan that waits, and one that's done.
-6. **Log it** in `docs/dogfood/v0.7.md`; the version goes to 0.7.0; decisions.md; the tag `v0.7.0`
+5. **Log it** in `docs/dogfood/v0.7.md`; the version goes to 0.7.0; decisions.md; the tag `v0.7.0`
    (Ivan's go); `ork update` on the laptop.
 
 If 1 doesn't pass, the release waits, or its note says plainly what's missing.
