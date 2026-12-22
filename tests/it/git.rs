@@ -716,6 +716,7 @@ fn is_ork_name_matches_windows_names_for_dot_ork() {
         ".ork  ",
         ".ork::$INDEX_ALLOCATION",
         ".ork:stream",
+        ".ork. :stream",
         "ork~1",
         "ORK~12",
         "Ork~0",
