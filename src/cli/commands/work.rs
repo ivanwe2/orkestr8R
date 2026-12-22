@@ -9,6 +9,7 @@ use clap::Args;
 
 use crate::cli::{CliContext, CommandResult};
 use crate::config;
+use crate::events::FileSink;
 use crate::git::Git;
 use crate::jobs::JobStore;
 use crate::orders::JobStatus;
@@ -44,5 +45,28 @@ pub async fn run(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandResu
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let result = work::run_job(&store, id, &config, &ctx.env, None, ctx.cancel.clone()).await;
     drop(lock);
+    if let Ok(state) = store.load(id)
+        && state.plan.is_none()
+        && (!state.status.is_live() || state.status == JobStatus::Waiting)
+    {
+        // An escalated job ran its whole ladder inside this one process: notify once, for the
+        // job `id` was started as, with the last rung's status and duration.
+        let (last, _) = store
+            .last_rung(id)
+            .unwrap_or_else(|_| (id.to_string(), Vec::new()));
+        let status = if last == id {
+            state.status
+        } else {
+            store.load(&last).map(|s| s.status).unwrap_or(state.status)
+        };
+        let duration = store
+            .load_report(&last)
+            .ok()
+            .flatten()
+            .map(|report| report.duration_s)
+            .unwrap_or(0.0);
+        let events = FileSink::new(store.paths(&last).events);
+        crate::notify::notify_job(&config, &ctx.env, id, status, duration, &events).await;
+    }
     Ok(result)
 }

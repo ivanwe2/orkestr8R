@@ -484,6 +484,7 @@ pub async fn work(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandRes
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let events = FileSink::new(plans.paths(id).events);
     let state = crate::scheduler::run(&root, id, &config, &ctx.env, &events, &ctx.cancel).await?;
+    crate::notify::notify_plan(&config, &ctx.env, &state, &events).await;
     Ok(finished(ctx, &state))
 }
 
