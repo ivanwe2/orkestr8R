@@ -138,6 +138,7 @@ fn retry_puts_a_held_order_back_to_pending_appends_its_needs_and_replaces_its_ro
             role: Some("merc".into()),
             context: None,
             needs: vec!["fix".into()],
+            same_job: false,
         }],
     );
 
@@ -149,6 +150,35 @@ fn retry_puts_a_held_order_back_to_pending_appends_its_needs_and_replaces_its_ro
     assert_eq!(plan.orders[1].order.role, None);
     assert_eq!(plan.orders[1].needs, ["a"]);
     assert_eq!(plan.orders[3].needs, Vec::<String>::new());
+}
+
+#[test]
+fn a_retry_with_the_same_job_leaves_it_to_be_merged_and_plan_checks_replace_the_plans() {
+    let mut plan = chain_plan();
+    plan.checks = vec!["old".into()];
+    let mut state = state(&[("a", "held"), ("b", "pending"), ("x", "pending")]);
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![
+            Request::PlanChecks {
+                checks: vec!["new".into()],
+            },
+            Request::Retry {
+                order: "a".into(),
+                role: None,
+                context: None,
+                needs: vec![],
+                same_job: true,
+            },
+        ],
+    );
+
+    assert_eq!(plan.checks, ["new"]);
+    // Running, not pending: no new job starts for it.
+    assert_eq!(state.order("a").unwrap().status, OrderStatus::Running);
+    assert_eq!(ready_ids(&plan, &state), ["x"]);
 }
 
 #[test]

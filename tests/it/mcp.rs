@@ -516,6 +516,15 @@ async fn a_held_order_retried_through_ork_plan_act() {
 
     let waited = wait_plan(&client, &id).await;
     assert_eq!(waited["status"], "done", "{waited}");
+    // The same job again, and another plan check, get through to the command, which refuses both here.
+    let again = json!({ "plan": id, "action": "retry", "order": "a", "same_job": true });
+    let (error, result) = call(&client, "ork_plan_act", again).await;
+    assert!(error, "{result}");
+    assert!(result.to_string().contains("only a held order"), "{result}");
+    let checks = json!({ "plan": id, "action": "retry", "plan_checks": ["rm -rf x"] });
+    let (error, result) = call(&client, "ork_plan_act", checks).await;
+    assert!(error, "{result}");
+    assert!(result.to_string().contains("rm -rf x"), "{result}");
     // A move without the order it needs is an error the agent reads.
     let (error, result) = call(
         &client,

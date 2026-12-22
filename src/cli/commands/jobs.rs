@@ -706,8 +706,15 @@ async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<Comman
                 ctx.say(&format!("{id} stopped: {why}"));
                 stopped = Some((id.clone(), why));
             }
-            crate::merge::Merge::ChecksFailed { failure, .. } => {
-                let why = format!("{} exited {}", failure.cmd, failure.exit);
+            crate::merge::Merge::ChecksFailed {
+                failure,
+                environment,
+                ..
+            } => {
+                let mut why = format!("{} exited {}", failure.cmd, failure.exit);
+                if environment {
+                    why.push_str(", and it does without this job's change too");
+                }
                 ctx.say(&format!("{id} stopped: {why}"));
                 stopped = Some((id.clone(), why));
             }

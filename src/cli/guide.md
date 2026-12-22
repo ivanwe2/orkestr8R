@@ -253,8 +253,9 @@ the plan's checks catch it before it lands.
   every problem before anything runs.
 - `needs` is for order: an order that uses another's code. Not for files: orders whose write
   scopes may overlap never run side by side anyway (the second starts from the first's merge).
-- Keep the plan's `checks` as narrow as an order's: they run after every merge. Leave them out
-  and only each order's own checks run.
+- Keep the plan's `checks` as narrow as an order's: they run after every merge. They must pass on the
+  code as it is now too: ork tries them once as the plan starts. Leave them out and only each order's
+  own checks run.
 - `"verify": true` (the plan's, or an order's) has another model try to break each passed order
   with a failing test before it merges; a finding holds the order.
 - `"ask": false` on an order when nobody will be there to answer the grunt's questions.
@@ -269,6 +270,10 @@ says why and what to do:
 - **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
   context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
   ORDER --needs FIX`.
+- **held: `environment`**, or the plan itself waits for it: a plan check fails without the order's
+  change too, so a new job won't help. Fix what the check needs (or give another check with
+  `--plan-check "CMD"`), then `ork plan retry ID ORDER --same-job` merges the job it has. With no order
+  held, `ork plan retry ID` carries on.
 - **held: `verifier`**: read the verifier's test (`ork diff VERIFIER`). A real bug: retry the order
   with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
   changed the code under test, or tests the wrong thing): retry the order (a new verifier starts

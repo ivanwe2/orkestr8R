@@ -50,7 +50,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T04 `ork ask` and the first message use the model's context (#185)
 - [x] T05 The warm build cache · explain
 - [ ] T06 `ork doctor --parallel N`: what the local server can take
-- [ ] T07 An environment problem isn't the order's fault; merge the same job again
+- [x] T07 An environment problem isn't the order's fault; merge the same job again
 - [ ] T08 `recover`: a plan fixes a broken merge by itself, once · explain
 - [ ] T09 Notifications: a plan that waits or ends calls you
 - [ ] T10 Dashboard, guide, skill, README, decisions
@@ -409,18 +409,26 @@ docs/cli.md.
   (`environment`), before a model has worked for nothing; the build it does is one the first merge
   needs anyway. Found building T04: a plan check that can't pass in the sandbox came up only after
   the first order was done.
-- **`ork plan retry ID ORDER --plan-check "CMD"…`** replaces the plan's checks for the merges to come.
+  - Its jobs go on: their work is good once the check is fixed or replaced. `ork plan retry ID` (or
+    `--resume`) carries on, and doesn't stop again for the same failure.
+  - Except when every order that can merge first has that check among its own (settled building it): a
+    plan that's there to fix a failing check would never start. It goes on with a warning.
+  - A plan isn't `done` while a plan check fails on its branch, even if every order is merged or dropped.
+- **`ork plan cancel`** stops a plan check that's running (it waited for it before, and a build could
+  outlast its 30 s).
+- **`ork plan retry ID [ORDER] --plan-check "CMD"…`** replaces the plan's checks for the merges to come.
   Until now a wrong plan check meant discarding the plan and its good work.
 - **`ork plan retry ID ORDER --same-job`:** merges the job it already has, with no new job. For a held
   order whose job passed (`conflict`, `plan_checks`, `environment`). Over MCP: `same_job: true` on
-  `ork_plan_act`'s retry. In the v0.6 dogfood, #183's bug made three good jobs run again.
+  `ork_plan_act`'s retry (and `plan_checks`). In the v0.6 dogfood, #183's bug made three good jobs run again.
 - **`ork plan apply` on a conflict** says what to do: merge `ork/p-<id>` by hand, commit, then apply
   again to close the plan.
 
 **Tests:** a check that also fails on the branch holds the order as `environment`; one that passes
 there holds it as `plan_checks`; `--same-job` merges with no new job once the check passes; it's
 refused for an order whose job failed; the conflict's message names the branch; a plan check that
-  fails on the plan's own start is said before any order is merged; `--plan-check` replaces it.
+  fails on the plan's own start is said before any order is merged; `--plan-check` replaces it; a check
+  the first order is there to fix doesn't stop the plan; a cancel stops a running plan check.
 
 **Acceptance:** `cargo test --all-features --test it -- plans:: merge::`
 

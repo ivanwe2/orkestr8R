@@ -33,7 +33,7 @@ ork plan run PLAN.json|- [--detach] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID · ork plan wait ID [--timeout S]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
-ork plan retry ID ORDER [--role R] [--context "…"] [--needs ORDER]… · ork plan drop ID ORDER
+ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--same-job] [--plan-check "CMD"]… · ork plan drop ID ORDER
 ork plan add ID ORDER.json · ork plan cancel ID
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
 ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
@@ -440,10 +440,18 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
 - **The merge queue.** A passed job is merged into the branch as one commit (`<order id>: <goal>`),
   one at a time, in a worktree of the plan's own (`.ork/plans/<id>/merge`); then the plan's
   `checks` run there, in the sandbox when the repo has one. A conflict, or a plan check that fails,
-  undoes that merge.
+  undoes that merge. A check that failed then runs once more on the branch without the change: if it
+  fails there the same way, the order isn't why.
+- **The plan's checks, before any merge.** They also run once on the branch as the plan starts, while
+  the first orders work. One that fails there makes the plan wait at once (reason `environment: …`;
+  the check and its tail are the last of `data.plan.start_checks`): it would hold every order after its
+  merge. The jobs that run go on. The exception is a check that the orders which can merge first have
+  among their own `checks`: they're there to fix it, so the plan goes on with a warning
+  (`plan_check_failing`). A plan isn't `done` while one of its checks fails on its branch.
 - **Held orders.** A job that ends `failed_checks`, `gave_up` or `error` (after its escalation
   ladder, when the order says `escalate`), a conflict, or plan checks that break hold that order
   for you, with a `reason`: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`,
+  `environment` (the plan check fails without this change too: the machine, or the check itself),
   `verifier`.
   Orders that don't need it go on.
 - **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
@@ -464,7 +472,13 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
 end, the conflicted files, the plan check that broke and its tail) and what you can do:
 - `ork plan retry ID ORDER`: a new job for it, from the plan's branch as it is now. `--context`
   adds to its context (what to do differently), `--role` runs it on another role, `--needs ORDER`
-  makes it wait for another order (one you added, say).
+  makes it wait for another order (one you added, say). `--same-job` starts no new job: the one it has
+  is merged again, as it is. It has to have passed (held for `conflict`, `plan_checks` or
+  `environment`), with no verifier's test failing on it.
+- `ork plan retry ID [ORDER] --plan-check "CMD"`: the plan's checks from now on, instead of the ones it
+  has. They run on the branch before the next merges, as at the start.
+- `ork plan retry ID`: a plan that waits for `environment` carries on. The check runs again first; if it
+  still fails as before, the plan goes on anyway, and the next merge has to make it pass.
 - `ork plan drop ID ORDER`: drops it and the orders that need it, all the way down. A plan whose
   other orders are merged is then `done`.
 - `ork plan add ID ORDER.json`: a new order (an order with its `id` and `needs`, as in a plan),
@@ -510,7 +524,9 @@ you want it.
 **Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork apply`
 lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted changes
 with `--patch` (always, for a plan whose `base` is `worktree`), with the same checks on your
-checkout (nothing staged, none of your uncommitted files among its). A plan that waits, or was
+checkout (nothing staged, none of your uncommitted files among its). When its branch conflicts with
+yours, nothing changes: `git merge ork/p-<id>` by hand, settle the conflicts, commit, then apply again
+to close the plan. A plan that waits, or was
 cancelled, applies what's merged only with `--force`. Then the plan is `applied`, the job whose
 work each order merged is `applied` and the other attempts `discarded`, and every worktree and
 branch goes (the merge worktree's links first). `ork plan discard ID` stops a running plan, then
@@ -843,7 +859,7 @@ the plan ids (`p-…`) go through the job tools.
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal`, `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
-| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
+| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
   the same as `structuredContent`.

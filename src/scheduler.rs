@@ -17,6 +17,9 @@
 //! - **The servers decide how many run.** Every order that's ready starts as a job; the v0.2 queue
 //!   (one slot per local server by default) decides when each really runs, and routing (v0.4)
 //!   spreads them over free roles.
+//! - **The plan's checks run once before any merge** (v0.7 T07), while the first orders work. A
+//!   check that can't pass on this machine would otherwise hold each order as it's done, one after
+//!   the other, with nothing wrong in any of them.
 //! - **Broken work is held, not fixed.** A failed job (after its escalation ladder), a conflict, or
 //!   plan checks that break after the merge hold that order (Ivan: "stop it, ask the chief"). The
 //!   orders that don't need it go on; when nothing else can move the plan is `waiting` (exit 3).
@@ -27,7 +30,7 @@ use std::time::Duration;
 use anyhow::bail;
 use tokio_util::sync::CancellationToken;
 
-use crate::checks::CheckRunner;
+use crate::checks::{CheckRunner, alike};
 use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::events::{EventSink, FileSink, OrkEvent};
@@ -37,8 +40,8 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, Request,
-    scopes_may_overlap, with_dependents,
+    ENVIRONMENT, OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore,
+    PlanWidth, Request, scopes_may_overlap, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::text;
@@ -104,6 +107,42 @@ fn heartbeat(plans: PlanStore, id: String) -> AbortOnDrop {
             let _ = plans.beat(&id);
         }
     }))
+}
+
+/// Stops `stop` once `ork plan cancel` asked for it, from a task of its own like the heartbeat's: a
+/// plan check that builds for minutes is stopped too, not waited for.
+fn watch_cancel(plans: PlanStore, id: String, stop: CancellationToken) -> AbortOnDrop {
+    AbortOnDrop(tokio::spawn(async move {
+        while !plans.cancel_requested(&id) {
+            tokio::time::sleep(TICK).await;
+        }
+        stop.cancel();
+    }))
+}
+
+/// Why the plan waits when one of its checks fails on its branch as it is.
+fn failing_before(check: &str) -> String {
+    format!("{ENVIRONMENT}: `{check}` fails on the plan's branch as it is, whatever the orders do")
+}
+
+/// Whether an order that may merge next doesn't have `check` among its own. The plan's check fails
+/// before anything is merged, so whichever order merges first has to make it pass; one that runs it
+/// itself is meant to, and is held to it by its own checks.
+fn nobody_fixes(plan: &Plan, state: &PlanState, check: &str) -> bool {
+    let status = |id: &str| state.order(id).map(|o| o.status);
+    plan.orders
+        .iter()
+        .filter(|o| {
+            let next = !matches!(
+                status(&o.id),
+                None | Some(OrderStatus::Merged | OrderStatus::Dropped | OrderStatus::Held)
+            );
+            next && o
+                .needs
+                .iter()
+                .all(|need| status(need) == Some(OrderStatus::Merged))
+        })
+        .any(|o| !o.order.checks.iter().any(|own| own == check))
 }
 
 /// How wide the plan ran: an interval for every job it started, each retry, each rung of an
@@ -183,9 +222,14 @@ pub async fn run(
     state.width = None;
     plans.save(&mut state)?;
     plans.clear_cancel(id);
+    // Ctrl-C (the caller's token) or `ork plan cancel` (the file): either stops what runs here.
+    let stop = cancel.child_token();
+    let _watching = watch_cancel(plans.clone(), id.to_string(), stop.clone());
+    // A plan check that failed before is looked at again: it may have been fixed since.
+    let mut branch_checked = state.start_checks.is_some() && state.failing_check().is_none();
 
-    let end = loop {
-        if cancel.is_cancelled() || plans.cancel_requested(id) {
+    let end = 'plan: loop {
+        if stop.is_cancelled() || plans.cancel_requested(id) {
             // Its running jobs stop too; their work stays on their branches.
             for o in &state.orders {
                 if o.status == OrderStatus::Running
@@ -199,6 +243,9 @@ pub async fn run(
         }
         // 0. The chief's moves since the last look.
         let mut moved = apply_requests(&plans, &jobs, &mut plan, &mut state, events)?;
+        if state.start_checks.is_none() {
+            branch_checked = false;
+        }
 
         // 1. Orders whose jobs ended: merged, or held.
         for i in 0..state.orders.len() {
@@ -361,13 +408,18 @@ pub async fn run(
                 text::ellipsize(goal.lines().next().unwrap_or_default().trim(), 72)
             );
             let merged = queue
-                .merge(&job.branch, &message, &plan.checks, &runner, events, cancel)
+                .merge(&job.branch, &message, &plan.checks, &runner, events, &stop)
                 .await;
             let (ok, commit, checks) = match merged {
                 Ok(Merge::Merged { commit, checks }) => {
                     if let Some(o) = state.order_mut(&order_id) {
                         o.status = OrderStatus::Merged;
                         o.commit = Some(commit.clone());
+                    }
+                    // What the branch's checks say now: they passed.
+                    if !checks.is_empty() {
+                        state.start_checks = Some(checks.clone());
+                        branch_checked = true;
                     }
                     (true, Some(commit), checks)
                 }
@@ -380,19 +432,33 @@ pub async fn run(
                     );
                     (false, None, Vec::new())
                 }
-                Ok(Merge::ChecksFailed { checks, failure }) => {
+                Ok(Merge::ChecksFailed {
+                    checks,
+                    failure,
+                    environment,
+                }) => {
+                    let (reason, when) = if environment {
+                        (
+                            ENVIRONMENT,
+                            "after the merge, and on the plan's branch without this change too",
+                        )
+                    } else {
+                        ("plan_checks", "after the merge")
+                    };
                     hold(
                         &mut state,
                         &order_id,
-                        "plan_checks",
+                        reason,
                         Some(format!(
-                            "{} exited {} after the merge:\n{}",
+                            "{} exited {} {when}:\n{}",
                             failure.cmd, failure.exit, failure.output
                         )),
                     );
                     (false, None, checks)
                 }
-                Err(err) if cancel.is_cancelled() => return Err(err),
+                // Stopped mid-merge: it stays `merging`, with the tip before it, so a resume puts
+                // the branch back whatever state this left it in, and merges the job again.
+                Err(_) if stop.is_cancelled() => continue 'plan,
                 Err(err) => {
                     hold(&mut state, &order_id, "error", Some(format!("{err:#}")));
                     (false, None, Vec::new())
@@ -455,12 +521,51 @@ pub async fn run(
             }
         }
 
-        // 3. The end: everything merged (or dropped), or nothing left that can move.
+        // 3. The plan's checks on the branch as it is, once, while the first orders work: one that
+        // fails here would hold every order after its merge. The build it does is the one the
+        // first merge needs anyway.
+        if !branch_checked && !plan.checks.is_empty() {
+            branch_checked = true;
+            let run = match queue.check(&plan.checks, &runner, events, &stop).await {
+                Ok(run) => run,
+                Err(_) if stop.is_cancelled() => continue 'plan,
+                Err(err) => return Err(err),
+            };
+            // It failed like this before, and you had the plan carry on.
+            let known = match (state.failing_check(), run.results.last()) {
+                (Some(before), Some(now)) => before.cmd == now.cmd && alike(before, now),
+                _ => false,
+            };
+            state.start_checks = Some(run.results);
+            plans.save(&mut state)?;
+            if let Some(failure) = run.failure {
+                if !known && nobody_fixes(&plan, &state, &failure.cmd) {
+                    break (PlanStatus::Waiting, Some(failing_before(&failure.cmd)));
+                }
+                events.emit(&OrkEvent::Warning {
+                    code: "plan_check_failing".into(),
+                    message: format!(
+                        "`{}` fails on the plan's branch as it is: the next order to merge has to \
+                         make it pass",
+                        failure.cmd
+                    ),
+                });
+            }
+            continue;
+        }
+
+        // 4. The end: everything merged (or dropped), or nothing left that can move.
         if state
             .orders
             .iter()
             .all(|o| matches!(o.status, OrderStatus::Merged | OrderStatus::Dropped))
         {
+            // Dropping the order that was to fix it doesn't make a failing plan check pass: a plan
+            // is done only when its checks pass on what lands.
+            if let Some(failing) = state.failing_check() {
+                let reason = failing_before(&failing.cmd);
+                break (PlanStatus::Waiting, Some(reason));
+            }
             break (PlanStatus::Done, None);
         }
         if !state.orders.iter().any(|o| {
@@ -493,7 +598,7 @@ pub async fn run(
         }
         if !moved {
             tokio::select! {
-                _ = cancel.cancelled() => {}
+                _ = stop.cancelled() => {}
                 _ = tokio::time::sleep(TICK) => {}
             }
         }
@@ -561,6 +666,7 @@ fn apply_requests(
                 role,
                 context,
                 needs,
+                same_job,
             } => {
                 let held = state.order(&order).map(|o| o.status) == Some(OrderStatus::Held);
                 let Some(o) = plan
@@ -589,12 +695,22 @@ fn apply_requests(
                     }
                 }
                 if let Some(s) = state.order_mut(&order) {
-                    s.status = OrderStatus::Pending;
                     s.reason = None;
                     s.detail = None;
-                    s.verifier = None;
+                    if same_job {
+                        // Its job passed: the next look merges it, as if it had just ended. A
+                        // verifier that found nothing in it doesn't look again.
+                        s.status = OrderStatus::Running;
+                    } else {
+                        s.status = OrderStatus::Pending;
+                        s.verifier = None;
+                    }
                 }
                 emit_order(events, state, &order);
+            }
+            Request::PlanChecks { checks } => {
+                plan.checks = checks;
+                state.start_checks = None;
             }
             Request::Drop { order } => {
                 for dropped in with_dependents(plan, &order) {

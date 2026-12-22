@@ -11,6 +11,11 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
   incremental cache is only good at the path it was made at (71 s without it).
 - **Commands get `CARGO_INCREMENTAL=1`**: ork sets `CI=true` for them, which turns that cache off.
 - **The warm cache is built from HEAD**, not from the job's base commit: a plan's has a model's work in it.
+- **A plan whose own check fails before any merge waits at once** (v0.7 T07), unless every order that can
+  merge first runs that check itself: then fixing it is what they're for. Its running jobs go on, since
+  `--same-job` can merge them later.
+- **One reply may be an eighth of the role's context** (8,192 to 32,768 tokens; it was 8,192 for every
+  role). With three Muse agents thinking at once, one reply in every draft neared or passed 8,192.
 
 ## 2026-12-21
 

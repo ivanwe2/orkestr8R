@@ -37,7 +37,7 @@ pub enum PlanCommand {
     Status(PlanIdArg),
     /// Wait until a plan is done (0), waiting for you (3) or failed (1)
     Wait(WaitArgs),
-    /// Run a held order again, from the plan's branch as it is now
+    /// Run a held order again, from the plan's branch as it is now (or merge its job again)
     Retry(RetryArgs),
     /// Drop an order, and the orders that need it
     Drop(OrderArg),
@@ -113,8 +113,9 @@ pub struct WaitArgs {
 pub struct RetryArgs {
     /// The plan id (p-…)
     pub plan: String,
-    /// The held order's id
-    pub order: String,
+    /// The held order's id. Left out: the plan itself, when it waits because its checks fail
+    /// before any merge
+    pub order: Option<String>,
     /// Run it on this role instead
     #[arg(long, value_name = "NAME")]
     pub role: Option<String>,
@@ -124,6 +125,13 @@ pub struct RetryArgs {
     /// It needs this order merged first, too (one you added, say)
     #[arg(long = "needs", value_name = "ORDER")]
     pub needs: Vec<String>,
+    /// Merge the job it already has, with no new one (its job passed; what stopped the merge is
+    /// fixed)
+    #[arg(long)]
+    pub same_job: bool,
+    /// The plan's checks from now on, instead of the ones it has (repeat for more)
+    #[arg(long = "plan-check", value_name = "CMD")]
+    pub plan_checks: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -544,6 +552,19 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
     if stale {
         ctx.say(&format!("  {}", stale_hint(&state.id)));
     }
+    if state.waits_for_environment()
+        && let Some(check) = state.failing_check()
+    {
+        let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
+        for line in plans::detail_excerpt(&output, 6) {
+            ctx.say(&format!("      {line}"));
+        }
+        ctx.say(&format!(
+            "      next: fix it, then ork plan retry {id} (it goes on even if the check still fails) \
+             · another check: ork plan retry {id} --plan-check \"CMD\"",
+            id = state.id
+        ));
+    }
     for o in &state.orders {
         let mut line = format!("  {:<12} {:<8}", o.id, o.status.as_str());
         let last = o
@@ -584,8 +605,15 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
                     ctx.say(&format!("      {detail_line}"));
                 }
             }
+            let moves = if o.reason.as_deref() == Some(plans::ENVIRONMENT) {
+                "--same-job, once what the check needs is there (or with --plan-check \"CMD\")"
+            } else if same_job(&jobs, o).is_ok() {
+                "[--context \"…\"] [--role R] [--needs ORDER], or --same-job to merge it again"
+            } else {
+                "[--context \"…\"] [--role R] [--needs ORDER]"
+            };
             ctx.say(&format!(
-                "      next: ork plan retry {id} {order} [--context \"…\"] [--role R] [--needs ORDER] · ork plan drop {id} {order}{diff}",
+                "      next: ork plan retry {id} {order} {moves} · ork plan drop {id} {order}{diff}",
                 id = state.id,
                 order = o.id,
                 diff = last
@@ -712,19 +740,90 @@ fn check_changed(ctx: &CliContext, root: &Path, plan: &Plan) -> anyhow::Result<(
     Ok(())
 }
 
+/// Whether a held order's job can be merged as it is (`--same-job`): it passed its own checks, and
+/// what stopped it came after. The error says why not.
+fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
+    let Some(first) = &order.job else {
+        bail!("order {} has no job to merge", order.id);
+    };
+    let (last, _) = jobs.last_rung(first)?;
+    let status = jobs.load(&last)?.status;
+    if status != crate::orders::JobStatus::Passed {
+        bail!(
+            "order {}'s job {last} is {}: only a job that passed can be merged again; leave out \
+             --same-job for a new one",
+            order.id,
+            status.as_str()
+        );
+    }
+    // By the verdict its report keeps, not by why the order is held now: a later attempt that never
+    // started may have changed that.
+    let verdict = jobs.load_report(&last)?.and_then(|r| r.verification);
+    if verdict.is_some_and(|v| v.found()) {
+        bail!(
+            "a verifier's test fails on order {}'s job {last}: leave out --same-job for a new one",
+            order.id
+        );
+    }
+    Ok(())
+}
+
+/// `ork plan retry`: a held order runs again, or its job is merged again (`--same-job`). With
+/// `--plan-check` the plan's checks are replaced first. With no order, the plan itself carries on
+/// after its checks failed before any merge.
 pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
-    let status = state
-        .order(&args.order)
-        .map(|o| o.status)
-        .with_context(|| format!("plan {} has no order {}", args.plan, args.order))?;
-    if status != OrderStatus::Held {
+    let changes_job = args.role.is_some() || args.context.is_some() || !args.needs.is_empty();
+    if args.same_job && changes_job {
+        bail!("--same-job merges the job as it is: it takes no --role, --context or --needs");
+    }
+    if !args.plan_checks.is_empty() {
+        plan.checks = args.plan_checks.clone();
+    }
+    let Some(order) = args.order.clone() else {
+        if changes_job || args.same_job {
+            bail!("name the held order: ork plan retry {} ORDER", args.plan);
+        }
+        if args.plan_checks.is_empty() && !state.waits_for_environment() {
+            let held: Vec<&str> = state
+                .orders
+                .iter()
+                .filter(|o| o.status == OrderStatus::Held)
+                .map(|o| o.id.as_str())
+                .collect();
+            bail!(
+                "name the order to retry ({})",
+                if held.is_empty() {
+                    "none is held".to_string()
+                } else {
+                    format!("held: {}", held.join(", "))
+                }
+            );
+        }
+        check_changed(ctx, &root, &plan)?;
+        if !args.plan_checks.is_empty() {
+            let checks = args.plan_checks.clone();
+            plans.request(&args.plan, &Request::PlanChecks { checks })?;
+        }
+        wake(ctx, &root, &plans, &args.plan)?;
+        ctx.say(&format!(
+            "plan {} carries on · ork plan wait {}",
+            args.plan, args.plan
+        ));
+        return Ok(CommandResult::ok_with(json!({ "plan": args.plan })));
+    };
+    let held = state
+        .order(&order)
+        .with_context(|| format!("plan {} has no order {order}", args.plan))?;
+    if held.status != OrderStatus::Held {
         bail!(
-            "order {} is {}: only a held order is retried",
-            args.order,
-            status.as_str()
+            "order {order} is {}: only a held order is retried",
+            held.status.as_str()
         );
+    }
+    if args.same_job {
+        same_job(&JobStore::new(&root), held)?;
     }
     for need in &args.needs {
         if state.order(need).map(|o| o.status) == Some(OrderStatus::Dropped) {
@@ -732,31 +831,42 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
         }
     }
     // The order as it will run, checked with the rest.
-    if let Some(o) = plan.orders.iter_mut().find(|o| o.id == args.order) {
+    if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
         if let Some(role) = &args.role {
             o.order.role = Some(role.clone());
         }
         o.needs.extend(args.needs.iter().cloned());
     }
     check_changed(ctx, &root, &plan)?;
+    // The checks first: the requests are applied in the order they came.
+    if !args.plan_checks.is_empty() {
+        let checks = args.plan_checks;
+        plans.request(&args.plan, &Request::PlanChecks { checks })?;
+    }
     send(
         ctx,
         &root,
         &plans,
         &args.plan,
         &Request::Retry {
-            order: args.order.clone(),
+            order: order.clone(),
             role: args.role,
             context: args.context,
             needs: args.needs,
+            same_job: args.same_job,
         },
     )?;
+    let what = if args.same_job {
+        "is merged again, with the job it has,"
+    } else {
+        "runs again"
+    };
     ctx.say(&format!(
-        "{} runs again in plan {} · ork plan wait {}",
-        args.order, args.plan, args.plan
+        "{order} {what} in plan {} · ork plan wait {}",
+        args.plan, args.plan
     ));
     Ok(CommandResult::ok_with(
-        json!({ "plan": args.plan, "order": args.order }),
+        json!({ "plan": args.plan, "order": order }),
     ))
 }
 
@@ -984,8 +1094,9 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
                 .unwrap_or_else(|| format!("{merged} orders"))
         );
         let squash = if git.is_ancestor(&root, &base, "HEAD").await? {
-            git.merge(&root, &state.branch, args.squash, &message)
-                .await?;
+            if let Err(err) = git.merge(&root, &state.branch, args.squash, &message).await {
+                return Err(by_hand(id, &state.branch, &current, err));
+            }
             args.squash
         } else {
             ctx.note(&format!(
@@ -1024,6 +1135,24 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
         "landed": if mode == "patch" { "uncommitted" } else { "commit" },
         "files": changed,
     })))
+}
+
+/// A plan's branch that conflicts with yours: what to do, since a new job wouldn't help (its orders
+/// are merged and checked). Any other error as it is.
+fn by_hand(id: &str, branch: &str, current: &str, err: anyhow::Error) -> anyhow::Error {
+    let Some(conflict) = err.downcast_ref::<crate::git::MergeConflict>() else {
+        return err;
+    };
+    let files = if conflict.files.is_empty() {
+        conflict.output.clone()
+    } else {
+        conflict.files.join(", ")
+    };
+    anyhow::anyhow!(
+        "plan {id} conflicts with {current} in {files}; nothing changed. Merge it by hand: git \
+         merge {branch}, settle the conflicts and commit; then ork plan apply {id} again (without \
+         --squash) closes the plan"
+    )
 }
 
 /// `ork plan discard`: stopped if it runs, then its jobs, its merge worktree and its branch go.
