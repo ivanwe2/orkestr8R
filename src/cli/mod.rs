@@ -91,6 +91,8 @@ pub enum Commands {
     Plan(commands::plan::PlanArgs),
     /// A live view of the jobs and the models, for people: tokens, speed, cost; diff, apply
     Tui,
+    /// The war room: a web page on this repo's jobs and plans, on this machine only
+    Serve(commands::serve::ServeArgs),
     /// The MCP server over stdio: agents start it to delegate through tools (not for people)
     Mcp,
     /// Replace ork with the latest release (or --version vX.Y.Z); --check only says
@@ -241,6 +243,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Skill(args) => Box::pin(commands::skill::run(ctx, args)),
         Commands::Plan(args) => Box::pin(commands::plan::run(ctx, args)),
         Commands::Tui => Box::pin(commands::tui::run(ctx)),
+        Commands::Serve(args) => Box::pin(commands::serve::run(ctx, args)),
         Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
         Commands::Update(args) => Box::pin(commands::update::run(ctx, args)),
         Commands::Work(args) => Box::pin(commands::work::run(ctx, args)),

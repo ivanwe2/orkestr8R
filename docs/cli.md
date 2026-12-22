@@ -76,6 +76,8 @@ ork skill install AGENT… [--repo]          install the skill for the agents yo
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
+ork serve [--port N]                       the war room: a web page on this repo's jobs and plans (127.0.0.1 only, default
+                                           port 6757); prints a link with a fresh token, the API wants it
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
@@ -266,7 +268,7 @@ ork models --server NAME --url URL [--key-env VAR] [--remove]
 
 ## `--json`
 
-Every command but `ork tui` takes `--json`. Messages for people go to stderr. stdout carries one JSON object per
+Every command but `ork tui` and `ork serve` takes `--json`. Messages for people go to stderr. stdout carries one JSON object per
 line, and the last line is always `result`.
 
 Every event has `event` first and then `ts`, when it happened (RFC 3339, UTC, milliseconds); the
