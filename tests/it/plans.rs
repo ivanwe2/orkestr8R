@@ -86,11 +86,7 @@ async fn a_good_plan_lists_its_orders_by_their_needs() {
         ws.env.clone(),
     )
     .await;
-    assert!(
-        out.stdout.contains("at most 1 side by side"),
-        "{}",
-        out.stdout
-    );
+    assert!(out.stdout.contains("one order at a time"), "{}", out.stdout);
 }
 
 #[tokio::test]

@@ -301,7 +301,7 @@ says why and what to do:
 Then `ork plan wait` again. Orders that don't need a held one go on meanwhile. A plan whose process
 died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
 
-`ork plan check` ends with how wide the plan is (`at most N side by side`); `ork plan status` adds a
+`ork plan check` ends with how wide the plan is (`about N side by side`); `ork plan status` adds a
 width line once the plan stops: orders, wall time, work time, average at once, and the share of
 the wall time with three or more running.
 

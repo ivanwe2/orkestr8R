@@ -405,11 +405,15 @@ impl<'a> GruntLoop<'a> {
                     });
                 }
             }
-            let cut_off = reply.finish_reason.as_deref() == Some("length");
+            // Some servers say `tool_calls` when the limit cut the call itself, and hand over what's
+            // left of it (`{}`): the tokens tell.
+            let limit = self.settings.max_tokens;
+            let cut_off = reply.finish_reason.as_deref() == Some("length")
+                || reply.tokens_out >= u64::from(limit);
             if cut_off {
                 self.events.emit(&OrkEvent::Warning {
                     code: "reply_cut".into(),
-                    message: format!("the reply hit max_tokens ({})", self.settings.max_tokens),
+                    message: format!("the reply hit max_tokens ({limit})"),
                 });
             }
 
@@ -437,6 +441,7 @@ impl<'a> GruntLoop<'a> {
                         match args::validate(&call.arguments, &Tool::Finish.schema().parameters) {
                             Ok(args) => finish_call(turn, &args),
                             Err(problem) => {
+                                let problem = explain(problem, cut_off, limit);
                                 self.emit_tool(
                                     turn,
                                     &call.name,
@@ -490,6 +495,7 @@ impl<'a> GruntLoop<'a> {
                             return tally.waiting(question);
                         }
                         Err(problem) => {
+                            let problem = explain(problem, cut_off, limit);
                             self.emit_tool(turn, &call.name, &call.arguments, false, 0, &problem);
                             self.push(&mut messages, turn, WireMessage::tool(&call.id, problem));
                             if let Some(reason) = guards.malformed_call() {
@@ -505,6 +511,7 @@ impl<'a> GruntLoop<'a> {
                 let (tool, args) = match self.tools.prepare(&call.name, &call.arguments) {
                     Ok(prepared) => prepared,
                     Err(problem) => {
+                        let problem = explain(problem, cut_off, limit);
                         self.emit_tool(turn, &call.name, &call.arguments, false, 0, &problem);
                         self.push(&mut messages, turn, WireMessage::tool(&call.id, problem));
                         if let Some(reason) = guards.malformed_call() {
@@ -615,6 +622,19 @@ impl<'a> GruntLoop<'a> {
             ms,
             error,
         });
+    }
+}
+
+/// What's wrong with a call's arguments. When its reply hit the limit, that's why: said first, or the
+/// model sends the same long reply again.
+fn explain(problem: String, cut_off: bool, limit: u32) -> String {
+    if cut_off {
+        format!(
+            "Your reply hit its limit of {limit} tokens, thinking included, and this call was cut off. \
+             Think less this time and write less: shorter texts, or several smaller calls.\n{problem}"
+        )
+    } else {
+        problem
     }
 }
 
