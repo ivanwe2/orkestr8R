@@ -65,6 +65,21 @@ pub fn hook_files(changed: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `name` is a name Windows takes for `.ork`, by the name alone: `.ork` in any case,
+/// the same followed by a run of dots and spaces (Windows drops them), the same followed by a
+/// stream name (anything after a `:`), or the short name `ork~` followed by digits, in any case.
+pub fn is_ork_name(name: &str) -> bool {
+    if let Some(rest) = name.get(..4).filter(|p| p.eq_ignore_ascii_case("ork~")) {
+        let rest = &name[rest.len()..];
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit());
+    }
+    let Some(rest) = name.get(..4).filter(|p| p.eq_ignore_ascii_case(".ork")) else {
+        return false;
+    };
+    let rest = &name[rest.len()..];
+    rest.starts_with(':') || rest.bytes().all(|b| b == b'.' || b == b' ')
+}
+
 /// A merge that stopped on conflicts (and was undone): the files git couldn't merge, and its output.
 #[derive(Debug)]
 pub struct MergeConflict {
@@ -289,24 +304,29 @@ impl Git {
             .run(root, &["ls-files", "--", ":(top,icase).ork"])
             .await?;
         // Or under another name for the same folder: Windows takes `.ork.` and maybe `ORK~1` for `.ork`
-        // (git refuses the first there by default). So each tracked folder of the root is asked where it
-        // really is. Never a link: it's not where ork writes, and following one the repo chose could
-        // lead to another machine.
+        // (git refuses the first there by default). Two looks, on every system: first, by name alone
+        // ([`is_ork_name`]), whatever kind of entry it is — a link under such a name is refused too,
+        // without following it. Then, where each tracked folder of the root really is: a folder
+        // under a plain name that is `.ork` itself. Never a link: it's not where ork writes, and
+        // following one the repo chose could lead to another machine.
+        let top = self
+            .run(root, &["ls-tree", "-z", "--name-only", "HEAD"])
+            .await
+            .unwrap_or_default();
+        let by_name = top
+            .split('\0')
+            .find(|name| !name.is_empty() && is_ork_name(name));
         let real = |name: &str| {
             let path = root.join(name);
             let kind = path.symlink_metadata().ok()?.file_type();
             kind.is_dir().then(|| dunce::canonicalize(path).ok())?
         };
-        let top = self
-            .run(root, &["ls-tree", "-z", "--name-only", "HEAD"])
-            .await
-            .unwrap_or_default();
         let ork = real(".ork");
         let alias = || {
             top.split('\0')
                 .find(|name| !name.is_empty() && ork.is_some() && real(name) == ork)
         };
-        if let Some(first) = tracked.lines().next().or_else(alias) {
+        if let Some(first) = tracked.lines().next().or(by_name).or_else(alias) {
             bail!(
                 "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
                  it is, then take it out of the repository (git rm -r .ork, and commit)"
