@@ -1,14 +1,17 @@
 //! `ork doctor`: is everything in place? Config, git, the server, tool calling, the allowed
 //! commands. Each check says what it found and, when it fails, what to try.
 
+use std::time::Instant;
+
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
-use crate::config::{self, LoadedConfig};
+use crate::config::{self, LoadedConfig, RoleConfig};
 use crate::model::{ChatRequest, ModelClient, ToolSchema, WireMessage};
 use crate::process;
+use crate::stats::Place;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
@@ -49,6 +52,10 @@ pub struct DoctorArgs {
     /// The role whose server and tool calling to check (default: grunt)
     #[arg(long, default_value = "grunt")]
     pub role: String,
+    /// Probe what the role's local server can take: send 1, 2, 4, … up to N requests at once
+    /// and advise a `max_concurrent` (local servers only)
+    #[arg(long)]
+    pub parallel: Option<u32>,
 }
 
 pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandResult> {
@@ -56,13 +63,16 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
 
     let loaded = load_config(ctx);
     let usable = check_config(&loaded, &mut checks);
+    if let Some(parallel) = args.parallel {
+        return probe_parallel(ctx, usable, &args.role, parallel).await;
+    }
     checks.push(check_git(ctx).await);
 
     match usable.map(|config| ModelClient::for_role(config, &args.role, &ctx.env)) {
         Some(Ok((mut client, role))) => {
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();
-            checks.push(check_server(&client).await);
+            checks.push(check_server(&client, role.context_tokens).await);
             if let Some(var) = usable
                 .and_then(|config| config.servers.get(&role.server))
                 .and_then(|server| server.key_env.as_deref())
@@ -203,32 +213,231 @@ async fn check_git(ctx: &CliContext) -> Check {
     }
 }
 
-async fn check_server(client: &ModelClient) -> Check {
-    match client.list_models().await {
-        Ok(models) if models.iter().any(|m| m == client.model()) => Check::pass(
-            "server",
-            format!(
-                "{} · {} models, {} among them",
-                client.base_url(),
-                models.len(),
-                client.model()
-            ),
-        ),
-        Ok(models) => Check::pass(
-            "server",
-            format!("{} · {} models", client.base_url(), models.len()),
-        )
-        .with_hint(format!(
-            "{} isn't in the server's list ({}); the request may still work, e.g. through an alias",
-            client.model(),
-            models.join(", ")
-        )),
+async fn check_server(client: &ModelClient, context_tokens: u32) -> Check {
+    match client.list_models_raw().await {
+        Ok(models) => {
+            let ids: Vec<String> = models
+                .iter()
+                .filter_map(|model| model["id"].as_str().map(String::from))
+                .collect();
+            let mut check = if ids.iter().any(|m| m == client.model()) {
+                Check::pass(
+                    "server",
+                    format!(
+                        "{} · {} models, {} among them",
+                        client.base_url(),
+                        ids.len(),
+                        client.model()
+                    ),
+                )
+            } else {
+                Check::pass(
+                    "server",
+                    format!("{} · {} models", client.base_url(), ids.len()),
+                )
+                .with_hint(format!(
+                    "{} isn't in the server's list ({}); the request may still work, e.g. through an alias",
+                    client.model(),
+                    ids.join(", ")
+                ))
+            };
+            // The server says how much context the model has; a role asking for more than
+            // that can't use it all. Still passing: the request may work, just cut short.
+            if check.hint.is_none()
+                && let Some(limit) = reported_context_limit(&models, client.model())
+                && u64::from(context_tokens) > limit
+            {
+                check = check.with_hint(format!(
+                    "roles' context_tokens {context_tokens} exceeds the {limit} context the server reports for {}",
+                    client.model()
+                ));
+            }
+            check
+        }
         Err(err) => Check::fail(
             "server",
             format!("{err:#}"),
             "is the server running, and is the url right (it ends in /v1)?",
         ),
     }
+}
+
+/// The context limit the server reports for `model` in its `/models` entries: the first
+/// present of `meta.n_ctx`, `context_length` and `max_model_len`.
+fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
+    let entry = models
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(model))?;
+    entry["meta"]["n_ctx"]
+        .as_u64()
+        .or_else(|| entry["context_length"].as_u64())
+        .or_else(|| entry["max_model_len"].as_u64())
+}
+
+/// `ork doctor --parallel N`: what the role's local server can take. Levels of 1, 2, 4, …
+/// requests at once (plus N itself when it isn't a power of two), each with a different
+/// ~4,000-token prompt and one `probe` tool to call; the advice is the largest level whose
+/// total tokens/sec still grew by at least a fifth over the level before it.
+async fn probe_parallel(
+    ctx: &CliContext,
+    usable: Option<&config::OrkConfig>,
+    role_name: &str,
+    parallel: u32,
+) -> anyhow::Result<CommandResult> {
+    if parallel == 0 {
+        return Ok(CommandResult::error(
+            "--parallel needs a number of 1 or more",
+        ));
+    }
+    let Some(config) = usable else {
+        return Ok(CommandResult::error("fix the config first"));
+    };
+    let (mut client, role) = match ModelClient::for_role(config, role_name, &ctx.env) {
+        Ok(pair) => pair,
+        Err(err) => return Ok(CommandResult::error(format!("{err:#}"))),
+    };
+    // Diagnose, don't wait: a down server should show at once, not after the backoff.
+    client.retry_delays.clear();
+    let server = role.server.clone();
+    if let Some(Place::Cloud) = Place::of_url(client.base_url()) {
+        return Ok(CommandResult::error(format!(
+            "{server} is a cloud server: cloud servers have no slots to measure and cost money, \
+             so --parallel only probes local servers"
+        )));
+    }
+
+    // One small request first, not measured: a server that loads models on demand loads
+    // this one, so the levels measure the model, not the load.
+    let warmup = ChatRequest {
+        messages: vec![WireMessage::user("Reply with OK.")],
+        tools: Vec::new(),
+        temperature: role.temperature,
+        max_tokens: role.reply_tokens(),
+    };
+    if let Err(err) = client.chat(&warmup).await {
+        return Ok(CommandResult::error(format!("{err:#}")));
+    }
+
+    let mut levels: Vec<u32> = Vec::new();
+    let mut n = 1u32;
+    while n <= parallel {
+        levels.push(n);
+        n = n.saturating_mul(2);
+    }
+    if levels.last() != Some(&parallel) {
+        levels.push(parallel);
+    }
+
+    let mut rows: Vec<Value> = Vec::new();
+    let mut advice = 1u32;
+    for (level_index, &n) in levels.iter().enumerate() {
+        let requests: Vec<ChatRequest> = (0..n).map(|index| probe_request(role, index)).collect();
+        let started = Instant::now();
+        let replies =
+            futures::future::join_all(requests.iter().map(|request| client.chat(request))).await;
+        let seconds = started.elapsed().as_secs_f64();
+        let successful: Vec<_> = replies.into_iter().flatten().collect();
+        if successful.is_empty() {
+            if level_index == 0 {
+                return Ok(CommandResult::error(format!(
+                    "the server answered no request at level {n}; nothing to measure"
+                )));
+            }
+            break;
+        }
+        let tokens_per_second: Vec<f64> = successful
+            .iter()
+            .map(|reply| {
+                reply
+                    .tokens_per_second
+                    .unwrap_or_else(|| reply.tokens_out as f64 / reply.seconds)
+            })
+            .collect();
+        let total_tokens_per_second =
+            successful.iter().map(|reply| reply.tokens_out).sum::<u64>() as f64 / seconds;
+        let tool_calls_ok = successful
+            .iter()
+            .filter(|reply| probe_call_ok(reply))
+            .count();
+        if level_index > 0
+            && let Some(previous) = rows.last()
+            && total_tokens_per_second
+                >= 1.2 * previous["total_tokens_per_second"].as_f64().unwrap_or(0.0)
+        {
+            advice = n;
+        }
+        ctx.say(&format!(
+            "n={n} · {seconds:.2} s · {:.0} t/s each · {:.0} t/s total · {tool_calls_ok}/{n} tool calls ok",
+            tokens_per_second.iter().sum::<f64>() / tokens_per_second.len() as f64,
+            total_tokens_per_second
+        ));
+        rows.push(json!({
+            "n": n,
+            "seconds": seconds,
+            "tokens_per_second": tokens_per_second,
+            "total_tokens_per_second": total_tokens_per_second,
+            "tool_calls_ok": tool_calls_ok,
+            "requests": n,
+        }));
+    }
+
+    let config_line = format!("servers.{server}.max_concurrent = {advice}");
+    ctx.say(&format!(
+        "advice: {config_line} (in the user config; the largest level whose total tokens/sec grew by at least a fifth)"
+    ));
+    Ok(CommandResult::ok_with(json!({
+        "parallel": {
+            "role": role_name,
+            "server": server,
+            "levels": rows,
+            "advice": advice,
+            "config": config_line,
+        }
+    })))
+}
+
+/// One probe request: a distinct prompt of at least 16,000 chars (~4,000 tokens) asking for
+/// one `probe` call, so there is enough output to measure.
+fn probe_request(role: &RoleConfig, index: u32) -> ChatRequest {
+    let mut prompt = format!(
+        "Request {index}. Read the text below, then call the probe tool exactly once, with \
+         value \"ok\" and a summary of the text in about 200 words.\n\n"
+    );
+    let mut line = 0u32;
+    while prompt.len() < 16_000 {
+        prompt.push_str(&format!(
+            "Line {line} of request {index}: the quick brown fox jumps over the lazy dog, \
+             and the server answers every request it can take at once.\n"
+        ));
+        line += 1;
+    }
+    ChatRequest {
+        messages: vec![WireMessage::user(prompt)],
+        tools: vec![ToolSchema {
+            name: "probe".into(),
+            description: "Report that the probe text was read.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "value": { "type": "string" },
+                    "summary": { "type": "string" }
+                },
+                "required": ["value", "summary"]
+            }),
+        }],
+        temperature: role.temperature,
+        max_tokens: role.reply_tokens(),
+    }
+}
+
+/// A correct probe call: named `probe`, with arguments that parse as a JSON object whose
+/// `value` is `"ok"`.
+fn probe_call_ok(reply: &crate::model::ModelReply) -> bool {
+    reply.tool_calls.iter().any(|call| {
+        call.name == "probe"
+            && serde_json::from_str::<Value>(&call.arguments)
+                .is_ok_and(|args| args.get("value").and_then(Value::as_str) == Some("ok"))
+    })
 }
 
 /// The one request that proves the model can drive the loop: given one tool, does it call it?

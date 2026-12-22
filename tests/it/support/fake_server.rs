@@ -149,8 +149,13 @@ pub struct Recorded {
 
 struct Shared {
     steps: Mutex<VecDeque<Step>>,
-    models: Vec<String>,
+    models: Vec<Value>,
     recorded: Mutex<Vec<Recorded>>,
+    /// Every chat request sleeps this long before answering (0: no delay).
+    delay_ms: u64,
+    /// When true, the delay holds a gate across the sleep, so N requests take ~N*delay.
+    serial: bool,
+    gate: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
@@ -181,10 +186,52 @@ impl FakeModelServer {
     }
 
     pub async fn with_models(script: Script, models: &[&str]) -> Self {
+        Self::with_models_meta(
+            script,
+            &models
+                .iter()
+                .map(|id| (*id, Value::Null))
+                .collect::<Vec<_>>(),
+        )
+        .await
+    }
+
+    /// Like `with_models`, but each extra `Value` is merged into that model's `/v1/models`
+    /// entry (e.g. `json!({ "meta": { "n_ctx": 8192 } })`).
+    pub async fn with_models_meta(script: Script, models: &[(&str, Value)]) -> Self {
+        let entries: Vec<Value> = models
+            .iter()
+            .map(|(id, extra)| {
+                let mut entry = json!({ "id": id, "object": "model" });
+                if !extra.is_null() {
+                    orkestr8r::config::merge(&mut entry, extra.clone());
+                }
+                entry
+            })
+            .collect();
+        Self::serve(script, entries, 0, false).await
+    }
+
+    /// Every chat request sleeps `delay_ms` before answering: concurrently when `serial`
+    /// is false, holding a gate across the sleep when true, so N requests take ~N*delay.
+    pub async fn start_delayed(script: Script, delay_ms: u64, serial: bool) -> Self {
+        Self::serve(
+            script,
+            vec![json!({ "id": "fake-model", "object": "model" })],
+            delay_ms,
+            serial,
+        )
+        .await
+    }
+
+    async fn serve(script: Script, models: Vec<Value>, delay_ms: u64, serial: bool) -> Self {
         let shared = Arc::new(Shared {
             steps: Mutex::new(script.steps.into()),
-            models: models.iter().map(|m| m.to_string()).collect(),
+            models,
             recorded: Mutex::new(Vec::new()),
+            delay_ms,
+            serial,
+            gate: tokio::sync::Mutex::new(()),
         });
         let app = Router::new()
             .route("/v1/chat/completions", post(chat))
@@ -268,6 +315,14 @@ pub async fn unreachable_url() -> String {
 
 async fn chat(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
     shared.record("/v1/chat/completions", &headers, &body);
+    if shared.delay_ms > 0 {
+        if shared.serial {
+            let _gate = shared.gate.lock().await;
+            tokio::time::sleep(Duration::from_millis(shared.delay_ms)).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(shared.delay_ms)).await;
+        }
+    }
     let mut step = shared.steps.lock().unwrap().pop_front();
     while let Some(Step::Delay(wait)) = step {
         tokio::time::sleep(wait).await;
@@ -293,10 +348,5 @@ async fn chat(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes
 
 async fn list_models(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     shared.record("/v1/models", &headers, b"");
-    let data: Vec<Value> = shared
-        .models
-        .iter()
-        .map(|id| json!({ "id": id, "object": "model" }))
-        .collect();
-    axum::Json(json!({ "object": "list", "data": data })).into_response()
+    axum::Json(json!({ "object": "list", "data": shared.models })).into_response()
 }
