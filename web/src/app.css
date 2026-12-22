@@ -1,0 +1,33 @@
+.app { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.app-page { min-width: 0; }
+.app-dim { opacity: .7; }
+.app-offline { background: var(--accent); color: var(--ground); padding: 8px 16px; }
+.app-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.app-brand { display: flex; align-items: center; gap: 8px; }
+.app-mark { width: 40px; height: 40px; flex: none; }
+.app-brand h1 { font: 800 24px/1 var(--display); white-space: nowrap; }
+.app-skin { color: var(--skin); }
+.app-accent { color: var(--accent); }
+.app-header-info { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.app-speed { display: inline-flex; align-items: center; gap: 8px; }
+.app-tabs { display: flex; gap: 4px; }
+.app-tabs button { min-height: 40px; padding: 0 14px; background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit; cursor: pointer; }
+.app-tabs button[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
+.app-main { padding: 16px 20px; min-width: 0; }
+.app-work { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.app-list, .app-detail, .app-models { min-width: 0; }
+.app-orphan-plan { width: 100%; justify-content: flex-start; margin-top: 4px; text-align: left; overflow-wrap: anywhere; }
+.app-detail { overflow: hidden; }
+.app-placeholder, .app-message { color: var(--muted); padding: 20px; }
+.app-error { color: var(--bad); overflow-wrap: anywhere; }
+.app-diff { display: grid; gap: 12px; min-width: 0; }
+.app-models { display: grid; gap: 24px; }
+.app-back { display: none; margin-bottom: 12px; }
+@media (max-width: 899px) {
+  .app-header { padding: 12px; }
+  .app-main { padding: 12px; }
+  .app-work { display: block; }
+  .app-work:not(.app-work-open) .app-detail { display: none; }
+  .app-work-open .app-list { display: none; }
+  .app-back { display: inline-flex; }
+}
