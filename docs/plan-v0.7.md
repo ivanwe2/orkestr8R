@@ -49,7 +49,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T03 How wide a plan is, and how wide it ran
 - [x] T04 `ork ask` and the first message use the model's context (#185)
 - [x] T05 The warm build cache · explain
-- [ ] T06 `ork doctor --parallel N`: what the local server can take
+- [x] T06 `ork doctor --parallel N`: what the local server can take
 - [x] T07 An environment problem isn't the order's fault; merge the same job again
 - [x] T08 `recover`: a plan fixes a broken merge by itself, once · explain
 - [ ] T09 Notifications: a plan that waits or ends calls you

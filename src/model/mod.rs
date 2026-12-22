@@ -111,14 +111,22 @@ impl ModelClient {
 
     /// The ids of the models the server offers (`GET /models`).
     pub async fn list_models(&self) -> anyhow::Result<Vec<String>> {
+        Ok(self
+            .list_models_raw()
+            .await?
+            .into_iter()
+            .filter_map(|model| model["id"].as_str().map(String::from))
+            .collect())
+    }
+
+    /// The `data` array entries of `GET /models`, as the server sent them (each with its `id`
+    /// and whatever else it reports, e.g. a context limit).
+    pub async fn list_models_raw(&self) -> anyhow::Result<Vec<Value>> {
         let url = format!("{}/models", self.base_url);
         let (raw, _) = self.send(|| self.http.get(&url)).await?;
         let body: Value =
             serde_json::from_str(&raw).context("GET /models: the reply is not JSON")?;
-        let ids = body["data"].as_array().into_iter().flatten();
-        Ok(ids
-            .filter_map(|model| model["id"].as_str().map(String::from))
-            .collect())
+        Ok(body["data"].as_array().cloned().unwrap_or_default())
     }
 
     /// The request body, exactly as it goes over the wire.
