@@ -392,7 +392,10 @@ pub fn notes(plan: &Plan) -> Vec<String> {
             )
         })
         .collect();
-    notes.push(format!("at most {} side by side", widest(plan)));
+    notes.push(match widest(plan) {
+        0 | 1 => "one order at a time".to_string(),
+        n => format!("about {n} side by side"),
+    });
     if let Some(note) = most_it_costs(plan) {
         notes.push(note);
     }

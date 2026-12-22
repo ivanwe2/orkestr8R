@@ -166,6 +166,36 @@ async fn a_cut_off_reply_is_explained_and_the_loop_goes_on() {
 }
 
 #[tokio::test]
+async fn a_call_cut_off_by_the_limit_is_explained_even_when_the_server_doesnt_say_so() {
+    // What OpenRouter sent for a model whose plan didn't fit: `tool_calls`, and no arguments.
+    let limit = 512; // run_loop's
+    let cut = json!({
+        "choices": [{
+            "message": { "role": "assistant", "content": null, "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": { "name": "finish", "arguments": "{}" }
+            }] },
+            "finish_reason": "tool_calls"
+        }],
+        "usage": { "prompt_tokens": 100, "completion_tokens": limit }
+    })
+    .to_string();
+    let script = Script::new().raw(&cut).tool_call("finish", finish("done"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    assert_eq!(warning_codes(&run.events), ["reply_cut"]);
+    let second = run.messages(1);
+    let answer = second[3]["content"].as_str().unwrap();
+    assert!(
+        answer.starts_with(&format!("Your reply hit its limit of {limit} tokens")),
+        "{answer}"
+    );
+    assert!(answer.contains("`summary` is required"), "{answer}");
+}
+
+#[tokio::test]
 async fn old_tool_outputs_are_stubbed_when_the_context_fills() {
     let reads = [
         json!({ "path": "src/calc.rs" }),
