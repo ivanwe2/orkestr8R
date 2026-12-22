@@ -2,12 +2,13 @@
 //! (docs/plan-v0.8.md). For people: no `--json`.
 
 use anyhow::{Context, bail};
-use axum::Router;
 use clap::Args;
 
+use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::git::Git;
 use crate::process::ProcessRunner;
+use crate::web::api::Api;
 use crate::web::server::Server;
 
 #[derive(Debug, Args)]
@@ -25,7 +26,15 @@ pub async fn run(ctx: &CliContext, args: ServeArgs) -> anyhow::Result<CommandRes
     let root = git.repo_root(&ctx.cwd).await.context(
         "the war room shows a repo's jobs: run ork in a git repository (your project's)",
     )?;
-    let server = Server::bind(args.port, Router::new()).await?;
+    let loaded = load_config(ctx)?;
+    let api = Api::new(
+        ctx.cwd.clone(),
+        ctx.env.clone(),
+        ctx.cancel.clone(),
+        &loaded.config,
+    )
+    .await?;
+    let server = Server::bind(args.port, Api::routes(std::sync::Arc::new(api))).await?;
     let repo = root
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
