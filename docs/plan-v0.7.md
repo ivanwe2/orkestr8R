@@ -516,6 +516,9 @@ followed; the URL and the token are in no event or log.
 
 If 1 doesn't pass, the release waits, or its note says plainly what's missing.
 
+**How 1 went** (2026-12-23, docs/dogfood/v0.7.md): 14 orders merged and the full suite green, from one
+sentence; `share_3` was 22%, because one slow model put the pieces together at the end. It was 94% until then.
+
 ## Risks
 
 - **Drafts that look right and aren't.** Validation catches structure, not sense. The chief's review
