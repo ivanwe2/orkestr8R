@@ -16,6 +16,10 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
   `--same-job` can merge them later.
 - **A diff that ork shows another model leaves out secret files** (recovery and verifiers): its tools would
   refuse it those files, and the next role may be in the cloud.
+- **After a broken merge, an order may change the files the others changed, and runs the check that
+  failed** (found dogfooding v0.7: a rename broke a file another order had added meanwhile, and its
+  recovery wasn't allowed to touch it). That's no more than the chief allowed the plan as a whole. Its
+  own scope can't have those files from the start: they may not exist when it's written.
 - **`ork doctor --parallel` advises more at once only for a fifth more in total** (v0.7 T06), compared with
   what it advised so far; the plan compared with the level just before, which gives up on several small
   gains in a row.

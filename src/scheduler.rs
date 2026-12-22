@@ -57,7 +57,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// overlap theirs.
 pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
     let status = |id: &str| state.order(id).map(|o| o.status);
-    let busy: Vec<&[String]> = plan
+    let busy: Vec<Vec<String>> = plan
         .orders
         .iter()
         .filter(|o| {
@@ -71,7 +71,7 @@ pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
                 )
             )
         })
-        .map(|o| o.order.write_scope.as_slice())
+        .map(|o| scope_now(o, state))
         .collect();
     let mut taken = busy;
     let mut out = Vec::new();
@@ -86,16 +86,26 @@ pub fn ready<'a>(plan: &'a Plan, state: &PlanState) -> Vec<&'a PlanOrder> {
         {
             continue;
         }
-        if taken
-            .iter()
-            .any(|scope| scopes_may_overlap(scope, &o.order.write_scope))
-        {
+        let own = scope_now(o, state);
+        if taken.iter().any(|scope| scopes_may_overlap(scope, &own)) {
             continue;
         }
-        taken.push(&o.order.write_scope);
+        taken.push(own);
         out.push(o);
     }
     out
+}
+
+/// What the order's next job may change: its `write_scope`, and after a merge it broke, the files the
+/// others changed meanwhile (`OrderState::also_scope`).
+fn scope_now(o: &PlanOrder, state: &PlanState) -> Vec<String> {
+    let mut scope = o.order.write_scope.clone();
+    for file in state.order(&o.id).iter().flat_map(|s| &s.also_scope) {
+        if !scope.contains(file) {
+            scope.push(file.clone());
+        }
+    }
+    scope
 }
 
 /// The plan's heartbeat, from a task of its own until the guard drops, as a job's is: the loop below
@@ -370,6 +380,7 @@ pub async fn run(
                                 reason: "verifier",
                                 what,
                                 test: Some(&verifier_state),
+                                check: None,
                             };
                             let tip = queue.tip().await?;
                             broke_merge(
@@ -439,6 +450,7 @@ pub async fn run(
                         reason: "conflict",
                         what: format!("conflicts in {}", files.join(", ")),
                         test: None,
+                        check: None,
                     };
                     broke_merge(
                         root, &git, &secrets, &plan, &mut state, &order_id, &job, &before, broke,
@@ -468,6 +480,7 @@ pub async fn run(
                             reason: "plan_checks",
                             what: what("after the merge"),
                             test: None,
+                            check: Some(&failure.cmd),
                         };
                         broke_merge(
                             root, &git, &secrets, &plan, &mut state, &order_id, &job, &before,
@@ -506,6 +519,13 @@ pub async fn run(
         for o in starting {
             moved = true;
             let mut order = o.order.clone();
+            order.write_scope = scope_now(o, &state);
+            if let Some(check) = state.order(&o.id).and_then(|s| s.also_check.clone())
+                && plan.checks.contains(&check)
+                && !order.checks.contains(&check)
+            {
+                order.checks.push(check);
+            }
             // Again, after its merge broke something: told what, after its own context.
             if let Some(recovery) = state.order(&o.id).and_then(|s| s.recovery.clone()) {
                 order.context = Some(match order.context.take() {
@@ -791,6 +811,8 @@ struct Broke<'a> {
     what: String,
     /// The verifier whose test fails.
     test: Option<&'a crate::jobs::JobState>,
+    /// The plan's check that fails.
+    check: Option<&'a str>,
 }
 
 /// The order's `job` passed, but it can't land on the branch (at `tip`): held for the chief, or, with
@@ -809,6 +831,25 @@ async fn broke_merge(
     broke: Broke<'_>,
     events: &dyn EventSink,
 ) {
+    // For the order's next jobs, whoever starts them, a recovery or the chief.
+    match changed_since(root, git, secrets, job, tip).await {
+        Ok(files) => {
+            if let Some(o) = state.order_mut(order_id) {
+                for file in files {
+                    if !o.also_scope.contains(&file) {
+                        o.also_scope.push(file);
+                    }
+                }
+                if let Some(check) = broke.check {
+                    o.also_check = Some(check.to_string());
+                }
+            }
+        }
+        Err(err) => events.emit(&OrkEvent::Warning {
+            code: "scope_not_widened".into(),
+            message: format!("{order_id}'s next job may change only its own files: {err:#}"),
+        }),
+    }
     let recovered = state.order(order_id).map_or(0, |o| o.recovered);
     if recovered < plan.recover {
         match recovery(root, git, secrets, plan, state, job, tip, &broke).await {
@@ -829,6 +870,22 @@ async fn broke_merge(
         }
     }
     hold(state, order_id, broke.reason, Some(broke.what));
+}
+
+/// The files on the branch (at `tip`) that changed since `job` parted from it, as globs that match only
+/// them. Every one was in the scope of an order of the same plan. Never a secret file.
+async fn changed_since(
+    root: &Path,
+    git: &Git,
+    secrets: &Secrets,
+    job: &crate::jobs::JobState,
+    tip: &str,
+) -> anyhow::Result<Vec<String>> {
+    let branch = format!("refs/heads/{}", job.branch);
+    let forked = git.run(root, &["merge-base", tip, &branch]).await?;
+    let mut files = git.changed_paths(root, forked.trim(), tip).await?;
+    files.retain(|file| !secrets.is_secret(file));
+    Ok(files.iter().map(|file| globset::escape(file)).collect())
 }
 
 /// What the next job is told (src/recover.rs): what broke, the change `job` made, and what's on the
@@ -877,6 +934,7 @@ async fn recovery(
         test: test.as_deref(),
         diff: &diff,
         merged: &merged,
+        check: broke.check,
     };
     Ok(recovery.context())
 }

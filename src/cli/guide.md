@@ -290,6 +290,7 @@ says why and what to do:
 - **`"recover": N`** (0 to 2) in the plan (or `ork plan run --recover N`) has ork retry a `conflict`,
   `plan_checks` or `verifier` up to N times by itself before it holds the order: the new job is told
   what broke and what the last attempt changed. Never for `environment` or a job's own failed checks.
+  Its next job, yours too, may change the files the others changed, and runs the check that failed.
   `recovered` counts the retries; `max_cost` is per job, so each retry may spend it again. Use it for
   a plan you leave alone.
 - **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it.
