@@ -92,12 +92,13 @@ above. After one small warmup request (not measured, so a server that loads mode
 loads this one first), it sends levels of 1, 2, 4, … requests at once, doubling up to N (plus N
 itself when N isn't a power of two). Each request has a different ~4,000-token prompt and one
 `probe` tool to call. It prints a row per level: seconds, tokens per second per request and in
-total, and how many called the tool correctly. Then it advises the largest level whose total
-tokens/sec grew by at least a fifth over the previous level, as a `servers.<name>.max_concurrent
-= <advice>` line for the user config. A cloud server is refused (exit 1, no requests sent): it
-has no slots to measure and costs money. With `--json`, `result.data.parallel` has `role`,
+total, and how many called the tool correctly. Then it advises a `servers.<name>.max_concurrent`
+for the user config: it goes up a level when that one's total tokens/sec is at least a fifth more
+than at the level advised so far. A level that loses a request is never advised, and is the last one
+tried. Run it while the server has nothing else to do. A cloud server is refused (exit 1, no
+requests sent): it has no slots to measure and costs money. With `--json`, `result.data.parallel` has `role`,
 `server`, `levels` (each with `n`, `seconds`, `tokens_per_second`, `total_tokens_per_second`,
-`tool_calls_ok`, `requests`), `advice` and `config`.
+`tool_calls_ok`, `requests`, `failed`), `advice` and `config`. N is 1 to 64.
 
 **What ork needs from a server** (any OpenAI-compatible one):
 

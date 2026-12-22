@@ -54,7 +54,7 @@ pub struct DoctorArgs {
     pub role: String,
     /// Probe what the role's local server can take: send 1, 2, 4, … up to N requests at once
     /// and advise a `max_concurrent` (local servers only)
-    #[arg(long)]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
     pub parallel: Option<u32>,
 }
 
@@ -72,7 +72,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
         Some(Ok((mut client, role))) => {
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();
-            checks.push(check_server(&client, role.context_tokens).await);
+            checks.push(check_server(&client, &args.role, role.context_tokens).await);
             if let Some(var) = usable
                 .and_then(|config| config.servers.get(&role.server))
                 .and_then(|server| server.key_env.as_deref())
@@ -213,7 +213,7 @@ async fn check_git(ctx: &CliContext) -> Check {
     }
 }
 
-async fn check_server(client: &ModelClient, context_tokens: u32) -> Check {
+async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> Check {
     match client.list_models_raw().await {
         Ok(models) => {
             let ids: Vec<String> = models
@@ -248,7 +248,8 @@ async fn check_server(client: &ModelClient, context_tokens: u32) -> Check {
                 && u64::from(context_tokens) > limit
             {
                 check = check.with_hint(format!(
-                    "roles' context_tokens {context_tokens} exceeds the {limit} context the server reports for {}",
+                    "roles.{role}.context_tokens is {context_tokens}, and the server reports a context of \
+                     {limit} for {}: lower it",
                     client.model()
                 ));
             }
@@ -276,19 +277,13 @@ fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
 
 /// `ork doctor --parallel N`: what the role's local server can take. Levels of 1, 2, 4, …
 /// requests at once (plus N itself when it isn't a power of two), each with a different
-/// ~4,000-token prompt and one `probe` tool to call; the advice is the largest level whose
-/// total tokens/sec still grew by at least a fifth over the level before it.
+/// ~4,000-token prompt and one `probe` tool to call.
 async fn probe_parallel(
     ctx: &CliContext,
     usable: Option<&config::OrkConfig>,
     role_name: &str,
     parallel: u32,
 ) -> anyhow::Result<CommandResult> {
-    if parallel == 0 {
-        return Ok(CommandResult::error(
-            "--parallel needs a number of 1 or more",
-        ));
-    }
     let Some(config) = usable else {
         return Ok(CommandResult::error("fix the config first"));
     };
@@ -329,47 +324,49 @@ async fn probe_parallel(
     }
 
     let mut rows: Vec<Value> = Vec::new();
-    let mut advice = 1u32;
-    for (level_index, &n) in levels.iter().enumerate() {
+    let mut measured: Vec<Level> = Vec::new();
+    for &n in &levels {
         let requests: Vec<ChatRequest> = (0..n).map(|index| probe_request(role, index)).collect();
         let started = Instant::now();
         let replies =
             futures::future::join_all(requests.iter().map(|request| client.chat(request))).await;
         let seconds = started.elapsed().as_secs_f64();
         let successful: Vec<_> = replies.into_iter().flatten().collect();
-        if successful.is_empty() {
-            if level_index == 0 {
-                return Ok(CommandResult::error(format!(
-                    "the server answered no request at level {n}; nothing to measure"
-                )));
-            }
-            break;
+        let failed = n as usize - successful.len();
+        if n == 1 && failed > 0 {
+            return Ok(CommandResult::error(
+                "the server didn't answer a single request; nothing to measure",
+            ));
         }
         let tokens_per_second: Vec<f64> = successful
             .iter()
             .map(|reply| {
                 reply
                     .tokens_per_second
-                    .unwrap_or_else(|| reply.tokens_out as f64 / reply.seconds)
+                    .unwrap_or_else(|| reply.tokens_out as f64 / reply.seconds.max(0.001))
             })
             .collect();
-        let total_tokens_per_second =
-            successful.iter().map(|reply| reply.tokens_out).sum::<u64>() as f64 / seconds;
+        let total_tokens_per_second = successful.iter().map(|reply| reply.tokens_out).sum::<u64>()
+            as f64
+            / seconds.max(0.001);
         let tool_calls_ok = successful
             .iter()
             .filter(|reply| probe_call_ok(reply))
             .count();
-        if level_index > 0
-            && let Some(previous) = rows.last()
-            && total_tokens_per_second
-                >= 1.2 * previous["total_tokens_per_second"].as_f64().unwrap_or(0.0)
-        {
-            advice = n;
-        }
+        measured.push(Level {
+            n,
+            total: total_tokens_per_second,
+            failed,
+        });
         ctx.say(&format!(
-            "n={n} · {seconds:.2} s · {:.0} t/s each · {:.0} t/s total · {tool_calls_ok}/{n} tool calls ok",
-            tokens_per_second.iter().sum::<f64>() / tokens_per_second.len() as f64,
-            total_tokens_per_second
+            "n={n} · {seconds:.1} s · {:.0} t/s each · {total_tokens_per_second:.0} t/s total · \
+             {tool_calls_ok}/{n} tool calls ok{}",
+            tokens_per_second.iter().sum::<f64>() / tokens_per_second.len().max(1) as f64,
+            if failed > 0 {
+                format!(" · {failed} failed")
+            } else {
+                String::new()
+            }
         ));
         rows.push(json!({
             "n": n,
@@ -378,12 +375,17 @@ async fn probe_parallel(
             "total_tokens_per_second": total_tokens_per_second,
             "tool_calls_ok": tool_calls_ok,
             "requests": n,
+            "failed": failed,
         }));
+        if failed > 0 {
+            break;
+        }
     }
 
+    let advice = advised(&measured);
     let config_line = format!("servers.{server}.max_concurrent = {advice}");
     ctx.say(&format!(
-        "advice: {config_line} (in the user config; the largest level whose total tokens/sec grew by at least a fifth)"
+        "advice: {config_line} (in your user config; more at once adds less than a fifth in total)"
     ));
     Ok(CommandResult::ok_with(json!({
         "parallel": {
@@ -394,6 +396,33 @@ async fn probe_parallel(
             "config": config_line,
         }
     })))
+}
+
+/// What a level of `--parallel` measured: `n` requests at once, their tokens/sec in total, and
+/// how many got no answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Level {
+    pub n: u32,
+    pub total: f64,
+    pub failed: usize,
+}
+
+/// How many at once to advise. It moves up to a level only when its total is at least a fifth more
+/// than at the level advised so far: compared with the level just before it, several small gains in
+/// a row would count for nothing. A level that lost a request is more than the server can take,
+/// however fast the rest was.
+pub fn advised(levels: &[Level]) -> u32 {
+    let mut best = Level {
+        n: 1,
+        total: 0.0,
+        failed: 0,
+    };
+    for level in levels {
+        if level.failed == 0 && level.total >= 1.2 * best.total {
+            best = *level;
+        }
+    }
+    best.n
 }
 
 /// One probe request: a distinct prompt of at least 16,000 chars (~4,000 tokens) asking for
@@ -431,12 +460,16 @@ fn probe_request(role: &RoleConfig, index: u32) -> ChatRequest {
 }
 
 /// A correct probe call: named `probe`, with arguments that parse as a JSON object whose
-/// `value` is `"ok"`.
+/// `value` is `"ok"`, with a summary.
 fn probe_call_ok(reply: &crate::model::ModelReply) -> bool {
     reply.tool_calls.iter().any(|call| {
         call.name == "probe"
-            && serde_json::from_str::<Value>(&call.arguments)
-                .is_ok_and(|args| args.get("value").and_then(Value::as_str) == Some("ok"))
+            && serde_json::from_str::<Value>(&call.arguments).is_ok_and(|args| {
+                args["value"] == "ok"
+                    && args["summary"]
+                        .as_str()
+                        .is_some_and(|s| !s.trim().is_empty())
+            })
     })
 }
 
