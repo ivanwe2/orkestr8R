@@ -22,6 +22,9 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   paths), no API keys or tokens.
 - Send an API key only to a server whose URL and key variable your own user config names, so a
   cloned repo's `ork.json` can't redirect it.
+- Send notifications only to a `notify.url` from your own user file, with the token from the
+  variable its `key_env` names. A message carries only ids, counts and order ids — never a goal, a
+  path, code or output — and sends go only to `https` or a private/local address, with no redirects.
 - Keep secret files from the model: the tools never read, write or grep `.env` files (not
   `.env.example`), private keys (`*.pem`, `*.key`, `id_rsa`, …), `.npmrc`, `.netrc`, `.pgpass`,
   `.git-credentials` or `*.tfvars`, however a path or a link leads there. Your config can add
