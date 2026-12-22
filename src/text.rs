@@ -76,3 +76,16 @@ pub fn ellipsize(text: &str, max: usize) -> String {
         text.to_string()
     }
 }
+
+/// The first `n` lines of `text`, and how many more there are when it has more.
+pub fn first_lines(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    if lines.len() <= n {
+        return lines.join("\n");
+    }
+    format!(
+        "{}\n… ({} more lines: read the files)",
+        lines[..n].join("\n"),
+        lines.len() - n
+    )
+}

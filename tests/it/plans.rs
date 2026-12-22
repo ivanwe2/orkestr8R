@@ -911,6 +911,8 @@ async fn a_plan_check_that_fails_before_any_merge_makes_the_plan_wait() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
     let plan = json!({
         "checks": [MISSING],
+        // Not for this: another job can't fix what the check needs.
+        "recover": 1,
         "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
     });
 
@@ -1089,6 +1091,209 @@ async fn cancel_stops_a_plan_check_too() {
 
     assert_eq!(code, 1, "{result:#}\n{stderr}");
     assert_eq!(result["data"]["plan"]["reason"], "cancelled", "{stderr}");
+}
+
+// --- recover: a plan fixes a broken merge by itself (v0.7 T08) -------------------------------------
+
+/// The order a plan's job got.
+fn job_order(ws: &Workspace, job: &Value) -> orkestr8r::orders::Order {
+    orkestr8r::jobs::JobStore::new(&ws.repo)
+        .load_order(job.as_str().unwrap())
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke() {
+    let (ws, _servers) = plan_workspace(vec![
+        // Its first job drops `base`, which the plan's check wants; its second keeps it. The first
+        // takes a while: `side` merges meanwhile.
+        Script::new()
+            .delay(2_000)
+            .then(rewrites_base("other"))
+            .then(rewrites_base("base other")),
+        writes("src/side.txt", "SIDE\n"),
+    ])
+    .await;
+    let mut breaks = order("breaks", "grunt", "src/base.txt", "other", &[]);
+    breaks["context"] = json!("Keep it short.");
+    let plan = json!({
+        "checks": [BASE],
+        "recover": 1,
+        "orders": [breaks, order("side", "b", "src/side.txt", "SIDE", &[])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let breaks = &state["orders"][0];
+    assert_eq!(breaks["status"], "merged");
+    assert_eq!(breaks["recovered"], 1);
+    assert!(breaks["reason"].is_null(), "{breaks:#}");
+    let jobs = breaks["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    let again = events
+        .iter()
+        .filter(|e| order_event("breaks", "running")(e))
+        .last()
+        .unwrap();
+    assert_eq!(again["reason"], "recover");
+    // What the second job is told: its own context, what broke, the last change, what else landed.
+    let context = job_order(&ws, &jobs[1]).context.unwrap();
+    for part in [
+        "Keep it short.",
+        "exited 1 after the merge",
+        "+other",
+        "- side: Write src/side.txt",
+    ] {
+        assert!(context.contains(part), "no {part:?} in:\n{context}");
+    }
+    // The plan's order itself is as it was given.
+    let id = state["id"].as_str().unwrap();
+    let kept = PlanStore::new(&ws.repo).load_plan(id).unwrap();
+    assert_eq!(
+        kept.orders[0].order.context.as_deref(),
+        Some("Keep it short.")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_that_breaks_the_merge_again_is_held() {
+    let (ws, _servers) = plan_workspace(vec![
+        rewrites_base("other").then(rewrites_base("another other")),
+    ])
+    .await;
+    let plan = json!({
+        "checks": [BASE],
+        "orders": [order("breaks", "grunt", "src/base.txt", "other", &[])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &["--recover", "1"]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 3, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let breaks = &state["orders"][0];
+    assert_eq!(
+        (&breaks["status"], &breaks["reason"]),
+        (&json!("held"), &json!("plan_checks"))
+    );
+    assert_eq!(breaks["recovered"], 1);
+    let first = breaks["jobs"][0].as_str().unwrap();
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&format!("once (before: job {first})")),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verifiers_finding_is_recovered_from_with_its_test() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n").then(writes("src/a.txt", "AAA better\n")),
+        // The verifier breaks the order's check the first time, and finds nothing the second.
+        Script::new()
+            .tool_call(
+                "edit_file",
+                json!({ "path": "src/a.txt", "old": "AAA", "new": "FINDING" }),
+            )
+            .tool_call("finish", json!({ "summary": "found one" }))
+            .then(Script::new().tool_call("finish", json!({ "summary": "nothing" }))),
+    ])
+    .await;
+    let plan = json!({
+        "verify": { "role": "b" },
+        "recover": 2,
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let a = &result["data"]["plan"]["orders"][0];
+    assert_eq!(a["recovered"], 1);
+    assert_eq!(
+        a["verifiers"].as_array().unwrap().len(),
+        2,
+        "verified again"
+    );
+    let context = job_order(&ws, &a["jobs"][1]).context.unwrap();
+    assert!(
+        context.contains("wrote a test that fails") && context.contains("+FINDING"),
+        "{context}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_stopped_before_the_new_job_started_starts_it_once() {
+    let (ws, _servers) = plan_workspace(vec![
+        rewrites_base("other").then(rewrites_base("base other")),
+    ])
+    .await;
+    let id = held_plan(
+        &ws,
+        json!({ "checks": [BASE], "orders": [
+            order("breaks", "grunt", "src/base.txt", "other", &[]),
+        ]}),
+    )
+    .await;
+    // As if its process died right after it decided to try again.
+    let store = PlanStore::new(&ws.repo);
+    let mut plan = store.load_plan(&id).unwrap();
+    plan.recover = 1;
+    store.save_plan(&id, &plan).unwrap();
+    let mut state = store.load(&id).unwrap();
+    state.status = orkestr8r::plans::PlanStatus::Running;
+    state.orders[0].status = orkestr8r::plans::OrderStatus::Pending;
+    state.orders[0].recovered = 1;
+    state.orders[0].recovery = Some("What broke.".into());
+    store.save(&mut state).unwrap();
+
+    let (code, result, stderr) = ork(&ws, &["plan", "run", "--resume", &id]).await;
+
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let breaks = &result["data"]["plan"]["orders"][0];
+    assert_eq!(breaks["recovered"], 1);
+    assert_eq!(breaks["jobs"].as_array().unwrap().len(), 2);
+    assert!(breaks["recovery"].is_null());
+    let context = job_order(&ws, &breaks["jobs"][1]).context.unwrap();
+    assert_eq!(context, "What broke.");
+}
+
+#[tokio::test]
+async fn a_plan_says_the_most_it_can_cost_and_refuses_more_than_two_recoveries() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let mut a = order("a", "grunt", "src/a.rs", "x", &[]);
+    a["max_cost"] = json!(0.1);
+    a["verify"] = json!(true);
+    let b = order("b", "grunt", "src/b.rs", "x", &[]);
+    let check = async |recover: u32| {
+        let file = ws.dir().join("plan.json");
+        let plan = json!({ "recover": recover, "orders": [a, b] });
+        std::fs::write(&file, plan.to_string()).unwrap();
+        run_cli(
+            &["plan", "check", file.to_str().unwrap()],
+            &ws.repo,
+            ws.env.clone(),
+        )
+        .await
+    };
+
+    // Two jobs, each with its verifier.
+    let out = check(1).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("at most $0.40 for 1 order") && out.stdout.contains("1 more have no"),
+        "{}",
+        out.stdout
+    );
+    let out = check(3).await;
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("recover: 0 to 2"), "{}", out.stderr);
 }
 
 // --- Landing a plan (T05) ------------------------------------------------------------------------

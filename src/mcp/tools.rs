@@ -613,6 +613,7 @@ impl OrkServer {
                 file: Some(file),
                 detach: true,
                 resume: None,
+                recover: None,
             };
             plan::run_plan(&ctx, run_args).await
         })

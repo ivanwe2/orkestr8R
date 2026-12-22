@@ -23,6 +23,7 @@
 //! - **Broken work is held, not fixed.** A failed job (after its escalation ladder), a conflict, or
 //!   plan checks that break after the merge hold that order (Ivan: "stop it, ask the chief"). The
 //!   orders that don't need it go on; when nothing else can move the plan is `waiting` (exit 3).
+//!   With `recover`, what a merge broke is tried once or twice more first (src/recover.rs).
 
 use std::path::Path;
 use std::time::Duration;
@@ -41,7 +42,7 @@ use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
     ENVIRONMENT, OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore,
-    PlanWidth, Request, scopes_may_overlap, with_dependents,
+    PlanWidth, Request, scopes_may_overlap, wants_verifier, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::text;
@@ -353,21 +354,26 @@ pub async fn run(
                         });
                         if verification.found() {
                             moved = true;
-                            hold(
-                                &mut state,
-                                &order_id,
-                                "verifier",
-                                Some(format!(
-                                    "the verifier (job {verifier}) wrote a test that fails: {}\n{}{}",
-                                    verification.check.as_deref().unwrap_or("a check failed"),
-                                    verification.detail.as_deref().unwrap_or_default(),
-                                    if verification.files.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!("\nits test: {}", verification.files.join(", "))
-                                    }
-                                )),
+                            let what = format!(
+                                "the verifier (job {verifier}) wrote a test that fails: {}\n{}{}",
+                                verification.check.as_deref().unwrap_or("a check failed"),
+                                verification.detail.as_deref().unwrap_or_default(),
+                                if verification.files.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("\nits test: {}", verification.files.join(", "))
+                                }
                             );
+                            let broke = Broke {
+                                reason: "verifier",
+                                what,
+                                test: Some(&verifier_state),
+                            };
+                            let tip = queue.tip().await?;
+                            broke_merge(
+                                root, &git, &plan, &mut state, &order_id, &job, &tip, broke, events,
+                            )
+                            .await;
                             plans.save(&mut state)?;
                             emit_order(events, &state, &order_id);
                             continue;
@@ -393,7 +399,7 @@ pub async fn run(
             let before = queue.tip().await?;
             if let Some(o) = state.order_mut(&order_id) {
                 o.status = OrderStatus::Merging;
-                o.tip_before = Some(before);
+                o.tip_before = Some(before.clone());
             }
             plans.save(&mut state)?;
             emit_order(events, &state, &order_id);
@@ -415,6 +421,8 @@ pub async fn run(
                     if let Some(o) = state.order_mut(&order_id) {
                         o.status = OrderStatus::Merged;
                         o.commit = Some(commit.clone());
+                        o.reason = None;
+                        o.detail = None;
                     }
                     // What the branch's checks say now: they passed.
                     if !checks.is_empty() {
@@ -424,12 +432,15 @@ pub async fn run(
                     (true, Some(commit), checks)
                 }
                 Ok(Merge::Conflict { files }) => {
-                    hold(
-                        &mut state,
-                        &order_id,
-                        "conflict",
-                        Some(format!("conflicts in {}", files.join(", "))),
-                    );
+                    let broke = Broke {
+                        reason: "conflict",
+                        what: format!("conflicts in {}", files.join(", ")),
+                        test: None,
+                    };
+                    broke_merge(
+                        root, &git, &plan, &mut state, &order_id, &job, &before, broke, events,
+                    )
+                    .await;
                     (false, None, Vec::new())
                 }
                 Ok(Merge::ChecksFailed {
@@ -437,23 +448,28 @@ pub async fn run(
                     failure,
                     environment,
                 }) => {
-                    let (reason, when) = if environment {
-                        (
-                            ENVIRONMENT,
-                            "after the merge, and on the plan's branch without this change too",
-                        )
-                    } else {
-                        ("plan_checks", "after the merge")
-                    };
-                    hold(
-                        &mut state,
-                        &order_id,
-                        reason,
-                        Some(format!(
+                    let what = |when: &str| {
+                        format!(
                             "{} exited {} {when}:\n{}",
                             failure.cmd, failure.exit, failure.output
-                        )),
-                    );
+                        )
+                    };
+                    if environment {
+                        // Not the change's doing: another job for it would end here too.
+                        let when =
+                            "after the merge, and on the plan's branch without this change too";
+                        hold(&mut state, &order_id, ENVIRONMENT, Some(what(when)));
+                    } else {
+                        let broke = Broke {
+                            reason: "plan_checks",
+                            what: what("after the merge"),
+                            test: None,
+                        };
+                        broke_merge(
+                            root, &git, &plan, &mut state, &order_id, &job, &before, broke, events,
+                        )
+                        .await;
+                    }
                     (false, None, checks)
                 }
                 // Stopped mid-merge: it stays `merging`, with the tip before it, so a resume puts
@@ -484,9 +500,17 @@ pub async fn run(
         let starting: Vec<&PlanOrder> = ready(&plan, &state);
         for o in starting {
             moved = true;
+            let mut order = o.order.clone();
+            // Again, after its merge broke something: told what, after its own context.
+            if let Some(recovery) = state.order(&o.id).and_then(|s| s.recovery.clone()) {
+                order.context = Some(match order.context.take() {
+                    Some(own) if !own.trim().is_empty() => format!("{own}\n\n{recovery}"),
+                    _ => recovery,
+                });
+            }
             let start = Start {
                 order_id: &o.id,
-                order: o.order.clone(),
+                order,
                 tip: &tip,
                 base: Base::Head,
                 base_job: None,
@@ -498,6 +522,7 @@ pub async fn run(
                         s.job = Some(job.clone());
                         s.jobs.push(job);
                         s.verifier = None;
+                        s.recovery = None;
                     }
                 }
                 Err(err) => hold(&mut state, &o.id, "error", Some(format!("{err:#}"))),
@@ -697,6 +722,7 @@ fn apply_requests(
                 if let Some(s) = state.order_mut(&order) {
                     s.reason = None;
                     s.detail = None;
+                    s.recovery = None;
                     if same_job {
                         // Its job passed: the next look merges it, as if it had just ended. A
                         // verifier that found nothing in it doesn't look again.
@@ -748,6 +774,99 @@ fn apply_requests(
     Ok(true)
 }
 
+/// What stopped a passed job from landing.
+struct Broke<'a> {
+    /// `conflict`, `plan_checks` or `verifier`.
+    reason: &'a str,
+    what: String,
+    /// The verifier whose test fails.
+    test: Option<&'a crate::jobs::JobState>,
+}
+
+/// The order's `job` passed, but it can't land on the branch (at `tip`): held for the chief, or, with
+/// a recovery left, `pending` again with what its next job is told. The caller saves the state: both
+/// are in it, or neither.
+#[allow(clippy::too_many_arguments)]
+async fn broke_merge(
+    root: &Path,
+    git: &Git,
+    plan: &Plan,
+    state: &mut PlanState,
+    order_id: &str,
+    job: &crate::jobs::JobState,
+    tip: &str,
+    broke: Broke<'_>,
+    events: &dyn EventSink,
+) {
+    let recovered = state.order(order_id).map_or(0, |o| o.recovered);
+    if recovered < plan.recover {
+        match recovery(root, git, plan, state, job, tip, &broke).await {
+            Ok(context) => {
+                if let Some(o) = state.order_mut(order_id) {
+                    o.status = OrderStatus::Pending;
+                    o.reason = Some("recover".into());
+                    o.detail = Some(broke.what);
+                    o.recovered += 1;
+                    o.recovery = Some(context);
+                }
+                return;
+            }
+            Err(err) => events.emit(&OrkEvent::Warning {
+                code: "recover_skipped".into(),
+                message: format!("{order_id} is held, not tried again: {err:#}"),
+            }),
+        }
+    }
+    hold(state, order_id, broke.reason, Some(broke.what));
+}
+
+/// What the next job is told (src/recover.rs): what broke, the change `job` made, and what's on the
+/// branch now that wasn't when it started.
+async fn recovery(
+    root: &Path,
+    git: &Git,
+    plan: &Plan,
+    state: &PlanState,
+    job: &crate::jobs::JobState,
+    tip: &str,
+    broke: &Broke<'_>,
+) -> anyhow::Result<String> {
+    let branch = format!("refs/heads/{}", job.branch);
+    // Where the two parted: the whole change, also when an escalation's rungs built on each other.
+    let forked = git.run(root, &["merge-base", tip, &branch]).await?;
+    let forked = forked.trim();
+    let diff = git.patch(root, forked, &branch).await?;
+    let since = git
+        .run(root, &["rev-list", &format!("{forked}..{tip}")])
+        .await?;
+    let merged: Vec<(String, String)> = plan
+        .orders
+        .iter()
+        .filter(|o| {
+            let commit = state.order(&o.id).and_then(|s| s.commit.as_deref());
+            commit.is_some_and(|commit| since.lines().any(|line| line == commit))
+        })
+        .map(|o| {
+            let goal = o.order.goal.lines().next().unwrap_or_default().trim();
+            (o.id.clone(), goal.to_string())
+        })
+        .collect();
+    let test = match broke.test {
+        Some(verifier) => {
+            let branch = format!("refs/heads/{}", verifier.branch);
+            Some(git.patch(root, &verifier.base_sha, &branch).await?)
+        }
+        None => None,
+    };
+    let recovery = crate::recover::Recovery {
+        what: &broke.what,
+        test: test.as_deref(),
+        diff: &diff,
+        merged: &merged,
+    };
+    Ok(recovery.context())
+}
+
 /// Holds `order` for the chief.
 fn hold(state: &mut PlanState, order: &str, reason: &str, detail: Option<String>) {
     if let Some(o) = state.order_mut(order) {
@@ -767,18 +886,6 @@ fn emit_order(events: &dyn EventSink, state: &PlanState, order: &str) {
             reason: o.reason.clone(),
         });
     }
-}
-
-/// The verifier's role an order wants (`Some(None)`: picked), or `None` for no verifier: the
-/// order's own `verify`, else the plan's.
-fn wants_verifier(plan: &Plan, order: &str) -> Option<Option<String>> {
-    let own = plan
-        .orders
-        .iter()
-        .find(|o| o.id == order)
-        .and_then(|o| o.verify.as_ref());
-    own.or(plan.verify.as_ref())
-        .and_then(crate::verify::VerifySetting::wanted)
 }
 
 /// Starts a verifier on the order's passed `job`: a job built on it, with the verifier's order.
