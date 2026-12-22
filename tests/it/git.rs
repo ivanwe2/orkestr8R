@@ -587,6 +587,19 @@ async fn a_diff_for_a_model_has_no_secret_files_in_it() {
         diff.contains("left out, a secret file: web[1]/.env"),
         "{diff}"
     );
+
+    // More of them than a command line holds: no diff, rather than one with a secret in it.
+    for i in 0..90 {
+        let dir = worktree.join(format!("{}{i}", "d".repeat(100)));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(".env"), "TOKEN=hunter2\n").unwrap();
+    }
+    git.commit_all(&worktree, "more", &[]).await.unwrap();
+    let diff = git
+        .diff_for_model(&repo.path, &base, "ork/ab23", &secrets)
+        .await
+        .unwrap();
+    assert!(diff.starts_with("(not shown"), "{diff}");
 }
 
 #[test]

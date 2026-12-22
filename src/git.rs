@@ -789,6 +789,12 @@ impl Git {
     ) -> anyhow::Result<String> {
         let mut left_out = self.changed_paths(root, from, to).await?;
         left_out.retain(|path| secrets.is_secret(path));
+        // They're left out by name. A name that isn't UTF-8 can't be given back to git as it was, and
+        // hundreds don't fit on a command line: then no diff at all, rather than one with a secret.
+        let named: usize = left_out.iter().map(String::len).sum();
+        if named > 8_000 || left_out.iter().any(|path| path.contains('\u{FFFD}')) {
+            return Ok("(not shown: there are secret files in it; read the files)\n".into());
+        }
         let mut args = vec!["diff", "--no-renames", "--end-of-options", from, to, "--"];
         let excluded: Vec<String> = left_out
             .iter()
