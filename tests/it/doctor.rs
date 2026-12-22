@@ -385,6 +385,17 @@ async fn the_parallel_probe_advises_the_largest_level_that_scales() {
     assert_eq!(parallel["server"], "box");
     assert_eq!(parallel["advice"], 4);
     assert_eq!(parallel["config"], "servers.box.max_concurrent = 4");
+    // No prompt starts like another: the server would have it in its cache.
+    let starts: std::collections::HashSet<String> = server
+        .requests()
+        .iter()
+        .skip(1)
+        .map(|body| {
+            let prompt = body["messages"][0]["content"].as_str().unwrap();
+            prompt.split('.').next().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(starts.len(), 7);
     let levels = parallel["levels"].as_array().unwrap();
     let ns: Vec<_> = levels
         .iter()

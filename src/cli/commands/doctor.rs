@@ -368,9 +368,14 @@ async fn probe_parallel(
     }
 
     let mut rows: Vec<Value> = Vec::new();
+    // A server keeps what it has read: a prompt it saw before, at an earlier level or in an earlier
+    // run, would cost it nothing. So each has a name of its own, first thing in it.
+    let run = chrono::Utc::now().timestamp_millis();
     let mut measured: Vec<Level> = Vec::new();
     for &n in &levels {
-        let requests: Vec<ChatRequest> = (0..n).map(|index| probe_request(role, index)).collect();
+        let requests: Vec<ChatRequest> = (0..n)
+            .map(|index| probe_request(role, &format!("{run}-{n}-{index}")))
+            .collect();
         let started = Instant::now();
         let replies =
             futures::future::join_all(requests.iter().map(|request| client.chat(request))).await;
@@ -471,15 +476,15 @@ pub fn advised(levels: &[Level]) -> u32 {
 
 /// One probe request: a distinct prompt of at least 16,000 chars (~4,000 tokens) asking for
 /// one `probe` call, so there is enough output to measure.
-fn probe_request(role: &RoleConfig, index: u32) -> ChatRequest {
+fn probe_request(role: &RoleConfig, name: &str) -> ChatRequest {
     let mut prompt = format!(
-        "Request {index}. Read the text below, then call the probe tool exactly once, with \
+        "Request {name}. Read the text below, then call the probe tool exactly once, with \
          value \"ok\" and a summary of the text in about 200 words.\n\n"
     );
     let mut line = 0u32;
     while prompt.len() < 16_000 {
         prompt.push_str(&format!(
-            "Line {line} of request {index}: the quick brown fox jumps over the lazy dog, \
+            "Line {line} of request {name}: the quick brown fox jumps over the lazy dog, \
              and the server answers every request it can take at once.\n"
         ));
         line += 1;
