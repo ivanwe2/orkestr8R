@@ -24,6 +24,7 @@ pub mod orders;
 pub mod plans;
 pub mod process;
 pub mod queue;
+pub mod recover;
 pub mod routing;
 pub mod runs;
 pub mod sandbox;

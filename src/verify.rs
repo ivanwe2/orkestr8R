@@ -68,16 +68,7 @@ impl Verification {
 /// The verifier's order: the verified order's scope, paths and checks, its goal and context
 /// told of, and the change (cut at [`MAX_DIFF_LINES`]).
 pub fn verifier_order(order: &Order, diff: &str, role: &str) -> Order {
-    let lines: Vec<&str> = diff.lines().collect();
-    let shown = if lines.len() > MAX_DIFF_LINES {
-        format!(
-            "{}\n… ({} more lines: read the files)",
-            lines[..MAX_DIFF_LINES].join("\n"),
-            lines.len() - MAX_DIFF_LINES
-        )
-    } else {
-        diff.trim_end().to_string()
-    };
+    let shown = crate::text::first_lines(diff, MAX_DIFF_LINES);
     let mut context = String::new();
     if let Some(given) = order.context.as_deref().filter(|c| !c.trim().is_empty()) {
         context.push_str(&format!("The order's context: {given}\n\n"));

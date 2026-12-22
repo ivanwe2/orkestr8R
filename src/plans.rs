@@ -16,6 +16,7 @@ use crate::env::Env;
 use crate::jobs::write_atomic;
 use crate::orders::{self, CheckResult, Order, OrderMode};
 use crate::process::CommandPolicy;
+use crate::recover::MAX_RECOVER;
 use crate::tools::guard::scope_set;
 
 /// One order of a plan: an order (docs/cli.md) plus its `id` and `needs`.
@@ -46,7 +47,15 @@ pub struct Plan {
     /// A verifier for every order before its merge (v0.6 T09): `true` or `{ "role": NAME }`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verify: Option<crate::verify::VerifySetting>,
+    /// How many times each order may run again by itself after its merge broke something (v0.7
+    /// T08, src/recover.rs): 0 (the default: held for the chief) to 2.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub recover: u32,
     pub orders: Vec<PlanOrder>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Is `id` a valid order id: `[a-z0-9-]{1,32}`?
@@ -159,6 +168,9 @@ pub fn validate(
         && base != "worktree"
     {
         problems.push("base: head or worktree".to_string());
+    }
+    if plan.recover > MAX_RECOVER {
+        problems.push(format!("recover: 0 to {MAX_RECOVER}"));
     }
     problems
 }
@@ -381,7 +393,63 @@ pub fn notes(plan: &Plan) -> Vec<String> {
         })
         .collect();
     notes.push(format!("at most {} side by side", widest(plan)));
+    if let Some(note) = most_it_costs(plan) {
+        notes.push(note);
+    }
     notes
+}
+
+/// The most the orders with a `max_cost` can spend: it's a budget per job, so each recovery may
+/// spend it again, and so may each job's verifier. None when no order has one.
+fn most_it_costs(plan: &Plan) -> Option<String> {
+    let budgets: Vec<f64> = plan
+        .orders
+        .iter()
+        .filter_map(|o| {
+            let jobs = f64::from(1 + plan.recover);
+            let each = if wants_verifier(plan, &o.id).is_some() {
+                2.0
+            } else {
+                1.0
+            };
+            o.order.max_cost.map(|cost| cost * jobs * each)
+        })
+        .collect();
+    if budgets.is_empty() {
+        return None;
+    }
+    let without = plan.orders.len() - budgets.len();
+    let rest = if without == 0 {
+        String::new()
+    } else {
+        format!("; {without} more have no max_cost of their own")
+    };
+    let climbs = if plan.orders.iter().any(|o| o.order.escalate) {
+        ", escalations not counted"
+    } else {
+        ""
+    };
+    Some(format!(
+        "at most {} for {} (max_cost per job, recoveries and verifiers included{climbs}){rest}",
+        crate::stats::money(budgets.iter().sum()),
+        if budgets.len() == 1 {
+            "1 order".to_string()
+        } else {
+            format!("{} orders", budgets.len())
+        }
+    ))
+}
+
+/// The verifier's role an order wants (`Some(None)`: picked), or `None` for no verifier: the
+/// order's own `verify`, else the plan's.
+pub fn wants_verifier(plan: &Plan, order: &str) -> Option<Option<String>> {
+    let own = plan
+        .orders
+        .iter()
+        .find(|o| o.id == order)
+        .and_then(|o| o.verify.as_ref());
+    own.or(plan.verify.as_ref())
+        .and_then(crate::verify::VerifySetting::wanted)
 }
 
 /// The most orders the scheduler would run at once if every job took the same time: the biggest
@@ -625,6 +693,13 @@ pub struct OrderState {
     /// More on it: the job's reason, the conflicted files, the failing plan check and its tail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// How many times it ran again by itself (v0.7 T08).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub recovered: u32,
+    /// What the next job is told about the last one, until it has started. Written with
+    /// `recovered` in one go: a plan that stops here and is resumed starts that job, once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 impl OrderState {
@@ -641,6 +716,8 @@ impl OrderState {
             tip_before: None,
             reason: None,
             detail: None,
+            recovered: 0,
+            recovery: None,
         }
     }
 }

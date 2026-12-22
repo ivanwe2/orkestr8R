@@ -278,6 +278,9 @@ says why and what to do:
   with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
   changed the code under test, or tests the wrong thing): retry the order (a new verifier starts
   fresh), or drop it and do that part yourself.
+- **`"recover": 1`** in the plan (or `ork plan run --recover 1`) has ork retry a `conflict`,
+  `plan_checks` or `verifier` once by itself before it holds the order: the new job is told what broke
+  and what the last attempt changed. Use it for a plan you leave alone.
 - **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it.
 - `ork plan drop ID ORDER` gives up on an order and those that need it.
 

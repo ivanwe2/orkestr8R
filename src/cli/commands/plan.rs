@@ -161,6 +161,11 @@ pub struct RunArgs {
     /// Carry on with a plan whose process stopped (or that waits, once you've seen to it)
     #[arg(long, value_name = "ID")]
     pub resume: Option<String>,
+    /// How many times an order may run again by itself after its merge broke something (0 to 2),
+    /// instead of the plan's own "recover"
+    #[arg(long, value_name = "N", conflicts_with = "resume",
+          value_parser = clap::value_parser!(u32).range(0..=2))]
+    pub recover: Option<u32>,
 }
 
 /// `ork __plan ID` (hidden): the plan's background process, started by `ork plan run --detach`.
@@ -388,7 +393,10 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
             id.clone()
         }
         (None, Some(file)) => {
-            let plan = read_checked(ctx, file, &root, &config)?;
+            let mut plan = read_checked(ctx, file, &root, &config)?;
+            if let Some(recover) = args.recover {
+                plan.recover = recover;
+            }
             crate::sandbox::check(&config.sandbox, &ctx.env)?;
             git.claim_ork_dir(&root).await?;
             let head = git
@@ -589,6 +597,22 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         }
         if let Some(reason) = &o.reason {
             line.push_str(&format!(": {reason}"));
+        }
+        if o.recovered > 0 {
+            // The job it has, unless its next one hasn't started yet; the ones before it.
+            let before = match o.jobs.split_last() {
+                Some((_, before)) if o.recovery.is_none() => before,
+                _ => &o.jobs[..],
+            };
+            line.push_str(&format!(
+                " · tried again by itself {} (before: job {})",
+                if o.recovered == 1 {
+                    "once".to_string()
+                } else {
+                    format!("{} times", o.recovered)
+                },
+                before.join(", ")
+            ));
         }
         ctx.say(&line);
         if o.status == OrderStatus::Waiting {
