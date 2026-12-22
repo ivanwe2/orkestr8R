@@ -240,6 +240,14 @@ passed job into the plan's own branch one at a time, runs the plan's checks on t
 each merge, and gives you one branch to apply. Two jobs that each pass alone can break together:
 the plan's checks catch it before it lands.
 
+Start from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the code and write
+the plan to `.ork/drafts/<job>.json` (or `--out FILE`; `--detach` writes it in the background).
+Read the draft against the code, edit the file, then `ork plan check` it and `ork plan run` it.
+Never run a draft unread. Look for a test that expects the wrong thing, a helper written twice,
+and a check that proves nothing. Check the split too: `needs` only where an order uses another's
+code, under about 8 files per order, every file that builds a changed struct in the scope, and a
+formatter check where the project has one.
+
 ```json
 { "name": "orders-pagination",
   "checks": ["cargo test --all-features --test it -- orders::"],
@@ -278,14 +286,27 @@ says why and what to do:
   with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
   changed the code under test, or tests the wrong thing): retry the order (a new verifier starts
   fresh), or drop it and do that part yourself.
-- **`"recover": 1`** in the plan (or `ork plan run --recover 1`) has ork retry a `conflict`,
-  `plan_checks` or `verifier` once by itself before it holds the order: the new job is told what broke
-  and what the last attempt changed. Use it for a plan you leave alone.
+- **`"recover": N`** (0 to 2) in the plan (or `ork plan run --recover N`) has ork retry a `conflict`,
+  `plan_checks` or `verifier` up to N times by itself before it holds the order: the new job is told
+  what broke and what the last attempt changed. Never for `environment` or a job's own failed checks.
+  `recovered` counts the retries; `max_cost` is per job, so each retry may spend it again. Use it for
+  a plan you leave alone.
 - **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it.
 - `ork plan drop ID ORDER` gives up on an order and those that need it.
 
 Then `ork plan wait` again. Orders that don't need a held one go on meanwhile. A plan whose process
 died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
+
+`ork plan check` ends with how wide the plan is (`at most N side by side`); `ork plan status` adds a
+width line once the plan stops: orders, wall time, work time, average at once, and the share of
+the wall time with three or more running.
+
+In `docker` mode, `worktree.warm` in `ork.json` lists commands that build the repo's HEAD once, so
+every job starts on that build cache instead of building cold. It does nothing outside `docker`.
+
+`notify` in your user config only (a repo's `ork.json` can't set it) sends a message when a plan or
+a background job waits or ends: `https`, or `http` to a private or local address. A job of a plan
+sends none of its own. `ork doctor --notify` sends one test message.
 
 ## Setup and the rest
 
@@ -295,7 +316,8 @@ died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md), installs the skill. Files are
   backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
-  when something looks off.
+  when something looks off. `ork doctor --role R --parallel N` probes what a local server can take
+  (1, 2, 4, … requests at once) and advises a `max_concurrent` for the user config; local only.
 - `ork models [--test] [--refresh]`: each role's model and server, its strength (a public benchmark)
   and what a typical job costs; `--test` measures the speed.
 - `ork update [--check]`: replace ork with the latest release (it works while an agent's `ork mcp`
@@ -308,15 +330,15 @@ died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With
   `CARGO_TARGET_DIR` set, each job builds in its own dir under it, so a Rust job's first build
-  compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first). In `docker` mode
-  `worktree.warm` spares every job that: a build of the repo's HEAD each one starts on.
+  compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
 - `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
   relative to where you are or to the repo root), with no tools and no
   worktree. A role with a larger `context_tokens` is shown more of each file, so ask it about
   several big files at once.
 - `ork guide`: this text.
-- Plans (above): `ork plan check PLAN.json`, `ork plan run PLAN.json [--detach]`, `ork plan status
-  ID`, `ork plan wait ID`, `ork plan retry ID ORDER --context "…"`, `ork plan drop ID ORDER`,
+- Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan run PLAN.json
+  [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`, `ork plan retry ID ORDER
+  --context "…"` (`--same-job`, `--plan-check "CMD"`), `ork plan drop ID ORDER`,
   `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
   `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the file reads stdin.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
