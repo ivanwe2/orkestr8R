@@ -11,5 +11,5 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
-COPY package.json package-lock.json /
-RUN cd / && npm ci --no-audit --no-fund && rm -rf /root/.npm
+COPY package.json package-lock.json /tmp/web/
+RUN cd /tmp/web && npm ci --no-audit --no-fund && mv node_modules / && rm -rf /tmp/web /root/.npm
