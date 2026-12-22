@@ -4,6 +4,7 @@ use orkestr8r::user_env::parse_reg_query;
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
+use crate::support::fake_notify::FakeNotifyServer;
 use crate::support::fake_server::{FakeModelServer, Script, unreachable_url};
 use crate::support::workspace::{Workspace, json_lines};
 
@@ -564,6 +565,130 @@ async fn server_check_stays_quiet_when_the_reported_limit_fits() {
 
     assert_eq!(out.code, exit::OK, "{}", out.stdout);
     assert!(check(&checks(&out.stdout), "server").get("hint").is_none());
+}
+
+fn notify_config(server: &FakeModelServer, notify: Value) -> Value {
+    json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+        "notify": notify,
+    })
+}
+
+#[tokio::test]
+async fn doctor_notify_sends_exactly_one_test_message() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let notify = FakeNotifyServer::start().await;
+    let ws = Workspace::with_config(notify_config(
+        &server,
+        json!({ "url": notify.url(), "key_env": "ORK_TEST_NTFY_TOKEN" }),
+    ));
+    let env = ws.env.clone().with("ORK_TEST_NTFY_TOKEN", "test-token");
+
+    let out = run_cli(&["doctor", "--notify", "--json"], &ws.repo, env).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let found = checks(&out.stdout);
+    let notify_check = check(&found, "notify");
+    assert_eq!(notify_check["ok"], true, "{notify_check}");
+    assert_eq!(notify_check["detail"], "test message sent");
+    assert_eq!(found.last().unwrap()["name"], "notify");
+    let requests = notify.requests();
+    assert_eq!(requests.len(), 1, "exactly one test message");
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].path, "/notify");
+    assert_eq!(requests[0].header("title"), Some("ork test notification"));
+    assert_eq!(
+        requests[0].body,
+        "ork doctor --notify: notifications are on"
+    );
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer test-token")
+    );
+    // the notify event carries only `on` and `ok`, never the URL or token
+    let events = json_lines(&out.stdout);
+    let notify_event = events
+        .iter()
+        .find(|event| event["event"] == "notify")
+        .expect("a notify event");
+    assert_eq!(notify_event["on"], "done");
+    assert_eq!(notify_event["ok"], true);
+    assert!(!out.stdout.contains(&notify.url()));
+    assert!(!out.stdout.contains("test-token"));
+}
+
+#[tokio::test]
+async fn doctor_notify_without_a_url_fails_the_check_and_sends_nothing() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let notify = FakeNotifyServer::start().await;
+    let ws = Workspace::with_config(notify_config(&server, json!({})));
+
+    let out = run_cli(&["doctor", "--notify", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let found = checks(&out.stdout);
+    let notify_check = check(&found, "notify");
+    assert_eq!(notify_check["ok"], false, "{notify_check}");
+    assert_eq!(notify_check["detail"], "no notify.url in the config");
+    assert!(
+        notify_check["hint"].as_str().unwrap().contains("user file"),
+        "{notify_check}"
+    );
+    assert!(notify.requests().is_empty(), "nothing sent");
+    assert_eq!(check(&found, "server")["ok"], true);
+}
+
+#[tokio::test]
+async fn doctor_notify_to_a_refused_connection_fails_only_the_notify_check() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let url = unreachable_url().await;
+    let ws = Workspace::with_config(notify_config(&server, json!({ "url": url })));
+
+    let out = run_cli(&["doctor", "--notify", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let found = checks(&out.stdout);
+    let notify_check = check(&found, "notify");
+    assert_eq!(notify_check["ok"], false, "{notify_check}");
+    assert_eq!(notify_check["detail"], "the test message couldn't be sent");
+    assert!(
+        notify_check["hint"].as_str().unwrap().contains("key_env"),
+        "{notify_check}"
+    );
+    // the other checks still ran and passed
+    assert_eq!(check(&found, "config")["ok"], true);
+    assert_eq!(check(&found, "server")["ok"], true);
+    assert_eq!(check(&found, "tool_calling")["ok"], true);
+    assert_eq!(check(&found, "commands")["ok"], true);
+    assert_eq!(check(&found, "sandbox")["ok"], true);
+    assert_eq!(check(&found, "agents")["ok"], true);
+    // the URL appears in no event
+    assert!(!out.stdout.contains(&url), "{}", out.stdout);
+}
+
+#[tokio::test]
+async fn plain_doctor_sends_no_notification() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let notify = FakeNotifyServer::start().await;
+    let ws = Workspace::with_config(notify_config(
+        &server,
+        json!({ "url": notify.url(), "key_env": "ORK_TEST_NTFY_TOKEN" }),
+    ));
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(notify.requests().is_empty(), "plain doctor sends nothing");
+    assert!(
+        checks(&out.stdout).iter().all(|c| c["name"] != "notify"),
+        "no notify check without --notify"
+    );
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
-ork doctor [--role NAME] [--parallel N]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take
+ork doctor [--role NAME] [--parallel N] [--notify]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take; --notify sends one test notification
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
@@ -86,6 +86,24 @@ It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, OpenC
 reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
 `max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
 carries a hint naming both numbers: the role asks for more context than one slot has.
+
+**`ork doctor --notify`** sends one test notification to `notify.url` and reports it as a `notify`
+check (last in the list); plain `ork doctor` sends nothing. With no `notify.url` the check fails
+and nothing is sent; a failed send fails only that check, never the others. The test message is
+`ork test notification` / `ork doctor --notify: notifications are on`.
+
+**Notifications (v0.7).** One message when a plan that runs in the background waits for you, is done or
+stops with an error, and when a background job that isn't a plan's ends or asks. What runs in the
+foreground sends none, nor does what you cancel. `notify` goes in the user file only: a repo's `ork.json` can't set it, so a
+cloned repo can't choose where your messages go. `url` is the ntfy-style endpoint, `key_env` (optional)
+names the variable holding the bearer token, and `on` lists which kinds to send (`waiting`, `done`,
+`error`); `on` defaults to all three. Sends go only to `https`, or to `http` on a private or local
+address (loopback, private or link-local IPs, `localhost`, `.local`/`.lan`/`.home`/`.internal`); a
+plain `http` to a public host is a config error. No redirects are followed (the token would go with
+them), and a send waits at most 5 s. A failed send is a warning (`notify_failed`), never the plan's
+or the job's failure. The `notify` event carries only `on` and `ok` — never the URL or the token.
+A message contains only the plan's or job's name and id, counts and order ids (e.g.
+`p-243j · held: store · 3 of 4 merged · 14 min`) — never a goal, a path, code or output.
 
 **`ork doctor --role R --parallel N`** probes what a local server can take, instead of the checks
 above. After one small warmup request (not measured, so a server that loads models on demand

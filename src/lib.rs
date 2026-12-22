@@ -19,6 +19,7 @@ pub mod jobs;
 pub mod mcp;
 pub mod merge;
 pub mod model;
+pub mod notify;
 pub mod openrouter;
 pub mod orders;
 pub mod plans;

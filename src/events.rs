@@ -184,6 +184,11 @@ pub enum OrkEvent {
         checks: Vec<crate::orders::CheckResult>,
         ok: bool,
     },
+    /// A notification was sent (v0.7): the kind, and whether it went through. Never the URL.
+    Notify {
+        on: String,
+        ok: bool,
+    },
     Warning {
         code: String,
         message: String,
@@ -563,6 +568,10 @@ impl EventSink for HumanSink {
                 ),
                 _ => format!("  merge of {order} undone"),
             }),
+            OrkEvent::Notify { on, ok } => Some(format!(
+                "  notify {on}: {}",
+                if *ok { "sent" } else { "failed" }
+            )),
             OrkEvent::Warning { code, message } => Some(format!("  warning {code}: {message}")),
             OrkEvent::Result {
                 status,

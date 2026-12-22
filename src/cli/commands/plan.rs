@@ -480,11 +480,25 @@ pub async fn work(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandRes
     let plans = PlanStore::new(&root);
     let id = args.plan.as_str();
     plans.load(id)?;
-    let _lock = plans.lock(id)?;
+    let lock = plans.lock(id)?;
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let events = FileSink::new(plans.paths(id).events);
-    let state = crate::scheduler::run(&root, id, &config, &ctx.env, &events, &ctx.cancel).await?;
-    Ok(finished(ctx, &state))
+    let ran = crate::scheduler::run(&root, id, &config, &ctx.env, &events, &ctx.cancel).await;
+    // Nobody waits for the message: a retry may start the plan's next process meanwhile.
+    drop(lock);
+    let ended = match &ran {
+        Ok(state) => Some(state.clone()),
+        // Its process stops here and the plan stands still: that's worth a call too. The state on
+        // disk stays as it is, for `ork plan run --resume`.
+        Err(_) => plans.load(id).ok().map(|state| PlanState {
+            status: PlanStatus::Error,
+            ..state
+        }),
+    };
+    if let Some(ended) = ended {
+        crate::notify::notify_plan(&config, &ctx.env, &ended, &events).await;
+    }
+    Ok(finished(ctx, &ran?))
 }
 
 /// The plan's result: its state, and a line for people.
