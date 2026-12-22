@@ -221,3 +221,96 @@ async fn run_ends_when_cancelled() {
     let running = Running::start().await;
     running.stop().await;
 }
+
+/// Every `src="..."`, `href="..."` and `url(...)` value in `text`.
+fn references(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for attr in ["src=\"", "href=\""] {
+        let mut rest = text;
+        while let Some(i) = rest.find(attr) {
+            rest = &rest[i + attr.len()..];
+            let end = rest.find('"').unwrap_or(rest.len());
+            out.push(rest[..end].to_string());
+            rest = &rest[end..];
+        }
+    }
+    let mut rest = text;
+    while let Some(i) = rest.find("url(") {
+        rest = &rest[i + 4..];
+        let end = rest.find(')').unwrap_or(rest.len());
+        let value = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'');
+        out.push(value.to_string());
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// The opening `<script ...>` tags in `html`.
+fn script_tags(html: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<script") {
+        rest = &rest[i..];
+        let end = rest.find('>').map(|e| e + 1).unwrap_or(rest.len());
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+#[tokio::test]
+async fn page_is_the_built_one() {
+    let running = Running::start().await;
+
+    let index = running.get("/", None).await.text().await.unwrap();
+    assert!(index.contains("src=\"/app.js\""), "{index}");
+    assert!(index.contains("href=\"/app.css\""), "{index}");
+
+    // No inline script: every <script> tag has a src and no body.
+    let tags = script_tags(&index);
+    assert!(!tags.is_empty(), "{index}");
+    for tag in &tags {
+        assert!(tag.contains("src="), "inline script: {tag}");
+    }
+    let mut rest = index.as_str();
+    while let Some(i) = rest.find("<script") {
+        rest = &rest[i..];
+        let open = rest.find('>').map(|e| e + 1).unwrap_or(rest.len());
+        let after = &rest[open..];
+        assert!(
+            after.starts_with("</script>"),
+            "inline script body: {}",
+            &after[..after.len().min(80)]
+        );
+        rest = after;
+    }
+
+    // The served files are the built ones, byte for byte, and not empty.
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/web");
+    for (path, name) in [("/app.js", "app.js"), ("/app.css", "app.css")] {
+        let built = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!built.is_empty(), "{name}");
+        let served = running.get(path, None).await.text().await.unwrap();
+        assert_eq!(served, built, "{path}");
+    }
+
+    // The built page, not the old placeholder.
+    let app_js = running.get("/app.js", None).await.text().await.unwrap();
+    assert!(
+        app_js.contains("Open the link that ork serve printed"),
+        "app.js is the old placeholder"
+    );
+
+    // The page loads nothing from the network: no other host in a src=, href= or url(.
+    let app_css = running.get("/app.css", None).await.text().await.unwrap();
+    for (name, text) in [("index.html", &index), ("app.css", &app_css)] {
+        for reference in references(text) {
+            assert!(
+                !reference.contains("://") && !reference.starts_with("//"),
+                "{name} names another host: {reference}"
+            );
+        }
+    }
+
+    running.stop().await;
+}
