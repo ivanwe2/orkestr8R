@@ -314,7 +314,7 @@ fn width_is_the_wall_time_the_work_and_the_share_with_three_or_more() {
 // --- ork plan run (T03) --------------------------------------------------------------------------
 
 /// A grunt that writes `path` with `content`, then finishes.
-fn writes(path: &str, content: &str) -> Script {
+pub(crate) fn writes(path: &str, content: &str) -> Script {
     Script::new()
         .tool_call("write_file", json!({ "path": path, "content": content }))
         .tool_call("finish", json!({ "summary": "done" }))
@@ -333,7 +333,7 @@ fn rewrites_base(line: &str) -> Script {
 
 /// One role per script, each on its own fake server (one script serves one job): `grunt`, `b`,
 /// `c`… in order. Checks may run `git grep`.
-async fn plan_workspace(scripts: Vec<Script>) -> (Workspace, Vec<FakeModelServer>) {
+pub(crate) async fn plan_workspace(scripts: Vec<Script>) -> (Workspace, Vec<FakeModelServer>) {
     let names = ["grunt", "b", "c", "d"];
     let mut servers = Vec::new();
     let (mut server_config, mut roles) = (serde_json::Map::new(), serde_json::Map::new());
@@ -357,7 +357,7 @@ async fn plan_workspace(scripts: Vec<Script>) -> (Workspace, Vec<FakeModelServer
 }
 
 /// An order of `role` writing `path` (its scope) with `content`, checked by finding it there.
-fn order(id: &str, role: &str, path: &str, content: &str, needs: &[&str]) -> Value {
+pub(crate) fn order(id: &str, role: &str, path: &str, content: &str, needs: &[&str]) -> Value {
     json!({
         "id": id,
         "needs": needs,
@@ -709,14 +709,14 @@ async fn ork(ws: &Workspace, args: &[&str]) -> (i32, Value, String) {
 }
 
 /// Runs `plan` to where it stops, which must be `waiting` (exit 3); its id.
-async fn held_plan(ws: &Workspace, plan: Value) -> String {
+pub(crate) async fn held_plan(ws: &Workspace, plan: Value) -> String {
     let (code, events, stderr) = run_plan(ws, plan, &[]).await;
     let result = events.last().unwrap();
     assert_eq!(code, 3, "{result:#}\n{stderr}");
     result["data"]["plan"]["id"].as_str().unwrap().to_string()
 }
 
-async fn wait_done(ws: &Workspace, id: &str) -> Value {
+pub(crate) async fn wait_done(ws: &Workspace, id: &str) -> Value {
     let (code, result, stderr) = ork(ws, &["plan", "wait", id, "--timeout", "90"]).await;
     assert_eq!(code, 0, "{result:#}\n{stderr}");
     assert_eq!(result["status"], "done", "{result:#}");

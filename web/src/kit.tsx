@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
 };
 
 const GREEN: Status[] = ["passed", "done", "merged", "applied"];
+const QUIET: Status[] = ["merged", "applied"];
 const PULSE: Status[] = ["running", "merging", "verifying"];
 const ACCENT: Status[] = ["waiting", "held"];
 const BAD: Status[] = ["failed_checks", "gave_up", "error", "stopped"];
@@ -28,7 +29,10 @@ export function Pill({ status }: { status: Status }) {
   const tone = toneOf(status);
   const pulse = PULSE.includes(status);
   return (
-    <span className={`pill pill-${tone}`} data-status={status}>
+    <span
+      className={`pill pill-${tone}${QUIET.includes(status) ? " pill-quiet" : ""}`}
+      data-status={status}
+    >
       {pulse && <span className="pill-dot" aria-hidden="true" />}
       {LABELS[status] ?? status}
     </span>

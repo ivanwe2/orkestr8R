@@ -288,17 +288,21 @@ describe("JobPanel body", () => {
     expect(screen.getByText("all green")).toBeInTheDocument();
   });
 
-  test("rest of the goal behind details when more than one line", () => {
+  test("the whole goal is behind details when the title can't show it", () => {
     const { container } = renderPanel();
-    const rest = container.querySelector(".job-panel-goal-rest");
-    expect(rest).not.toBeNull();
-    expect(rest?.hasAttribute("open")).toBe(false);
-    expect(screen.getByText("One section in docs/cli.md.")).toBeInTheDocument();
+    const goal = container.querySelector(".job-panel-goal");
+    expect(goal?.hasAttribute("open")).toBe(false);
+    expect(goal).toHaveTextContent("One section in docs/cli.md.");
   });
 
-  test("single-line goal has no rest-of-goal details", () => {
+  test("a long goal of one line too", () => {
+    const { container } = renderPanel({ ...jobDetail, goal: "word ".repeat(60).trim() });
+    expect(container.querySelector(".job-panel-goal")).not.toBeNull();
+  });
+
+  test("a short goal is only the title", () => {
     const { container } = renderPanel(askingDetail);
-    expect(container.querySelector(".job-panel-goal-rest")).toBeNull();
+    expect(container.querySelector(".job-panel-goal")).toBeNull();
   });
 
   test("open questions shown for a non-waiting job", () => {

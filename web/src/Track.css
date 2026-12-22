@@ -1,5 +1,6 @@
 .track {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   max-width: 100%;
@@ -103,8 +104,7 @@
 
 .track-spark {
   display: block;
-  flex: 1 1 auto;
-  width: 100%;
+  flex: 1 1 0;
   min-width: 0;
   height: 36px;
   color: var(--skin);
@@ -129,8 +129,7 @@
 }
 
 .track-context-text {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
   color: var(--muted);
   white-space: nowrap;
 }

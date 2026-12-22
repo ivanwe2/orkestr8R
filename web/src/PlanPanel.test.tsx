@@ -30,6 +30,24 @@ function setup(detail: PlanDetail, selected: string | null = null) {
   return { acts, opened, view };
 }
 
+describe("PlanPanel as a whole", () => {
+  test("a plan that waits for itself, with no order held, is tried again without one", async () => {
+    const waits = {
+      ...planDetail,
+      plan: { ...planDetail.plan, reason: "environment: cargo test exited 1" },
+      orders: planDetail.orders.map((order) =>
+        order.status === "held" ? { ...order, status: "pending" as const } : order,
+      ),
+    };
+    const onAct = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PlanPanel detail={waits} graph={null} selected={null} onAct={onAct} onOpenJob={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onAct).toHaveBeenCalledWith({ do: "retry" });
+  });
+});
+
 describe("PlanPanel header", () => {
   test("name, pill, merged count, branch and checks", () => {
     setup(planDetail);

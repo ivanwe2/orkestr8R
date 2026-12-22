@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use axum::Router;
-use axum::extract::{OriginalUri, Request, State};
+use axum::extract::{Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 const INDEX: &str = include_str!("../../assets/web/index.html");
 const APP_JS: &str = include_str!("../../assets/web/app.js");
 const APP_CSS: &str = include_str!("../../assets/web/app.css");
+const ICON: &str = include_str!("../../assets/logo/icon.svg");
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -97,23 +98,26 @@ fn make_token() -> anyhow::Result<String> {
     Ok(token)
 }
 
+/// The token check is a layer of the API's own router, its fallback included: whatever way a request
+/// is routed there, it meets the check first. Nothing here decides by looking at the path.
 fn build(api: Router, token: Arc<str>) -> Router {
+    let api = api
+        .fallback(no_route)
+        .layer(middleware::from_fn_with_state(token, auth))
+        .layer(middleware::from_fn(no_store));
     Router::new()
         .nest("/api", api)
         .route("/", get(index))
         .route("/index.html", get(index))
         .route("/app.js", get(app_js))
         .route("/app.css", get(app_css))
+        .route("/icon.svg", get(icon))
         .fallback(not_found)
-        .layer(middleware::from_fn_with_state(token, auth))
         .layer(middleware::from_fn(security_headers))
 }
 
-/// Runs in front of everything; only paths under `/api` need the token.
+/// Lets a request through only with the token.
 async fn auth(State(token): State<Arc<str>>, req: Request, next: Next) -> Response {
-    if !is_api(req.uri().path()) {
-        return next.run(req).await;
-    }
     let given = req
         .headers()
         .get(AUTHORIZATION)
@@ -128,11 +132,6 @@ async fn auth(State(token): State<Arc<str>>, req: Request, next: Next) -> Respon
     next.run(req).await
 }
 
-/// What counts as an `/api` path: the token is checked there and nowhere else.
-fn is_api(path: &str) -> bool {
-    path == "/api" || path.starts_with("/api/")
-}
-
 /// Compares every byte of `expected`, without an early return.
 fn same_bytes(expected: &[u8], given: &[u8]) -> bool {
     let mut diff = expected.len() ^ given.len();
@@ -143,9 +142,16 @@ fn same_bytes(expected: &[u8], given: &[u8]) -> bool {
     diff == 0
 }
 
+/// What the API answers is never kept by a browser or a proxy.
+async fn no_store(req: Request, next: Next) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// The headers on every answer: the page and the API alike.
 async fn security_headers(req: Request, next: Next) -> Response {
-    let api = is_api(req.uri().path());
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers.insert("content-security-policy", HeaderValue::from_static(CSP));
@@ -154,10 +160,10 @@ async fn security_headers(req: Request, next: Next) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    headers.insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static(if api { "no-store" } else { "no-cache" }),
-    );
+    // The page itself is asked for again every time: another ork may have another one.
+    headers
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-cache"));
     response
 }
 
@@ -181,11 +187,17 @@ async fn app_css() -> Response {
     respond("text/css; charset=utf-8", APP_CSS)
 }
 
-/// Anything unknown: under `/api` it's JSON, outside plain text.
-async fn not_found(uri: OriginalUri) -> Response {
-    if is_api(uri.0.path()) {
-        return error(StatusCode::NOT_FOUND, "no such route");
-    }
+async fn icon() -> Response {
+    respond("image/svg+xml; charset=utf-8", ICON)
+}
+
+/// An unknown route under `/api`.
+async fn no_route() -> Response {
+    error(StatusCode::NOT_FOUND, "no such route")
+}
+
+/// Anything unknown outside it.
+async fn not_found() -> Response {
     (
         StatusCode::NOT_FOUND,
         [(

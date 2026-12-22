@@ -17,17 +17,22 @@
   pointer-events: none;
 }
 
-.plan-graph-edge path,
-.plan-graph-edge polygon {
-  stroke: var(--line);
-  fill: var(--line);
+.plan-graph-edge {
+  color: #4d5d43;
+}
+
+.plan-graph-edge--merged {
+  color: var(--skin);
+}
+
+.plan-graph-wires path {
+  fill: none;
+  stroke: currentColor;
   stroke-width: 1.5;
 }
 
-.plan-graph-edge--merged path,
-.plan-graph-edge--merged polygon {
-  stroke: var(--skin);
-  fill: var(--skin);
+.plan-graph-wires polygon {
+  fill: currentColor;
 }
 
 .plan-graph-node {
@@ -81,19 +86,27 @@
   outline-offset: 2px;
 }
 
+.plan-graph-node-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .plan-graph-node-id {
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+  min-width: 0;
 }
 
 .plan-graph-node-meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -104,7 +117,8 @@
 }
 
 .plan-graph-node-recovered {
-  color: var(--muted);
-  font-size: 12px;
+  flex: none;
+  color: var(--accent);
+  font-size: 11px;
   white-space: nowrap;
 }

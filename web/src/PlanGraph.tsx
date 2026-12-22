@@ -214,14 +214,16 @@ export function PlanGraph({
               aria-pressed={isSelected}
               onClick={() => onSelect(order.id)}
             >
-              <span className="plan-graph-node-id">{order.id}</span>
+              <span className="plan-graph-node-top">
+                <span className="plan-graph-node-id">{order.id}</span>
+                {order.recovered > 0 && (
+                  <span className="plan-graph-node-recovered">recovered {order.recovered}x</span>
+                )}
+              </span>
               <span className="plan-graph-node-meta">
                 <Pill status={order.status} />
                 {order.job !== null && <span className="plan-graph-node-job">job {order.job}</span>}
               </span>
-              {order.recovered > 0 && (
-                <span className="plan-graph-node-recovered">recovered {order.recovered}x</span>
-              )}
             </button>
           );
         })}

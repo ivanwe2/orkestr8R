@@ -8,7 +8,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 
 ## Progress
 
-- [ ] T01 `ork serve` and the page, as one plan of ork's · explain
+- [x] T01 `ork serve` and the page, as one plan of ork's · explain
 - [ ] T02 The web checks in CI (Ivan's: `.github/workflows/`)
 - [ ] T03 README, the guide's section, a screenshot
 - [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
@@ -46,7 +46,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 
 | Route | Answers |
 |---|---|
-| `GET /`, `/app.js`, `/app.css` | the page: the same for everyone, no data in it, no token needed |
+| `GET /`, `/app.js`, `/app.css`, `/icon.svg` | the page: the same for everyone, no data in it, no token needed |
 | `GET /api/state` | `State` |
 | `GET /api/jobs/{id}` | `JobDetail` |
 | `GET /api/jobs/{id}/diff` | `Diff` |
@@ -65,7 +65,8 @@ The page can put code on your branch, so:
 - **It listens on 127.0.0.1 only**, port 6757 or `--port N`. There's no option for another address. The
   phone comes in through Tailscale (`tailscale serve 6757`), at home or away.
 - **A token**, 32 random bytes from the operating system, new at each start, in the link it prints. Every
-  `/api` route wants it in `Authorization: Bearer`, and compares it in constant time.
+  `/api` route wants it in `Authorization: Bearer`, and compares it in constant time. The check is a
+  layer of the API's own router, so no way of writing a path goes around it.
 - **It's in the link after a `#`**, which browsers never send: not in a log, a proxy or a `Referer`. The
   page keeps it in `sessionStorage` and takes it out of the address bar.
 - **No cookie.** Cookies on localhost go to every port of it, and come along with requests from other
@@ -73,3 +74,19 @@ The page can put code on your branch, so:
 - **No CORS headers**, so no other site's script can read an answer. A strict `Content-Security-Policy`
   (own files only, no inline script, no framing), `nosniff`, `no-referrer`, `no-store` on `/api`.
 - Everything a model wrote is shown as text, never as HTML.
+
+## T01, how it was built
+
+One plan of ork's, p-ryvz: 14 orders from a draft of the local Muse model, in 51 minutes for $0.53
+(docs/dogfood/v0.7.md has the numbers). The chief wrote the toolchain, `types.ts` and this file before,
+and changed after:
+
+- the token check sits on the API's router instead of reading the path; nine handlers with the same
+  checks became three extractors; `ork serve` waits for an apply under way before it stops;
+- `App.tsx` was one component of 200 lines: now five;
+- what only a picture shows: arrows drawn as filled shapes, list rows wider than the list, and on a phone
+  the repo's name one letter per line. **Tests in jsdom have no layout: look at the page.**
+- a plan that waits because its own checks fail can be tried again from the page.
+
+Then a live plan with a question, a held order and a drop was finished and applied from the page alone, at
+a phone's size, in a headless browser. A real phone over Tailscale is T04.

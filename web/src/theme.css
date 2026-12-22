@@ -20,6 +20,11 @@
   box-sizing: border-box;
 }
 
+* {
+  scrollbar-color: #4d5d43 transparent;
+  scrollbar-width: thin;
+}
+
 body {
   margin: 0;
   background: var(--ground);
@@ -37,6 +42,8 @@ p,
 ul,
 ol,
 dl,
+dd,
+pre,
 table {
   margin: 0;
 }
@@ -173,6 +180,13 @@ input[type="checkbox"] {
 .pill-green {
   background: var(--skin);
   color: var(--ground);
+}
+
+/* It has landed: nothing to look at any more. */
+.pill-quiet {
+  background: transparent;
+  color: var(--skin);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .pill-accent {

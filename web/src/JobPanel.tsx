@@ -38,8 +38,8 @@ export function JobPanel({
   }, [detail.lines]);
 
   const firstLine = detail.goal.split("\n")[0] || job.goal;
-  const restOfGoal = detail.goal.split("\n").slice(1).join("\n");
-  const hasRest = detail.goal.split("\n").length > 1 && restOfGoal.trim() !== "";
+  // The title is cut at three lines: a goal that may not fit is there whole, further down.
+  const longGoal = detail.goal.trim() !== firstLine.trim() || firstLine.length > 120;
   const trimmedAnswer = answer.trim();
 
   const isWaiting = job.status === "waiting";
@@ -270,10 +270,10 @@ export function JobPanel({
 
       {diff !== null && diff !== undefined && <div className="job-panel-diff">{diff}</div>}
 
-      {hasRest && (
-        <details className="job-panel-goal-rest">
-          <summary>Rest of the goal</summary>
-          <p className="job-panel-goal-rest-text">{restOfGoal}</p>
+      {longGoal && (
+        <details className="job-panel-goal">
+          <summary>The whole goal</summary>
+          <p className="job-panel-goal-text">{detail.goal}</p>
         </details>
       )}
 

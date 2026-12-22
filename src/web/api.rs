@@ -5,6 +5,10 @@
 //! their output: `settle` turns their result into this route's answer, a `409` when the command
 //! itself refused. One `tokio::sync::Mutex` keeps two moves apart, and each move runs in its own
 //! task so a page that goes away mid-apply doesn't cut it off.
+//!
+//! What a route takes is in its arguments, which axum fills before the function runs (*extractors*):
+//! [`JobId`] and [`PlanId`] are ids that exist, [`Fields`] a JSON body that fits. One that can't be
+//! filled is the answer itself (its `Rejection`), so no command ever sees a bad id or a bad body.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,9 +16,10 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use chrono::Utc;
@@ -29,8 +34,8 @@ use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::git::Git;
-use crate::jobs::is_job_id;
-use crate::plans::is_plan_id;
+use crate::jobs::{JobStore, is_job_id};
+use crate::plans::{PlanStore, is_plan_id};
 use crate::process::ProcessRunner;
 use crate::web::view::Live;
 
@@ -118,6 +123,11 @@ impl Api {
         name
     }
 
+    /// Waits for a move that's under way: `ork serve` doesn't stop in the middle of an apply.
+    pub async fn settled(&self) {
+        let _done = self.moves.lock().await;
+    }
+
     /// A context like the CLI's with `--json`, whose output goes into memory and is dropped: the
     /// command's result is all the route returns.
     fn context(&self) -> CliContext {
@@ -130,17 +140,79 @@ impl Api {
             true,
         )
     }
+}
 
-    /// A context whose cwd is the repo root (the scoreboard wants the repo, not a subdir).
-    fn root_context(&self) -> CliContext {
-        let (io, _stdout, _stderr) = CliIo::capture();
-        CliContext::new(
-            io,
-            self.root.clone(),
-            self.env.clone(),
-            self.cancel.child_token(),
-            true,
-        )
+// --- what a route takes -------------------------------------------------------------------------
+
+/// The `{id}` of a job that exists, else a 404. Its form is checked first: it becomes a path.
+struct JobId(String);
+
+impl FromRequestParts<Arc<Api>> for JobId {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, api: &Arc<Api>) -> Result<Self, Response> {
+        let id = path_id(parts, api).await;
+        if is_job_id(&id) && JobStore::new(&api.root).load_raw(&id).is_ok() {
+            Ok(JobId(id))
+        } else {
+            Err(no_job(&id))
+        }
+    }
+}
+
+/// The same for a plan.
+struct PlanId(String);
+
+impl FromRequestParts<Arc<Api>> for PlanId {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, api: &Arc<Api>) -> Result<Self, Response> {
+        let id = path_id(parts, api).await;
+        if is_plan_id(&id) && PlanStore::new(&api.root).load(&id).is_ok() {
+            Ok(PlanId(id))
+        } else {
+            Err(no_plan(&id))
+        }
+    }
+}
+
+/// Empty when it is not even text: no id is.
+async fn path_id(parts: &mut Parts, api: &Arc<Api>) -> String {
+    Path::<String>::from_request_parts(parts, api)
+        .await
+        .map(|Path(id)| id)
+        .unwrap_or_default()
+}
+
+/// A JSON body with exactly the fields of `T`: 415 without its `Content-Type`, 400 saying what didn't
+/// fit.
+struct Fields<T>(T);
+
+impl<T: DeserializeOwned> FromRequest<Arc<Api>> for Fields<T> {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, api: &Arc<Api>) -> Result<Self, Response> {
+        let json = req
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+        if !json {
+            return Err(error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "this route takes a JSON body: send Content-Type: application/json",
+            ));
+        }
+        let body = Bytes::from_request(req, api)
+            .await
+            .map_err(|err| error(err.status(), &err.body_text()))?;
+        serde_json::from_slice(&body).map(Fields).map_err(|err| {
+            error(
+                StatusCode::BAD_REQUEST,
+                &format!("the body doesn't fit this route: {err}"),
+            )
+        })
     }
 }
 
@@ -160,10 +232,7 @@ async fn state(State(api): State<Arc<Api>>) -> Response {
     }
 }
 
-async fn job(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
+async fn job(State(api): State<Arc<Api>>, JobId(id): JobId) -> Response {
     let live = api.clone();
     let asked = id.clone();
     let result = tokio::task::spawn_blocking(move || live.live.job(&asked, Utc::now())).await;
@@ -178,21 +247,7 @@ async fn job(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
     }
 }
 
-async fn job_diff(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
-    // An unknown job is a 404 here, not the command's refusal: check it exists first.
-    let root = api.root.clone();
-    let asked = id.clone();
-    let exists = tokio::task::spawn_blocking(move || {
-        crate::jobs::JobStore::new(&root).load_raw(&asked).is_ok()
-    })
-    .await
-    .unwrap_or(false);
-    if !exists {
-        return no_job(&id);
-    }
+async fn job_diff(State(api): State<Arc<Api>>, JobId(id): JobId) -> Response {
     let ctx = api.context();
     let result = settle(
         &ctx,
@@ -228,10 +283,7 @@ fn cut_diff(text: &str) -> (&str, bool) {
     }
 }
 
-async fn plan(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
+async fn plan(State(api): State<Arc<Api>>, PlanId(id): PlanId) -> Response {
     let live = api.clone();
     let asked = id.clone();
     let result = tokio::task::spawn_blocking(move || live.live.plan(&asked)).await;
@@ -247,7 +299,7 @@ async fn plan(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
 }
 
 async fn scoreboard(State(api): State<Arc<Api>>) -> Response {
-    let ctx = api.root_context();
+    let ctx = api.context();
     let result = settle(
         &ctx,
         stats::run(
@@ -296,12 +348,13 @@ struct ApplyBody {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EmptyBody {}
+struct Nothing {}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RetryBody {
-    order: String,
+    /// None: the plan itself, when it waits because its own checks fail.
+    order: Option<String>,
     context: Option<String>,
     role: Option<String>,
     #[serde(default)]
@@ -316,25 +369,14 @@ struct DropBody {
 
 async fn job_answer(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    JobId(job): JobId,
+    Fields(body): Fields<AnswerBody>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
-    let body: AnswerBody = match parse(&body) {
-        Ok(body) => body,
-        Err(res) => return res,
+    let args = jobs::AnswerArgs {
+        job,
+        answer: body.answer,
     };
-    run_move(api, move |ctx| async move {
-        let args = jobs::AnswerArgs {
-            job: id,
-            answer: body.answer,
-        };
+    run_move(api, async move |ctx| {
         settle(&ctx, jobs::answer(&ctx, args)).await
     })
     .await
@@ -342,28 +384,17 @@ async fn job_answer(
 
 async fn job_apply(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    JobId(job): JobId,
+    Fields(body): Fields<ApplyBody>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
-    let body: ApplyBody = match parse(&body) {
-        Ok(body) => body,
-        Err(res) => return res,
+    let args = jobs::ApplyArgs {
+        jobs: vec![job],
+        checks: Vec::new(),
+        squash: body.mode == Mode::Squash,
+        patch: body.mode == Mode::Patch,
+        force: body.force,
     };
-    run_move(api, move |ctx| async move {
-        let args = jobs::ApplyArgs {
-            jobs: vec![id],
-            checks: Vec::new(),
-            squash: body.mode == Mode::Squash,
-            patch: body.mode == Mode::Patch,
-            force: body.force,
-        };
+    run_move(api, async move |ctx| {
         settle(&ctx, jobs::apply(&ctx, args)).await
     })
     .await
@@ -371,21 +402,11 @@ async fn job_apply(
 
 async fn job_discard(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    JobId(job): JobId,
+    Fields(Nothing {}): Fields<Nothing>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
-    if let Err(res) = parse::<EmptyBody>(&body) {
-        return res;
-    }
-    run_move(api, move |ctx| async move {
-        let args = jobs::DiscardArgs { jobs: vec![id] };
+    let args = jobs::DiscardArgs { jobs: vec![job] };
+    run_move(api, async move |ctx| {
         settle(&ctx, jobs::discard(&ctx, args)).await
     })
     .await
@@ -393,21 +414,11 @@ async fn job_discard(
 
 async fn job_cancel(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    JobId(job): JobId,
+    Fields(Nothing {}): Fields<Nothing>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_job_id(&id) {
-        return no_job(&id);
-    }
-    if let Err(res) = parse::<EmptyBody>(&body) {
-        return res;
-    }
-    run_move(api, move |ctx| async move {
-        let args = jobs::JobArg { job: id };
+    let args = jobs::JobArg { job };
+    run_move(api, async move |ctx| {
         settle(&ctx, jobs::cancel(&ctx, args)).await
     })
     .await
@@ -415,30 +426,20 @@ async fn job_cancel(
 
 async fn plan_retry(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    PlanId(plan): PlanId,
+    Fields(body): Fields<RetryBody>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
-    let body: RetryBody = match parse(&body) {
-        Ok(body) => body,
-        Err(res) => return res,
+    let args = plan::RetryArgs {
+        plan,
+        order: body.order,
+        role: body.role,
+        context: body.context,
+        needs: Vec::new(),
+        same_job: body.same_job,
+        // A check is a command: the page can't bring one.
+        plan_checks: Vec::new(),
     };
-    run_move(api, move |ctx| async move {
-        let args = plan::RetryArgs {
-            plan: id,
-            order: Some(body.order),
-            role: body.role,
-            context: body.context,
-            needs: Vec::new(),
-            same_job: body.same_job,
-            plan_checks: Vec::new(),
-        };
+    run_move(api, async move |ctx| {
         settle(&ctx, plan::retry(&ctx, args)).await
     })
     .await
@@ -446,25 +447,14 @@ async fn plan_retry(
 
 async fn plan_drop(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    PlanId(plan): PlanId,
+    Fields(body): Fields<DropBody>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
-    let body: DropBody = match parse(&body) {
-        Ok(body) => body,
-        Err(res) => return res,
+    let args = plan::OrderArg {
+        plan,
+        order: body.order,
     };
-    run_move(api, move |ctx| async move {
-        let args = plan::OrderArg {
-            plan: id,
-            order: body.order,
-        };
+    run_move(api, async move |ctx| {
         settle(&ctx, plan::drop_order(&ctx, args)).await
     })
     .await
@@ -472,27 +462,16 @@ async fn plan_drop(
 
 async fn plan_apply(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    PlanId(plan): PlanId,
+    Fields(body): Fields<ApplyBody>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
-    let body: ApplyBody = match parse(&body) {
-        Ok(body) => body,
-        Err(res) => return res,
+    let args = plan::PlanApplyArgs {
+        plan,
+        squash: body.mode == Mode::Squash,
+        patch: body.mode == Mode::Patch,
+        force: body.force,
     };
-    run_move(api, move |ctx| async move {
-        let args = plan::PlanApplyArgs {
-            plan: id,
-            squash: body.mode == Mode::Squash,
-            patch: body.mode == Mode::Patch,
-            force: body.force,
-        };
+    run_move(api, async move |ctx| {
         settle(&ctx, plan::apply(&ctx, args)).await
     })
     .await
@@ -500,21 +479,11 @@ async fn plan_apply(
 
 async fn plan_discard(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    PlanId(plan): PlanId,
+    Fields(Nothing {}): Fields<Nothing>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
-    if let Err(res) = parse::<EmptyBody>(&body) {
-        return res;
-    }
-    run_move(api, move |ctx| async move {
-        let args = plan::PlanIdArg { plan: id };
+    let args = plan::PlanIdArg { plan };
+    run_move(api, async move |ctx| {
         settle(&ctx, plan::discard(&ctx, args)).await
     })
     .await
@@ -522,21 +491,11 @@ async fn plan_discard(
 
 async fn plan_cancel(
     State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Bytes,
+    PlanId(plan): PlanId,
+    Fields(Nothing {}): Fields<Nothing>,
 ) -> Response {
-    if let Some(res) = check_json(&headers) {
-        return res;
-    }
-    if !is_plan_id(&id) {
-        return no_plan(&id);
-    }
-    if let Err(res) = parse::<EmptyBody>(&body) {
-        return res;
-    }
-    run_move(api, move |ctx| async move {
-        let args = plan::PlanIdArg { plan: id };
+    let args = plan::PlanIdArg { plan };
+    run_move(api, async move |ctx| {
         settle(&ctx, plan::cancel(&ctx, args)).await
     })
     .await
@@ -579,33 +538,6 @@ fn refused(result: CommandResult) -> Response {
         .error
         .unwrap_or_else(|| "the command failed".to_string());
     error(StatusCode::CONFLICT, &message)
-}
-
-/// A POST takes a JSON body: no `Content-Type: application/json` is a 415.
-fn check_json(headers: &HeaderMap) -> Option<Response> {
-    let ok = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .map(str::trim)
-        .is_some_and(|kind| kind.eq_ignore_ascii_case("application/json"));
-    (!ok).then(|| {
-        error(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "this route takes a JSON body: send Content-Type: application/json",
-        )
-    })
-}
-
-/// The body, as the route's fields; anything else is a 400 saying what didn't fit.
-#[allow(clippy::result_large_err)]
-fn parse<T: DeserializeOwned>(body: &Bytes) -> Result<T, Response> {
-    serde_json::from_slice(body).map_err(|err| {
-        error(
-            StatusCode::BAD_REQUEST,
-            &format!("the body doesn't fit this route: {err}"),
-        )
-    })
 }
 
 fn no_job(id: &str) -> Response {

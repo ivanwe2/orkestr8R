@@ -5,17 +5,8 @@ type Item =
   | { kind: "job"; id: string; label: string }
   | { kind: "plan"; id: string; label: string };
 
-export function NeedsYou({
-  jobs,
-  plans,
-  onOpenJob,
-  onOpenPlan,
-}: {
-  jobs: JobRow[];
-  plans: PlanRow[];
-  onOpenJob: (id: string) => void;
-  onOpenPlan: (id: string) => void;
-}) {
+/** Everything that waits for you, the most urgent first. */
+export function itemsFor(jobs: JobRow[], plans: PlanRow[]): Item[] {
   const items: Item[] = [];
 
   for (const job of jobs) {
@@ -45,6 +36,21 @@ export function NeedsYou({
     }
   }
 
+  return items;
+}
+
+export function NeedsYou({
+  jobs,
+  plans,
+  onOpenJob,
+  onOpenPlan,
+}: {
+  jobs: JobRow[];
+  plans: PlanRow[];
+  onOpenJob: (id: string) => void;
+  onOpenPlan: (id: string) => void;
+}) {
+  const items = itemsFor(jobs, plans);
   if (items.length === 0) return null;
 
   const shown = items.slice(0, 6);
@@ -63,7 +69,7 @@ export function NeedsYou({
               className="needs-you-item"
               onClick={() => (item.kind === "job" ? onOpenJob(item.id) : onOpenPlan(item.id))}
             >
-              {item.label}
+              <span className="needs-you-label">{item.label}</span>
             </button>
           </li>
         ))}

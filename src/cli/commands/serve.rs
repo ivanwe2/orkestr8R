@@ -1,6 +1,8 @@
 //! `ork serve`: the war room, a web page on this repo's jobs and plans, on this machine only
 //! (docs/plan-v0.8.md). For people: no `--json`.
 
+use std::sync::Arc;
+
 use anyhow::{Context, bail};
 use clap::Args;
 
@@ -34,7 +36,8 @@ pub async fn run(ctx: &CliContext, args: ServeArgs) -> anyhow::Result<CommandRes
         &loaded.config,
     )
     .await?;
-    let server = Server::bind(args.port, Api::routes(std::sync::Arc::new(api))).await?;
+    let api = Arc::new(api);
+    let server = Server::bind(args.port, Api::routes(api.clone())).await?;
     let repo = root
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -46,5 +49,6 @@ pub async fn run(ctx: &CliContext, args: ServeArgs) -> anyhow::Result<CommandRes
     ));
     ctx.say("Ctrl+C stops it");
     server.run(ctx.cancel.clone()).await?;
+    api.settled().await;
     Ok(CommandResult::ok())
 }

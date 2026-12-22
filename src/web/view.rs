@@ -1,7 +1,7 @@
 //! What the page shows, as the types in `web/src/types.ts`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -35,12 +35,19 @@ impl Live {
         }
     }
 
-    pub fn state(&self, now: DateTime<Utc>, branch: Option<String>) -> anyhow::Result<State> {
-        let mut app = self.app.lock().unwrap();
+    /// The jobs as they are now. (A panic while someone else held the lock changes nothing: every
+    /// refresh reads what's new again.)
+    fn fresh(&self, now: DateTime<Utc>) -> anyhow::Result<MutexGuard<'_, App>> {
+        let mut app = self.app.lock().unwrap_or_else(PoisonError::into_inner);
         app.refresh(now);
         if let Some(error) = &app.load_error {
             anyhow::bail!("{error}");
         }
+        Ok(app)
+    }
+
+    pub fn state(&self, now: DateTime<Utc>, branch: Option<String>) -> anyhow::Result<State> {
+        let app = self.fresh(now)?;
         let jobs = app.jobs.iter().map(|job| job_row(&app, job, now)).collect();
         let plans = app
             .plans
@@ -67,11 +74,7 @@ impl Live {
         if !is_job_id(id) {
             return Ok(None);
         }
-        let mut app = self.app.lock().unwrap();
-        app.refresh(now);
-        if let Some(error) = &app.load_error {
-            anyhow::bail!("{error}");
-        }
+        let app = self.fresh(now)?;
         let Some(job) = app.jobs.iter().find(|job| job.state.id == id) else {
             return Ok(None);
         };

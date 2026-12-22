@@ -1,2 +1,4 @@
 # LF everywhere, on every OS (shell scripts break with CRLF; tests expect LF fixtures)
 * text=auto eol=lf
+# Built from web/ (npm run build --prefix web).
+assets/web/** linguist-generated=true

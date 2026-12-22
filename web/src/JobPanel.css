@@ -26,13 +26,17 @@
 
 .job-panel-title {
   font-family: var(--mono);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: 0;
   text-transform: none;
   color: var(--text);
   margin-bottom: 10px;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 .job-panel-meta {
@@ -151,7 +155,7 @@
 
 .job-panel-summary p,
 .job-panel-questions li,
-.job-panel-goal-rest-text {
+.job-panel-goal-text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -247,7 +251,7 @@
   color: var(--bad);
 }
 
-.job-panel-goal-rest summary {
+.job-panel-goal summary {
   cursor: pointer;
   min-height: 40px;
   display: flex;

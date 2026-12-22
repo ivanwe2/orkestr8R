@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::jobs::passing_job;
+use crate::plans::{held_plan, order, plan_workspace, wait_done, writes};
 use crate::support::temp_repo::git;
 use crate::support::workspace::Workspace;
 
@@ -197,12 +198,12 @@ async fn unknown_ids_are_404() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 
-    // A well-shaped id no job or plan has: the command's own refusal, 409 with its words.
+    // Nor does a well-shaped one that no job or plan has.
     let (status, body) = running
         .post_json("/api/plans/p-aaaa/cancel", json!({}))
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("p-aaaa"), "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"], "no plan p-aaaa");
 
     running.stop().await;
 }
@@ -350,6 +351,63 @@ async fn apply_with_squash_lands_the_change_on_the_branch() {
         JobStore::new(&ws.repo).load(&job).unwrap().status,
         JobStatus::Applied
     );
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_plan_is_retried_finished_and_applied_from_the_page() {
+    // f's first job writes the wrong thing; its second, the right one.
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n").then(writes("src/f.txt", "FFF\n")),
+        writes("src/g.txt", "GGG\n"),
+    ])
+    .await;
+    let plan = json!({ "orders": [
+        order("f", "grunt", "src/f.txt", "FFF", &[]),
+        order("g", "b", "src/g.txt", "GGG", &["f"]),
+    ]});
+    let id = held_plan(&ws, plan).await;
+    let running = Running::start(&ws).await;
+
+    let (status, detail) = running.get(&format!("/api/plans/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["plan"]["status"], "waiting");
+    assert_eq!(detail["orders"][0]["status"], "held");
+    assert_eq!(detail["orders"][1]["needs"], json!(["f"]));
+
+    // The plan as a whole doesn't wait, an order does: the command says which.
+    let retry = format!("/api/plans/{id}/retry");
+    let (status, body) = running.post_json(&retry, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("held: f"),
+        "{body}"
+    );
+    // A check is a command: the page can't bring one.
+    let (status, body) = running
+        .post_json(&retry, json!({ "order": "f", "plan_checks": ["git push"] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = running
+        .post_json(&retry, json!({ "order": "f", "context": "Write FFF" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    wait_done(&ws, &id).await;
+
+    let (status, body) = running
+        .post_json(
+            &format!("/api/plans/{id}/apply"),
+            json!({ "mode": "squash", "force": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/g.txt")).unwrap(),
+        "GGG\n"
+    );
+    let (_, state) = running.get("/api/state").await;
+    assert_eq!(state["plans"][0]["status"], "applied");
     running.stop().await;
 }
 

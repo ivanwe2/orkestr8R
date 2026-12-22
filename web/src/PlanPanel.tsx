@@ -41,6 +41,10 @@ export function PlanPanel({
   const { plan } = detail;
   const [mode, setMode] = useState<ApplyMode>("merge");
   const live = LIVE.includes(plan.status);
+  // Its own checks fail before any merge: no order is held, the plan waits as a whole.
+  const waitsForItself =
+    plan.status === "waiting" &&
+    !detail.orders.some((o) => o.status === "held" || o.status === "waiting");
 
   const picked = selected !== null ? (detail.orders.find((o) => o.id === selected) ?? null) : null;
   const shown =
@@ -89,6 +93,9 @@ export function PlanPanel({
               onAct={() => onAct({ do: "apply", mode, force: false })}
             />
           </div>
+        )}
+        {waitsForItself && (
+          <ActButton label="Try again" tone="primary" onAct={() => onAct({ do: "retry" })} />
         )}
         {live && (
           <ActButton

@@ -32,8 +32,14 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.needs-you-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .needs-you-item:hover {

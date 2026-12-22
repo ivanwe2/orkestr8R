@@ -94,12 +94,14 @@ export function JobList({
                   <Pill status={job.status} />
                   <span className="job-list-id">{job.order ?? job.id}</span>
                   <span className="job-list-goal">{job.goal}</span>
-                  <span className="job-list-meta">{meta.join(" · ")}</span>
-                  {job.note !== null && (
-                    <span className={`job-list-note${noteAccent ? " job-list-note-accent" : ""}`}>
-                      {job.note}
-                    </span>
-                  )}
+                  <span className="job-list-sub">
+                    <span className="job-list-meta">{meta.join(" · ")}</span>
+                    {job.note !== null && !(job.status === "applied" && job.note === "merged") && (
+                      <span className={`job-list-note${noteAccent ? " job-list-note-accent" : ""}`}>
+                        {job.note}
+                      </span>
+                    )}
+                  </span>
                 </button>
               </li>
             </Fragment>

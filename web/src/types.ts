@@ -209,7 +209,8 @@ export type JobAction =
 
 /** POST /api/plans/{id}/{do}, with the other fields as the body. */
 export type PlanAction =
-  | { do: "retry"; order: string; context?: string; role?: string; same_job?: boolean }
+  /** Without an order: the plan itself, when it waits because its own checks fail. */
+  | { do: "retry"; order?: string; context?: string; role?: string; same_job?: boolean }
   | { do: "drop"; order: string }
   | { do: "apply"; mode: ApplyMode; force: boolean }
   | { do: "discard" }

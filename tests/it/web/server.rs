@@ -97,6 +97,7 @@ async fn the_page_is_served_to_anyone_with_its_content_types() {
         ("/index.html", "text/html"),
         ("/app.js", "text/javascript"),
         ("/app.css", "text/css"),
+        ("/icon.svg", "image/svg+xml"),
     ] {
         let response = running.get(path, None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -155,6 +156,22 @@ async fn the_api_wants_the_bearer_token() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body: serde_json::Value = response.json().await.unwrap();
     assert_eq!(body["error"], "no such route");
+
+    // Nor is there a way around the check by writing the path another way.
+    for path in [
+        "/api",
+        "/api/",
+        "/%61pi/x",
+        "//api/x",
+        "/api//x",
+        "/x/../api/x",
+        "/API/x",
+        "/api/%78",
+    ] {
+        let response = running.get(path, None).await;
+        assert!(!response.status().is_success(), "{path}");
+        assert_ne!(response.text().await.unwrap(), "fine", "{path}");
+    }
 
     // Outside /api, anything else is a plain-text 404 that needs no token.
     let response = running.get("/nope", None).await;

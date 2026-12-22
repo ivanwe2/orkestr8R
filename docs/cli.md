@@ -76,8 +76,8 @@ ork skill install AGENT… [--repo]          install the skill for the agents yo
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
-ork serve [--port N]                       the war room: a web page on this repo's jobs and plans (127.0.0.1 only, default
-                                           port 6757); prints a link with a fresh token, the API wants it
+ork serve [--port N]                       the war room, for people: a web page on this repo's jobs and plans, on this machine
+                                           only (port 6757); it prints the link, with a new key in it at each start
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
@@ -226,7 +226,7 @@ if one changed it, ork puts it back before committing or removing the worktree, 
 `run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to
 the root. `--scope` globs and an order file's `paths` are always relative to the root.
 
-`ork tui` is the one command without `--json` (it refuses it): it's for people, and needs a terminal
+`ork tui` takes no `--json` (it refuses it, as `ork serve` does): it's for people, and needs a terminal
 (stdin and stdout). `ork` alone opens it too. It reads the same job files as `ork jobs` and
 `ork status`, and its actions run the same commands as typed:
 
@@ -249,6 +249,21 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 - the first time, when no agent has the skill, it asks which agents you use and runs
   `ork skill install` for the ones you pick (`/skill` asks again).
 
+**`ork serve`: the war room (v0.8).** A web page with what `ork tui` shows, for a browser: what needs you,
+the jobs, a plan as a graph, the models' live speed, tokens and cost. Its buttons run the same commands
+as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a plan's `retry`, `drop`,
+`apply`, `discard` and `cancel`. It starts no new work and takes no command to run (no `add`, no
+`--plan-check`).
+
+- It serves the repo you start it in, until Ctrl+C. Jobs and plans don't need it: it can stop and start
+  while they run.
+- It listens on 127.0.0.1 only. **From your phone:** `tailscale serve 6757` on this machine, then open the
+  printed link with the address Tailscale gives you in place of `http://127.0.0.1:6757`.
+- **The link is a key**: whoever has it can put a job's work on your branch. It's new at every start, so
+  an old link says so and shows nothing. The page keeps it for its tab only and takes it out of the
+  address bar.
+- What it serves, and who gets in: docs/plan-v0.8.md.
+
 ### Planned
 
 ```
@@ -268,8 +283,8 @@ ork models --server NAME --url URL [--key-env VAR] [--remove]
 
 ## `--json`
 
-Every command but `ork tui` and `ork serve` takes `--json`. Messages for people go to stderr. stdout carries one JSON object per
-line, and the last line is always `result`.
+Every command but `ork tui` and `ork serve` takes `--json`. Messages for people go to stderr. stdout
+carries one JSON object per line, and the last line is always `result`.
 
 Every event has `event` first and then `ts`, when it happened (RFC 3339, UTC, milliseconds); the
 examples below leave `ts` out after the first two.
