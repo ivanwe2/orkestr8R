@@ -45,6 +45,7 @@ use crate::plans::{
     PlanWidth, Request, scopes_may_overlap, wants_verifier, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
+use crate::secrets::Secrets;
 use crate::text;
 use crate::work::AbortOnDrop;
 
@@ -182,6 +183,7 @@ pub async fn run(
     let _beating = heartbeat(plans.clone(), id.to_string());
     let paths = plans.paths(id);
     let git = Git::new(ProcessRunner::new(env.clone()));
+    let secrets = secrets_of(config)?;
     let mut queue =
         MergeQueue::open(&git, root, &state.branch, &state.base_sha, &paths.merge).await?;
 
@@ -371,7 +373,8 @@ pub async fn run(
                             };
                             let tip = queue.tip().await?;
                             broke_merge(
-                                root, &git, &plan, &mut state, &order_id, &job, &tip, broke, events,
+                                root, &git, &secrets, &plan, &mut state, &order_id, &job, &tip,
+                                broke, events,
                             )
                             .await;
                             plans.save(&mut state)?;
@@ -438,7 +441,8 @@ pub async fn run(
                         test: None,
                     };
                     broke_merge(
-                        root, &git, &plan, &mut state, &order_id, &job, &before, broke, events,
+                        root, &git, &secrets, &plan, &mut state, &order_id, &job, &before, broke,
+                        events,
                     )
                     .await;
                     (false, None, Vec::new())
@@ -466,7 +470,8 @@ pub async fn run(
                             test: None,
                         };
                         broke_merge(
-                            root, &git, &plan, &mut state, &order_id, &job, &before, broke, events,
+                            root, &git, &secrets, &plan, &mut state, &order_id, &job, &before,
+                            broke, events,
                         )
                         .await;
                     }
@@ -774,6 +779,11 @@ fn apply_requests(
     Ok(true)
 }
 
+/// The files no model gets to see, by the user's and the repo's config.
+fn secrets_of(config: &OrkConfig) -> anyhow::Result<Secrets> {
+    Secrets::new(&config.secrets.deny, &config.secrets.allow)
+}
+
 /// What stopped a passed job from landing.
 struct Broke<'a> {
     /// `conflict`, `plan_checks` or `verifier`.
@@ -790,6 +800,7 @@ struct Broke<'a> {
 async fn broke_merge(
     root: &Path,
     git: &Git,
+    secrets: &Secrets,
     plan: &Plan,
     state: &mut PlanState,
     order_id: &str,
@@ -800,7 +811,7 @@ async fn broke_merge(
 ) {
     let recovered = state.order(order_id).map_or(0, |o| o.recovered);
     if recovered < plan.recover {
-        match recovery(root, git, plan, state, job, tip, &broke).await {
+        match recovery(root, git, secrets, plan, state, job, tip, &broke).await {
             Ok(context) => {
                 if let Some(o) = state.order_mut(order_id) {
                     o.status = OrderStatus::Pending;
@@ -822,9 +833,11 @@ async fn broke_merge(
 
 /// What the next job is told (src/recover.rs): what broke, the change `job` made, and what's on the
 /// branch now that wasn't when it started.
+#[allow(clippy::too_many_arguments)]
 async fn recovery(
     root: &Path,
     git: &Git,
+    secrets: &Secrets,
     plan: &Plan,
     state: &PlanState,
     job: &crate::jobs::JobState,
@@ -835,7 +848,7 @@ async fn recovery(
     // Where the two parted: the whole change, also when an escalation's rungs built on each other.
     let forked = git.run(root, &["merge-base", tip, &branch]).await?;
     let forked = forked.trim();
-    let diff = git.patch(root, forked, &branch).await?;
+    let diff = git.diff_for_model(root, forked, &branch, secrets).await?;
     let since = git
         .run(root, &["rev-list", &format!("{forked}..{tip}")])
         .await?;
@@ -854,7 +867,8 @@ async fn recovery(
     let test = match broke.test {
         Some(verifier) => {
             let branch = format!("refs/heads/{}", verifier.branch);
-            Some(git.patch(root, &verifier.base_sha, &branch).await?)
+            let base = &verifier.base_sha;
+            Some(git.diff_for_model(root, base, &branch, secrets).await?)
         }
         None => None,
     };
@@ -922,7 +936,10 @@ async fn start_verifier(
         .await?
         .trim()
         .to_string();
-    let diff = git.patch(root, &job.base_sha, &tip).await?;
+    let secrets = secrets_of(config)?;
+    let diff = git
+        .diff_for_model(root, &job.base_sha, &tip, &secrets)
+        .await?;
     let role = crate::verify::pick_role(config, env, role, job, root).await;
     let start = Start {
         order_id,

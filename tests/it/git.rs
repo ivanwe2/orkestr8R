@@ -566,6 +566,29 @@ async fn in_job_refuses_a_folder_that_isnt_a_worktree_of_the_repo() {
     assert!(err.contains("isn't one of the worktrees"), "{err}");
 }
 
+/// A diff that goes to another model leaves out what its tools would refuse it, and says so.
+#[tokio::test]
+async fn a_diff_for_a_model_has_no_secret_files_in_it() {
+    let (repo, git, base, worktree) = repo_with_worktree("ab23").await;
+    std::fs::create_dir_all(worktree.join("web[1]")).unwrap();
+    std::fs::write(worktree.join("src/calc.rs"), "pub fn two() {}\n").unwrap();
+    std::fs::write(worktree.join("web[1]/.env"), "TOKEN=hunter2\n").unwrap();
+    git.commit_all(&worktree, "job", &[]).await.unwrap();
+    let secrets = orkestr8r::secrets::Secrets::built_in();
+
+    let diff = git
+        .diff_for_model(&repo.path, &base, "ork/ab23", &secrets)
+        .await
+        .unwrap();
+
+    assert!(diff.contains("+pub fn two() {}"), "{diff}");
+    assert!(!diff.contains("hunter2"), "{diff}");
+    assert!(
+        diff.contains("left out, a secret file: web[1]/.env"),
+        "{diff}"
+    );
+}
+
 #[test]
 fn hook_files_are_the_ones_that_configure_hooks() {
     let changed: Vec<String> = [

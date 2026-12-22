@@ -53,7 +53,10 @@ pub async fn run(ctx: &CliContext, args: VerifyArgs) -> anyhow::Result<CommandRe
         .with_context(|| format!("job {id}'s branch {} is gone", state.branch))?
         .trim()
         .to_string();
-    let diff = git.patch(&root, &state.base_sha, &tip).await?;
+    let secrets = crate::secrets::Secrets::new(&config.secrets.deny, &config.secrets.allow)?;
+    let diff = git
+        .diff_for_model(&root, &state.base_sha, &tip, &secrets)
+        .await?;
     let role =
         crate::verify::pick_role(&config, &ctx.env, args.role.as_deref(), &state, &root).await;
     let verifier_order = crate::verify::verifier_order(&order, &diff, &role);

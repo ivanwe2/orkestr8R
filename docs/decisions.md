@@ -14,6 +14,8 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 - **A plan whose own check fails before any merge waits at once** (v0.7 T07), unless every order that can
   merge first runs that check itself: then fixing it is what they're for. Its running jobs go on, since
   `--same-job` can merge them later.
+- **A diff that ork shows another model leaves out secret files** (recovery and verifiers): its tools would
+  refuse it those files, and the next role may be in the cloud.
 - **One reply may be an eighth of the role's context** (8,192 to 32,768 tokens; it was 8,192 for every
   role). With three Muse agents thinking at once, one reply in every draft neared or passed 8,192.
 

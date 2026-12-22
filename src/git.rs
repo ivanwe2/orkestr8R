@@ -778,6 +778,36 @@ impl Git {
         .await
     }
 
+    /// `from..to` as a diff to show a model: without the files its tools would refuse it
+    /// (src/secrets.rs), which are named instead, and without binary contents.
+    pub async fn diff_for_model(
+        &self,
+        root: &Path,
+        from: &str,
+        to: &str,
+        secrets: &crate::secrets::Secrets,
+    ) -> anyhow::Result<String> {
+        let mut left_out = self.changed_paths(root, from, to).await?;
+        left_out.retain(|path| secrets.is_secret(path));
+        let mut args = vec!["diff", "--no-renames", "--end-of-options", from, to, "--"];
+        let excluded: Vec<String> = left_out
+            .iter()
+            .map(|path| format!(":(top,exclude,literal){path}"))
+            .collect();
+        if !excluded.is_empty() {
+            args.push(":(top)");
+            args.extend(excluded.iter().map(String::as_str));
+        }
+        let mut diff = self.run(root, &args).await?;
+        if !left_out.is_empty() {
+            diff.push_str(&format!(
+                "(left out, a secret file: {})\n",
+                left_out.join(", ")
+            ));
+        }
+        Ok(diff)
+    }
+
     /// Only the commits `base..tip`, each merged against its own parent, as one new commit on top
     /// of HEAD: for a job whose base isn't in your history (you rebased, or the job it built on
     /// was squashed), where `merge --squash` would merge from an older common base and bring that

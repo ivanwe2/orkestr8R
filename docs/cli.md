@@ -29,7 +29,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
 ork plan draft "GOAL" [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--out FILE | --detach]
                                            a model writes the plan (v0.7): a read-only job whose answer is a plan that validates
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
-ork plan run PLAN.json|- [--detach] · ork plan run --resume ID [--detach]
+ork plan run PLAN.json|- [--detach] [--recover N] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID · ork plan wait ID [--timeout S]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
@@ -416,6 +416,8 @@ A plan is an order file's shape plus `id` and `needs` per order, and checks for 
   `base`). Not a job id.
 - `verify`: `true`, or `{ "role": NAME }`: a verifier after every order passes. An order's own
   `verify` (the same values, or `false`) wins.
+- `recover`: 0 (the default) to 2: how many times each order may run again by itself after its merge
+  broke something ("Recovery", below). `ork plan run --recover N` sets it for one run.
 - `orders`: at least one. Each is an order (docs/cli.md) plus:
   - `id`: `[a-z0-9-]{1,32}`, unique in the plan;
   - `needs`: ids of orders that must be **merged** first.
@@ -430,6 +432,7 @@ their needs, each with what it needs and the orders it may overlap (write scopes
 never run side by side). A file in `paths` that isn't there yet is fine when an order it needs,
 directly or through others, may write it. It ends with how wide the plan is, `at most 3 side by
 side` (`result.data.width`): the most orders that would run at once if every job took the same time.
+When orders have a `max_cost`, it also says the most those can spend, recoveries and verifiers included.
 
 `ork plan run PLAN.json` checks the plan the same way, then runs it. It waits, like `ork run`, or
 with `--detach` it starts the plan's own process (`ork __plan ID`) and returns at once:
@@ -454,6 +457,13 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   `environment` (the plan check fails without this change too: the machine, or the check itself),
   `verifier`.
   Orders that don't need it go on.
+- **Recovery.** With `recover`, an order that would be held for `conflict`, `plan_checks` or `verifier`
+  runs again by itself first: a new job, from the branch as it is now, told what broke (the
+  conflicted files, the check and the end of its output, or the verifier's test), what the last
+  attempt changed (its diff, up to 400 lines, without secret files) and which orders were merged since that one started. Its
+  `order` events say `reason: "recover"`, and `recovered` counts it. Out of recoveries, the order is
+  held as above. Never for `environment`, nor for a job that failed by itself. An order's `max_cost` is
+  per job, so each recovery may spend it again.
 - **The end.** `done` (exit 0) when every order is merged: the branch is what lands, and the merge
   worktree is removed. `waiting` (exit 3) when the rest are held or need a held order. `error`
   (exit 1) when the plan itself failed or was cancelled. The result's `data.plan` is the state.

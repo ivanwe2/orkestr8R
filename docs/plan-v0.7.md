@@ -51,7 +51,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T05 The warm build cache · explain
 - [ ] T06 `ork doctor --parallel N`: what the local server can take
 - [x] T07 An environment problem isn't the order's fault; merge the same job again
-- [ ] T08 `recover`: a plan fixes a broken merge by itself, once · explain
+- [x] T08 `recover`: a plan fixes a broken merge by itself, once · explain
 - [ ] T09 Notifications: a plan that waits or ends calls you
 - [ ] T10 Dashboard, guide, skill, README, decisions
 - [ ] T11 Dogfood and release v0.7.0
@@ -436,8 +436,8 @@ refused for an order whose job failed; the conflict's message names the branch; 
 
 **Branch** `feat/plan-recover` · **Depends on** T07 · **Who** frontier
 
-**Files:** `src/plans.rs`, `src/scheduler.rs`, `src/cli/commands/plan.rs`, tests in `tests/it/plans.rs`,
-docs/cli.md.
+**Files:** a new `src/recover.rs`, `src/plans.rs`, `src/scheduler.rs`, `src/cli/commands/plan.rs`, tests
+in `tests/it/plans.rs`, docs/cli.md.
 
 **Details**
 - An order about to be held for `conflict`, `plan_checks` or `verifier`, with recoveries left, starts
@@ -446,7 +446,10 @@ docs/cli.md.
   - what it did before: its diff, cut at 400 lines;
   - what was merged since it started: each order's id and goal's first line.
 - Never for `environment`: a model can't fix the machine. Nor for a job that failed by itself.
-- `recovered` counts it. Out of recoveries, the order is held as in v0.6, with both jobs named.
+- `recovered` counts it. Out of recoveries, the order is held as in v0.6, with both jobs named
+  (`ork plan status`).
+- It's in the state (`pending`, `recovered`, and `recovery`: what the next job is told) in one write,
+  before the new job starts: a plan that stops there and is resumed starts that job, once.
 - The order's `max_cost` holds per job, so N recoveries can cost up to N more. `ork plan check` says
   the most a plan can cost when its orders have a `max_cost`.
 - **Explain:** why this is safe to do without the chief (the merge was undone, and the new job passes

@@ -1135,8 +1135,7 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
     assert_eq!(jobs.len(), 2);
     let again = events
         .iter()
-        .filter(|e| order_event("breaks", "running")(e))
-        .last()
+        .rfind(|e| order_event("breaks", "running")(e))
         .unwrap();
     assert_eq!(again["reason"], "recover");
     // What the second job is told: its own context, what broke, the last change, what else landed.
