@@ -274,7 +274,8 @@ docs/cli.md.
 **Details**
 - `plans::widest(plan) -> usize`: the most orders the scheduler would run at once if every job took
   the same time. Simulate it with `scheduler::ready`: start all that's ready, merge them all, repeat.
-- `ork plan check` says it: `at most 3 side by side`.
+- `ork plan check` says it: `about 3 side by side` (not "at most", as first built: when jobs take
+  different times, more can overlap; a plan it gave 8 ran 9).
 - When a plan ends, `width` (Contracts) from its jobs' start and end times, verifiers and every retry
   included. `ork plan status` adds a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at once ·
   3 or more for 52%`. A plan that goes on (a retry, `--resume`) is measured again when it next stops.
