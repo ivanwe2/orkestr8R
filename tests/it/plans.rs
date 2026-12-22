@@ -994,6 +994,20 @@ async fn a_plan_check_that_the_first_order_is_there_to_fix_doesnt_stop_it() {
     side_by_side["orders"][1]["needs"] = json!([]);
     let (code, events, _) = run_plan(&ws, side_by_side, &[]).await;
     assert_eq!(code, 3, "{:#}", events.last().unwrap());
+
+    // Nor is a plan done while its check fails, because nothing is left to do.
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for order in ["a", "b"] {
+        let (code, _, stderr) = ork(&ws, &["plan", "drop", &id, order]).await;
+        assert_eq!(code, 0, "{stderr}");
+    }
+    let (code, waited, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "90"]).await;
+    assert_eq!(code, 3, "{waited:#}");
+    let reason = waited["data"]["plan"]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("environment"), "{reason}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1298,6 +1312,11 @@ async fn a_verifier_that_finds_something_holds_the_order() {
     assert_eq!(a["reason"], "verifier");
     assert!(a["detail"].as_str().unwrap().contains("src/a.txt"), "{a:#}");
     assert_eq!(a["verifiers"].as_array().unwrap().len(), 1);
+    // The same job can't be merged past the verifier's test.
+    let (code, refused, _) = ork(&ws, &["plan", "retry", &id, "a", "--same-job"]).await;
+    assert_eq!(code, 1);
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("a verifier's test fails"), "{error}");
     // Nothing merged: the branch is where it started.
     let state = &result["data"]["plan"];
     let base = state["base_sha"].as_str().unwrap();

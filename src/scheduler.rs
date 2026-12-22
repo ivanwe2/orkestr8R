@@ -120,6 +120,11 @@ fn watch_cancel(plans: PlanStore, id: String, stop: CancellationToken) -> AbortO
     }))
 }
 
+/// Why the plan waits when one of its checks fails on its branch as it is.
+fn failing_before(check: &str) -> String {
+    format!("{ENVIRONMENT}: `{check}` fails on the plan's branch as it is, whatever the orders do")
+}
+
 /// Whether an order that may merge next doesn't have `check` among its own. The plan's check fails
 /// before anything is merged, so whichever order merges first has to make it pass; one that runs it
 /// itself is meant to, and is held to it by its own checks.
@@ -451,14 +456,9 @@ pub async fn run(
                     );
                     (false, None, checks)
                 }
-                // Stopped: the merge was undone, its job still counts (a resume merges it again).
-                Err(_) if stop.is_cancelled() => {
-                    if let Some(o) = state.order_mut(&order_id) {
-                        o.status = OrderStatus::Running;
-                        o.tip_before = None;
-                    }
-                    continue 'plan;
-                }
+                // Stopped mid-merge: it stays `merging`, with the tip before it, so a resume puts
+                // the branch back whatever state this left it in, and merges the job again.
+                Err(_) if stop.is_cancelled() => continue 'plan,
                 Err(err) => {
                     hold(&mut state, &order_id, "error", Some(format!("{err:#}")));
                     (false, None, Vec::new())
@@ -539,16 +539,16 @@ pub async fn run(
             state.start_checks = Some(run.results);
             plans.save(&mut state)?;
             if let Some(failure) = run.failure {
-                let what = format!(
-                    "`{}` fails on the plan's branch with no order's change in it",
-                    failure.cmd
-                );
                 if !known && nobody_fixes(&plan, &state, &failure.cmd) {
-                    break (PlanStatus::Waiting, Some(format!("{ENVIRONMENT}: {what}")));
+                    break (PlanStatus::Waiting, Some(failing_before(&failure.cmd)));
                 }
                 events.emit(&OrkEvent::Warning {
                     code: "plan_check_failing".into(),
-                    message: format!("{what}: the next order to merge has to make it pass"),
+                    message: format!(
+                        "`{}` fails on the plan's branch as it is: the next order to merge has to \
+                         make it pass",
+                        failure.cmd
+                    ),
                 });
             }
             continue;
@@ -560,6 +560,12 @@ pub async fn run(
             .iter()
             .all(|o| matches!(o.status, OrderStatus::Merged | OrderStatus::Dropped))
         {
+            // Dropping the order that was to fix it doesn't make a failing plan check pass: a plan
+            // is done only when its checks pass on what lands.
+            if let Some(failing) = state.failing_check() {
+                let reason = failing_before(&failing.cmd);
+                break (PlanStatus::Waiting, Some(reason));
+            }
             break (PlanStatus::Done, None);
         }
         if !state.orders.iter().any(|o| {

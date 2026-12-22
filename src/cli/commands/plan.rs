@@ -756,7 +756,10 @@ fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
             status.as_str()
         );
     }
-    if order.reason.as_deref() == Some("verifier") {
+    // By the verdict its report keeps, not by why the order is held now: a later attempt that never
+    // started may have changed that.
+    let verdict = jobs.load_report(&last)?.and_then(|r| r.verification);
+    if verdict.is_some_and(|v| v.found()) {
         bail!(
             "a verifier's test fails on order {}'s job {last}: leave out --same-job for a new one",
             order.id
