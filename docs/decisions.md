@@ -2,6 +2,13 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-23
+
+- **v0.7.0 is released** (Ivan): everything in docs/plan-v0.7.md. Its main test, one sentence in and one
+  checked branch out, gave the war room: 14 orders in 51 minutes, the full suite green. One of its three
+  marks was missed and the release says so: three or more agents ran for 22% of the time, not 50%
+  (docs/dogfood/v0.7.md).
+
 ## 2026-12-22
 
 - **ork's own notifications are an optional extra, not part of what v0.7 has to show** (Ivan: Claude Code

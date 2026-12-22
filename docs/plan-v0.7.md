@@ -54,7 +54,7 @@ The same rules as docs/plan-v0.6.md:
 - [x] T08 `recover`: a plan fixes a broken merge by itself, once · explain
 - [x] T09 Notifications: a plan that waits or ends calls you
 - [x] T10 Dashboard, guide, skill, README, decisions
-- [ ] T11 Dogfood and release v0.7.0
+- [x] T11 Dogfood and release v0.7.0
 
 ```mermaid
 flowchart LR
