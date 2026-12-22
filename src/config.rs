@@ -31,6 +31,8 @@ pub struct OrkConfig {
     /// Where the model's commands and the checks run (v0.5): as you, natively sandboxed, or in a
     /// container.
     pub sandbox: SandboxConfig,
+    /// Where a plan that waits or ends calls you (v0.7): only from your user file.
+    pub notify: NotifyConfig,
 }
 
 /// How the sandbox runs a job's commands (`sandbox.mode`).
@@ -109,6 +111,32 @@ impl Default for RoutingConfig {
             pool: vec![],
             min_jobs: 10,
             min_pass_rate: 0.5,
+        }
+    }
+}
+
+/// Notifications (v0.7): one ntfy-style POST to `url` when a plan waits or ends. Only from your
+/// user file: a repo can't choose where your messages go. `key_env` names the variable holding the
+/// bearer token; `on` lists the kinds to send (`waiting`, `done`, `error`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifyConfig {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    pub on: Vec<String>,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            key_env: None,
+            on: vec![
+                "waiting".to_string(),
+                "done".to_string(),
+                "error".to_string(),
+            ],
         }
     }
 }
@@ -429,6 +457,15 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
             ));
         }
     }
+    // Notifications decide where your messages go: only your own files set them.
+    if config.notify != trusted.notify {
+        config.notify = trusted.notify.clone();
+        warnings.push(
+            "notify: the repo's ork.json can't set it (it decides where your messages go); put \
+             it in your user file"
+                .to_string(),
+        );
+    }
     // Exceptions to the secret files loosen a guard: only your own files make them.
     if config.secrets.allow != trusted.secrets.allow {
         config.secrets.allow = trusted.secrets.allow.clone();
@@ -445,6 +482,8 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
 pub fn warning_code(warning: &str) -> &'static str {
     if warning.starts_with("unknown key ") {
         "unknown_key"
+    } else if warning.starts_with("notify") {
+        "notify_ignored"
     } else if warning.starts_with("secrets.allow") {
         "allow_ignored"
     } else if warning.starts_with("routing.pool") {
@@ -692,6 +731,21 @@ impl OrkConfig {
                 problems.push(format!(
                     "servers.{name}.url: \"{}\" is not an http:// or https:// URL",
                     server.url
+                ));
+            }
+        }
+        // Said here rather than when the first message fails, at night. Never with the URL: on ntfy,
+        // whoever knows the topic reads your messages.
+        if !self.notify.url.is_empty() && !crate::notify::url_ok(&self.notify.url) {
+            problems.push(
+                "notify.url: it takes https://, or http:// to a machine of your own network"
+                    .to_string(),
+            );
+        }
+        for entry in &self.notify.on {
+            if !matches!(entry.as_str(), "waiting" | "done" | "error") {
+                problems.push(format!(
+                    "notify.on: \"{entry}\" isn't waiting, done or error"
                 ));
             }
         }

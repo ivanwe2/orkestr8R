@@ -10,6 +10,7 @@ use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::config::{self, LoadedConfig, RoleConfig};
 use crate::model::{ChatRequest, ModelClient, ToolSchema, WireMessage};
+use crate::notify::NotifyKind;
 use crate::process;
 use crate::stats::Place;
 
@@ -56,6 +57,9 @@ pub struct DoctorArgs {
     /// and advise a `max_concurrent` (local servers only)
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
     pub parallel: Option<u32>,
+    /// Send one test notification to `notify.url` and report it as a `notify` check
+    #[arg(long)]
+    pub notify: bool,
 }
 
 pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandResult> {
@@ -126,6 +130,9 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
         checks.push(check_sandbox(ctx, &loaded.config));
     }
     checks.push(check_agents(ctx));
+    if args.notify {
+        checks.push(check_notify(ctx, &loaded).await);
+    }
 
     for check in &checks {
         let mark = if check.ok { "✓" } else { "✗" };
@@ -142,6 +149,43 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
     } else {
         CommandResult::error(format!("{failed} of {} checks failed", checks.len())).with_data(data)
     })
+}
+
+/// `ork doctor --notify`: one test message to `notify.url`, reported as a check. Sends nothing
+/// when the config failed to load or has no URL; a failed send fails only this check.
+async fn check_notify(ctx: &CliContext, loaded: &anyhow::Result<LoadedConfig>) -> Check {
+    let Ok(loaded) = loaded else {
+        return Check::fail(
+            "notify",
+            "skipped: no usable config",
+            "fix the config first",
+        );
+    };
+    if loaded.config.notify.url.is_empty() {
+        return Check::fail(
+            "notify",
+            "no notify.url in the config",
+            "put notify.url in your user file (a repo's ork.json can't set it)",
+        );
+    }
+    let ok = crate::notify::send(
+        &loaded.config,
+        &ctx.env,
+        NotifyKind::Done,
+        "ork test notification",
+        "ork doctor --notify: notifications are on",
+        &*ctx.events,
+    )
+    .await;
+    if ok {
+        Check::pass("notify", "test message sent")
+    } else {
+        Check::fail(
+            "notify",
+            "the test message couldn't be sent",
+            "check notify.url and the variable its key_env names",
+        )
+    }
 }
 
 /// The config check; returns the config when the server checks can use it.

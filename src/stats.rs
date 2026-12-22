@@ -333,7 +333,8 @@ impl JobStats {
             | OrkEvent::Verify { .. }
             | OrkEvent::Plan { .. }
             | OrkEvent::Order { .. }
-            | OrkEvent::Merge { .. } => {}
+            | OrkEvent::Merge { .. }
+            | OrkEvent::Notify { .. } => {}
         }
     }
 

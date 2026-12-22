@@ -24,6 +24,7 @@ mod jobs;
 mod mcp;
 mod merge;
 mod model;
+mod notify;
 mod openrouter;
 mod output;
 mod plans;
