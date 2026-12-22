@@ -393,7 +393,7 @@ impl App {
     }
 
     /// The plan a job belongs to: its own, or the first rung's when it climbed.
-    fn plan_of<'a>(&'a self, job: &'a JobView) -> Option<&'a str> {
+    pub fn plan_of<'a>(&'a self, job: &'a JobView) -> Option<&'a str> {
         let mut state = &job.state;
         for _ in 0..16 {
             if let Some(plan) = state.plan.as_deref() {

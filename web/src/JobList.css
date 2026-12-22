@@ -1,0 +1,144 @@
+.job-list {
+  min-width: 0;
+}
+
+.job-list-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.job-list-row,
+.job-list-plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.job-list-row:hover,
+.job-list-plan:hover {
+  background: var(--panel-2);
+  border-color: #3d4a33;
+}
+
+.job-list-row[aria-current="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.job-list-row-in-plan {
+  margin-left: 16px;
+  width: calc(100% - 16px);
+}
+
+.job-list-id {
+  flex: none;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.job-list-goal {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-list-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.job-list-note {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.job-list-note-accent {
+  color: var(--accent);
+}
+
+.job-list-plan {
+  background: var(--panel-2);
+  border-style: dashed;
+}
+
+.job-list-plan-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.job-list-plan-count {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.job-list-empty {
+  color: var(--muted);
+  padding: 12px 2px;
+}
+
+.job-list-show-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 14px;
+  background: var(--panel-2);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
+}
+
+.job-list-show-all:hover {
+  background: #2b3524;
+  border-color: #3d4a33;
+}
+
+@media (max-width: 480px) {
+  .job-list-row,
+  .job-list-plan {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .job-list-meta,
+  .job-list-note {
+    flex-basis: 100%;
+    order: 3;
+    white-space: normal;
+    overflow-x: auto;
+  }
+
+  .job-list-row-in-plan {
+    margin-left: 10px;
+    width: calc(100% - 10px);
+  }
+}
