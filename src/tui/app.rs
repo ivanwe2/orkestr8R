@@ -80,6 +80,8 @@ pub struct JobView {
     pub report: Option<ReportView>,
     /// A read-only order: its answer is the report; nothing to diff or apply.
     pub readonly: bool,
+    /// A draft order (`ork plan draft`): its answer is a plan.
+    pub draft: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -306,6 +308,7 @@ struct Cached {
     lines: Vec<String>,
     limits: (u32, u32),
     readonly: bool,
+    draft: bool,
     report: Option<ReportView>,
 }
 
@@ -448,6 +451,11 @@ impl App {
             OrderStatus::Merged => Some("merged".into()),
             _ => None,
         };
+        let recovered = (current && o.recovered > 0).then(|| format!("recovered {}x", o.recovered));
+        let note = match (note, recovered) {
+            (Some(note), Some(recovered)) => Some(format!("{note} · {recovered}")),
+            (note, recovered) => note.or(recovered),
+        };
         Some(InPlan {
             order: o.id.clone(),
             stuck: current && matches!(o.status, OrderStatus::Held | OrderStatus::Waiting),
@@ -500,6 +508,7 @@ impl App {
                 max_repairs: cached.limits.1,
                 report: cached.report.clone(),
                 readonly: cached.readonly,
+                draft: cached.draft,
                 state,
             });
         }
@@ -665,13 +674,17 @@ impl App {
                             order.max_repairs.unwrap_or(self.setup.max_repairs),
                         )
                     });
-            let readonly = order.is_some_and(|order| order.mode == OrderMode::Readonly);
+            let readonly = order
+                .as_ref()
+                .is_some_and(|order| order.mode == OrderMode::Readonly);
+            let draft = order.is_some_and(|order| order.draft);
             let cached = Cached {
                 events_len,
                 stats: JobStats::from_log(&text),
                 lines: human_lines(&text),
                 limits,
                 readonly,
+                draft,
                 report: None,
             };
             self.cache.insert(state.id.clone(), cached);

@@ -231,6 +231,22 @@ caught before they land; at the end you apply one branch.
   ] }
 ```
 
+### One goal in, one checked branch out (v0.7)
+
+- **A draft from one sentence.** `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the
+  code and write the plan to `.ork/drafts/<job>.json`. Read it against the code, edit the file,
+  then `ork plan check` and `ork plan run` it. Never run a draft unread.
+- **Warm starts.** `worktree.warm` (docker only) builds the repo's HEAD once, so every job starts
+  on that build cache instead of building cold.
+- **Several at once.** `ork doctor --role R --parallel N` measures what a local server can take
+  and advises a `max_concurrent`; `ork plan check` says how wide a plan is, and `ork plan status`
+  reports how wide it ran.
+- **Recovery.** `"recover": N` (0 to 2) retries an order that breaks the merge by itself, once or
+  twice, and tells it what broke. When the problem was the environment and not the change,
+  `ork plan retry --same-job` merges the job it already has.
+- **A call when it needs you.** With `notify` in your user config, a background plan or job that waits
+  for you or ends sends a message to your phone (ntfy). `ork doctor --notify` sends a test one.
+
 ## Quickstart
 
 You need git, an OpenAI-compatible server for your local model (llama-server, llama-swap, Ollama,

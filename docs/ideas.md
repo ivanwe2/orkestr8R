@@ -108,6 +108,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Let the job name the file, and let `ork plan retry` widen the scope and start from the last job's commit. | #203 |
 | **`ork ask` isn't routed**: with the box off it fails, and it's the tool the rules point agents to (the v0.4 dogfood) | Route it like an order of kind `investigate`, without a claim. | v0.5 T06 |
 | **Updating ork on Windows**: the installed `ork.exe` is locked while an agent's `ork mcp` runs (the v0.4 release) | `ork update`: download the release, rename the running file aside, move the new one in. | v0.5 T07 |
 | **A job's worktree `.git` file could redirect ork's own git calls** (found planning the sandbox) | Without a sandbox it's no escalation (the model's commands already run as you); with one, it's the way out. Take the paths from the job, run no hooks. | v0.5 T01 |

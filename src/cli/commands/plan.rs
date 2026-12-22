@@ -527,7 +527,7 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
         ),
     });
     if let Some(width) = &state.width {
-        ctx.say(&width_line(all, width));
+        ctx.say(&width_line(state, width));
     }
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
@@ -662,7 +662,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         }
     }
     if let Some(width) = &state.width {
-        ctx.say(&width_line(all, width));
+        ctx.say(&width_line(&state, width));
     }
     Ok(
         CommandResult::new(state.status.as_str(), state.status.exit_code())
@@ -672,9 +672,11 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
 
 /// How wide a plan ran, one line for people (`ork plan status`): `5 orders in 14.0 min · 31.2 min of
 /// work · 2.2 at once · 3 or more for 52%`.
-fn width_line(all: usize, width: &PlanWidth) -> String {
+fn width_line(state: &PlanState, width: &PlanWidth) -> String {
+    let ran = state.orders.iter().filter(|o| !o.jobs.is_empty()).count();
     format!(
-        "  {all} orders in {:.1} min · {:.1} min of work · {:.1} at once · 3 or more for {:.0}%",
+        "  {ran} order{} in {:.1} min · {:.1} min of work · {:.1} at once · 3 or more for {:.0}%",
+        if ran == 1 { "" } else { "s" },
         width.wall_s / 60.0,
         width.job_s / 60.0,
         width.average,
