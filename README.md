@@ -35,14 +35,13 @@
 </p>
 
 > [!NOTE]
-> **v0.6.0 is out (December 2026): plans and the merge queue.** Your agent sends several orders as
-> one plan. ork runs them side by side where their files don't overlap, merges each one with checks
-> after it, and hands back one branch. It stops and asks when something breaks. Also new: a grunt can
-> ask a question, another model can try to break a change before it lands, and `ork apply A B C`
-> lands loose jobs one by one. The dogfood found four bugs, all fixed
-> ([docs/dogfood/v0.6.md](docs/dogfood/v0.6.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases), or run `ork update`. Every idea is
-> in [docs/ideas.md](docs/ideas.md).
+> **v0.7.0 is out (December 2026): one goal in, one checked branch out.** `ork plan draft` turns a
+> sentence into a plan that your agent reads, edits and starts. Jobs start on a warm build of your
+> code, `ork doctor --parallel` measures how many agents your server can take, a plan can recover once
+> from a broken merge, and your phone says when it needs you. A good part of v0.7 was written by three
+> agents of a local 30B model, side by side ([docs/dogfood/v0.7.md](docs/dogfood/v0.7.md)). Downloads
+> for Linux and Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases), or
+> run `ork update`. Every idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
