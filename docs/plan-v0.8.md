@@ -1,0 +1,75 @@
+# Plan: v0.8, the war room
+
+Started 2026-12-22. Ivan: "open a web address on the home network and be able to see and control
+things", and "can't you use v0.8 as the test, do it entirely using ork?" So T01 is also v0.7's last test
+(docs/plan-v0.7.md, T11): his sentence goes in, one checked branch comes out.
+
+The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
+
+## Progress
+
+- [ ] T01 `ork serve` and the page, as one plan of ork's · explain
+- [ ] T02 The web checks in CI (Ivan's: `.github/workflows/`)
+- [ ] T03 README, the guide's section, a screenshot
+- [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
+
+## What it is
+
+`ork serve` prints a link. The page behind it shows this repo's work live and lets you act on it:
+
+- **What needs you**, on top: a job that asks, an order held, work that's ready to apply.
+- **Jobs**, a plan's together, as in `ork tui`: the turn-by-turn track, the context, the checks, the diff.
+- **A plan as a graph**: its orders, what needs what, how each stands.
+- **Models**, local or cloud: how fast they run right now, tokens, cost, how often they pass.
+- **Your moves**: answer, apply, discard, cancel; and a plan's retry, drop, apply, discard, cancel.
+
+**Done when:**
+1. A plan of five or more orders can be watched and landed from the phone, no terminal needed.
+2. The page's numbers are the ones `ork tui` and `ork stats` give.
+3. Without the token, nothing but the empty page is served.
+
+## Not in v0.8
+
+- Starting work from the page (a goal, a draft, an order), and moves that take a command (`add`,
+  `--plan-check`): whoever has the link could run programs on your machine.
+- Several repos on one page; the full transcript (`ork logs` has it); a light theme.
+- Notifications: Claude Code does that (docs/decisions.md, 2026-12-22).
+
+## How it's built
+
+- **A third thin adapter** (after the CLI and MCP) over the commands' own functions: `CliIo::capture`, a
+  `CliContext`, `settle`. The live numbers come from `tui::app::App`, which has no terminal in it and
+  re-reads only the logs that grew. No daemon: `ork serve` can stop and start while jobs run.
+- **The page** is React and TypeScript in `web/`, built into `assets/web/` (committed, so cargo needs no
+  Node) and carried in the binary. It asks once a second; there's no socket to lose when a phone sleeps.
+- **`web/src/types.ts` is the contract**, for both sides.
+
+| Route | Answers |
+|---|---|
+| `GET /`, `/app.js`, `/app.css` | the page: the same for everyone, no data in it, no token needed |
+| `GET /api/state` | `State` |
+| `GET /api/jobs/{id}` | `JobDetail` |
+| `GET /api/jobs/{id}/diff` | `Diff` |
+| `GET /api/plans/{id}` | `PlanDetail` |
+| `GET /api/scoreboard` | `Scoreboard` |
+| `POST /api/jobs/{id}/{answer,apply,discard,cancel}` | the command's `result` event (docs/cli.md) |
+| `POST /api/plans/{id}/{retry,drop,apply,discard,cancel}` | the same |
+
+An answer that isn't a 2xx is `{ "error": "…" }`: 401 without the token, 404 for an unknown job, plan or
+route, 400 for a body that doesn't fit, 409 when the command itself refused (its message).
+
+## Who gets in
+
+The page can put code on your branch, so:
+
+- **It listens on 127.0.0.1 only**, port 6757 or `--port N`. There's no option for another address. The
+  phone comes in through Tailscale (`tailscale serve 6757`), at home or away.
+- **A token**, 32 random bytes from the operating system, new at each start, in the link it prints. Every
+  `/api` route wants it in `Authorization: Bearer`, and compares it in constant time.
+- **It's in the link after a `#`**, which browsers never send: not in a log, a proxy or a `Referer`. The
+  page keeps it in `sessionStorage` and takes it out of the address bar.
+- **No cookie.** Cookies on localhost go to every port of it, and come along with requests from other
+  pages. A header that only our page can set needs no CSRF defence.
+- **No CORS headers**, so no other site's script can read an answer. A strict `Content-Security-Policy`
+  (own files only, no inline script, no framing), `nosniff`, `no-referrer`, `no-store` on `/api`.
+- Everything a model wrote is shown as text, never as HTML.
