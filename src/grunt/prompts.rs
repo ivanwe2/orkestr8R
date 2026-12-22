@@ -64,6 +64,7 @@ one JSON block:
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
 - `checks`: each is one command, run without a shell, and starts with one of: {commands}.
+  The plan's own `checks` pass on the code as it is now, and after every merge.
 - There are no other fields.
 
 A good order:

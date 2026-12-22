@@ -184,7 +184,8 @@ pub struct PlanActArgs {
     /// retry (a held order runs again), drop (an order and what needs it), add (a new order),
     /// cancel (the plan)
     pub action: PlanAction,
-    /// The order's id (retry, drop)
+    /// The order's id (retry, drop). A retry without it is for a plan whose own checks fail before
+    /// any merge: it carries on
     pub order: Option<String>,
     /// retry: run it on this role instead
     pub role: Option<String>,
@@ -193,6 +194,12 @@ pub struct PlanActArgs {
     /// retry: orders it needs merged first, too (one you added)
     #[serde(default)]
     pub needs: Vec<String>,
+    /// retry: merge the job it has, which passed, with no new one (what stopped the merge is fixed)
+    #[serde(default)]
+    pub same_job: bool,
+    /// retry: the plan's checks from now on, instead of the ones it has
+    #[serde(default)]
+    pub plan_checks: Vec<String>,
     /// add: the new order (an order's fields plus "id" and "needs")
     pub new_order: Option<Value>,
 }
@@ -420,8 +427,8 @@ impl OrkServer {
         tool_result(self.draft_plan(args).await)
     }
 
-    /// Your moves on a plan that waits: retry a held order (with context, a role, needs), drop an
-    /// order and what needs it, add an order (a fix), or cancel the plan.
+    /// Your moves on a plan that waits: retry a held order (with context, a role, needs; or merge the
+    /// same job again), drop an order and what needs it, add an order (a fix), or cancel the plan.
     #[tool]
     async fn ork_plan_act(&self, Parameters(args): Parameters<PlanActArgs>) -> CallToolResult {
         let order = args.order.clone().unwrap_or_default();
@@ -431,17 +438,16 @@ impl OrkServer {
         let result = settle(&ctx, async {
             match args.action {
                 PlanAction::Retry => {
-                    if order.is_empty() {
-                        return Err(missing_order());
-                    }
                     plan::retry(
                         &ctx,
                         plan::RetryArgs {
                             plan: args.plan.clone(),
-                            order,
+                            order: args.order.clone().filter(|order| !order.is_empty()),
                             role: args.role.clone(),
                             context: args.context.clone(),
                             needs: args.needs.clone(),
+                            same_job: args.same_job,
+                            plan_checks: args.plan_checks.clone(),
                         },
                     )
                     .await

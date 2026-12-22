@@ -13,6 +13,10 @@
 //!   caller's message), so the branch's history reads as the orders, one line each, and undoing a
 //!   merge is moving the branch back one commit (`git reset --hard` to the tip before). A job's
 //!   branch keeps its own history if anyone wants it.
+//! - **Whose fault a failure is** (v0.7 T07). A check can fail because of the change, or because of
+//!   the machine: no database, no network in the sandbox, a flaky build. So once a merge is undone,
+//!   the check that failed runs once more on the branch without the change. It fails there the same
+//!   way: the order isn't to blame (`environment`), and a new job for it would change nothing.
 //! - **Why a worktree of its own.** Your checkout and the jobs' worktrees stay untouched: you can
 //!   keep working while the plan merges. It's reused from one merge to the next (and across a
 //!   restart), so a build cache there stays warm.
@@ -31,7 +35,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use tokio_util::sync::CancellationToken;
 
-use crate::checks::{CheckFailure, CheckRunner};
+use crate::checks::{CheckFailure, CheckRun, CheckRunner, alike};
 use crate::events::{EventSink, OrkEvent};
 use crate::git::Git;
 use crate::orders::CheckResult;
@@ -48,10 +52,12 @@ pub enum Merge {
     },
     /// Its changes and the branch's touch the same lines in `files`. Nothing was committed.
     Conflict { files: Vec<String> },
-    /// It merged, but a check failed on the result; the merge was undone.
+    /// It merged, but a check failed on the result; the merge was undone. `environment`: the same
+    /// check fails the same way on the branch without it, so the change isn't why.
     ChecksFailed {
         checks: Vec<CheckResult>,
         failure: CheckFailure,
+        environment: bool,
     },
 }
 
@@ -253,34 +259,81 @@ impl MergeQueue {
         let commit = self.tip().await?;
 
         // 3. The checks, on the merged result.
+        let run = self
+            .run_checks(&commit, checks, runner, events, cancel)
+            .await?;
+        let Some(failure) = run.failure else {
+            return Ok(Merge::Merged {
+                commit,
+                checks: run.results,
+            });
+        };
+        // 4. Undone: the branch goes back to the tip before. Then the check that failed, there:
+        // is it the change, or would it fail anyway?
+        self.reset(before).await?;
+        let without = self
+            .run_checks(
+                before,
+                std::slice::from_ref(&failure.cmd),
+                runner,
+                events,
+                cancel,
+            )
+            .await?;
+        let environment = !without.passed()
+            && match (run.results.last(), without.results.last()) {
+                (Some(with), Some(without)) => alike(with, without),
+                _ => false,
+            };
+        Ok(Merge::ChecksFailed {
+            checks: run.results,
+            failure,
+            environment,
+        })
+    }
+
+    /// Runs `checks` on the branch as it is, with nothing new merged: what the plan's checks say
+    /// before its first merge. A failing check is a result; only a git failure, a check that moved
+    /// the branch (put back) or a cancel is an error.
+    pub async fn check(
+        &mut self,
+        checks: &[String],
+        runner: &CheckRunner,
+        events: &dyn EventSink,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<CheckRun> {
+        self.guard(events).await?;
+        let tip = self.tip().await?;
+        self.reset(&tip).await?;
+        let run = self.run_checks(&tip, checks, runner, events, cancel).await;
+        if run.is_err() {
+            self.put_back(&tip).await;
+        }
+        run
+    }
+
+    /// The checks, in the worktree, with the branch at `at`. They run the grunts' code: whatever it
+    /// moved goes back, and the branch must still be at `at`. A check that committed, or moved the
+    /// branch, doesn't get to land that (outside a sandbox it can; this is how it shows).
+    async fn run_checks(
+        &self,
+        at: &str,
+        checks: &[String],
+        runner: &CheckRunner,
+        events: &dyn EventSink,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<CheckRun> {
         let run = runner.run(checks, &self.worktree, events, cancel).await;
-        // The checks ran the grunts' code: whatever it moved goes back, and the branch must be
-        // where the merge put it. A check that committed, or moved the branch, doesn't get to
-        // land that (outside a sandbox it can; this is how it shows).
         self.guard(events).await?;
         let after = self.tip().await?;
-        if after != commit {
+        if after != at {
             bail!(
-                "a check moved {} (from {commit} to {after}); the merge was undone. Checks run \
-                 the grunts' code: run them in the sandbox (docs/cli.md)",
+                "a check moved {} (from {at} to {after}); ork put it back, and nothing was merged. \
+                 Checks run the grunts' code: run them in the sandbox (docs/cli.md)",
                 self.branch
             );
         }
-        let run = run?;
-        match run.failure {
-            None => Ok(Merge::Merged {
-                commit,
-                checks: run.results,
-            }),
-            // 4. Undone: the branch goes back to the tip before.
-            Some(failure) => {
-                self.reset(before).await?;
-                Ok(Merge::ChecksFailed {
-                    checks: run.results,
-                    failure,
-                })
-            }
-        }
+        run
     }
 
     /// After an error: the branch back to `before` by its ref in the repo, whatever state the

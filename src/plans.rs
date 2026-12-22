@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
 use crate::jobs::write_atomic;
-use crate::orders::{self, Order, OrderMode};
+use crate::orders::{self, CheckResult, Order, OrderMode};
 use crate::process::CommandPolicy;
 use crate::tools::guard::scope_set;
 
@@ -404,6 +404,7 @@ pub fn widest(plan: &Plan) -> usize {
         updated_at: Utc::now(),
         finished_at: None,
         reason: None,
+        start_checks: None,
         width: None,
     };
     let mut widest = 0;
@@ -426,7 +427,7 @@ pub fn widest(plan: &Plan) -> usize {
 #[serde(rename_all = "snake_case")]
 pub enum Request {
     /// A held order runs again: `role` replaces its role, `context` is added to its context,
-    /// `needs` to its needs.
+    /// `needs` to its needs. `same_job`: no new job, the one it has is merged again.
     Retry {
         order: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,7 +436,11 @@ pub enum Request {
         context: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         needs: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        same_job: bool,
     },
+    /// The plan's checks are these from now on.
+    PlanChecks { checks: Vec<String> },
     /// The order and every order that needs it (all the way down) are dropped.
     Drop { order: String },
     /// A new order joins the plan.
@@ -448,7 +453,11 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
     for request in requests {
         match request {
             Request::Retry {
-                order, role, needs, ..
+                order,
+                role,
+                needs,
+                same_job,
+                ..
             } => {
                 if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
                     if let Some(role) = role {
@@ -457,9 +466,14 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
                     o.needs.extend(needs);
                 }
                 if let Some(s) = state.order_mut(&order) {
-                    s.status = OrderStatus::Pending;
+                    s.status = if same_job {
+                        OrderStatus::Running
+                    } else {
+                        OrderStatus::Pending
+                    };
                 }
             }
+            Request::PlanChecks { checks } => plan.checks = checks,
             Request::Drop { order } => {
                 for dropped in with_dependents(plan, &order) {
                     if let Some(s) = state.order_mut(&dropped)
@@ -503,6 +517,10 @@ pub fn with_dependents(plan: &Plan, order: &str) -> Vec<String> {
 pub fn is_plan_id(id: &str) -> bool {
     id.strip_prefix("p-").is_some_and(crate::jobs::is_job_id)
 }
+
+/// Why an order is held, or a plan waits: a plan check fails without the order's change too, so
+/// it's the machine, or the check itself.
+pub const ENVIRONMENT: &str = "environment";
 
 /// Where a plan is. `waiting`: an order is held (or asks), and nothing else can move: the chief
 /// decides (exit 3).
@@ -600,7 +618,8 @@ pub struct OrderState {
     /// a merge nobody saw through may not have been checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip_before: Option<String>,
-    /// Why it's held: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`.
+    /// Why it's held: `failed_checks`, `gave_up`, `error`, `conflict`, `plan_checks`,
+    /// `environment`, `verifier`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// More on it: the job's reason, the conflicted files, the failing plan check and its tail.
@@ -707,12 +726,31 @@ pub struct PlanState {
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The plan's checks on its branch, the last time they ran there with nothing unmerged on top:
+    /// as the plan started, then after each merge that passed (v0.7 T07). None: not yet, or the
+    /// checks were replaced since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_checks: Option<Vec<CheckResult>>,
     /// How wide the plan ran, once it ends (v0.7 T03).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<PlanWidth>,
 }
 
 impl PlanState {
+    /// The plan check that fails on the plan's branch as it is, whatever the orders do.
+    pub fn failing_check(&self) -> Option<&CheckResult> {
+        self.start_checks
+            .as_ref()
+            .and_then(|results| results.last())
+            .filter(|last| last.exit != 0)
+    }
+
+    /// Whether it waits because of [`PlanState::failing_check`], not because of an order.
+    pub fn waits_for_environment(&self) -> bool {
+        let environment = |reason: &String| reason.starts_with(ENVIRONMENT);
+        self.status == PlanStatus::Waiting && self.reason.as_ref().is_some_and(environment)
+    }
+
     pub fn order(&self, id: &str) -> Option<&OrderState> {
         self.orders.iter().find(|o| o.id == id)
     }
@@ -830,6 +868,7 @@ impl PlanStore {
             updated_at: now,
             finished_at: None,
             reason: None,
+            start_checks: None,
             width: None,
             id,
         };

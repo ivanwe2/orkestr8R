@@ -320,6 +320,17 @@ fn writes(path: &str, content: &str) -> Script {
         .tool_call("finish", json!({ "summary": "done" }))
 }
 
+/// A grunt that changes the line in src/base.txt to `line`, then finishes.
+fn rewrites_base(line: &str) -> Script {
+    Script::new()
+        .tool_call("read_file", json!({ "path": "src/base.txt" }))
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/base.txt", "old": "base", "new": line }),
+        )
+        .tool_call("finish", json!({ "summary": "done" }))
+}
+
 /// One role per script, each on its own fake server (one script serves one job): `grunt`, `b`,
 /// `c`… in order. Checks may run `git grep`.
 async fn plan_workspace(scripts: Vec<Script>) -> (Workspace, Vec<FakeModelServer>) {
@@ -642,13 +653,9 @@ async fn a_detached_plan_runs_in_its_own_process() {
     assert!(events.contains(r#""event":"merge""#), "{events}");
 }
 
-// Its check is ork-testtool's sleep, which is only built with --features testtool.
+/// Lets checks run `ork-testtool` too, and puts it on the PATH.
 #[cfg(feature = "testtool")]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_plan_keeps_its_heartbeat_while_its_checks_run() {
-    // The v0.6 dogfood: the plan's checks built for minutes after a merge, and `ork plan wait` said
-    // the process was gone.
-    let (mut ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+fn allow_testtool(ws: &mut Workspace) {
     let config = ws.dir().join("ork.json");
     let mut allowed: Value =
         serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
@@ -661,6 +668,16 @@ async fn a_plan_keeps_its_heartbeat_while_its_checks_run() {
     ));
     let path = std::env::join_paths(path).unwrap();
     ws.env = ws.env.clone().with("PATH", path.to_string_lossy());
+}
+
+// Its check is ork-testtool's sleep, which is only built with --features testtool.
+#[cfg(feature = "testtool")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_keeps_its_heartbeat_while_its_checks_run() {
+    // The v0.6 dogfood: the plan's checks built for minutes after a merge, and `ork plan wait` said
+    // the process was gone.
+    let (mut ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    allow_testtool(&mut ws);
     let plan = json!({
         // Longer than the 10 s between two beats.
         "checks": ["ork-testtool sleep 12"],
@@ -882,6 +899,184 @@ async fn cancel_stops_a_running_plan() {
     assert_eq!(result["data"]["plan"]["reason"], "cancelled");
 }
 
+// --- An environment problem isn't the order's fault (v0.7 T07) -------------------------------------
+
+/// Passes as the plan starts, and after a merge that leaves src/base.txt alone.
+const BASE: &str = "git grep -q --untracked base -- src/base.txt";
+/// Never passes: what it needs isn't there.
+const MISSING: &str = "git grep -q --untracked MISSING -- src/base.txt";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_check_that_fails_before_any_merge_makes_the_plan_wait() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let plan = json!({
+        "checks": [MISSING],
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    // Said before any order was merged, and no order is blamed.
+    let result = events.last().unwrap();
+    assert_eq!(code, 3, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let reason = state["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("environment") && reason.contains(MISSING),
+        "{reason}"
+    );
+    assert!(!events.iter().any(|e| e["event"] == "merge"));
+    assert_ne!(state["orders"][0]["status"], "held");
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("exited 1") && out.stdout.contains("--plan-check"),
+        "{}",
+        out.stdout
+    );
+
+    // Carried on without a fix: the order's work isn't lost, and the failure isn't its own.
+    let (code, _, stderr) = ork(&ws, &["plan", "retry", id]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, waited, _) = ork(&ws, &["plan", "wait", id, "--timeout", "90"]).await;
+    assert_eq!(code, 3, "{waited:#}");
+    let a = &waited["data"]["plan"]["orders"][0];
+    assert_eq!(
+        (&a["status"], &a["reason"]),
+        (&json!("held"), &json!("environment"))
+    );
+    assert!(
+        a["detail"]
+            .as_str()
+            .unwrap()
+            .contains("without this change too")
+    );
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(out.stdout.contains("--same-job"), "{}", out.stdout);
+    // Now it's an order that waits: a retry names it.
+    let (code, result, _) = ork(&ws, &["plan", "retry", id]).await;
+    assert_eq!(code, 1);
+    assert!(
+        result["error"].as_str().unwrap().contains("held: a"),
+        "{result:#}"
+    );
+
+    // The check was the problem: another one, and the job it has.
+    let args = ["plan", "retry", id, "a", "--same-job", "--plan-check", BASE];
+    let (code, _, stderr) = ork(&ws, &args).await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, id).await;
+    assert_eq!(state["orders"][0]["jobs"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_check_that_the_first_order_is_there_to_fix_doesnt_stop_it() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let a = order("a", "grunt", "src/a.txt", "AAA", &[]);
+    let check = a["checks"][0].clone();
+    let plan = json!({
+        "checks": [check],
+        "orders": [a, order("b", "b", "src/b.txt", "BBB", &["a"])],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan.clone(), &[]).await;
+
+    assert_eq!(code, 0, "{:#}\n{stderr}", events.last().unwrap());
+    let warned = |e: &Value| e["event"] == "warning" && e["code"] == "plan_check_failing";
+    assert!(events.iter().any(warned), "{events:#?}");
+
+    // With b beside it, either may merge first, and b doesn't fix it.
+    let mut side_by_side = plan;
+    side_by_side["orders"][1]["needs"] = json!([]);
+    let (code, events, _) = run_plan(&ws, side_by_side, &[]).await;
+    assert_eq!(code, 3, "{:#}", events.last().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_breaks_the_plans_check_is_held_for_it_and_its_job_can_be_merged_again() {
+    let (ws, _servers) =
+        plan_workspace(vec![rewrites_base("other"), writes("src/f.txt", "nope\n")]).await;
+    let id = held_plan(
+        &ws,
+        json!({ "checks": [BASE], "orders": [
+            order("breaks", "grunt", "src/base.txt", "other", &[]),
+            order("f", "b", "src/f.txt", "FFF", &[]),
+        ]}),
+    )
+    .await;
+    let (_, result, _) = ork(&ws, &["plan", "status", &id]).await;
+    let held = &result["data"]["plan"]["orders"];
+    assert_eq!(held[0]["reason"], "plan_checks");
+    assert_eq!(held[1]["reason"], "failed_checks");
+
+    // Only a job that passed can be merged again, and only as it is.
+    let refused = async |args: &[&str], why: &str| {
+        let mut all = vec!["plan", "retry", id.as_str()];
+        all.extend(args);
+        let (code, result, _) = ork(&ws, &all).await;
+        assert_eq!(code, 1, "{result:#}");
+        let error = result["error"].as_str().unwrap_or_default();
+        assert!(error.contains(why), "{error}");
+    };
+    refused(&["f", "--same-job"], "only a job that passed").await;
+    refused(&["breaks", "--same-job", "--context", "x"], "as it is").await;
+    refused(&["breaks", "--plan-check", "rm -rf x"], "rm -rf x").await;
+    refused(&["--same-job"], "name the held order").await;
+
+    let (code, _, stderr) = ork(&ws, &["plan", "drop", &id, "f"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let other = "git grep -q --untracked other -- src/base.txt";
+    let args = [
+        "plan",
+        "retry",
+        &id,
+        "breaks",
+        "--same-job",
+        "--plan-check",
+        other,
+    ];
+    let (code, _, stderr) = ork(&ws, &args).await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, &id).await;
+    let breaks = &state["orders"][0];
+    assert_eq!(breaks["status"], "merged");
+    assert_eq!(breaks["jobs"].as_array().unwrap().len(), 1, "{breaks}");
+}
+
+// Its check is ork-testtool's sleep, which is only built with --features testtool.
+#[cfg(feature = "testtool")]
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_stops_a_plan_check_too() {
+    let (mut ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    allow_testtool(&mut ws);
+    let plan = json!({
+        "checks": ["ork-testtool sleep 120"],
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+    let (code, events, stderr) = run_plan(&ws, plan, &["--detach"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Once its order started, the plan's check runs.
+    let log = ws.repo.join(format!(".ork/plans/{id}/events.jsonl"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains("running")) {
+        assert!(std::time::Instant::now() < deadline, "its order never ran");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let (code, result, stderr) = ork(&ws, &["plan", "cancel", &id]).await;
+
+    assert_eq!(code, 1, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["plan"]["reason"], "cancelled", "{stderr}");
+}
+
 // --- Landing a plan (T05) ------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
@@ -930,6 +1125,46 @@ async fn a_done_plan_applies_like_a_job() {
         );
         assert!(!ws.repo.join(format!(".ork/worktrees/{job}")).exists());
     }
+    let branches = git(&ws.repo, &["branch", "--list", "ork/*"]);
+    assert_eq!(branches.trim(), "", "{branches}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_that_conflicts_with_your_branch_says_how_to_land_it() {
+    let (ws, _servers) = plan_workspace(vec![rewrites_base("plan")]).await;
+    let (code, events, _) = run_plan(
+        &ws,
+        json!({ "orders": [order("a", "grunt", "src/base.txt", "plan", &[])] }),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0);
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Yours changed the same line meanwhile.
+    ws.write("src/base.txt", "yours\n");
+    ws.commit("yours");
+
+    let (code, result, _) = ork(&ws, &["plan", "apply", &id]).await;
+    assert_eq!(code, 1);
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains(&format!("git merge ork/{id}")) && error.contains("src/base.txt"),
+        "{error}"
+    );
+
+    // As it says: merged by hand (ours here), committed, then applied again to close the plan.
+    let branch = format!("ork/{id}");
+    git(
+        &ws.repo,
+        &["merge", "-q", "-s", "ours", "-m", "by hand", &branch],
+    );
+    let (code, result, stderr) = ork(&ws, &["plan", "apply", &id]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let (_, listed, _) = ork(&ws, &["plan", "list"]).await;
+    assert_eq!(listed["data"]["plans"][0]["status"], "applied");
     let branches = git(&ws.repo, &["branch", "--list", "ork/*"]);
     assert_eq!(branches.trim(), "", "{branches}");
 }
@@ -1155,6 +1390,7 @@ fn retry_b() -> Request {
         role: None,
         context: None,
         needs: vec![],
+        same_job: false,
     }
 }
 

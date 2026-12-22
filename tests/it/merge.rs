@@ -155,9 +155,15 @@ async fn a_check_that_breaks_after_a_merge_undoes_it() {
 
     let merged = s.merge(&mut queue, &two, "two").await;
 
-    let Merge::ChecksFailed { failure, checks } = merged else {
+    let Merge::ChecksFailed {
+        failure,
+        checks,
+        environment,
+    } = merged
+    else {
         panic!("{merged:?}");
     };
+    assert!(!environment, "it passes on the branch without the change");
     assert_eq!(failure.cmd, CHECK);
     assert_eq!(checks.len(), 1);
     assert_eq!(
@@ -305,4 +311,36 @@ async fn an_error_after_the_commit_puts_the_branch_back() {
 
     assert!(result.is_err(), "{result:?}");
     assert_eq!(queue.tip().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_check_that_fails_without_the_change_too_is_the_environments() {
+    // The check fails on the branch already: nothing a job does to a.txt is why.
+    let s = Setup::new();
+    let broken = s.job("broken", &[("check.txt", "BAD\n")]);
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let sink = CollectSink::default();
+    let cancel = CancellationToken::new();
+    let checks = [CHECK.to_string()];
+    let passed = queue.check(&checks, &s.runner, &sink, &cancel).await;
+    assert!(passed.unwrap().passed(), "the branch as it starts");
+    queue.reset_to(&broken).await.unwrap();
+    let tip = queue.tip().await.unwrap();
+
+    let failed = queue.check(&checks, &s.runner, &sink, &cancel).await;
+    let merged = s.merge(&mut queue, &one, "one").await;
+
+    assert_eq!(failed.unwrap().failure.unwrap().cmd, CHECK);
+    let Merge::ChecksFailed {
+        environment,
+        checks,
+        ..
+    } = merged
+    else {
+        panic!("{merged:?}");
+    };
+    assert!(environment);
+    assert_eq!(checks.len(), 1, "the merge's own run, not the second one");
+    assert_eq!(queue.tip().await.unwrap(), tip, "nothing was merged");
 }
