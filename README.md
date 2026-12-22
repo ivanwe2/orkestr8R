@@ -242,10 +242,10 @@ caught before they land; at the end you apply one branch.
   and advises a `max_concurrent`; `ork plan check` says how wide a plan is, and `ork plan status`
   reports how wide it ran.
 - **Recovery.** `"recover": N` (0 to 2) retries an order that breaks the merge by itself, once or
-  twice; `ork plan retry --same-job` merges the job it already has when the problem was the
-  environment, not the change.
-- **A call when it needs you.** `notify` in your user config only sends a message when a plan or
-  a background job waits or ends; `ork doctor --notify` sends a test one.
+  twice, and tells it what broke. When the problem was the environment and not the change,
+  `ork plan retry --same-job` merges the job it already has.
+- **A call when it needs you.** With `notify` in your user config, a background plan or job that waits
+  for you or ends sends a message to your phone (ntfy). `ork doctor --notify` sends a test one.
 
 ## Quickstart
 

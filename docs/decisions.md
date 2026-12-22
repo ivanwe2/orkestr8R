@@ -16,6 +16,14 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
   `--same-job` can merge them later.
 - **A diff that ork shows another model leaves out secret files** (recovery and verifiers): its tools would
   refuse it those files, and the next role may be in the cloud.
+- **`ork doctor --parallel` advises more at once only for a fifth more in total** (v0.7 T06), compared with
+  what it advised so far; the plan compared with the level just before, which gives up on several small
+  gains in a row.
+- **A notification is for someone who isn't looking** (v0.7 T09): only background plans and jobs send
+  one, never a plan's own job or what you cancelled. A plan whose process stops with an error sends one
+  too: nothing else would say that it stands still.
+- **A `notify.url` that ork would never send to is a config error**, not a warning when the first message
+  fails; the error doesn't show the URL (on ntfy, whoever knows the topic reads your messages).
 - **One reply may be an eighth of the role's context** (8,192 to 32,768 tokens; it was 8,192 for every
   role). With three Muse agents thinking at once, one reply in every draft neared or passed 8,192.
 

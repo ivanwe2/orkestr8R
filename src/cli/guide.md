@@ -245,8 +245,9 @@ the plan to `.ork/drafts/<job>.json` (or `--out FILE`; `--detach` writes it in t
 Read the draft against the code, edit the file, then `ork plan check` it and `ork plan run` it.
 Never run a draft unread. Look for a test that expects the wrong thing, a helper written twice,
 and a check that proves nothing. Check the split too: `needs` only where an order uses another's
-code, under about 8 files per order, every file that builds a changed struct in the scope, and a
-formatter check where the project has one.
+code, under about 8 files per order, every file that builds a changed struct or matches on a changed
+enum in the scope, and a formatter check where the project has one. When you change what an order has
+to do, change its `goal`, not only its `context`: a model follows the goal.
 
 ```json
 { "name": "orders-pagination",
@@ -304,9 +305,9 @@ the wall time with three or more running.
 In `docker` mode, `worktree.warm` in `ork.json` lists commands that build the repo's HEAD once, so
 every job starts on that build cache instead of building cold. It does nothing outside `docker`.
 
-`notify` in your user config only (a repo's `ork.json` can't set it) sends a message when a plan or
-a background job waits or ends: `https`, or `http` to a private or local address. A job of a plan
-sends none of its own. `ork doctor --notify` sends one test message.
+`notify` in the user config (a repo's `ork.json` can't set it) sends a message when a background plan or
+job waits or ends: `https`, or `http` to a private or local address. A job of a plan sends none of its
+own. `ork doctor --notify` sends one test message.
 
 ## Setup and the rest
 

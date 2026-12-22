@@ -527,7 +527,7 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
         ),
     });
     if let Some(width) = &state.width {
-        ctx.say(&width_line(&state, width));
+        ctx.say(&width_line(state, width));
     }
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
