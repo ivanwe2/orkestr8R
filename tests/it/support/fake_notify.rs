@@ -94,7 +94,9 @@ async fn notify(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Byt
     shared.recorded.lock().unwrap().push(recorded);
     let status = StatusCode::from_u16(shared.status).unwrap();
     match &shared.location {
-        Some(location) => ([(axum::http::header::LOCATION, location.as_str())], status).into_response(),
+        Some(location) => {
+            ([(axum::http::header::LOCATION, location.as_str())], status).into_response()
+        }
         None => status.into_response(),
     }
 }

@@ -132,7 +132,11 @@ impl Default for NotifyConfig {
         Self {
             url: String::new(),
             key_env: None,
-            on: vec!["waiting".to_string(), "done".to_string(), "error".to_string()],
+            on: vec![
+                "waiting".to_string(),
+                "done".to_string(),
+                "error".to_string(),
+            ],
         }
     }
 }
@@ -730,11 +734,13 @@ impl OrkConfig {
                 ));
             }
         }
-        if !self.notify.url.is_empty() && !is_http_url(&self.notify.url) {
-            problems.push(format!(
-                "notify.url: \"{}\" is not an http:// or https:// URL",
-                self.notify.url
-            ));
+        // Said here rather than when the first message fails, at night. Never with the URL: on ntfy,
+        // whoever knows the topic reads your messages.
+        if !self.notify.url.is_empty() && !crate::notify::url_ok(&self.notify.url) {
+            problems.push(
+                "notify.url: it takes https://, or http:// to a machine of your own network"
+                    .to_string(),
+            );
         }
         for entry in &self.notify.on {
             if !matches!(entry.as_str(), "waiting" | "done" | "error") {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::Duration;
 use orkestr8r::config::{self, NotifyConfig, OrkConfig};
 use orkestr8r::env::Env;
-use orkestr8r::events::{EventSink, OrkEvent};
+use orkestr8r::events::OrkEvent;
 use orkestr8r::notify::{
     NotifyKind, job_notification, notify_job, notify_plan, plan_notification, send, should_send,
     url_ok,
@@ -115,7 +115,10 @@ fn a_done_plan_and_a_failed_plan() {
     let (kind, title, body) = plan_notification(&failed).unwrap();
     assert_eq!(kind, NotifyKind::Error);
     assert_eq!(title, format!("{} failed", failed.id));
-    assert_eq!(body, format!("{} · error · 0 of 1 merged · 1 min", failed.id));
+    assert_eq!(
+        body,
+        format!("{} · error · 0 of 1 merged · 1 min", failed.id)
+    );
 }
 
 #[test]
@@ -251,7 +254,10 @@ fn should_send_needs_a_url_and_the_kind_in_on() {
 
 // --- Sending ------------------------------------------------------------------------------------
 
-fn header<'a>(request: &'a crate::support::fake_notify::RecordedNotify, name: &str) -> Option<&'a str> {
+fn header<'a>(
+    request: &'a crate::support::fake_notify::RecordedNotify,
+    name: &str,
+) -> Option<&'a str> {
     request
         .headers
         .iter()
@@ -281,20 +287,25 @@ async fn send_posts_the_body_with_title_and_bearer_token() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "POST");
     assert_eq!(requests[0].path, "/notify");
-    assert_eq!(header(&requests[0], "title"), Some("plan-tests waits for you"));
-    assert_eq!(header(&requests[0], "authorization"), Some("Bearer secret-token"));
     assert_eq!(
-        requests[0].body,
-        "p-1 · held: a · 1 of 3 merged · 14 min"
+        header(&requests[0], "title"),
+        Some("plan-tests waits for you")
     );
+    assert_eq!(
+        header(&requests[0], "authorization"),
+        Some("Bearer secret-token")
+    );
+    assert_eq!(requests[0].body, "p-1 · held: a · 1 of 3 merged · 14 min");
     let events = sink.events();
     assert!(events.contains(&OrkEvent::Notify {
         on: "waiting".to_string(),
         ok: true
     }));
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event, OrkEvent::Warning { .. })));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, OrkEvent::Warning { .. }))
+    );
     let lines: Vec<String> = events.iter().map(OrkEvent::to_line).collect();
     assert!(!lines.join("\n").contains(&server.url()));
     assert!(!lines.join("\n").contains("secret-token"));
@@ -381,16 +392,35 @@ async fn notify_plan_and_notify_job_gate_on_on() {
     let sink = CollectSink::default();
     notify_plan(&waiting_only, &Env::default(), &state, &sink).await;
     assert_eq!(server.requests().len(), 1);
-    assert_eq!(server.requests()[0].body, format!("{} · held: a · 0 of 1 merged · 10s", state.id));
+    assert_eq!(
+        server.requests()[0].body,
+        format!("{} · held: a · 0 of 1 merged · 10s", state.id)
+    );
 
     let done_only = config_with(&server.url(), &["done"]);
     let sink = CollectSink::default();
     notify_plan(&done_only, &Env::default(), &state, &sink).await;
-    notify_job(&done_only, &Env::default(), "k7f2", JobStatus::Waiting, 5.0, &sink).await;
+    notify_job(
+        &done_only,
+        &Env::default(),
+        "k7f2",
+        JobStatus::Waiting,
+        5.0,
+        &sink,
+    )
+    .await;
     assert_eq!(server.requests().len(), 1, "nothing new was sent");
     assert!(sink.events().is_empty());
 
-    notify_job(&done_only, &Env::default(), "k7f2", JobStatus::Passed, 5.0, &sink).await;
+    notify_job(
+        &done_only,
+        &Env::default(),
+        "k7f2",
+        JobStatus::Passed,
+        5.0,
+        &sink,
+    )
+    .await;
     assert_eq!(server.requests().len(), 2);
     assert_eq!(server.requests()[1].body, "k7f2 · passed · 5s");
 }
@@ -449,7 +479,11 @@ fn a_repos_notify_is_ignored_with_a_warning() {
     assert_eq!(loaded.config.notify.url, "https://ntfy.sh/user-topic");
     assert_eq!(loaded.config.notify.key_env.as_deref(), Some("NTFY_TOKEN"));
     assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
-    assert!(loaded.warnings[0].starts_with("notify:"), "{}", loaded.warnings[0]);
+    assert!(
+        loaded.warnings[0].starts_with("notify:"),
+        "{}",
+        loaded.warnings[0]
+    );
     assert_eq!(config::warning_code(&loaded.warnings[0]), "notify_ignored");
 }
 

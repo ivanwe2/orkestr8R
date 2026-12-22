@@ -82,6 +82,8 @@ pub fn url_ok(url: &str) -> bool {
 }
 
 fn is_local_host(host: &str) -> bool {
+    // An IPv6 address stands in brackets in a URL.
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host.parse::<IpAddr>() {
         return match ip {
             IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
@@ -125,31 +127,16 @@ pub fn plan_notification(state: &PlanState) -> Option<(NotifyKind, String, Strin
 /// The middle of a plan's body: for a waiting plan, what it waits on; else `done` or `error`.
 fn plan_detail(state: &PlanState, kind: NotifyKind) -> String {
     if kind != NotifyKind::Waiting {
-        return match kind {
-            NotifyKind::Done => "done".to_string(),
-            NotifyKind::Error => "error".to_string(),
-            NotifyKind::Waiting => unreachable!(),
-        };
+        return kind.as_str().to_string();
     }
-    let held: Vec<&str> = state
-        .orders
-        .iter()
-        .filter(|order| order.status == OrderStatus::Held)
-        .map(|order| order.id.as_str())
+    let parts: Vec<String> = [("held", OrderStatus::Held), ("asks", OrderStatus::Waiting)]
+        .into_iter()
+        .filter_map(|(what, status)| {
+            let orders = state.orders.iter().filter(|o| o.status == status);
+            let ids: Vec<&str> = orders.map(|o| o.id.as_str()).collect();
+            (!ids.is_empty()).then(|| format!("{what}: {}", ids.join(", ")))
+        })
         .collect();
-    let asking: Vec<&str> = state
-        .orders
-        .iter()
-        .filter(|order| order.status == OrderStatus::Waiting)
-        .map(|order| order.id.as_str())
-        .collect();
-    let mut parts = Vec::new();
-    if !held.is_empty() {
-        parts.push(format!("held: {}", held.join(", ")));
-    }
-    if !asking.is_empty() {
-        parts.push(format!("asks: {}", asking.join(", ")));
-    }
     if !parts.is_empty() {
         return parts.join("; ");
     }
@@ -175,7 +162,11 @@ fn elapsed(state: &PlanState) -> String {
 
 /// The notification for a job that ended or asks, as `(kind, title, body)`; `None` when the job's
 /// status isn't one that notifies.
-pub fn job_notification(id: &str, status: JobStatus, duration_s: f64) -> Option<(NotifyKind, String, String)> {
+pub fn job_notification(
+    id: &str,
+    status: JobStatus,
+    duration_s: f64,
+) -> Option<(NotifyKind, String, String)> {
     let kind = NotifyKind::from_job_status(status)?;
     let title = match kind {
         NotifyKind::Waiting => format!("{id} waits for you"),
