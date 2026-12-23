@@ -613,6 +613,43 @@ async fn a_secret_file_cant_be_shown_to_the_grunt() {
     assert!(server.requests().is_empty(), "nothing sent to the model");
 }
 
+#[tokio::test]
+async fn a_write_outside_the_scope_is_in_the_report() {
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call(
+                "write_file",
+                json!({ "path": "docs/stats.md", "content": "stats\n" }),
+            )
+            .tool_call("edit_file", add_sum())
+            .tool_call("finish", json!({ "summary": "Added Sum" })),
+    )
+    .await;
+    let ws = workspace(&server);
+
+    let out = run_cli(&run_args(&["--json"]), &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}\n{}", out.stdout, out.stderr);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["report"]["refused_writes"], json!(["docs/stats.md"]));
+    let job = result["job"].as_str().unwrap();
+    let report =
+        std::fs::read_to_string(ws.repo.join(".ork/jobs").join(job).join("report.json")).unwrap();
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["refused_writes"], json!(["docs/stats.md"]));
+
+    // `ork status` shows it too.
+    let status = run_cli(&["status", job], &ws.repo, ws.env.clone()).await;
+    assert_eq!(status.code, exit::OK, "{}", status.stderr);
+    assert!(
+        status
+            .stdout
+            .contains("wanted to change, outside its scope: docs/stats.md"),
+        "{}",
+        status.stdout
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn ask_judges_a_link_by_where_it_leads() {

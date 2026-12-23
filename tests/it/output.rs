@@ -45,6 +45,7 @@ fn report() -> Report {
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 61_234,
             output: 4_810,

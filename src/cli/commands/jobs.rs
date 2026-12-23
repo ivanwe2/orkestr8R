@@ -178,6 +178,12 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
         if !report.summary.is_empty() {
             ctx.say(&report.summary);
         }
+        if !report.refused_writes.is_empty() {
+            ctx.say(&format!(
+                "wanted to change, outside its scope: {}",
+                report.refused_writes.join(", ")
+            ));
+        }
         let mut line = format!(
             "{} turns · {} repairs · {} in / {} out",
             report.turns, report.repairs_used, report.tokens.input, report.tokens.output

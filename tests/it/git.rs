@@ -368,6 +368,7 @@ fn the_job_store_keeps_state_order_and_report() {
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 1,
             output: 2,

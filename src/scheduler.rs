@@ -533,12 +533,28 @@ pub async fn run(
                     _ => recovery,
                 });
             }
+            let keep_branch = match state.order(&o.id).and_then(|s| s.keep_from.clone()) {
+                Some(job) => match jobs.load(&job) {
+                    Ok(old) => Some(old.branch),
+                    Err(err) => {
+                        hold(&mut state, &o.id, "error", Some(format!("{err:#}")));
+                        if let Some(s) = state.order_mut(&o.id) {
+                            s.keep_from = None;
+                        }
+                        plans.save(&mut state)?;
+                        emit_order(events, &state, &o.id);
+                        continue;
+                    }
+                },
+                None => None,
+            };
             let start = Start {
                 order_id: &o.id,
                 order,
                 tip: &tip,
                 base: Base::Head,
                 base_job: None,
+                keep: keep_branch.as_deref(),
             };
             match start_order(root, &git, &jobs, config, env, id, start, events).await {
                 Ok(job) => {
@@ -548,9 +564,15 @@ pub async fn run(
                         s.jobs.push(job);
                         s.verifier = None;
                         s.recovery = None;
+                        s.keep_from = None;
                     }
                 }
-                Err(err) => hold(&mut state, &o.id, "error", Some(format!("{err:#}"))),
+                Err(err) => {
+                    hold(&mut state, &o.id, "error", Some(format!("{err:#}")));
+                    if let Some(s) = state.order_mut(&o.id) {
+                        s.keep_from = None;
+                    }
+                }
             }
             plans.save(&mut state)?;
             emit_order(events, &state, &o.id);
@@ -717,6 +739,8 @@ fn apply_requests(
                 context,
                 needs,
                 same_job,
+                scope,
+                keep,
             } => {
                 let held = state.order(&order).map(|o| o.status) == Some(OrderStatus::Held);
                 let Some(o) = plan
@@ -744,10 +768,16 @@ fn apply_requests(
                         o.needs.push(need);
                     }
                 }
+                for glob in &scope {
+                    if !o.order.write_scope.contains(glob) {
+                        o.order.write_scope.push(glob.clone());
+                    }
+                }
                 if let Some(s) = state.order_mut(&order) {
                     s.reason = None;
                     s.detail = None;
                     s.recovery = None;
+                    s.keep_from = None;
                     if same_job {
                         // Its job passed: the next look merges it, as if it had just ended. A
                         // verifier that found nothing in it doesn't look again.
@@ -755,6 +785,63 @@ fn apply_requests(
                     } else {
                         s.status = OrderStatus::Pending;
                         s.verifier = None;
+                    }
+                }
+                if keep {
+                    let last = state
+                        .order(&order)
+                        .and_then(|s| s.job.clone())
+                        .map(|first| jobs.last_rung(&first));
+                    match last {
+                        Some(Ok((last, _))) => {
+                            if let Ok(job) = jobs.load(&last) {
+                                let files: Vec<String> = jobs
+                                    .load_report(&last)
+                                    .ok()
+                                    .flatten()
+                                    .map(|report| {
+                                        report
+                                            .files_changed
+                                            .into_iter()
+                                            .map(|change| change.path)
+                                            .take(20)
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                let reason = match job.reason.as_deref() {
+                                    Some(reason) if !reason.is_empty() => {
+                                        format!("{}: {reason}", job.status.as_str())
+                                    }
+                                    _ => job.status.as_str().to_string(),
+                                };
+                                let changed = if files.is_empty() {
+                                    "It changed no files.".to_string()
+                                } else {
+                                    format!(
+                                        "Its changes are in your worktree already: {}. Read them \
+                                         first; keep what's right.",
+                                        files.join(", ")
+                                    )
+                                };
+                                let mut told = format!(
+                                    "You go on from an earlier attempt at this order (job {last}), \
+                                     which ended: {reason}. {changed}"
+                                );
+                                if !scope.is_empty() {
+                                    told.push_str(&format!(
+                                        " You may now change these too: {}.",
+                                        scope.join(", ")
+                                    ));
+                                }
+                                if let Some(s) = state.order_mut(&order) {
+                                    s.keep_from = Some(last);
+                                    s.recovery = Some(told);
+                                }
+                            } else {
+                                warn(format!("retry {order}: its job {last} can't be read"));
+                            }
+                        }
+                        _ => warn(format!("retry {order}: it has no job to keep")),
                     }
                 }
                 emit_order(events, state, &order);
@@ -1005,6 +1092,7 @@ async fn start_verifier(
         tip: &tip,
         base: Base::Job,
         base_job: Some(&job.id),
+        keep: None,
     };
     start_order(root, git, jobs, config, env, plan_id, start, events).await
 }
@@ -1016,6 +1104,8 @@ struct Start<'a> {
     tip: &'a str,
     base: Base,
     base_job: Option<&'a str>,
+    /// The branch of the order's last job, whose work this one starts from (`--keep`).
+    keep: Option<&'a str>,
 }
 
 /// Starts an order as a background job, the way `ork run --detach` starts one: routed when it
@@ -1037,6 +1127,7 @@ async fn start_order(
         tip,
         base,
         base_job,
+        keep,
     } = start;
     let mut routed = None;
     if crate::routing::wants_routing(order.role.as_deref()) {
@@ -1077,12 +1168,35 @@ async fn start_order(
         jobs.set_routed(&job.id, &pick.reason)?;
         let _ = crate::routing::claim(config, &pick.role, env, root, &job.id);
     }
-    if let Err(err) = git
-        .worktree_add(root, &jobs.worktree_path(&job.id), &job.branch, tip)
-        .await
-    {
+    let worktree = jobs.worktree_path(&job.id);
+    let from = keep.unwrap_or(tip);
+    if let Err(err) = git.worktree_add(root, &worktree, &job.branch, from).await {
         jobs.set_status(&job.id, JobStatus::Error, Some(format!("{err:#}")))?;
         return Err(err);
+    }
+    if keep.is_some() {
+        // The plan's branch as it is now, merged into the work it goes on from: the job sees both.
+        let message = format!("ork({}): merge the plan's branch", job.id);
+        let merged = match git.in_job(root, &worktree).await {
+            Ok(in_job) => in_job.merge(&worktree, tip, false, &message).await,
+            Err(err) => Err(err),
+        };
+        if let Err(err) = merged {
+            let why = match err.downcast_ref::<crate::git::MergeConflict>() {
+                Some(conflict) => format!(
+                    "its last job's work conflicts with the plan's branch ({}): retry it without \
+                     --keep",
+                    conflict.files.join(", ")
+                ),
+                None => {
+                    format!(
+                        "the plan's branch couldn't be merged into its last job's work: {err:#}"
+                    )
+                }
+            };
+            jobs.set_status(&job.id, JobStatus::Error, Some(why.clone()))?;
+            return Err(anyhow::anyhow!(why));
+        }
     }
     let file = FileSink::new(jobs.paths(&job.id).events);
     file.emit(&OrkEvent::Start {

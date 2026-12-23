@@ -33,7 +33,8 @@ ork plan run PLAN.json|- [--detach] [--recover N] · ork plan run --resume ID [-
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID · ork plan wait ID [--timeout S]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
-ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--same-job] [--plan-check "CMD"]… · ork plan drop ID ORDER
+ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--same-job] [--plan-check "CMD"]…
+        [--scope GLOB]… [--keep] · ork plan drop ID ORDER
 ork plan add ID ORDER.json · ork plan cancel ID
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
 ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
@@ -441,6 +442,9 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
   (the exit code and the last 10 lines, words with digits set aside), though the job changed
   files: its change made no difference to it, so it's the environment or the check. Such a job
   doesn't climb (`escalate`); an `escalation_skipped` warning says why.
+- `refused_writes` (left out when empty): the files the job tried to change outside its
+  `write_scope`, each once, in the order first tried. The write was refused and the job was told
+  to say so instead of trying again. `ork status JOB` and `ork plan status ID` show them too.
 - A read-only job's worktree and branch are removed when it ends: `ork apply` and `ork diff`
   refuse it (it changed nothing), and the TUI shows it as answered, not waiting on you.
 
@@ -554,6 +558,12 @@ end, the conflicted files, the plan check that broke and its tail) and what you 
   makes it wait for another order (one you added, say). `--same-job` starts no new job: the one it has
   is merged again, as it is. It has to have passed (held for `conflict`, `plan_checks` or
   `environment`), with no verifier's test failing on it.
+- `ork plan retry ID ORDER --scope GLOB…`: its next jobs may change those files too, in addition to
+  its `write_scope`. `--keep` starts the next job from the work of the last one, with the plan's branch
+  merged into it, instead of from the plan's branch alone; its diff still shows the whole change. It
+  needs a last job that didn't pass (`failed_checks`, `gave_up` or `error`). When that work conflicts
+  with the branch, the order is held again and says so: retry without `--keep`. Neither goes with
+  `--same-job`.
 - `ork plan retry ID [ORDER] --plan-check "CMD"`: the plan's checks from now on, instead of the ones it
   has. They run on the branch before the next merges, as at the start.
 - `ork plan retry ID`: a plan that waits for `environment` carries on. The check runs again first; if it
@@ -938,7 +948,7 @@ the plan ids (`p-…`) go through the job tools.
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal`, `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
-| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
+| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
   the same as `structuredContent`.

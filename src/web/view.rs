@@ -143,6 +143,11 @@ impl Live {
                 },
                 None => (None, plan_order.and_then(|o| o.order.role.clone())),
             };
+            let refused_writes = job
+                .as_deref()
+                .and_then(|last| jobs.load_report(last).ok().flatten())
+                .map(|report| report.refused_writes)
+                .unwrap_or_default();
             orders.push(OrderNode {
                 id: order.id.clone(),
                 goal: plan_order.map(|o| o.order.goal.clone()).unwrap_or_default(),
@@ -153,6 +158,7 @@ impl Live {
                 reason: order.reason.clone(),
                 detail: order.detail.clone(),
                 recovered: order.recovered,
+                refused_writes,
             });
         }
         Ok(Some(PlanDetail {
@@ -382,6 +388,7 @@ pub struct OrderNode {
     pub reason: Option<String>,
     pub detail: Option<String>,
     pub recovered: u32,
+    pub refused_writes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
