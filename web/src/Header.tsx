@@ -80,7 +80,9 @@ function Now({ state }: { state: State }) {
         {state.repo} · {state.branch ?? "no branch"}
       </span>
       <span>
-        {count("running")} running · {count("queued")} queued
+        {count("running") === 0 && count("queued") === 0
+          ? "nothing running"
+          : `${count("running")} working · ${count("queued")} waiting`}
       </span>
       {total !== null && (
         <span className="header-speed">

@@ -2,8 +2,9 @@
 // The graph (the orders as boxes) is another part of the page, passed in under the header.
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ActButton, Pill } from "./kit";
+import { ActButton, Pill, Progress } from "./kit";
 import { percent, plural } from "./format";
+import { countPieces, progressText, reasonText } from "./words";
 import type { ApplyMode, OrderNode, PlanAction, PlanDetail, PlanStatus } from "./types";
 import "./PlanPanel.css";
 
@@ -20,10 +21,10 @@ const KEEP_REASONS = ["failed_checks", "gave_up", "error"];
 function widthLine(detail: PlanDetail): string {
   const w = detail.width;
   if (w === null) return "";
-  const orders = detail.orders.filter((o) => o.job !== null).length;
+  const pieces = detail.orders.filter((o) => o.job !== null).length;
   const wall = (w.wall_s / 60).toFixed(1);
   const work = (w.job_s / 60).toFixed(1);
-  return `${plural(orders, "order")} in ${wall} min · ${work} min of work · ${w.average.toFixed(1)} at once · 3 or more for ${percent(w.share_3)}`;
+  return `${plural(pieces, "piece")} in ${wall} min · ${work} min of work · ${w.average.toFixed(1)} at once · 3 or more for ${percent(w.share_3)}`;
 }
 
 export function PlanPanel({
@@ -48,10 +49,20 @@ export function PlanPanel({
     !detail.orders.some((o) => o.status === "held" || o.status === "waiting");
 
   const picked = selected !== null ? (detail.orders.find((o) => o.id === selected) ?? null) : null;
-  const shown =
-    picked !== null
-      ? [picked]
-      : detail.orders.filter((o) => o.status === "held" || o.status === "waiting");
+  const needsYou = (order: OrderNode) => order.status === "held" || order.status === "waiting";
+  const attention = detail.orders.filter(needsYou);
+  const belowGraph = picked !== null && !needsYou(picked) ? [picked] : [];
+  const counts = countPieces(detail.orders.map((o) => o.status));
+  const planReason = plan.status === "error" ? reasonText(plan.reason) : null;
+  const card = (order: OrderNode) => (
+    <OrderCard
+      key={order.id}
+      order={order}
+      live={live}
+      onAct={onAct}
+      onOpenJob={onOpenJob}
+    />
+  );
 
   return (
     <section className="plan-panel" aria-label={`plan ${plan.name ?? plan.id}`}>
@@ -59,21 +70,17 @@ export function PlanPanel({
         <div className="plan-panel-title">
           <h3 className="plan-panel-name">{plan.name ?? plan.id}</h3>
           <Pill status={plan.status} />
-          <span className="plan-panel-merged">{`${plan.merged} of ${plan.total} merged`}</span>
         </div>
-        <div className="plan-panel-meta">
-          <span className="plan-panel-branch">{detail.branch}</span>
-          {detail.checks.length > 0 && (
-            <span className="plan-panel-checks">{`after each merge: ${detail.checks.join(", ")}`}</span>
-          )}
-        </div>
-        {plan.reason !== null && <p className="plan-panel-reason">{plan.reason}</p>}
-        {detail.width !== null && <p className="plan-panel-width">{widthLine(detail)}</p>}
+        <Progress done={counts.done} total={counts.total} text={progressText(counts)} />
+        {planReason !== null && <p className="plan-panel-reason">{planReason}</p>}
       </header>
 
       <div className="plan-panel-moves">
         {plan.status === "done" && (
           <div className="plan-panel-apply">
+            <p className="plan-panel-apply-note">
+              All of it is checked. Apply puts it on the branch you're on.
+            </p>
             <label className="plan-panel-field" htmlFor="plan-panel-mode">
               How it lands
             </label>
@@ -102,7 +109,7 @@ export function PlanPanel({
           <ActButton
             label="Cancel"
             tone="danger"
-            confirm="Stop the plan and its jobs? Their work stays."
+            confirm="Stop the plan and its pieces? Their work stays."
             onAct={() => onAct({ do: "cancel" })}
           />
         )}
@@ -110,7 +117,7 @@ export function PlanPanel({
           <ActButton
             label="Discard"
             tone="danger"
-            confirm="The plan's branch and its jobs' work will be gone. Discard it?"
+            confirm="The plan's branch and its pieces' work will be gone. Discard it?"
             onAct={() => onAct({ do: "discard" })}
           />
         )}
@@ -121,21 +128,38 @@ export function PlanPanel({
         )}
       </div>
 
-      <div className="plan-panel-graph">{graph}</div>
-
-      {shown.length > 0 && (
-        <section className="plan-panel-orders" aria-label="Orders">
-          {shown.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              live={live}
-              onAct={onAct}
-              onOpenJob={onOpenJob}
-            />
-          ))}
+      {attention.length > 0 && (
+        <section className="plan-panel-orders plan-panel-attention">
+          {attention.map(card)}
         </section>
       )}
+
+      <p className="plan-panel-graph-note">Each box is a piece. Tap one to see it.</p>
+      <div className="plan-panel-graph">{graph}</div>
+
+      {belowGraph.length > 0 && (
+        <section className="plan-panel-orders plan-panel-picked">{belowGraph.map(card)}</section>
+      )}
+
+      <details className="plan-panel-details">
+        <summary>Details</summary>
+        <div className="plan-panel-details-body">
+          <p className="plan-panel-branch">{detail.branch}</p>
+          {detail.checks.length > 0 && (
+            <div className="plan-panel-checks">
+              <p>Checked after each piece:</p>
+              <ul>
+                {detail.checks.map((check) => (
+                  <li key={check}>{check}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {detail.width !== null && <p className="plan-panel-width">{widthLine(detail)}</p>}
+          <p className="plan-panel-id">{plan.id}</p>
+          {plan.reason !== null && <p className="plan-panel-raw-reason">{plan.reason}</p>}
+        </div>
+      </details>
     </section>
   );
 }
@@ -164,11 +188,18 @@ function OrderCard({
         )}
       </div>
       <div className="plan-panel-goal">{order.goal}</div>
-      <p className="plan-panel-needs">
-        {order.needs.length > 0 ? `needs: ${order.needs.join(", ")}` : "needs nothing"}
-      </p>
-      {order.reason !== null && <p className="plan-panel-order-reason">{order.reason}</p>}
-      {order.detail !== null && <pre className="plan-panel-detail">{order.detail}</pre>}
+      {order.needs.length > 0 && (
+        <p className="plan-panel-needs">{`Comes after: ${order.needs.join(", ")}`}</p>
+      )}
+      {order.status === "held" && reasonText(order.reason) !== null && (
+        <p className="plan-panel-order-reason">{reasonText(order.reason)}</p>
+      )}
+      {order.detail !== null && (
+        <details className="plan-panel-error-details" open={order.detail.length < 300}>
+          <summary>What went wrong, in full</summary>
+          <pre className="plan-panel-detail">{order.detail}</pre>
+        </details>
+      )}
       {live && (
         <div className="plan-panel-order-moves">
           {order.status === "held" && (
@@ -197,7 +228,7 @@ function OrderCard({
             <ActButton
               label="Drop"
               tone="danger"
-              confirm="Drop this order and what needs it?"
+              confirm="Drop this piece and what needs it?"
               onAct={() => onAct({ do: "drop", order: order.id })}
             />
           )}

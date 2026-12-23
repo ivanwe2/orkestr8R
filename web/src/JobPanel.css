@@ -64,10 +64,23 @@
   overflow-wrap: anywhere;
 }
 
-.job-panel-reason {
-  margin-top: 10px;
-  color: var(--accent);
+.job-panel-sentence {
+  margin-bottom: 10px;
   overflow-wrap: anywhere;
+}
+
+.job-panel-track-details summary,
+.job-panel-numbers summary,
+.job-panel-events summary {
+  cursor: pointer;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.job-panel-numbers .job-panel-meta {
+  margin-top: 10px;
 }
 
 .job-panel-plan {

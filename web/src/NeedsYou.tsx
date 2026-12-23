@@ -11,7 +11,7 @@ export function itemsFor(jobs: JobRow[], plans: PlanRow[]): Item[] {
 
   for (const job of jobs) {
     if (job.status === "waiting") {
-      items.push({ kind: "job", id: job.id, label: `${job.id} asks: ${job.goal}` });
+      items.push({ kind: "job", id: job.id, label: `A question about: ${job.goal}` });
     }
   }
 
@@ -21,18 +21,18 @@ export function itemsFor(jobs: JobRow[], plans: PlanRow[]): Item[] {
       items.push({
         kind: "plan",
         id: plan.id,
-        label: `${name} waits for you: ${plan.merged} of ${plan.total} merged`,
+        label: `${name} needs you: ${plan.merged} of ${plan.total} pieces done`,
       });
     } else if (plan.status === "stopped") {
-      items.push({ kind: "plan", id: plan.id, label: `${name} stopped` });
+      items.push({ kind: "plan", id: plan.id, label: `${name} stopped: open it to see why` });
     } else if (plan.status === "done") {
-      items.push({ kind: "plan", id: plan.id, label: `${name} is done: ready to apply` });
+      items.push({ kind: "plan", id: plan.id, label: `${name} is ready to apply` });
     }
   }
 
   for (const job of jobs) {
     if (job.status === "passed" && !job.readonly && job.plan === null) {
-      items.push({ kind: "job", id: job.id, label: `${job.id} passed: ${job.goal}` });
+      items.push({ kind: "job", id: job.id, label: `Ready to apply: ${job.goal}` });
     }
   }
 

@@ -1,5 +1,16 @@
 .job-list {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.job-list-group {
+  min-width: 0;
+}
+
+.job-list-heading {
+  margin-bottom: 6px;
 }
 
 .job-list-list {
