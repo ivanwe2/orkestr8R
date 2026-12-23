@@ -22,10 +22,9 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**v0.8.0 is released (docs/plan-v0.8.md, the war room). The next plan isn't written yet: ask Ivan before
-starting something new; docs/ideas.md and the open issues have what's waiting. (Earlier:
-docs/plan-v0.7.md, docs/plan-v0.6.md, docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md,
-docs/plan-v0.2.md, docs/plan-v0.1.md).**
+**Work from docs/plan-v0.9.md (the chief decides, ork does the legwork). v0.8.0 is released
+(docs/plan-v0.8.md, the war room; earlier: docs/plan-v0.7.md, docs/plan-v0.6.md, docs/plan-v0.5.md,
+docs/plan-v0.4.md, docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md).**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.
 - If the spec is wrong or unclear, fix the spec in the same PR and say so.

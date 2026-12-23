@@ -4,6 +4,18 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-23
 
+v0.9, planned (docs/plan-v0.9.md), from what the chief did by hand in the last plans:
+- **The theme is the chief's own work, and a project that isn't ork** (Ivan: "reduce any of the left over
+  friction", "features you can actually use"). For each token the agents wrote, the chief still wrote 0.41 to
+  0.57, most of it before and after the run. The mark is 0.25, in a real project.
+- **Ideas were tried on old work before they were planned.** A cheap model's review found 10 of the 18 things
+  the chief had found in seven changes, and bugs nobody had seen (#222). A warning about files missing from a scope
+  flagged 45 of 145 orders to catch 3, so it isn't built.
+- **A review is an opinion and holds nothing up; a verifier's failing test is proof and does.**
+- **For "where is it?", the model points and ork quotes:** it hands in places, ork prints those lines from the disk.
+- **A job that ran out of turns isn't `passed` even when its checks pass:** it never said it was done. ork says
+  that they pass, and the chief takes it with one command.
+
 - **v0.8.0 is released** (Ivan): the war room, and `ork plan retry --scope --keep`. He watched and applied a
   plan of nine orders from his phone (docs/dogfood/v0.8.md).
 - **The page has plain words of its own** (v0.8 T06, after Ivan found it "a bit confusing"): pieces that are
