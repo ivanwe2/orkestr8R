@@ -1913,16 +1913,28 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
             .get("unreviewed")
             .is_none_or(|u| u.as_array().unwrap().is_empty())
     );
-    // For people: numbered, with the order and the case.
+    // For people: numbered, with the order; the case when it is asked for.
     let id = state["id"].as_str().unwrap();
-    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
     let first = &findings[0];
     let line = format!(
-        "findings:\n  1  {}  {}:1  worth a look\n      it shows on the first line\n  2  ",
+        "  1  {}  {}:1  worth a look\n",
         first["order"].as_str().unwrap(),
         first["path"].as_str().unwrap()
     );
-    assert!(out.stdout.contains(&line), "{}", out.stdout);
+    let case = "      it shows on the first line\n";
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&line) && !out.stdout.contains(case),
+        "{}",
+        out.stdout
+    );
+    let full = ["plan", "status", id, "--findings"];
+    let out = run_cli(&full, &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&format!("{line}{case}")),
+        "{}",
+        out.stdout
+    );
     for o in state["orders"].as_array().unwrap() {
         assert_eq!(o["reviews"].as_array().unwrap().len(), 1);
         // The order's budget goes for its review too.
@@ -2848,4 +2860,19 @@ async fn plan_wait_change_reports_what_happened_once() {
     // A cursor without --change would be passed over without a word.
     let (code, ..) = ork(&ws, &["plan", "wait", "p-abcd", "--since", "0"]).await;
     assert_ne!(code, 0);
+}
+
+/// What's in a plan's state ends up in commands that an agent runs: an id that isn't one is refused.
+#[test]
+fn a_plan_state_with_an_id_that_isnt_one_is_refused() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let good = std::fs::read_to_string(&path).unwrap();
+    let plans = PlanStore::new(&ws.repo);
+    assert!(plans.load("p-abcd").is_ok());
+    for (from, to) in [("\"abcd\"", "\"a; rm -rf ~\""), ("\"one\"", "\"$(id)\"")] {
+        std::fs::write(&path, good.replace(from, to)).unwrap();
+        assert!(plans.load("p-abcd").is_err(), "{to}");
+    }
 }

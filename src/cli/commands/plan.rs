@@ -37,7 +37,7 @@ pub enum PlanCommand {
     /// Run a plan: its branch, its orders as what they need merges, the merge queue
     Run(RunArgs),
     /// One plan: each order's status and job, what's held and why, what you can do
-    Status(PlanIdArg),
+    Status(StatusArgs),
     /// Wait until a plan is done (0), waiting for you (3) or failed (1)
     Wait(WaitArgs),
     /// Run a held order again, from the plan's branch as it is now (or merge its job again)
@@ -116,6 +116,15 @@ pub struct PlanApplyArgs {
 pub struct PlanIdArg {
     /// The plan id (p-…)
     pub plan: String,
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// The reviews' findings in full, each with the case in which it shows
+    #[arg(long)]
+    pub findings: bool,
 }
 
 #[derive(Debug, Default, Args)]
@@ -851,29 +860,42 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
     if let Some(width) = &state.width {
         ctx.say(&width_line(state, width));
     }
-    say_findings(ctx, state);
+    say_findings(ctx, state, false);
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
 }
 
-/// The reviews' findings, after the orders: each numbered by its place in the plan's state, with
-/// the case under it. A review that gave no answer is said by name, not counted as finding nothing;
+/// How much of a finding a status shows: a chief asks for it again and again, and reads one in full
+/// when it's time to judge it.
+const FINDING_CHARS: usize = 110;
+
+/// The reviews' findings, after the orders: each numbered by its place in the plan's state, in
+/// full with the case under it when that's asked for. A review that gave no answer is said by name, not counted as finding nothing;
 /// `reviews: nothing found` only when every one that was asked for has answered clean.
-fn say_findings(ctx: &CliContext, state: &PlanState) {
+fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
     if !state.findings.is_empty() {
         ctx.say("findings:");
         for (i, found) in state.findings.iter().enumerate() {
+            let what = match in_full {
+                true => found.finding.what.clone(),
+                false => crate::text::ellipsize(&found.finding.what, FINDING_CHARS),
+            };
             ctx.say(&format!(
-                "  {}  {}  {}:{}  {}",
+                "  {}  {}  {}:{}  {what}",
                 i + 1,
                 found.order,
                 found.finding.path,
                 found.finding.line,
-                found.finding.what
             ));
-            if !found.finding.case.is_empty() {
+            if in_full && !found.finding.case.is_empty() {
                 ctx.say(&format!("      {}", found.finding.case));
             }
+        }
+        if !in_full {
+            ctx.say(&format!(
+                "  in full: ork plan status {} --findings",
+                state.id
+            ));
         }
     }
     for order in &state.unreviewed {
@@ -910,7 +932,7 @@ fn stale_hint(id: &str) -> String {
 
 /// `ork plan status`: the plan, each order (its last job, minutes, cost), and for each held order
 /// why and what to do.
-pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<CommandResult> {
+pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let state = plans.load(&args.plan)?;
     let plan = plans.load_plan(&args.plan)?;
@@ -1067,7 +1089,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
     if let Some(width) = &state.width {
         ctx.say(&width_line(&state, width));
     }
-    say_findings(ctx, &state);
+    say_findings(ctx, &state, args.findings);
     // For a session that didn't start the plan: where to read what it's about, in a line, since a
     // chief asks for this status again and again.
     let file = plans.load_file(&args.plan);

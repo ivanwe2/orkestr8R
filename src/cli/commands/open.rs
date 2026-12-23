@@ -15,6 +15,9 @@ use crate::plans::{OrderStatus, PlanState, PlanStatus, PlanStore};
 
 /// How many days after its end a job nobody decided about counts as left behind.
 const LEFT_BEHIND_DAYS: i64 = 7;
+/// How many days a draft nobody ran is offered: one that was edited and run under another name can't
+/// be told from it.
+const DRAFT_DAYS: i64 = 2;
 /// A goal or a question is cut at this many characters: the line says which one, not all of it.
 const TEXT_CHARS: usize = 90;
 
@@ -88,10 +91,11 @@ pub fn everything(
         jobs.load_order(&job.id)
             .is_ok_and(|order| order.mode == OrderMode::Write)
     };
-    let recent = |job: &JobState| {
+    let within = |job: &JobState, days: i64| {
         job.finished_at
-            .is_none_or(|end| now - end <= Duration::days(LEFT_BEHIND_DAYS))
+            .is_none_or(|end| now - end <= Duration::days(days))
     };
+    let recent = |job: &JobState| within(job, LEFT_BEHIND_DAYS);
 
     for plan in &live {
         for order in &plan.orders {
@@ -166,10 +170,11 @@ pub fn everything(
         }
     }
 
-    for job in alone.iter().filter(|job| recent(job)) {
-        if let Some(file) = report(job).and_then(|r| draft_to_run(jobs, &every_plan, job, &r)) {
-            let next = format!("ork plan run {file}");
-            add("draft", &job.id, short(&job.goal), next);
+    for job in alone.iter().filter(|job| within(job, DRAFT_DAYS)) {
+        let draft = report(job).and_then(|r| draft_to_run(jobs, &every_plan, job, &r));
+        if let Some((file, name)) = draft {
+            let what = short(name.as_deref().unwrap_or(&job.goal));
+            add("draft", &job.id, what, format!("ork plan run {file}"));
         }
     }
 
@@ -224,17 +229,19 @@ pub fn asking(jobs: &JobStore, first: Option<&str>) -> Option<String> {
     })
 }
 
-/// The file of a valid draft nobody ran. Nothing links a plan to the file it came from, which may
+/// The file of a valid draft nobody ran, and its plan's name. Nothing links a plan to the file it came from, which may
 /// have been edited since: a plan of the same name that's younger than the draft is taken for it.
 fn draft_to_run(
     jobs: &JobStore,
     plans: &[PlanState],
     job: &JobState,
     report: &Report,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     let draft = report.draft.as_ref()?;
     let file = draft.file.clone()?;
-    if job.status != JobStatus::Passed || !draft.problems.is_empty() {
+    // Its own file, where ork writes it: the path goes into a command an agent runs.
+    let own = ["toml", "json"].map(|ext| format!(".ork/drafts/{}.{ext}", job.id));
+    if job.status != JobStatus::Passed || !draft.problems.is_empty() || !own.contains(&file) {
         return None;
     }
     let path = jobs.root().join(&file);
@@ -246,7 +253,7 @@ fn draft_to_run(
     let ran = plans
         .iter()
         .any(|plan| plan.name.is_some() && plan.name == name && plan.created_at > job.created_at);
-    (!ran).then_some(file)
+    (!ran).then_some((file, name))
 }
 
 fn named(plan: &PlanState) -> String {

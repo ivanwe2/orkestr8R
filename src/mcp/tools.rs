@@ -398,7 +398,13 @@ impl OrkServer {
             );
         };
         if is_plan_id(&job) {
-            let status = plan::status(&ctx, plan::PlanIdArg { plan: job });
+            let status = plan::status(
+                &ctx,
+                plan::StatusArgs {
+                    plan: job,
+                    findings: false,
+                },
+            );
             return tool_result(settle(&ctx, status).await);
         }
         let result = settle(&ctx, async {

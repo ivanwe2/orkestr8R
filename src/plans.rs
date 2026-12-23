@@ -1140,7 +1140,14 @@ impl PlanStore {
         let state: PlanState =
             serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
         let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
-        if state.id != id || state.branch != format!("ork/{id}") || !hex(&state.base_sha) {
+        // The ids inside end up in the commands ork suggests, and an agent runs those.
+        let ids = state.orders.iter().all(|o| {
+            let jobs = [&o.job, &o.review].into_iter().flatten();
+            let jobs = jobs.chain(&o.jobs).chain(&o.reviews).chain(&o.verifiers);
+            valid_id(&o.id) && jobs.into_iter().all(|job| crate::jobs::is_job_id(job))
+        });
+        let own = state.id == id && state.branch == format!("ork/{id}") && hex(&state.base_sha);
+        if !own || !ids {
             bail!("{} doesn't describe plan {id}", path.display());
         }
         Ok(state)

@@ -41,7 +41,7 @@ ork plan check PLAN.json                    validate a plan (v0.6): its orders, 
 ork plan show FILE|ID                       a plan as text to read before it runs (v0.9): its checks, the shared context once, each order in running order
 ork plan run PLAN.json|- [--detach] [--recover N] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
-ork plan status ID · ork plan wait ID [--timeout S]
+ork plan status ID [--findings] · ork plan wait ID [--timeout S] [--change [--since CURSOR]]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
 ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--same-job] [--plan-check "CMD"]…
         [--scope GLOB]… [--keep] · ork plan drop ID ORDER

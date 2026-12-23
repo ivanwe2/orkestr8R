@@ -413,9 +413,9 @@ async fn status_with_no_job_lists_everything_open_with_its_next_command() {
     hand_job(&ws, "draft1", "passed", None);
     hand_order(&ws, "draft1", read.clone());
     let draft = |file: &str| json!({ "draft": { "file": file, "problems": [] } });
-    hand_report(&ws, "draft1", draft(".ork/drafts/x.toml"));
+    hand_report(&ws, "draft1", draft(".ork/drafts/draft1.toml"));
     ws.write(
-        ".ork/drafts/x.toml",
+        ".ork/drafts/draft1.toml",
         "name = \"new\"\n[[orders]]\nid = \"a\"\ngoal = \"g\"\n",
     );
     hand_job(&ws, "live1", "running", None);
@@ -453,7 +453,11 @@ async fn status_with_no_job_lists_everything_open_with_its_next_command() {
         ("stuck", "fail1", "ork status fail1".into()),
         ("apply", &done, format!("ork plan apply {done}")),
         ("apply", "pass1", "ork apply pass1".into()),
-        ("draft", "draft1", "ork plan run .ork/drafts/x.toml".into()),
+        (
+            "draft",
+            "draft1",
+            "ork plan run .ork/drafts/draft1.toml".into(),
+        ),
         ("running", "live1", "ork wait live1".into()),
         ("left_behind", "old1", "ork discard old1".into()),
     ]
