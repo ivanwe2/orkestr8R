@@ -82,6 +82,17 @@ pub fn holds_one(text: &str) -> bool {
         .is_some_and(|given| serde_json::from_str::<serde_json::Value>(&given).is_ok())
 }
 
+/// What the model is told when its `finish` had no `answer`: the smallest valid one for its form,
+/// on one line. For findings and criticism that's the empty one, since nothing wrong is an answer.
+pub fn missing_answer(example: &str, empty_is_fine: bool) -> String {
+    let example = if empty_is_fine {
+        format!("{example} (when nothing's wrong)")
+    } else {
+        example.to_string()
+    };
+    format!("`answer` is missing: call finish with `answer`, an object in this form:\n{example}")
+}
+
 /// A `finish` summary taken apart: the words around the answer, and the answer's text. The answer
 /// is the last fenced block that starts with `{`; with no such block, whatever is between the first
 /// `{` and the last `}`, since models forget the fence.

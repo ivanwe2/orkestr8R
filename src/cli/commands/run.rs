@@ -86,6 +86,12 @@ pub struct RunArgs {
     /// summary here).
     #[arg(skip)]
     pub answer: Option<Form>,
+    /// `ork plan draft --no-check`: no second model reads the draft.
+    #[arg(skip)]
+    pub no_check: bool,
+    /// `ork plan draft --revise`: the draft job whose conversation this one goes on in.
+    #[arg(skip)]
+    pub continues: Option<String>,
 }
 
 pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
@@ -560,6 +566,12 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
         order.mode = OrderMode::Readonly;
     }
     order.answer = args.answer.or(order.answer);
+    if args.continues.is_some() {
+        order.continues = args.continues.clone();
+    }
+    if args.no_check {
+        order.critic = Some(false);
+    }
     if let [role] = args.roles.as_slice() {
         order.role = Some(role.clone());
     }

@@ -1,6 +1,6 @@
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
-use orkestr8r::orders::{Order, OrderMode};
+use orkestr8r::orders::{Form, Order, OrderMode};
 use orkestr8r::tools::{ToolContext, ToolRegistry, ToolResult, args};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -1006,6 +1006,102 @@ async fn grep_leaves_secret_files_out() {
     assert!(found.ok, "{}", found.output);
     assert!(found.output.contains("src/a.rs"), "{}", found.output);
     assert!(!found.output.contains("abc"), "{}", found.output);
+}
+
+/// The `finish` schema a registry offers, as the model sees it.
+fn finish_schema(tools: &ToolRegistry) -> Value {
+    tools
+        .schemas()
+        .into_iter()
+        .find(|schema| schema.name == "finish")
+        .unwrap()
+        .parameters
+}
+
+#[test]
+fn a_plain_job_offers_no_answer_field() {
+    let tools = ToolRegistry::for_mode(OrderMode::Write);
+
+    let schema = finish_schema(&tools);
+
+    assert_eq!(schema["required"], json!(["summary"]));
+    assert!(schema["properties"].get("answer").is_none(), "{schema:#}");
+    assert!(
+        !tools
+            .schema(orkestr8r::tools::Tool::Finish)
+            .description
+            .contains("`answer`"),
+        "{}",
+        tools.schema(orkestr8r::tools::Tool::Finish).description
+    );
+}
+
+#[test]
+fn a_review_job_offers_answer_as_required() {
+    let tools = ToolRegistry::for_mode(OrderMode::Readonly).with_answer(Form::Findings);
+
+    let schema = finish_schema(&tools);
+
+    assert_eq!(schema["required"], json!(["summary", "answer"]));
+    assert_eq!(
+        schema["properties"]["summary"]["description"],
+        "A sentence or two"
+    );
+    let answer = &schema["properties"]["answer"];
+    assert_eq!(answer["type"], "object");
+    assert_eq!(answer["required"], json!(["findings", "checked"]));
+    assert_eq!(
+        answer["properties"]["findings"]["items"]["required"],
+        json!(["path", "line", "what", "case"])
+    );
+    assert!(
+        tools
+            .schema(orkestr8r::tools::Tool::Finish)
+            .description
+            .contains("all of it in `answer`"),
+        "{}",
+        tools.schema(orkestr8r::tools::Tool::Finish).description
+    );
+    // The loop validates leniently: a call without `answer` isn't malformed.
+    assert_eq!(
+        tools.finish_schema().parameters["required"],
+        json!(["summary"])
+    );
+}
+
+#[test]
+fn each_form_offers_its_own_answer_shape() {
+    let cases = [
+        (
+            Form::Criticism,
+            json!(["findings", "checked"]),
+            json!(["order", "what", "fix"]),
+        ),
+        (
+            Form::Places,
+            json!(["answer", "places"]),
+            json!(["path", "from", "to", "why"]),
+        ),
+        (
+            Form::Plan,
+            json!(["orders"]),
+            json!(["id", "goal", "write_scope", "checks"]),
+        ),
+    ];
+    for (form, required, item_required) in cases {
+        let tools = ToolRegistry::for_mode(OrderMode::Readonly).with_answer(form);
+        let schema = finish_schema(&tools);
+        assert_eq!(schema["required"], json!(["summary", "answer"]), "{form:?}");
+        let answer = &schema["properties"]["answer"];
+        assert_eq!(answer["required"], required, "{form:?}");
+        let items = match form {
+            Form::Criticism => &answer["properties"]["findings"]["items"],
+            Form::Places => &answer["properties"]["places"]["items"],
+            Form::Plan => &answer["properties"]["orders"]["items"],
+            Form::Findings => unreachable!(),
+        };
+        assert_eq!(items["required"], item_required, "{form:?}");
+    }
 }
 
 #[test]

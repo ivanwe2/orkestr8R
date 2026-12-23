@@ -792,13 +792,75 @@ async fn a_drafted_plan_runs_from_its_file() {
     let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
     let given = orkestr8r::plan_file::PlanFile::parse(&written, orkestr8r::plan_file::Format::Toml)
         .unwrap();
-    assert_eq!(given.to_json(), two_orders());
+    let mut asked = two_orders();
+    asked["notes"] = json!("Add Sum, and b");
+    assert_eq!(given.to_json(), asked);
 
     let (error, started) = call(&client, "ork_plan", json!({ "file": file })).await;
     assert!(!error, "{started}");
     let id = started["data"]["plan"]["id"].as_str().unwrap().to_string();
     let waited = wait_plan(&client, &id).await;
     assert_eq!(waited["status"], "done", "{waited}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_from_decisions_takes_from_as_text() {
+    let server = FakeModelServer::start(hands_in(&two_orders())).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let decisions = "Pieces:\n- a: add Sum to src/calc.rs, decided: keep the name Sum\n- b: write src/b.txt, needs a";
+
+    let (error, started) = call(&client, "ork_plan_draft", json!({ "from": decisions })).await;
+    assert!(!error, "{started}");
+    assert_eq!(started["status"], "queued", "{started}");
+    let drafted = wait_for(&client, started["job"].as_str().unwrap()).await;
+    assert_eq!(drafted["status"], "passed", "{drafted}");
+    let file = drafted["report"]["draft"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("keep the name Sum"), "{written}");
+    // The decisions went through stdin, into the model's first message.
+    let requests = server.requests();
+    let told = requests[0]["messages"][1]["content"].as_str().unwrap();
+    assert!(told.contains(decisions), "{told}");
+    assert!(told.contains("This stands."), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_can_be_revised_by_job_id() {
+    let mut revised = two_orders();
+    revised["name"] = json!("sum and b, renamed");
+    let server = FakeModelServer::start(hands_in(&two_orders()).then(hands_in(&revised))).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let (error, started) = call(
+        &client,
+        "ork_plan_draft",
+        json!({ "goal": "Add Sum, and b" }),
+    )
+    .await;
+    assert!(!error, "{started}");
+    let first = started["job"].as_str().unwrap().to_string();
+    let drafted = wait_for(&client, &first).await;
+    assert_eq!(drafted["status"], "passed", "{drafted}");
+
+    let (error, started) = call(
+        &client,
+        "ork_plan_draft",
+        json!({ "revise": first, "goal": "Rename the plan" }),
+    )
+    .await;
+    assert!(!error, "{started}");
+    assert_eq!(started["status"], "queued", "{started}");
+    let second = started["job"].as_str().unwrap().to_string();
+    assert_ne!(second, first);
+    let drafted = wait_for(&client, &second).await;
+    assert_eq!(drafted["status"], "passed", "{drafted}");
+    let file = drafted["report"]["draft"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("sum and b, renamed"), "{written}");
+    assert!(written.contains("Then: Rename the plan"), "{written}");
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[tokio::test]
@@ -913,4 +975,24 @@ fn a_local_path_isnt_on_another_machine() {
             "{path}"
         );
     }
+}
+
+/// What the command line refuses, the tool has to refuse itself.
+#[tokio::test]
+async fn ork_plan_draft_says_what_is_missing_or_too_much() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    for (args, says) in [
+        (json!({}), "what should the plan do?"),
+        (
+            json!({ "goal": "x", "revise": "abcd", "from": "notes" }),
+            "not both",
+        ),
+    ] {
+        let (error, result) = call(&client, "ork_plan_draft", args).await;
+        assert!(error, "{result}");
+        assert!(result["error"].as_str().unwrap().contains(says), "{result}");
+    }
+    assert!(server.requests().is_empty());
 }

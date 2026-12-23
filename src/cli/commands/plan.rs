@@ -59,7 +59,14 @@ pub enum PlanCommand {
 #[derive(Debug, Args)]
 pub struct DraftArgs {
     /// What you want done, as you'd say it: the whole thing, not one order
-    pub goal: String,
+    #[arg(required_unless_present = "from")]
+    pub goal: Option<String>,
+    /// Go on in a draft's own conversation: a draft's job id, or its file under .ork/drafts
+    #[arg(long, value_name = "DRAFT", conflicts_with_all = ["from", "context", "paths"])]
+    pub revise: Option<String>,
+    /// Your notes: the pieces and what's decided about each (`-` reads stdin)
+    #[arg(long, value_name = "FILE")]
+    pub from: Option<PathBuf>,
     /// Constraints and conventions, in plain words
     #[arg(long)]
     pub context: Option<String>,
@@ -80,6 +87,14 @@ pub struct DraftArgs {
     /// names the plan's file)
     #[arg(long)]
     pub detach: bool,
+    /// Don't have a second model read the draft against the code
+    #[arg(long)]
+    pub no_check: bool,
+    /// Start the draft at once, in the background, when it passed, was checked by a second model
+    /// (its findings sent back to the drafter), and has no open questions. Otherwise it says what's
+    /// in the way. Nothing lands before `ork plan apply` either way.
+    #[arg(long, conflicts_with_all = ["detach", "out"])]
+    pub run: bool,
 }
 
 #[derive(Debug, Args)]
@@ -255,20 +270,97 @@ fn read_checked(
     Ok((plan, given))
 }
 
+/// A draft named by its job id or by its file under `.ork/drafts`: the job id.
+fn draft_job_id(draft: &str) -> &str {
+    let name = draft.rsplit(['/', '\\']).next().unwrap_or(draft);
+    let name = name.strip_prefix("ork/").unwrap_or(name);
+    name.strip_suffix(".toml")
+        .or_else(|| name.strip_suffix(".json"))
+        .unwrap_or(name)
+}
+
 /// `ork plan draft`: a read-only job whose answer is a plan (src/draft.rs). It runs here, like
-/// `ork run`; the plan it hands in is a file to read, edit and start with `ork plan run`.
+/// `ork run`; the plan it hands in is a file to read, edit and start with `ork plan run`, or with
+/// `--run` it starts at once when it passed, was checked and has no open questions.
 pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResult> {
+    // The command line refuses these too, but the MCP tool builds its arguments itself.
+    if args.revise.is_some() && args.from.is_some() {
+        bail!("revise a draft, or start one from notes, not both");
+    }
+    let mut continues = None;
+    let mut old_role = None;
+    let mut old_context = None;
+    if let Some(draft) = &args.revise {
+        let git = Git::new(ProcessRunner::new(ctx.env.clone()));
+        let root = git.repo_root(&ctx.cwd).await?;
+        let store = JobStore::new(&root);
+        let old = draft_job_id(draft);
+        let state = store
+            .load(old)
+            .with_context(|| format!("no draft {draft}"))?;
+        if state.status.is_live() {
+            bail!(
+                "job {old} is {}: wait for it to end before revising it",
+                state.status.as_str()
+            );
+        }
+        if !store.paths(old).transcript.exists() {
+            bail!("job {old}'s transcript is gone: there's no conversation to go on with");
+        }
+        let order = store.load_order(old)?;
+        if order.answer != Some(crate::orders::Form::Plan) {
+            bail!("job {old} isn't a draft: only a draft can be revised");
+        }
+        // Before anything is made: a draft that gave up may never have had a file.
+        let file = crate::draft::file_of(&store, old);
+        if !root.join(&file).is_file() {
+            bail!("draft {old} has no plan to change ({file} isn't there)");
+        }
+        old_role = order.role.clone();
+        old_context = order.context.clone();
+        continues = Some(old.to_string());
+    }
+    let (goal, context) = match &args.from {
+        Some(from) => {
+            let notes = read_input(ctx, from, "the notes")?;
+            if notes.trim().is_empty() {
+                bail!("the notes are empty");
+            }
+            let goal = args
+                .goal
+                .clone()
+                .unwrap_or_else(|| "Write the plan for what's decided in the context.".to_string());
+            let context = crate::draft::context_of(&notes, args.context.as_deref());
+            (goal, Some(context))
+        }
+        None if continues.is_some() => {
+            let change = args
+                .goal
+                .clone()
+                .filter(|goal| !goal.trim().is_empty())
+                .context("--revise needs what to change: ork plan draft --revise DRAFT \"…\"")?;
+            (change, old_context)
+        }
+        None => {
+            let goal = args.goal.filter(|goal| !goal.trim().is_empty());
+            let goal = goal.context("what should the plan do? A goal, or your notes (--from)")?;
+            (goal, args.context)
+        }
+    };
+    let role = args.role.or(old_role);
     let run_args = super::run::RunArgs {
-        goal: Some(args.goal),
-        context: args.context,
+        goal: Some(goal),
+        context,
         paths: args.paths,
-        roles: args.role.into_iter().collect(),
+        roles: role.into_iter().collect(),
         max_cost: args.max_cost,
         readonly: true,
         // Where a plan starts too, unless it says otherwise: the model reads what its orders get.
         base: Some("head".into()),
         answer: Some(crate::orders::Form::Plan),
+        continues,
         detach: args.detach,
+        no_check: args.no_check,
         ..Default::default()
     };
     let mut result = super::run::run(ctx, run_args).await?;
@@ -326,6 +418,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         for note in &notes {
             ctx.say(note);
         }
+        say_checked(ctx, &drafted);
     }
     for problem in &drafted.problems {
         ctx.say(&format!("✗ {problem}"));
@@ -333,10 +426,37 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
     for question in &report.open_questions {
         ctx.say(&format!("? {question}"));
     }
+    let mut started = None;
     match &file {
-        Some(file) if passed => ctx.say(&format!(
-            "next: read {file} against the code, change what's wrong, then ork plan run {file}"
-        )),
+        Some(file) if passed => {
+            let next = format!(
+                "next: read {file} against the code, change what's wrong, then ork plan run {file}"
+            );
+            match why_not_started(&drafted, &report.open_questions) {
+                None if args.run => {
+                    // From the root: the command may have been called in a folder below it.
+                    let run_args = RunArgs {
+                        file: Some(root.join(file)),
+                        detach: true,
+                        resume: None,
+                        recover: None,
+                    };
+                    // The draft is there and valid whatever comes of starting it.
+                    match run_plan(ctx, run_args).await {
+                        Ok(plan) => started = plan.data.map(|data| data["plan"]["id"].clone()),
+                        Err(err) => {
+                            ctx.say(&format!("not started: {err:#}"));
+                            ctx.say(&next);
+                        }
+                    }
+                }
+                Some(why) if args.run => {
+                    ctx.say(&format!("not started: {why}"));
+                    ctx.say(&next);
+                }
+                _ => ctx.say(&next),
+            }
+        }
         Some(file) => ctx.say(&format!(
             "the last draft: {file} · once it's fixed: ork plan check {file}"
         )),
@@ -353,8 +473,46 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         "plan": given.as_ref().map(PlanFile::to_json),
         "notes": notes,
         "problems": drafted.problems,
+        "checked": drafted.checked,
+        // With `--run`: the id of the plan that runs now; null when something was in the way.
+        "started": started,
     }));
     Ok(result)
+}
+
+/// What keeps `--run` from starting a valid draft: a question only you can answer, or that nobody has
+/// read it. Findings don't: they went back to the drafter.
+fn why_not_started(drafted: &crate::draft::Draft, questions: &[String]) -> Option<String> {
+    if !questions.is_empty() {
+        return Some("open questions".into());
+    }
+    match &drafted.checked {
+        None => Some("nobody checked it".into()),
+        Some(checked) => checked
+            .unchecked
+            .as_ref()
+            .map(|why| format!("nobody checked it ({why})")),
+    }
+}
+
+/// The second model's check, after the orders: nothing found, the findings (they went back to the
+/// drafter), or why there was no check.
+fn say_checked(ctx: &CliContext, drafted: &crate::draft::Draft) {
+    let Some(checked) = &drafted.checked else {
+        return;
+    };
+    if let Some(why) = &checked.unchecked {
+        ctx.say(&format!("not checked: {why}"));
+        return;
+    }
+    if checked.findings.is_empty() {
+        ctx.say(&format!("checked by {}: nothing found", checked.model));
+        return;
+    }
+    for (i, finding) in checked.findings.iter().enumerate() {
+        ctx.say(&format!("{}  {}  {}", i + 1, finding.order, finding.what));
+    }
+    ctx.say("sent back to the drafter");
 }
 
 /// One order of a draft, for people: its id, what it needs, what it may change, its goal's start.
@@ -423,6 +581,12 @@ pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandRes
     let shared = file.as_ref().and_then(PlanFile::context);
     if let Some(name) = &plan.name {
         ctx.say(name);
+    }
+    if let Some(notes) = file.as_ref().and_then(PlanFile::notes) {
+        ctx.say("notes:");
+        for line in notes.lines() {
+            ctx.say(&format!("  {line}"));
+        }
     }
     if !plan.checks.is_empty() {
         ctx.say("checks:");

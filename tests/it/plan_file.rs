@@ -104,6 +104,40 @@ fn an_order_with_no_shared_context_keeps_its_own() {
 }
 
 #[test]
+fn notes_are_read_and_left_out_of_the_resolved_plan() {
+    let file = parse_json(
+        &json!({
+            "name": "asked",
+            "notes": "Goal.\n\nDecided: keep the ids.",
+            "orders": [order("a")],
+        })
+        .to_string(),
+    );
+    assert_eq!(file.notes(), Some("Goal.\n\nDecided: keep the ids."));
+    assert!(file.resolved().get("notes").is_none());
+    assert!(file.plan().is_ok());
+    let text = file.to_toml();
+    assert!(text.contains("notes ="), "{text}");
+    assert!(
+        text.find("name =").unwrap() < text.find("notes =").unwrap(),
+        "{text}"
+    );
+    let back = parse_toml(&text);
+    assert_eq!(back.notes(), file.notes());
+    assert_eq!(back, file);
+}
+
+#[test]
+fn notes_of_the_wrong_type_is_a_problem() {
+    let file = parse_json(&json!({ "notes": 42, "orders": [order("a")] }).to_string());
+    let problems = file.plan().unwrap_err();
+    assert!(
+        problems.iter().any(|p| p == "notes: must be a string"),
+        "{problems:#?}"
+    );
+}
+
+#[test]
 fn a_blank_context_is_none() {
     let file = parse_json(&json!({ "context": "  \n\t" }).to_string());
     assert_eq!(file.context(), None);
@@ -400,4 +434,23 @@ fn to_toml_leaves_out_nulls() {
         serde_json::to_value(back.plan().unwrap()).unwrap(),
         serde_json::to_value(file.plan().unwrap()).unwrap()
     );
+}
+
+/// A long text goes in a block, where an apostrophe someone types later doesn't end it.
+#[test]
+fn a_long_text_is_written_as_a_block() {
+    let long = "It doesn't end here, and \"quotes\" are fine. ".repeat(4);
+    let tricky = format!("{long}'''");
+    // A line that looks like a long text of its own, inside a text of several lines.
+    let inner = format!(
+        "Write this:\nx = \"{long_word}\"\ny = '{long_word}'\n",
+        long_word = "a".repeat(120)
+    );
+    let given = json!({ "context": long, "notes": inner, "orders": [{
+        "id": "a", "goal": long, "context": tricky, "write_scope": ["src/**"], "checks": ["cargo test"],
+    }] });
+    let text = parse_json(&given.to_string()).to_toml();
+    assert!(text.contains("goal = '''\nIt doesn't end here"), "{text}");
+    // What a block can't hold is written as before, and all of it reads back as it was.
+    assert_eq!(parse_toml(&text).to_json(), given);
 }

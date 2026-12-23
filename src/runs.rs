@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use anyhow::Context;
 use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
 use crate::answer::FormJudge;
 use crate::checks::{CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
+use crate::critic::Critic;
 use crate::draft::Drafter;
 use crate::env::Env;
 use crate::events::{EventLine, EventSink, OrkEvent};
@@ -144,19 +146,40 @@ impl RunService<'_> {
         if order.mode == OrderMode::Write && order.ask != Some(false) {
             tools = tools.with_ask();
         }
+        // An answer in a set form (v0.9): `finish` offers `answer`, an object in that form.
+        if let Some(form) = order.answer {
+            tools = tools.with_answer(form);
+        }
         // A draft (v0.7), places or findings (v0.9): the same loop, but its `finish` hands in an
         // answer in a set form, judged by its form.
         let mut handler = match order.answer {
-            Some(Form::Plan) => Handler::Plan(Box::new(FormJudge::new(Drafter {
-                job: &job.id,
-                repo: store.root(),
-                worktree: &ctx.root,
-                policy: ctx.policy.clone(),
+            Some(Form::Plan) => Handler::Plan(Box::new(PlanJudge {
+                judge: FormJudge::new(Drafter {
+                    job: &job.id,
+                    repo: store.root(),
+                    worktree: &ctx.root,
+                    policy: ctx.policy.clone(),
+                    config: self.config,
+                    env: ctx.runner.env(),
+                    events,
+                    asked: asked(order, store),
+                    last: None,
+                    checked: None,
+                    kept: None,
+                    kept_summary: None,
+                    kept_questions: Vec::new(),
+                }),
+                order: order.clone(),
+                job: job.clone(),
+                store: store.clone(),
+                git: ctx.git(),
+                env: self.env.clone(),
                 config: self.config,
-                env: ctx.runner.env(),
                 events,
-                last: None,
-            }))),
+                cancel: cancel.clone(),
+                checked: false,
+                after_critic: false,
+            })),
             Some(Form::Places) => Handler::Places(Box::new(FormJudge::new(Finder {
                 worktree: &ctx.root,
                 guard: ctx.guard.clone(),
@@ -168,22 +191,44 @@ impl RunService<'_> {
                 findings: Vec::new(),
                 checked: String::new(),
             }))),
+            Some(Form::Criticism) => Handler::Criticism(Box::new(FormJudge::new(Critic {
+                ids: order
+                    .context
+                    .as_deref()
+                    .map(crate::critic::ids_in)
+                    .unwrap_or_default(),
+                findings: Vec::new(),
+                checked: String::new(),
+            }))),
             None => Handler::Checks(Box::new(judge)),
         };
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
-        // Answered (`ork answer`): the conversation goes on from its transcript.
-        let earlier = answered(store, &job.id)?;
+        // Answered (`ork answer`), or a draft that goes on in another draft's conversation
+        // (`ork plan draft --revise`): the conversation goes on from its transcript.
+        let earlier = answered(store, order, &job.id)?;
         if let Some((resume, _)) = &earlier {
             grunt = grunt.with_resume(resume.clone());
         }
         let earlier = earlier.and_then(|(_, report)| report);
         let outcome = grunt.run(order, &ctx, &mut handler).await;
+        // The findings went back and no valid plan came after them, whatever stopped it (three bad
+        // tries, no turns or money left): the draft that was valid when the critic ran is kept.
+        let mut kept_outcome = None;
+        if let Handler::Plan(judge) = &mut handler
+            && judge.after_critic
+            && outcome.reason.as_deref() != Some("cancelled")
+            && (outcome.end != LoopEnd::Finished || !judge.judge.problems.is_empty())
+        {
+            judge.restore_kept();
+            kept_outcome = judge.kept_outcome();
+        }
         let bad_answer = handler.failure();
         let Handed {
             judge,
             draft,
             places,
             findings,
+            criticism,
             words,
         } = handler.handed();
 
@@ -232,6 +277,19 @@ impl RunService<'_> {
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
             LoopEnd::Waiting => (JobStatus::Waiting, outcome.reason.clone()),
         };
+        // The revision after the critic's findings gave up: the kept draft is the one that's
+        // kept, and the job still passes.
+        let (status, reason, outcome) = if let Some((summary, questions)) = kept_outcome {
+            let mut outcome = outcome;
+            outcome.summary = Some(summary);
+            outcome.open_questions = questions;
+            outcome
+                .open_questions
+                .push("the plan wasn't changed after the second model's findings".to_string());
+            (JobStatus::Passed, None, outcome)
+        } else {
+            (status, reason, outcome)
+        };
 
         // Failed checks: were they failing before the grunt touched anything? The failing one was
         // already run on the base commit at its first failure; use what was remembered.
@@ -274,8 +332,16 @@ impl RunService<'_> {
                 Some(summary) if order.answer == Some(Form::Plan) => {
                     crate::answer::split(&summary).0
                 }
-                // Places and findings are in the report: its summary is the words they came with.
-                Some(_) if matches!(order.answer, Some(Form::Places | Form::Findings)) => words,
+                // Places, findings and criticism are in the report: its summary is the words they
+                // came with.
+                Some(_)
+                    if matches!(
+                        order.answer,
+                        Some(Form::Places | Form::Findings | Form::Criticism)
+                    ) =>
+                {
+                    words
+                }
                 summary => summary.unwrap_or_default(),
             },
             files_changed,
@@ -330,6 +396,7 @@ impl RunService<'_> {
             draft,
             places,
             findings,
+            criticism,
             review: None,
         };
         store.write_report(&job.id, &report)?;
@@ -480,12 +547,40 @@ impl BaseRun<'_> {
     }
 }
 
-/// The conversation to go on with when the job was answered (`ork answer` left its `answer`
-/// file), and the report of the run that asked; the file is taken.
+/// The conversation to go on with: a draft that goes on in another draft's conversation
+/// (`order.continues`), or a job that was answered (`ork answer` left its `answer` file), and the
+/// report of the run that asked; the file is taken.
 fn answered(
     store: &JobStore,
+    order: &Order,
     id: &str,
 ) -> anyhow::Result<Option<(crate::grunt::Resume, Option<Report>)>> {
+    if let Some(old) = &order.continues {
+        let transcript = store.paths(old).transcript;
+        if !transcript.exists() {
+            anyhow::bail!("job {old}'s transcript is gone: there's no conversation to go on with");
+        }
+        let (messages, _) = Transcript::read(&transcript)?;
+        let file = crate::draft::file_of(store, old);
+        let plan = std::fs::read_to_string(store.root().join(&file))
+            .with_context(|| format!("reading the draft, {file}"))?;
+        let change = order.goal.trim();
+        let text = format!(
+            "Change the plan. What to change: {change}\n\nThe plan as it is now; someone may have \
+             edited it since ({file}):\n```\n{plan}\n```\nLook up what you still need, then call \
+             finish again with the whole plan as `answer`."
+        );
+        let resume = crate::grunt::Resume {
+            messages,
+            text,
+            turn: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
+            carry: true,
+        };
+        return Ok(Some((resume, None)));
+    }
     let path = store.paths(id).answer;
     let Ok(answer) = std::fs::read_to_string(&path) else {
         return Ok(None);
@@ -495,22 +590,63 @@ fn answered(
     let _ = std::fs::remove_file(&path);
     let resume = crate::grunt::Resume {
         messages,
-        answer,
+        text: answer,
         turn,
         tokens_in: report.as_ref().map_or(0, |r| r.tokens.input),
         tokens_out: report.as_ref().map_or(0, |r| r.tokens.output),
         cost: report.as_ref().and_then(|r| r.cost).unwrap_or(0.0),
+        carry: false,
     };
     Ok(Some((resume, report)))
 }
 
+/// What a draft was asked for, for its file's `notes`: the order's goal, and after an empty line
+/// the notes from `--from` (everything between "What's decided:\n" and "\n\nThis stands." of its
+/// context), or the whole context when it isn't from `--from`. Nothing when there's none.
+fn asked(order: &Order, store: &JobStore) -> String {
+    // A revised draft keeps the notes of the draft it goes on from, and the change goes last.
+    if let Some(old) = &order.continues {
+        let file = crate::draft::file_of(store, old);
+        let before = std::fs::read_to_string(store.root().join(&file))
+            .ok()
+            .and_then(|text| {
+                let format = crate::plan_file::Format::of(std::path::Path::new(&file), &text);
+                crate::plan_file::PlanFile::parse(&text, format).ok()
+            })
+            .and_then(|file| file.notes().map(str::to_string))
+            .unwrap_or_default();
+        let before = before.trim();
+        let change = order.goal.trim();
+        return match (before.is_empty(), change.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => format!("Then: {change}"),
+            (false, true) => before.to_string(),
+            (false, false) => format!("{before}\nThen: {change}"),
+        };
+    }
+    let context = order
+        .context
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let notes = context.map(|context| crate::draft::notes_in(context).unwrap_or(context));
+    match (order.goal.trim(), notes) {
+        ("", None) => String::new(),
+        ("", Some(notes)) => notes.trim().to_string(),
+        (goal, None) => goal.to_string(),
+        (goal, Some(notes)) => format!("{goal}\n\n{}", notes.trim()),
+    }
+}
+
 /// The `on_finish` a job runs with: the checks' [`Judge`], or a form's [`FormJudge`] (a plan's
-/// [`Drafter`], places' [`Finder`], findings' [`Reviewer`]), chosen by `order.answer`.
+/// [`Drafter`], places' [`Finder`], findings' [`Reviewer`], criticism's [`Critic`]), chosen by
+/// `order.answer`.
 enum Handler<'a> {
     Checks(Box<Judge<'a>>),
-    Plan(Box<FormJudge<Drafter<'a>>>),
+    Plan(Box<PlanJudge<'a>>),
     Places(Box<FormJudge<Finder<'a>>>),
     Findings(Box<FormJudge<Reviewer>>),
+    Criticism(Box<FormJudge<Critic>>),
 }
 
 /// What a handler leaves behind for the report.
@@ -520,7 +656,8 @@ struct Handed<'a> {
     draft: Option<crate::draft::Draft>,
     places: Vec<crate::places::Place>,
     findings: Vec<crate::review::Finding>,
-    /// The words that came with places or findings: the answer, or what was checked.
+    criticism: Vec<crate::critic::DraftFinding>,
+    /// The words that came with places, findings or criticism: the answer, or what was checked.
     words: String,
 }
 
@@ -532,7 +669,7 @@ impl<'a> Handler<'a> {
                 ..Default::default()
             },
             Handler::Plan(judge) => Handed {
-                draft: judge.form.last,
+                draft: judge.judge.form.last,
                 ..Default::default()
             },
             Handler::Places(judge) => Handed {
@@ -542,6 +679,11 @@ impl<'a> Handler<'a> {
             },
             Handler::Findings(judge) => Handed {
                 findings: judge.form.findings,
+                words: judge.form.checked,
+                ..Default::default()
+            },
+            Handler::Criticism(judge) => Handed {
+                criticism: judge.form.findings,
                 words: judge.form.checked,
                 ..Default::default()
             },
@@ -555,6 +697,7 @@ impl<'a> Handler<'a> {
             Handler::Plan(judge) => judge.failure(),
             Handler::Places(judge) => judge.failure(),
             Handler::Findings(judge) => judge.failure(),
+            Handler::Criticism(judge) => judge.failure(),
         }
     }
 }
@@ -566,7 +709,181 @@ impl FinishHandler for Handler<'_> {
             Handler::Plan(judge) => judge.on_finish(call).await,
             Handler::Places(judge) => judge.on_finish(call).await,
             Handler::Findings(judge) => judge.on_finish(call).await,
+            Handler::Criticism(judge) => judge.on_finish(call).await,
         }
+    }
+}
+
+/// The `on_finish` of a draft job: the [`Drafter`] judges the plan, and once a draft is valid a
+/// second model checks it against the code (v0.9 T06). Findings go back once, in the same
+/// conversation; a revision that never hands in a valid plan again falls back to the draft that
+/// was valid, so a check never loses a draft.
+struct PlanJudge<'a> {
+    judge: FormJudge<Drafter<'a>>,
+    order: Order,
+    job: JobState,
+    store: JobStore,
+    git: Git,
+    env: crate::env::Env,
+    config: &'a OrkConfig,
+    events: &'a dyn EventSink,
+    cancel: CancellationToken,
+    /// The critic has run (or been skipped) for this job.
+    checked: bool,
+    /// The findings went back once: the next valid draft is accepted as it is.
+    after_critic: bool,
+}
+
+impl PlanJudge<'_> {
+    fn failure(&self) -> Option<String> {
+        self.judge.failure()
+    }
+
+    /// The draft that was valid when the critic ran, written back when the revision after its
+    /// findings never hands in a valid plan again.
+    fn restore_kept(&mut self) {
+        self.judge.form.restore_kept();
+    }
+
+    /// The kept draft's summary and questions, for the report when the revision gave up.
+    fn kept_outcome(&self) -> Option<(String, Vec<String>)> {
+        self.judge
+            .form
+            .kept_summary
+            .clone()
+            .map(|summary| (summary, self.judge.form.kept_questions.clone()))
+    }
+
+    /// Has a second model read the plan against the code. What came of it is in `form.checked`.
+    async fn check(&mut self, plan_toml: &str) {
+        let mut checked = crate::draft::Checked::default();
+        if let Err(why) = self.run_critic(plan_toml, &mut checked).await {
+            checked.unchecked = Some(why);
+        }
+        self.judge.form.checked = Some(checked);
+    }
+
+    /// Starts the critic's job on what the drafter read, and waits for it. `Err`: why there's no
+    /// answer, for people.
+    async fn run_critic(
+        &self,
+        plan_toml: &str,
+        checked: &mut crate::draft::Checked,
+    ) -> Result<(), String> {
+        if self.order.critic == Some(false) {
+            return Err("--no-check".into());
+        }
+        let root = self.store.root();
+        let role = crate::verify::pick_role(self.config, &self.env, None, &self.job, root).await;
+        let client = crate::model::ModelClient::for_role(self.config, &role, &self.env)
+            .map_err(|err| format!("no second model: {err:#}"))?
+            .0;
+        checked.model = client.model().to_string();
+        if self.job.model.as_deref() == Some(client.model()) {
+            return Err("no other model in the pool".into());
+        }
+        let not_started = |err: anyhow::Error| format!("couldn't start a second model: {err:#}");
+        let order = Order {
+            max_cost: self.order.max_cost,
+            ..crate::critic::critic_order(plan_toml, &role)
+        };
+        let of = Some((client.model(), client.server_name()));
+        let base = crate::jobs::Base::Head;
+        let critic = self
+            .store
+            .create_on(&order, &self.job.base_sha, base, None, of)
+            .map_err(not_started)?;
+        checked.job = critic.id.clone();
+        let worktree = self.store.worktree_path(&critic.id);
+        let base_sha = &self.job.base_sha;
+        if let Err(err) = self
+            .git
+            .worktree_add(root, &worktree, &critic.branch, base_sha)
+            .await
+        {
+            let why = Some(format!("{err:#}"));
+            let _ = self.store.set_status(&critic.id, JobStatus::Error, why);
+            return Err(not_started(err));
+        }
+        let file = crate::events::FileSink::new(self.store.paths(&critic.id).events);
+        file.emit(&OrkEvent::Start {
+            command: "run".into(),
+            job: Some(critic.id.clone()),
+            branch: Some(critic.branch.clone()),
+            worktree: Some(critic.worktree.clone()),
+            role: Some(role.clone()),
+            model: Some(client.model().into()),
+            server: Some(client.server_name().into()),
+            base: Some("head".into()),
+        });
+        crate::work::start_worker(&self.store, &critic.id, &self.env).map_err(not_started)?;
+        let state = crate::critic::wait_for(&self.store, &critic.id, &self.cancel)
+            .await
+            .map_err(|err| format!("{err:#}"))?;
+        if state.status != JobStatus::Passed {
+            let reason = state.reason.as_deref().unwrap_or("no reason given");
+            let status = state.status.as_str();
+            return Err(format!("the second model {status}: {reason}"));
+        }
+        let report = self.store.load_report(&critic.id).ok().flatten();
+        checked.findings = report
+            .ok_or("the second model's report can't be read")?
+            .criticism;
+        // It answered: nothing of it is needed any more, as with `ork review`'s own job. (A read-only
+        // job's worktree and branch go when it ends.)
+        let _ = self
+            .store
+            .set_status(&critic.id, JobStatus::Discarded, None);
+        self.events.emit(&OrkEvent::DraftCheck {
+            job: self.job.id.clone(),
+            critic: critic.id,
+            findings: checked.findings.len(),
+        });
+        Ok(())
+    }
+}
+
+impl FinishHandler for PlanJudge<'_> {
+    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
+        let verdict = self.judge.on_finish(call.clone()).await;
+        if !matches!(verdict, FinishVerdict::Accept) || self.checked || self.after_critic {
+            return verdict;
+        }
+        self.checked = true;
+        let Some(draft) = self.judge.form.last.clone() else {
+            return verdict;
+        };
+        let Some(file) = draft.file else {
+            return verdict;
+        };
+        let Ok(plan_toml) = std::fs::read_to_string(self.store.root().join(&file)) else {
+            return verdict;
+        };
+        self.check(&plan_toml).await;
+        let checked = self.judge.form.checked.clone().unwrap_or_default();
+        // `last` was made before the check: a draft that's accepted at once has it too.
+        if let Some(last) = &mut self.judge.form.last {
+            last.checked = Some(checked.clone());
+        }
+        if let Some(why) = checked.unchecked {
+            if self.order.critic != Some(false) {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "draft_unchecked".into(),
+                    message: format!("no second model read the draft: {why}"),
+                });
+            }
+            return verdict;
+        }
+        if checked.findings.is_empty() {
+            return verdict;
+        }
+        let (words, given) = crate::answer::split(&call.summary);
+        self.judge.form.kept = given;
+        self.judge.form.kept_summary = Some(words);
+        self.judge.form.kept_questions = call.open_questions.clone();
+        self.after_critic = true;
+        self.judge.tries = 0;
+        FinishVerdict::RejectWithExtra(crate::critic::sent_back(&checked.findings), 10)
     }
 }
 

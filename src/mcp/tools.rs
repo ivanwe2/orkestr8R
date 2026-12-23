@@ -156,8 +156,14 @@ pub struct PlanArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlanDraftArgs {
-    /// The whole thing you want done, as you'd say it: the model splits it into orders
-    pub goal: String,
+    /// The whole thing you want done, as you'd say it: the model splits it into orders. Leave it
+    /// out with `from` (the decisions stand), or with `revise` say what to change
+    pub goal: Option<String>,
+    /// The decisions, as text: the pieces and what you decided about each. The model looks up the
+    /// rest. Not a file name
+    pub from: Option<String>,
+    /// A draft's job id to go on with: `goal` says what to change
+    pub revise: Option<String>,
     /// Constraints and conventions, in plain words
     pub context: Option<String>,
     /// Files to show the model up front
@@ -444,9 +450,10 @@ impl OrkServer {
         tool_result(self.start_plan(args).await)
     }
 
-    /// Have a model write the plan: it reads the code, splits the goal into orders and hands in a
-    /// plan that validates. Returns the job id; ork_wait it, and its report's draft.file is the
-    /// plan. Nothing runs yet: read it against the code, edit the file, then ork_plan with `file`.
+    /// Have a model write the plan: write down the pieces and what you decided about each (`from`),
+    /// the model looks up the rest, and a second one checks it. Returns the job id; ork_wait it,
+    /// and its report's draft.file is the plan. Nothing runs yet: read it against the code, edit
+    /// the file, then ork_plan with `file`. `revise` goes on with a draft's job id.
     #[tool]
     async fn ork_plan_draft(&self, Parameters(args): Parameters<PlanDraftArgs>) -> CallToolResult {
         tool_result(self.draft_plan(args).await)
@@ -662,18 +669,22 @@ impl OrkServer {
             .map_err(anyhow::Error::msg)
     }
 
-    /// `ork plan draft --detach`.
+    /// `ork plan draft --detach`: `from` goes through stdin, as `ork_plan` does with its `plan`.
     async fn draft_plan(&self, args: PlanDraftArgs) -> CommandResult {
         let draft_args = plan::DraftArgs {
             goal: args.goal,
+            revise: args.revise,
+            from: args.from.as_ref().map(|_| PathBuf::from("-")),
             context: args.context,
             paths: args.paths,
             role: args.role,
             max_cost: args.max_cost,
             out: None,
             detach: true,
+            no_check: false,
+            run: false,
         };
-        let ctx = self.context(None);
+        let ctx = self.context(args.from.as_deref());
         settle(&ctx, plan::draft(&ctx, draft_args)).await
     }
 

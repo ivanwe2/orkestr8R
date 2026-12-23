@@ -78,7 +78,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T03 A plan that's quick to write, and to read
 - [x] T04 `ork ask` finds the code by itself · explain
 - [x] T05 `ork review`: a second model reads the change before you do · explain
-- [ ] T06 A draft from your decisions, checked by a second model
+- [x] T06 A draft from your decisions, checked by a second model
 - [ ] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
@@ -274,15 +274,19 @@ seven changes again (docs/dogfood/v0.9.md): at least 9 of the 18.
   be looked up: signatures, lines, every file a change touches, tests, checks. Where the code contradicts a
   decision, it says so in its questions and doesn't change it.
 - **A second model checks the draft against the code** once it validates: wrong names, a missing file, steps
-  that contradict each other, a check that proves nothing, a test that expects the wrong thing. T05's
-  mechanism and form, with the order's id for a place. On by itself when the pool has another model;
-  `--no-check`.
-- **`--run`:** the plan starts right away when the draft has no questions and the check found nothing. Else it
-  waits for you, as a draft does now. Nothing lands before `ork plan apply` either way.
+  that contradict each other, a check that proves nothing, a test that expects the wrong thing, an order
+  that's too big for one go. On by itself when the pool has another model; `--no-check`.
+- **What it finds goes back to the drafter by itself**, once, in the same conversation: it still has the
+  code in its head. (The first spec had the chief pick the findings with `--take 1,3`: a step more for
+  nothing, since the drafter can tell a wrong finding from a right one.) A valid draft is never lost to it.
+- **`--run`:** the plan starts right away when a second model has read the draft and there are no open
+  questions. Else it waits for you, as a draft does now. Nothing lands before `ork plan apply` either way.
 - **`ork plan draft --revise DRAFT "what to change"`:** the drafter goes on in the same conversation (as a job
-  goes on after `ork answer`), with the file as it is now, your edits included. `--take 1,3` hands it those
-  findings. The version before is kept.
-- MCP: `ork_plan_draft` takes `from`, `revise` and `take`; the result has the findings and the questions.
+  goes on after `ork answer`), with the file as it is now, your edits included. The new draft is a file of
+  its own; the one before stays.
+- **An answer in a set form has a field of its own** in the `finish` tool. 21 of 26 reviews first handed in
+  without the form, because it was asked for in prose, inside a field called "summary".
+- MCP: `ork_plan_draft` takes `from` and `revise`; the report has the findings and the questions.
 
 **Tests:** the outline reaches the model as decisions; findings come back with the draft; `--run` starts a
 clean draft and holds back one with a question or a finding; `--revise` keeps an edit made by hand; the

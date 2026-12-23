@@ -253,14 +253,16 @@ passed job into the plan's own branch one at a time, runs the plan's checks on t
 each merge, and gives you one branch to apply. Two jobs that each pass alone can break together:
 the plan's checks catch it before it lands.
 
-Start from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the code and write
-the plan to `.ork/drafts/<job>.toml` (or `--out FILE`; `--detach` writes it in the background).
-Read the draft against the code, edit the file, then `ork plan check` it and `ork plan run` it.
-Never run a draft unread. Look for a test that expects the wrong thing, a helper written twice,
-and a check that proves nothing. Check the split too: `needs` only where an order uses another's
-code, under about 8 files per order, every file that builds a changed struct or matches on a changed
-enum in the scope, and a formatter check where the project has one. When you change what an order has
-to do, change its `goal`, not only its `context`: a model follows the goal.
+Start from decisions, not a goal: write the pieces, one line or a few each, with what you decided
+and why, then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`). The model reads the
+code and looks up the rest, and a second model checks the draft. Read the questions and the
+findings, edit the file, or `--revise` it. Never run a draft unread: look for a test that expects
+the wrong thing, a helper written twice, and a check that proves nothing. Check the split too:
+`needs` only where an order uses another's code, under about 8 files per order, every file that
+builds a changed struct or matches on a changed enum in the scope, and a formatter check where the
+project has one. When you change what an order has to do, change its `goal`, not only its
+`context`: a model follows the goal. Then `ork plan check` it and `ork plan run` it; `--run` starts
+a clean draft at once, for when you'd rather read the diffs.
 
 ```json
 { "name": "orders-pagination",
@@ -362,7 +364,7 @@ own. `ork doctor --notify` sends one test message.
   once. Without `--path`, a read-only job looks for the answer and hands in places; ork checks each
   one and prints the lines itself from the disk, numbered, up to `--lines N` (400) in all.
 - `ork guide`: this text.
-- Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan show FILE|ID`,
+- Plans (above): `ork plan draft --from notes.md` (`--run` starts a clean draft at once), `ork plan check PLAN.json`, `ork plan show FILE|ID`,
   `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,
   `ork plan retry ID ORDER --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with
   `--keep`), `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`,

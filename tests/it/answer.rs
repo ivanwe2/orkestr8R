@@ -173,6 +173,14 @@ async fn an_order_that_says_ask_false_has_no_ask_tool() {
     assert!(names.contains(&"finish".to_string()));
 }
 
+/// A `finish` with `summary` and `answer` as a field, as the tool now offers it.
+fn hands_in_field(answer: &Value) -> Script {
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": "Here it is.", "answer": answer }),
+    )
+}
+
 /// A `finish` whose summary is a sentence and `answer` in a JSON block.
 fn hands_in(answer: &Value) -> Script {
     let answer = serde_json::to_string_pretty(answer).unwrap();
@@ -247,6 +255,81 @@ async fn good_places_are_in_the_report_with_the_answer_as_its_summary() {
     let told = request["messages"][1]["content"].as_str().unwrap();
     assert!(told.contains("\"places\""), "{told}");
     assert!(!told.contains("## Files you may change"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finish_with_answer_as_a_field_is_accepted() {
+    let answer = json!({
+        "answer": "In src/a.rs, one is defined on line 1.",
+        "places": [{ "path": "src/a.rs", "from": 1, "to": 2, "why": "one and two" }],
+    });
+    let (ws, server) = placing(hands_in_field(&answer)).await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(server.requests().len(), 1);
+    let report = &result["report"];
+    assert_eq!(report["summary"], "In src/a.rs, one is defined on line 1.");
+    assert_eq!(
+        report["places"],
+        json!([{
+            "path": "src/a.rs",
+            "from": 1,
+            "to": 2,
+            "why": "one and two",
+            "text": "    1 │ fn one() {}\n    2 │ fn two() {}\n",
+        }])
+    );
+    // The first request offered `answer` as required, in the places shape.
+    let requests = server.requests();
+    let finish = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "finish")
+        .unwrap();
+    assert_eq!(
+        finish["function"]["parameters"]["required"],
+        json!(["summary", "answer"])
+    );
+    assert_eq!(
+        finish["function"]["parameters"]["properties"]["answer"]["required"],
+        json!(["answer", "places"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finish_without_answer_gets_the_example_back() {
+    let good = hands_in_field(&json!({
+        "answer": "In src/a.rs, one is defined on line 1.",
+        "places": [{ "path": "src/a.rs", "from": 1, "to": 1, "why": "one" }],
+    }));
+    let (ws, server) = placing(
+        Script::new()
+            .tool_call("finish", json!({ "summary": "Here it is." }))
+            .then(good),
+    )
+    .await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let feedback = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        feedback.contains("`answer` is missing: call finish with `answer`"),
+        "{feedback}"
+    );
+    assert!(
+        feedback.contains(r#"{"answer": "the answer in a few sentences", "places": [{"path": "src/a.rs", "from": 1, "to": 20, "why": "one short line"}]}"#),
+        "{feedback}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

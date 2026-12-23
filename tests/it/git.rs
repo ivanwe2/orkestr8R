@@ -403,6 +403,7 @@ fn the_job_store_keeps_state_order_and_report() {
         draft: None,
         places: vec![],
         findings: vec![],
+        criticism: vec![],
         review: None,
     };
     store.write_report(&first.id, &report).unwrap();

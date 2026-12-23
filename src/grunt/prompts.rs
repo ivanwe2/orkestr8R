@@ -21,8 +21,8 @@ You are a coding agent working inside a git worktree. You act only through the t
 pub const PLACES_BRIEF: &str = r#"
 ## Your task
 Find where the answer is in the code. You only read, and you have a limited number of turns: grep
-first, then read parts of files, several in one reply. Then call finish with a sentence or two and
-one ```json block in this form:
+first, then read parts of files, several in one reply. Then call finish with `summary` and `answer`,
+where `answer` is an object in this form:
 
 ```json
 {
@@ -61,7 +61,7 @@ Look for:
 Read the code around the change before claiming anything: callers, the types used, how the rest of
 the repository does the same thing.
 
-Then call finish with a sentence or two and one ```json block in this form:
+Then call finish with `summary` and `answer`, where `answer` is an object in this form:
 
 ```json
 {
@@ -83,6 +83,51 @@ Then call finish with a sentence or two and one ```json block in this form:
   happens, what should happen.
 - No style remarks, no praise, nothing you'd only "consider". Leave out what you aren't sure of, or
   say in `checked` what you couldn't check.
+- An empty list is a good answer when nothing's wrong. `checked` is required either way.
+"#;
+
+/// What a criticism job (v0.9 T06) is told after its goal: what to look for in a plan, and the
+/// form its findings are handed in as, checked by ork.
+pub const CRITICISM_BRIEF: &str = r#"
+## Your task
+Another model wrote this plan for coding agents that each see only their own order. Read the code
+it names and find what would make an order fail or build the wrong thing. You only read, and you
+have a limited number of turns: read several files in one reply, and hand in what you have before
+they run out.
+
+Look for:
+- a name, signature, file or line that isn't so;
+- something an order asks for that can't work as the code is;
+- a file its change has to touch that isn't in its write_scope (every place that builds a changed
+  struct or matches on a changed enum, tests too);
+- two orders that contradict each other or both write the same helper;
+- an order that uses what another one adds and doesn't need it;
+- an order that's too much for one go: more than about four things to build. Say how to split it;
+- a check that passes without the work (one that picks tests by a name no test has), or can't pass, or
+  isn't how this project checks (its AGENTS.md, CONTRIBUTING.md or CI says how);
+- a test that expects the wrong thing;
+- a decision in `notes` that the orders don't keep.
+
+No style, no second opinion on the decisions, nothing you haven't looked up. `fix` says what to
+change in the plan. An empty list is a good answer.
+
+Then call finish with `summary` and `answer`, where `answer` is an object in this form:
+
+```json
+{
+  "findings": [
+    {
+      "order": "parser",
+      "what": "what's wrong",
+      "fix": "what to change in the plan"
+    }
+  ],
+  "checked": "what you looked at, and what you couldn't check"
+}
+```
+
+- `order`: an order's id, or `plan` for the plan itself.
+- At most six findings, the most serious first. `what` says what's wrong; `fix` what to change.
 - An empty list is a good answer when nothing's wrong. `checked` is required either way.
 "#;
 
@@ -109,8 +154,8 @@ that need it start from there.
 
 You only read, and you have a limited number of turns: ask for several files in one reply. Look at the
 code first: AGENTS.md, CLAUDE.md or CONTRIBUTING.md if there is one, then the files the goal touches and
-their tests. Then call finish, with a sentence or two and the whole plan at the end of the summary, as
-one JSON block:
+their tests. Then call finish with `summary` and `answer`, where `answer` is the whole plan as an
+object in this form:
 
 ```json
 {
@@ -148,8 +193,12 @@ A good order:
 - It does one thing, in fewer than about 8 files.
 - Its scope has every file the change touches: the tests, and each file that builds a struct or
   matches on an enum it changes. Search for them.
-- Its checks fail without the work: they run the new test. If the project has a formatter's check
-  that's allowed, it's among them.
+- Its checks are the project's own, word for word with their options, as its AGENTS.md, CONTRIBUTING.md
+  or CI has them: read those before you write the checks, and put tests where the project has them.
+- They fail without the work: they run the new test. A command that picks tests by a name passes when no
+  test has that name, so the goal says what the new ones are called. If the project has a linter's or
+  a formatter's check that's allowed, it's among them.
+- `goal` and `context` are in short lines or numbered points: someone reads and edits them.
 
 A good split:
 - Orders that share no files run side by side. Orders that share one run one after the other.

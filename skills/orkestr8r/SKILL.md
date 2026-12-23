@@ -36,8 +36,7 @@ Several orders that land together, or one that needs another: a plan (`ork_plan`
 run`): ork merges each passed order into one branch with your checks after each merge. A job
 that's `waiting` asked you a question: `ork answer JOB "…"`.
 
-Start a plan from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`), read it against the code,
-edit the file, then `ork plan check` and `ork plan run` it. Never run a draft unread.
+Start a plan from decisions: write the pieces with what you decided about each, then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`); read the questions and the findings, edit the file or `--revise` it, and never run a draft unread.
 
 `ork_review` has another model read a finished change and say what's wrong: read the diff first, then check each finding in the code.
 

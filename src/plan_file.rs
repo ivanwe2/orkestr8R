@@ -27,8 +27,8 @@ pub const DEFAULTS: [&str; 13] = [
 ];
 
 /// The keys of a plan file, in the order [`PlanFile::to_toml`] writes them.
-const ROOT_KEYS: [&str; 8] = [
-    "name", "base", "verify", "review", "recover", "checks", "context", "defaults",
+const ROOT_KEYS: [&str; 9] = [
+    "name", "notes", "base", "verify", "review", "recover", "checks", "context", "defaults",
 ];
 
 /// The keys of an order, in the order [`PlanFile::to_toml`] writes them.
@@ -92,10 +92,22 @@ impl PlanFile {
         }
     }
 
+    /// What the draft was asked for, for people; `None` when it's missing or blank.
+    pub fn notes(&self) -> Option<&str> {
+        let text = self.0.get("notes")?.as_str()?.trim_end();
+        (!text.is_empty()).then_some(text)
+    }
+
     /// The shared context, trimmed at the end; `None` when it's missing or blank.
     pub fn context(&self) -> Option<&str> {
         let text = self.0.get("context")?.as_str()?.trim_end();
         (!text.is_empty()).then_some(text)
+    }
+
+    /// What the draft was asked for, over whatever the file already says.
+    pub fn set_notes(&mut self, notes: &str) {
+        self.0
+            .insert("notes".to_string(), Value::String(notes.to_string()));
     }
 
     /// The file as plain JSON, for `file.json` in the plan's folder.
@@ -147,11 +159,12 @@ impl PlanFile {
         Value::Object(fields)
     }
 
-    /// The plan as it runs: no `context` or `defaults`, each order folded.
+    /// The plan as it runs: no `context`, `defaults` or `notes`, each order folded.
     pub fn resolved(&self) -> Value {
         let mut out = self.0.clone();
         out.remove("context");
         out.remove("defaults");
+        out.remove("notes");
         if let Some(Value::Array(orders)) = out.get("orders").cloned() {
             let folded = orders.into_iter().map(|order| self.fold(order)).collect();
             out.insert("orders".to_string(), Value::Array(folded));
@@ -169,6 +182,10 @@ impl PlanFile {
         match self.0.get("context") {
             None | Some(Value::String(_)) => {}
             Some(_) => problems.push("context: must be a string".to_string()),
+        }
+        match self.0.get("notes") {
+            None | Some(Value::String(_)) => {}
+            Some(_) => problems.push("notes: must be a string".to_string()),
         }
         if let Some(Value::Object(defaults)) = self.0.get("defaults") {
             for key in defaults.keys() {
@@ -247,7 +264,13 @@ impl PlanFile {
             table.insert("orders".to_string(), toml::Value::Array(orders));
         }
         // The table is ours, so it always prints.
-        toml::to_string_pretty(&table).unwrap_or_default()
+        let text = toml::to_string_pretty(&table).unwrap_or_default();
+        let blocks = in_blocks(&text);
+        // Only when it reads back as the same plan.
+        match toml::from_str::<toml::Table>(&blocks) {
+            Ok(same) if same == table => blocks,
+            _ => text,
+        }
     }
 }
 
@@ -316,4 +339,45 @@ fn order_table(order: &Value) -> toml::Table {
         }
     }
     table_of(pairs)
+}
+
+/// A long text on one line as a `'''` block. In `'…'` an apostrophe someone adds ends the text, and
+/// the file is broken; the plans are there to be edited.
+fn in_blocks(text: &str) -> String {
+    const LONG: usize = 100;
+    let mut out = String::with_capacity(text.len());
+    // Inside a block that's there already, a line may look like a key with a text of its own.
+    let mut inside: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        if let Some(end) = inside {
+            out += line;
+            inside = (!line.contains(end)).then_some(end);
+            continue;
+        }
+        inside = ["'''", "\"\"\""].into_iter().find(|quotes| {
+            let value = line.split_once(" = ").map_or("", |(_, value)| value);
+            value.starts_with(quotes) && !value[3..].contains(quotes)
+        });
+        let block = (line.len() > LONG && inside.is_none())
+            .then(|| toml::from_str::<toml::Table>(line).ok())
+            .flatten()
+            .and_then(|table| match table.into_iter().next() {
+                Some((key, toml::Value::String(text))) => Some((key, text)),
+                _ => None,
+            })
+            // What a literal block can't hold stays as it was.
+            .filter(|(_, text)| {
+                let control = text.chars().any(|c| c.is_control() && c != '\t');
+                !control && !text.contains("'''") && !text.ends_with('\'')
+            })
+            .filter(|(key, _)| {
+                key.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            });
+        match block {
+            Some((key, text)) => out += &format!("{key} = '''\n{text}'''\n"),
+            None => out += line,
+        }
+    }
+    out
 }

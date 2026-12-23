@@ -6,7 +6,7 @@ use orkestr8r::grunt::{
     self as grunt, AcceptAll, FinishCall, FinishHandler, FinishVerdict, GruntLoop, LoopEnd,
     LoopOutcome, LoopSettings, Transcript, prompts,
 };
-use orkestr8r::orders::{Order, OrderMode};
+use orkestr8r::orders::{Form, Order, OrderMode};
 use orkestr8r::tools::{ToolContext, ToolRegistry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -98,14 +98,13 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         write_nudge_after: options.write_nudge_after,
         turn_nudge_after: options.turn_nudge_after,
         finish_only_after: options.finish_only_after,
+        extra_turns: 0,
     };
-    let mut grunt = GruntLoop::new(
-        &client,
-        ToolRegistry::for_mode(options.order.mode),
-        &sink,
-        options.transcript,
-        settings,
-    );
+    let mut tools = ToolRegistry::for_mode(options.order.mode);
+    if let Some(form) = options.order.answer {
+        tools = tools.with_answer(form);
+    }
+    let mut grunt = GruntLoop::new(&client, tools, &sink, options.transcript, settings);
     let outcome = grunt.run(&options.order, &ctx, handler).await;
     LoopRun {
         outcome,
@@ -274,6 +273,19 @@ async fn max_turns_gives_up() {
     assert_eq!(run.server.requests().len(), 2);
 }
 
+/// Accepts every finish, keeping the calls it judged.
+#[derive(Default)]
+struct Recording {
+    calls: Vec<FinishCall>,
+}
+
+impl FinishHandler for Recording {
+    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
+        self.calls.push(call);
+        FinishVerdict::Accept
+    }
+}
+
 /// Rejects the first finish (as failing checks would), accepts the next.
 #[derive(Default)]
 struct RejectOnce {
@@ -339,6 +351,120 @@ async fn a_text_reply_is_nudged_to_use_a_tool() {
         second[3],
         json!({ "role": "user", "content": "Use a tool to make progress, or call finish." })
     );
+}
+
+/// A readonly order whose answer is in `form`, with the given turn limit.
+fn answer_order(form: Form, max_turns: u32) -> Order {
+    Order {
+        goal: "Hand in the answer".into(),
+        mode: OrderMode::Readonly,
+        answer: Some(form),
+        max_turns: Some(max_turns),
+        ..Default::default()
+    }
+}
+
+/// The `finish` tool of a recorded request, as the model saw it.
+fn offered_finish(request: &Value) -> Value {
+    request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "finish")
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_finish_with_an_answer_field_becomes_a_json_block() {
+    let answer = json!({ "findings": [], "checked": "Read it." });
+    let script = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "No defects.", "answer": answer }),
+    );
+    let options = Options {
+        order: answer_order(Form::Findings, 10),
+        ..Default::default()
+    };
+    let mut handler = Recording::default();
+
+    let run = run_loop(script, &mut handler, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    // The judge reads the summary's words, an empty line, and one ```json block.
+    assert_eq!(
+        handler.calls[0].summary,
+        "No defects.\n\n```json\n{\"checked\":\"Read it.\",\"findings\":[]}\n```"
+    );
+    // And the first request offered `answer` as required.
+    let finish = offered_finish(&run.server.requests()[0]);
+    assert_eq!(
+        finish["function"]["parameters"]["required"],
+        json!(["summary", "answer"])
+    );
+    assert_eq!(
+        finish["function"]["parameters"]["properties"]["answer"]["required"],
+        json!(["findings", "checked"])
+    );
+}
+
+#[tokio::test]
+async fn a_finish_with_an_answer_as_text_becomes_a_json_block() {
+    let script = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "No defects.", "answer": "{\"findings\": [], \"checked\": \"Read it.\"}" }),
+    );
+    let options = Options {
+        order: answer_order(Form::Findings, 10),
+        ..Default::default()
+    };
+    let mut handler = Recording::default();
+
+    let run = run_loop(script, &mut handler, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    assert_eq!(
+        handler.calls[0].summary,
+        "No defects.\n\n```json\n{\"findings\": [], \"checked\": \"Read it.\"}\n```"
+    );
+}
+
+#[tokio::test]
+async fn the_last_turns_offer_the_finish_with_answer() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call(
+            "finish",
+            json!({ "summary": "No defects.", "answer": { "findings": [], "checked": "Read it." } }),
+        );
+    let options = Options {
+        order: answer_order(Form::Findings, 10),
+        finish_only_after: Some(2),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let requests = run.server.requests();
+    assert_eq!(requests.len(), 4);
+    // Only finish is offered from turn 3 on, and it's the one with `answer`.
+    for request in &requests[2..] {
+        assert_eq!(request["tools"].as_array().unwrap().len(), 1);
+        let finish = offered_finish(request);
+        assert_eq!(
+            finish["function"]["parameters"]["required"],
+            json!(["summary", "answer"])
+        );
+        assert!(
+            finish["function"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("all of it in `answer`")
+        );
+    }
 }
 
 #[tokio::test]

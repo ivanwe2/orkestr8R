@@ -16,8 +16,44 @@ pub const MAX_PLACES: usize = 12;
 /// right code all the same, so it's cut and not sent back.
 pub const MAX_LINES: usize = 80;
 
-const NO_ANSWER: &str =
-    "the summary has no answer: put it at its end, as one ```json block with `answer` and `places`";
+/// The smallest valid answer, on one line: what the model is shown when it called `finish`
+/// without one.
+pub const EXAMPLE: &str = r#"{"answer": "the answer in a few sentences", "places": [{"path": "src/a.rs", "from": 1, "to": 20, "why": "one short line"}]}"#;
+
+/// What the model is told when its `finish` had no `answer`.
+fn no_answer() -> String {
+    crate::answer::missing_answer(EXAMPLE, false)
+}
+
+/// The JSON schema of `answer` for a places job: the shape only, since [`Finder`] says what's
+/// missing.
+pub fn schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "The answer in a few sentences, and where to read it in the code",
+        "properties": {
+            "answer": {
+                "type": "string",
+                "description": "The answer in a few sentences, or what you couldn't find"
+            },
+            "places": {
+                "type": "array",
+                "description": "In the order someone should read them, at most 12",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Relative to the repository's root" },
+                        "from": { "type": "integer", "description": "The first line to read, as read_file shows it" },
+                        "to": { "type": "integer", "description": "The last line to read, inclusive" },
+                        "why": { "type": "string", "description": "One short line: what's there and why it matters" }
+                    },
+                    "required": ["path", "from", "to", "why"]
+                }
+            }
+        },
+        "required": ["answer", "places"]
+    })
+}
 
 /// One place in the code: a file and the lines to read there, and why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,7 +217,7 @@ impl AnswerForm for Finder<'_> {
         self.answer.clear();
         match given {
             Some(text) => self.check(text),
-            None => vec![NO_ANSWER.to_string()],
+            None => vec![no_answer()],
         }
     }
 
