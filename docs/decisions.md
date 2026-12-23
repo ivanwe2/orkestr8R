@@ -17,6 +17,8 @@ v0.9, planned (docs/plan-v0.9.md), from what the chief did by hand in the last p
   flagged 45 of 145 orders to catch 3, so it isn't built.
 - **A review is an opinion and holds nothing up; a verifier's failing test is proof and does.** So a finding that
   a test proves may be fixed without asking, if the trial in v0.9 T09 holds.
+- **A finding that a test proves gets fixed without asking** (tried on twelve old claims: 6 of 7 right ones proved,
+  none of 3 false ones). The test has to quote what asks for it, since a loose sentence can be "proved" too.
 - **For "where is it?", the model points and ork quotes:** it hands in places, ork prints those lines from the disk.
 - **A job that ran out of turns isn't `passed` even when its checks pass:** it never said it was done. ork says
   that they pass, and the chief takes it with one command.
