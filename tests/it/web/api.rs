@@ -374,6 +374,8 @@ async fn a_held_plan_is_retried_finished_and_applied_from_the_page() {
     assert_eq!(detail["plan"]["status"], "waiting");
     assert_eq!(detail["orders"][0]["status"], "held");
     assert_eq!(detail["orders"][1]["needs"], json!(["f"]));
+    assert_eq!(detail["orders"][0]["refused_writes"], json!([]));
+    assert_eq!(detail["orders"][1]["refused_writes"], json!([]));
 
     // The plan as a whole doesn't wait, an order does: the command says which.
     let retry = format!("/api/plans/{id}/retry");
@@ -386,6 +388,11 @@ async fn a_held_plan_is_retried_finished_and_applied_from_the_page() {
     // A check is a command: the page can't bring one.
     let (status, body) = running
         .post_json(&retry, json!({ "order": "f", "plan_checks": ["git push"] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // A scope is a list of files, not one string.
+    let (status, body) = running
+        .post_json(&retry, json!({ "order": "f", "scope": "src/f.txt" }))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
