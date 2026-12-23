@@ -289,14 +289,18 @@ fn climb(job: &JobView) -> String {
     }
 }
 
-fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool, draft: bool) -> Span<'a> {
-    // One that failed says how it failed, like any other.
-    if draft
+/// Whether a job reads DRAFT in place of its status. One that failed says how it failed, like any
+/// other.
+fn reads_draft(status: JobStatus, draft: bool) -> bool {
+    draft
         && matches!(
             status,
             JobStatus::Queued | JobStatus::Running | JobStatus::Passed
         )
-    {
+}
+
+fn status_pill<'a>(t: &Theme, status: JobStatus, readonly: bool, draft: bool) -> Span<'a> {
+    if reads_draft(status, draft) {
         return Span::styled(format!(" {:<9} ", "DRAFT"), t.pill(t.amber));
     }
     if readonly && status == JobStatus::Passed {
@@ -772,14 +776,18 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
     let color = status_color(t, status);
     let stats = &job.stats;
 
+    let draft = reads_draft(status, job.draft);
     let answered = job.readonly && status == JobStatus::Passed;
     let mut title = vec![Span::styled(
-        if answered {
+        if draft {
+            " DRAFT ".to_string()
+        } else if answered {
             " ANSWERED ".to_string()
         } else {
             format!(" {} ", label(status).to_uppercase())
         },
         match status {
+            _ if draft => t.pill(t.amber),
             _ if answered => t.pill_quiet(),
             JobStatus::Applied | JobStatus::Discarded => t.pill_quiet(),
             _ => t.pill(color),

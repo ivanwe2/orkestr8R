@@ -1549,6 +1549,13 @@ fn a_draft_job_reads_draft_in_place_of_its_status() {
             .any(|c| "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".contains(c)),
         "\n{s}"
     );
+    // Its own title says so too, once it is the one selected.
+    if app.selected_job().is_none_or(|job| job.state.id != draft) {
+        app.on_key(key(KeyCode::Down));
+    }
+    assert_eq!(app.selected_job().unwrap().state.id, draft);
+    let selected = screen(&app, 140, 30);
+    assert!(selected.contains(" DRAFT  TURN"), "\n{selected}");
     let plain_row = line(&plain);
     assert!(
         s.lines().nth(plain_row).unwrap().contains("RUNNING"),

@@ -63,6 +63,8 @@ const REASONS: Record<string, string> = {
   max_tokens: "It used up its tokens before it was finished.",
   max_cost: "It reached its cost limit before it was finished.",
   repeating: "It kept repeating the same step.",
+  no_tool_calls: "It only wrote text and did nothing.",
+  malformed_tool_calls: "It kept calling its tools the wrong way.",
   cancelled: "It was cancelled.",
 };
 
