@@ -361,6 +361,183 @@ async fn an_ask_with_a_role_is_not_routed() {
     assert!(!lines.iter().any(|l| l["event"] == "routed"));
 }
 
+/// A `finish` whose summary is a sentence and `answer` in a JSON block, as a places job hands in.
+fn hands_in(answer: &Value) -> Script {
+    let answer = serde_json::to_string_pretty(answer).unwrap();
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": format!("Here it is.\n\n```json\n{answer}\n```") }),
+    )
+}
+
+/// A repo with `src/a.rs` (three lines) and a model that answers with `script`.
+async fn finding(script: Script) -> (Workspace, FakeModelServer) {
+    let server = FakeModelServer::start(script).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/a.rs", "fn one() {}\nfn two() {}\nfn three() {}\n");
+    ws.commit("a file");
+    (ws, server)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_path_prints_the_lines_from_the_file() {
+    let answer = json!({
+        "answer": "one is on line 1, two on line 2.",
+        "places": [
+            { "path": "src/a.rs", "from": 1, "to": 2, "why": "one and two", "text": "made up" },
+            { "path": "src/a.rs", "from": 3, "to": 3, "why": "three" },
+        ],
+    });
+    let (ws, _server) = finding(hands_in(&answer)).await;
+
+    let out = run_cli(&["ask", "Where is one?"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        "one is on line 1, two on line 2.\n\nsrc/a.rs:1-2 · one and two\n    1 │ fn one() {}\n    2 │ fn two() {}\n\nsrc/a.rs:3-3 · three\n    3 │ fn three() {}\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_path_shows_an_uncommitted_line() {
+    let answer = json!({
+        "answer": "four is on line 4.",
+        "places": [{ "path": "src/a.rs", "from": 4, "to": 4, "why": "four" }],
+    });
+    let (ws, _server) = finding(hands_in(&answer)).await;
+    ws.write(
+        "src/a.rs",
+        "fn one() {}\nfn two() {}\nfn three() {}\nfn four() {}\n",
+    );
+
+    let out = run_cli(&["ask", "Where is four?"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("    4 │ fn four() {}\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_path_leaves_out_what_does_not_fit_in_lines() {
+    let answer = json!({
+        "answer": "one and two.",
+        "places": [
+            { "path": "src/a.rs", "from": 1, "to": 2, "why": "one and two" },
+            { "path": "src/a.rs", "from": 3, "to": 3, "why": "three" },
+        ],
+    });
+    let (ws, _server) = finding(hands_in(&answer)).await;
+
+    let out = run_cli(
+        &["ask", "Where is one?", "--lines", "2"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("    2 │ fn two() {}\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("src/a.rs:3-3 · three\n(left out: over --lines 2)\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(!out.stdout.contains("fn three()"), "{}", out.stdout);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_path_with_json_has_places_with_text() {
+    let answer = json!({
+        "answer": "one is on line 1.",
+        "places": [{ "path": "src/a.rs", "from": 1, "to": 1, "why": "one" }],
+    });
+    let (ws, _server) = finding(hands_in(&answer)).await;
+
+    let out = run_cli(
+        &["ask", "Where is one?", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    let events = json_lines(&out.stdout);
+    let result = events.last().unwrap();
+    assert!(
+        result["report"].is_null(),
+        "the lines are sent once: {result:#}"
+    );
+    let data = &result["data"];
+    assert_eq!(data["answer"], "one is on line 1.");
+    assert_eq!(
+        data["places"],
+        json!([{
+            "path": "src/a.rs",
+            "from": 1,
+            "to": 1,
+            "why": "one",
+            "text": "    1 │ fn one() {}\n",
+        }])
+    );
+    assert_eq!(data["role"], "grunt");
+    assert_eq!(data["model"], "fake-model");
+    assert!(data["job"].as_str().is_some_and(|job| !job.is_empty()));
+    assert!(data["tokens_in"].is_number() && data["tokens_out"].is_number());
+    assert!(data["seconds"].is_number());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_path_gives_up_after_three_bad_answers() {
+    let bad = hands_in(&json!({
+        "answer": "Here.",
+        "places": [{ "path": "src/gone.rs", "from": 1, "to": 1, "why": "x" }],
+    }));
+    let (ws, server) = finding(bad.clone().then(bad.clone()).then(bad)).await;
+
+    let out = run_cli(&["ask", "Where is one?"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::CHECKS_FAILED, "{}", out.stderr);
+    assert_eq!(server.requests().len(), 3);
+    assert!(out.stdout.contains("gave_up"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("reason: no valid places in 3 tries"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
+fn within_keeps_what_fits_and_skips_what_does_not() {
+    use orkestr8r::places::{Place, within};
+    let place = |from: usize, to: usize| Place {
+        path: "a.rs".into(),
+        from,
+        to,
+        why: String::new(),
+        text: "x\n".repeat(to - from + 1),
+    };
+    let places = [place(1, 2), place(3, 5), place(6, 6)];
+    assert_eq!(
+        within(&places, 3),
+        vec![Some("x\nx\n"), None, Some("x\n")],
+        "a later, shorter one still fits"
+    );
+    assert_eq!(within(&places, 0), vec![None, None, None]);
+    assert_eq!(
+        within(&places, 6),
+        vec![Some("x\nx\n"), Some("x\nx\nx\n"), Some("x\n")]
+    );
+}
+
 #[tokio::test]
 async fn an_ask_without_a_pool_goes_to_grunt() {
     let server = FakeModelServer::start(Script::new().text("Line 1.")).await;

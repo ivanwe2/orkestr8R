@@ -1,5 +1,5 @@
 //! Drafts (v0.7 T01): a model writes the plan. `ork plan draft` runs a read-only order with
-//! `draft: true` through the same loop as any other job. Two things differ: the first message says
+//! `answer: "plan"` through the same loop as any other job. Two things differ: the first message says
 //! what a plan is (`prompts::draft_brief`), and `finish` is judged by a [`Drafter`] instead of the
 //! checks.
 //!
@@ -16,17 +16,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::answer::{AnswerForm, MAX_TRIES};
 use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::events::{EventSink, OrkEvent};
-use crate::grunt::{FinishCall, FinishHandler, FinishVerdict};
 use crate::jobs::write_atomic;
 use crate::plan_file::{Format, PlanFile};
 use crate::plans;
 use crate::process::CommandPolicy;
-
-/// How many drafts a job may hand in: when the last one still has problems, it gave up.
-pub const MAX_DRAFTS: u32 = 3;
 
 const NO_PLAN: &str =
     "the summary has no plan: put the whole plan at its end, as one ```json block";
@@ -61,22 +58,13 @@ pub struct Drafter<'a> {
     /// The environment the checks will run with.
     pub env: &'a Env,
     pub events: &'a dyn EventSink,
-    pub tries: u32,
     /// The last plan it handed in. A later `finish` with no plan at all doesn't replace it.
     pub last: Option<Draft>,
 }
 
 impl Drafter<'_> {
-    /// Why the job gave up, when its last draft has problems.
-    pub fn failure(&self) -> Option<String> {
-        self.last
-            .as_ref()
-            .filter(|draft| !draft.problems.is_empty())
-            .map(|_| format!("no valid plan in {} drafts", self.tries))
-    }
-
     /// Every problem with the plan in `text`, at once.
-    fn problems(&self, text: &str) -> Vec<String> {
+    fn check(&self, text: &str) -> Vec<String> {
         let file = match PlanFile::parse(text, Format::Json) {
             Ok(file) => file,
             Err(err) => return vec![format!("the plan {err}")],
@@ -106,13 +94,11 @@ impl Drafter<'_> {
     }
 }
 
-impl FinishHandler for Drafter<'_> {
-    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
-        self.tries += 1;
-        let (_, plan) = split(&call.summary);
-        let problems = match &plan {
+impl AnswerForm for Drafter<'_> {
+    fn problems(&mut self, given: Option<&str>) -> Vec<String> {
+        let problems = match given {
             Some(text) => {
-                let problems = self.problems(text);
+                let problems = self.check(text);
                 let file = match self.write(text) {
                     Ok(file) => Some(file),
                     Err(err) => {
@@ -143,15 +129,19 @@ impl FinishHandler for Drafter<'_> {
             ok: problems.is_empty(),
             problems: problems.clone(),
         });
-        if problems.is_empty() || self.tries >= MAX_DRAFTS {
-            return FinishVerdict::Accept;
-        }
-        FinishVerdict::Reject(format!(
-            "The plan has problems (draft {} of {MAX_DRAFTS}):\n- {}\nFix all of them, then call \
-             finish again with the whole plan.",
-            self.tries,
+        problems
+    }
+
+    fn again(&self, problems: &[String], tries: u32) -> String {
+        format!(
+            "The plan has problems (draft {tries} of {MAX_TRIES}):\n- {}\nFix all of them, then \
+             call finish again with the whole plan.",
             problems.join("\n- ")
-        ))
+        )
+    }
+
+    fn gave_up(&self, tries: u32) -> String {
+        format!("no valid plan in {tries} drafts")
     }
 }
 
@@ -159,49 +149,5 @@ impl FinishHandler for Drafter<'_> {
 /// last fenced block that starts with `{`; with no such block, whatever is between the first `{` and
 /// the last `}`, since models forget the fence.
 pub fn split(summary: &str) -> (String, Option<String>) {
-    let lines: Vec<&str> = summary.lines().collect();
-    let is_fence = |line: &str| line.trim_start().starts_with("```");
-    let is_object = |block: &[&str]| block.join("\n").trim_start().starts_with('{');
-    let mut found: Option<(usize, usize)> = None;
-    let mut open: Option<usize> = None;
-    for (i, line) in lines.iter().enumerate() {
-        if !is_fence(line) {
-            continue;
-        }
-        match open.take() {
-            None => open = Some(i),
-            Some(start) if is_object(&lines[start + 1..i]) => found = Some((start, i)),
-            Some(_) => {}
-        }
-    }
-    // The last fence never closed.
-    if let Some(start) = open
-        && is_object(&lines[start + 1..])
-    {
-        found = Some((start, lines.len()));
-    }
-    if let Some((start, end)) = found {
-        let after = lines.get(end + 1..).unwrap_or_default();
-        let words = [&lines[..start], after].concat().join("\n");
-        return (
-            words.trim().to_string(),
-            Some(
-                lines[start + 1..end]
-                    .join("\n")
-                    .trim_end()
-                    // A closing fence on the plan's last line.
-                    .trim_end_matches('`')
-                    .to_string(),
-            ),
-        );
-    }
-    match (summary.find('{'), summary.rfind('}')) {
-        (Some(from), Some(to)) if from < to => (
-            format!("{}{}", &summary[..from], &summary[to + 1..])
-                .trim()
-                .to_string(),
-            Some(summary[from..=to].to_string()),
-        ),
-        _ => (summary.trim().to_string(), None),
-    }
+    crate::answer::split(summary)
 }

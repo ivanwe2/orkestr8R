@@ -126,6 +126,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         rechecked: false,
         verification: None,
         draft: None,
+        places: vec![],
     }
 }
 

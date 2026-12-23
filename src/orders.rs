@@ -16,6 +16,37 @@ pub enum OrderMode {
     Readonly,
 }
 
+/// What a job hands in through `finish`, in a set form ork checks (v0.9): a plan (`ork plan
+/// draft`) or places in the code (`ork ask`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// A plan for other orders (`ork plan draft`).
+    Plan,
+    /// Where the answer is in the code: a file and the lines to read there, and why.
+    Places,
+}
+
+/// Reads `answer` from an order: a form's name, or `true`/`false`/`null` from before forms had
+/// names (`"draft": true` was a plan).
+fn read_answer<'de, D>(deserializer: D) -> Result<Option<Form>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Given {
+        Flag(bool),
+        Name(Form),
+    }
+    Ok(match Option::<Given>::deserialize(deserializer)? {
+        None => None,
+        Some(Given::Flag(true)) => Some(Form::Plan),
+        Some(Given::Flag(false)) => None,
+        Some(Given::Name(form)) => Some(form),
+    })
+}
+
 /// One task for the grunt: what to do, what it may touch, and the commands that prove it's done.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -62,10 +93,15 @@ pub struct Order {
     /// `false` for an order nobody will be there to answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<bool>,
-    /// A read-only order whose answer is a plan (`ork plan draft`, v0.7): `finish` is accepted when
-    /// the plan in its summary validates.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub draft: bool,
+    /// A read-only order whose answer is in a set form (v0.9): `finish` is accepted when the form
+    /// checks out. `"draft": true` in an old order.json reads as `plan`.
+    #[serde(
+        default,
+        alias = "draft",
+        deserialize_with = "read_answer",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub answer: Option<Form>,
 }
 
 /// The kinds of order the chief can name (`--kind`): the scoreboard compares models per kind.
@@ -161,11 +197,17 @@ pub fn validate_but(
             );
         }
     }
-    if order.draft && (order.mode != OrderMode::Readonly || !order.checks.is_empty()) {
-        problems.push(
-            "draft: a draft only reads, and its plan is its check (mode: readonly, no checks)"
-                .to_string(),
-        );
+    if let Some(form) = order.answer
+        && (order.mode != OrderMode::Readonly || !order.checks.is_empty())
+    {
+        let name = match form {
+            Form::Plan => "plan",
+            Form::Places => "places",
+        };
+        problems.push(format!(
+            "answer: {name}: an answer in a set form only reads, and its form is its check (mode: \
+             readonly, no checks)"
+        ));
     }
     if order.max_tokens == Some(0) {
         problems.push("max_tokens: must be more than 0".to_string());
@@ -293,4 +335,7 @@ pub struct Report {
     /// A draft job (`ork plan draft`, v0.7): the plan it handed in, and what's wrong with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<crate::draft::Draft>,
+    /// A places job (`ork ask`, v0.9): where the answer is in the code, checked against the disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<crate::places::Place>,
 }

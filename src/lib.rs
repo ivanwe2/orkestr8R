@@ -4,6 +4,7 @@
 //! Everything lives in this library; the `ork` binary (`src/main.rs`) only calls [`cli::run`].
 
 pub mod agents;
+pub mod answer;
 pub mod checks;
 pub mod cli;
 pub mod config;
@@ -22,6 +23,7 @@ pub mod model;
 pub mod notify;
 pub mod openrouter;
 pub mod orders;
+pub mod places;
 pub mod plan_file;
 pub mod plans;
 pub mod process;

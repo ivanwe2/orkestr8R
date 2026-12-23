@@ -341,7 +341,7 @@ fn a_field_nothing_reads_is_a_problem() {
 fn a_draft_order_only_reads() {
     let order = Order {
         goal: "Plan it".into(),
-        draft: true,
+        answer: Some(orkestr8r::orders::Form::Plan),
         mode: OrderMode::Write,
         write_scope: vec!["src/**".into()],
         checks: vec!["git grep x".into()],
@@ -350,7 +350,7 @@ fn a_draft_order_only_reads() {
     let policy = CommandPolicy::new(&["git grep".to_string()]);
     let problems = validate(&order, std::path::Path::new("."), &policy);
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].starts_with("draft: "), "{problems:?}");
+    assert!(problems[0].starts_with("answer: "), "{problems:?}");
 }
 
 #[tokio::test]

@@ -16,6 +16,31 @@ You are a coding agent working inside a git worktree. You act only through the t
 - If something blocks you (missing information, an impossible goal), call finish and put the question
   in open_questions.";
 
+/// What a places job (`ork ask`, v0.9) is told after its goal: where the answer is in the code,
+/// handed in as places ork checks and prints itself.
+pub const PLACES_BRIEF: &str = r#"
+## Your task
+Find where the answer is in the code. You only read, and you have a limited number of turns: grep
+first, then read parts of files, several in one reply. Then call finish with a sentence or two and
+one ```json block in this form:
+
+```json
+{
+  "answer": "The answer in a few sentences, or what you couldn't find",
+  "places": [
+    { "path": "src/a.rs", "from": 40, "to": 90, "why": "one short line" }
+  ]
+}
+```
+
+- `path`: relative to the repository's root. `from` and `to`: the first and last line to read, the
+  numbers read_file shows.
+- `why`: one short line: what's there and why it matters.
+- Places in the order someone should read them: the few that matter (at most 12), not every mention,
+  each as short as it can be while it still makes sense alone (its first 80 lines are shown).
+- Say in `answer` what you couldn't find.
+"#;
+
 /// What a draft job (`ork plan draft`, v0.7) is told after its goal: the plan's format, the commands
 /// a check may start with, and what running real plans taught about orders (docs/dogfood/).
 pub fn draft_brief(allowed: &[&str]) -> String {

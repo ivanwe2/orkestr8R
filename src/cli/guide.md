@@ -14,7 +14,7 @@ Delegate with `ork run` when the work is mechanical and checkable:
 - DTOs and mapping code
 - docs
 
-Use `ork ask` instead of reading a file over ~300 lines just to understand it.
+Ask where something is with `ork ask` (no `--path`): you get the exact lines. Read what comes back instead of whole files.
 
 Don't delegate:
 - architecture decisions
@@ -47,7 +47,7 @@ A report whose status is `waiting`: the grunt asked a question; `ork_answer` it.
 that land together: `ork_plan` (see Plans); the job tools take its id (`p-…`), and `ork_plan_act`
 makes your moves on it. `ork_verify` has another model try to break a passed job.
 
-`ork_ask` answers a question about files, read-only. Everything else (`ork stats`, `ork refresh`,
+`ork_ask` answers a question about files, read-only; with no paths it finds the code itself and returns the exact lines. Everything else (`ork stats`, `ork refresh`,
 `ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
 
 ## Which model
@@ -344,10 +344,11 @@ own. `ork doctor --notify` sends one test message.
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With
   `CARGO_TARGET_DIR` set, each job builds in its own dir under it, so a Rust job's first build
   compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
-- `ork ask "QUESTION" --path FILE`: a quick read-only answer about files (paths like `run`'s:
-  relative to where you are or to the repo root), with no tools and no
-  worktree. A role with a larger `context_tokens` is shown more of each file, so ask it about
-  several big files at once.
+- `ork ask "QUESTION" [--path FILE]… [--lines N]`: a quick read-only answer about files (paths like
+  `run`'s: relative to where you are or to the repo root), with no tools and no worktree. A role
+  with a larger `context_tokens` is shown more of each file, so ask it about several big files at
+  once. Without `--path`, a read-only job looks for the answer and hands in places; ork checks each
+  one and prints the lines itself from the disk, numbered, up to `--lines N` (400) in all.
 - `ork guide`: this text.
 - Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan show FILE|ID`,
   `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,

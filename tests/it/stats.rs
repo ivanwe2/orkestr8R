@@ -310,6 +310,7 @@ pub(crate) fn job(
         rechecked: false,
         verification: None,
         draft: None,
+        places: vec![],
     });
     JobRecord {
         state,

@@ -59,6 +59,7 @@ fn report() -> Report {
         rechecked: false,
         verification: None,
         draft: None,
+        places: vec![],
     }
 }
 

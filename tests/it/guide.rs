@@ -83,6 +83,25 @@ fn the_guide_covers_the_v0_7_plan_features() {
 }
 
 #[test]
+fn the_guide_skill_and_rules_ask_where_something_is() {
+    let skill = repo_file("skills/orkestr8r/SKILL.md");
+    for (name, text) in [
+        ("the guide", GUIDE),
+        ("the skill", skill.as_str()),
+        ("the rules", RULES),
+    ] {
+        assert!(
+            text.contains("Ask where something is"),
+            "{name} doesn't say to ask where something is"
+        );
+        assert!(
+            text.contains("exact lines"),
+            "{name} doesn't promise the exact lines"
+        );
+    }
+}
+
+#[test]
 fn the_skill_and_rules_mention_drafting() {
     let skill = repo_file("skills/orkestr8r/SKILL.md");
 

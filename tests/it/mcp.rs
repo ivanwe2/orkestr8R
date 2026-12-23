@@ -249,6 +249,81 @@ async fn discard_drops_the_jobs() {
     assert_eq!(status["status"], "discarded", "{status}");
 }
 
+/// A places job's one reply: `answer` and `places` in a JSON block at the end of `finish`'s summary.
+fn hands_in_places(answer: &Value) -> Script {
+    let answer = serde_json::to_string_pretty(answer).unwrap();
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": format!("Here it is.\n\n```json\n{answer}\n```") }),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ork_ask_without_paths_returns_places_with_their_text() {
+    let answer = json!({
+        "answer": "one is on line 1, two on line 2.",
+        "places": [
+            { "path": "src/a.rs", "from": 1, "to": 2, "why": "one and two", "text": "made up" },
+        ],
+    });
+    let server = FakeModelServer::start(hands_in_places(&answer)).await;
+    let ws = workspace(&server);
+    ws.write("src/a.rs", "fn one() {}\nfn two() {}\nfn three() {}\n");
+    ws.commit("a file");
+    let client = connect(&ws).await;
+
+    let (error, result) = call(&client, "ork_ask", json!({ "question": "Where is one?" })).await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["answer"], "one is on line 1, two on line 2.");
+    let place = &result["data"]["places"][0];
+    assert_eq!(place["path"], "src/a.rs");
+    assert_eq!(place["from"], 1);
+    assert_eq!(place["to"], 2);
+    assert_eq!(place["why"], "one and two");
+    let text = place["text"].as_str().expect("the place's text");
+    assert!(text.contains("    1 │ fn one() {}"), "{result}");
+    assert!(text.contains("    2 │ fn two() {}"), "{result}");
+    assert!(
+        !text.contains("made up"),
+        "the text comes from the disk: {result}"
+    );
+}
+
+#[tokio::test]
+async fn ork_ask_schema_makes_paths_and_lines_optional() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    let ask = tools.iter().find(|tool| tool.name == "ork_ask").unwrap();
+
+    assert_eq!(ask.input_schema["required"], json!(["question"]));
+    let properties = &ask.input_schema["properties"];
+    assert_eq!(properties["paths"]["type"], json!("array"));
+    assert!(
+        properties["paths"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("leave it out")),
+        "paths has no description: {properties}"
+    );
+    assert_eq!(properties["lines"]["type"], json!(["integer", "null"]));
+    assert!(
+        properties["lines"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("400")),
+        "lines has no description: {properties}"
+    );
+    assert!(
+        ask.description
+            .as_deref()
+            .is_some_and(|d| d.contains("exact lines")),
+        "ork_ask's description doesn't promise the exact lines: {:?}",
+        ask.description
+    );
+}
+
 /// The real `ork mcp` over stdio: the handshake and `tools/list` work, so nothing but the
 /// protocol reached stdout.
 #[tokio::test]

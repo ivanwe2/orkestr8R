@@ -3,6 +3,7 @@
 //! as the `ask` call's result.
 
 use orkestr8r::cli::exit;
+use orkestr8r::orders::Order;
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
@@ -170,4 +171,224 @@ async fn an_order_that_says_ask_false_has_no_ask_tool() {
     let names = tool_names(&server.requests()[0]);
     assert!(!names.contains(&"ask".to_string()), "{names:?}");
     assert!(names.contains(&"finish".to_string()));
+}
+
+/// A `finish` whose summary is a sentence and `answer` in a JSON block.
+fn hands_in(answer: &Value) -> Script {
+    let answer = serde_json::to_string_pretty(answer).unwrap();
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": format!("Here it is.\n\n```json\n{answer}\n```") }),
+    )
+}
+
+/// A repo with `src/a.rs` (three lines) and a secret `.env`, and a model that answers with `script`.
+async fn placing(script: Script) -> (Workspace, FakeModelServer) {
+    let server = FakeModelServer::start(script).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/a.rs", "fn one() {}\nfn two() {}\nfn three() {}\n");
+    ws.write(".env", "TOKEN=secret\n");
+    ws.commit("a file");
+    (ws, server)
+}
+
+/// `ork run ORDER --json` for an order whose answer is places.
+async fn places_order(ws: &Workspace, order: &Value) -> (i32, Value) {
+    let file = ws.dir().join("order.json");
+    std::fs::write(&file, order.to_string()).unwrap();
+    let out = run_cli(
+        &["run", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let result = json_lines(&out.stdout).pop().unwrap_or(Value::Null);
+    assert!(result != Value::Null, "{}{}", out.stdout, out.stderr);
+    (out.code, result)
+}
+
+fn places_order_json() -> Value {
+    json!({
+        "goal": "Where is one defined?",
+        "mode": "readonly",
+        "answer": "places",
+        "max_repairs": 0,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn good_places_are_in_the_report_with_the_answer_as_its_summary() {
+    let answer = json!({
+        "answer": "In src/a.rs, one is defined on line 1.",
+        "places": [{ "path": "src/a.rs", "from": 1, "to": 2, "why": "one and two" }],
+    });
+    let (ws, server) = placing(hands_in(&answer)).await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    let report = &result["report"];
+    assert_eq!(report["summary"], "In src/a.rs, one is defined on line 1.");
+    assert_eq!(
+        report["places"],
+        json!([{
+            "path": "src/a.rs",
+            "from": 1,
+            "to": 2,
+            "why": "one and two",
+            "text": "    1 │ fn one() {}\n    2 │ fn two() {}\n",
+        }])
+    );
+    // The model was told the form, and could only read.
+    let request = &server.requests()[0];
+    let names = tool_names(request);
+    assert_eq!(names, ["read_file", "list_dir", "grep", "finish"]);
+    let told = request["messages"][1]["content"].as_str().unwrap();
+    assert!(told.contains("\"places\""), "{told}");
+    assert!(!told.contains("## Files you may change"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_file_a_range_past_the_end_a_secret_and_too_many_places_go_back() {
+    let thirteen: Vec<Value> = (0..13)
+        .map(|_| json!({ "path": "src/a.rs", "from": 1, "to": 1, "why": "one" }))
+        .collect();
+    let cases = [
+        (
+            json!([{ "path": "src/gone.rs", "from": 1, "to": 1, "why": "x" }]),
+            "src/gone.rs",
+        ),
+        (
+            json!([{ "path": "src/a.rs", "from": 1, "to": 9, "why": "x" }]),
+            "3 lines",
+        ),
+        (
+            json!([{ "path": ".env", "from": 1, "to": 1, "why": "x" }]),
+            "secret",
+        ),
+        (json!(thirteen), "13 places"),
+    ];
+    for (places, expected) in cases {
+        let bad = hands_in(&json!({ "answer": "Here.", "places": places }));
+        let good = hands_in(&json!({
+            "answer": "Here.",
+            "places": [{ "path": "src/a.rs", "from": 1, "to": 1, "why": "one" }],
+        }));
+        let (ws, server) = placing(bad.then(good)).await;
+
+        let (code, result) = places_order(&ws, &places_order_json()).await;
+
+        assert_eq!(code, exit::OK, "{expected}: {result:#}");
+        assert_eq!(result["status"], "passed", "{expected}: {result:#}");
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2, "{expected}");
+        let feedback = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        assert!(feedback.contains(expected), "{expected}: {feedback}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn three_bad_tries_give_up() {
+    let bad = hands_in(&json!({
+        "answer": "Here.",
+        "places": [{ "path": "src/gone.rs", "from": 1, "to": 1, "why": "x" }],
+    }));
+    let (ws, server) = placing(bad.clone().then(bad.clone()).then(bad)).await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::CHECKS_FAILED, "{result:#}");
+    assert_eq!(result["status"], "gave_up", "{result:#}");
+    assert_eq!(server.requests().len(), 3);
+    assert_eq!(result["report"]["reason"], "no valid places in 3 tries");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_three_tries_the_places_that_are_right_are_kept() {
+    let half = hands_in(&json!({
+        "answer": "Here.",
+        "places": [
+            { "path": "src/a.rs", "from": 1, "to": 1, "why": "one" },
+            { "path": "src/gone.rs", "from": 1, "to": 1, "why": "x" },
+        ],
+    }));
+    let (ws, server) = placing(half.clone().then(half.clone()).then(half)).await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(server.requests().len(), 3);
+    let report = &result["report"];
+    let places = report["places"].as_array().unwrap();
+    assert_eq!(places.len(), 1, "{report:#}");
+    assert_eq!(places[0]["path"], "src/a.rs");
+    let summary = report["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("Here.\n(left out: places[1] src/gone.rs"),
+        "{summary}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_place_is_cut_not_sent_back() {
+    let answer = json!({
+        "answer": "The whole file.",
+        "places": [{ "path": "src/long.rs", "from": 11, "to": 110, "why": "all of it" }],
+    });
+    let (ws, server) = placing(hands_in(&answer)).await;
+    let long: String = (1..=120).map(|n| format!("line {n}\n")).collect();
+    ws.write("src/long.rs", &long);
+    ws.commit("a long file");
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(server.requests().len(), 1);
+    let place = &result["report"]["places"][0];
+    assert_eq!((&place["from"], &place["to"]), (&json!(11), &json!(110)));
+    let text = place["text"].as_str().unwrap();
+    assert!(text.starts_with("   11 │ line 11\n"), "{text}");
+    assert!(
+        text.ends_with("   90 │ line 90\n… 20 more lines\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_with_an_answer_that_can_write_is_refused() {
+    let (ws, server) = placing(Script::new()).await;
+    let order = json!({
+        "goal": "Where is one defined?",
+        "answer": "places",
+        "write_scope": ["src/**"],
+        "checks": ["git grep x"],
+    });
+
+    let (code, result) = places_order(&ws, &order).await;
+
+    assert_eq!(code, exit::ERROR, "{result:#}");
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("answer: places"), "{error}");
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn an_old_order_with_draft_true_reads_as_a_plan() {
+    let order: Order = serde_json::from_value(json!({
+        "goal": "Plan it",
+        "mode": "readonly",
+        "draft": true,
+    }))
+    .unwrap();
+    assert_eq!(order.answer, Some(orkestr8r::orders::Form::Plan));
+    // And a form's name reads as itself; false and null are no form.
+    let places: Order = serde_json::from_value(json!({ "goal": "x", "answer": "places" })).unwrap();
+    assert_eq!(places.answer, Some(orkestr8r::orders::Form::Places));
+    let none: Order = serde_json::from_value(json!({ "goal": "x", "draft": false })).unwrap();
+    assert_eq!(none.answer, None);
+    let null: Order = serde_json::from_value(json!({ "goal": "x", "answer": null })).unwrap();
+    assert_eq!(null.answer, None);
 }

@@ -1,5 +1,18 @@
-use orkestr8r::agents::{self, Change};
+use orkestr8r::agents::{self, Change, RULES};
 use serde_json::json;
+
+#[test]
+fn the_rules_ask_where_something_is() {
+    assert!(
+        RULES
+            .contains("Ask where something is (`ork_ask` with no paths): you get the exact lines."),
+        "{RULES}"
+    );
+    assert!(
+        !RULES.contains("Ask about big files"),
+        "the old rule is still there: {RULES}"
+    );
+}
 
 #[test]
 fn put_block_appends_then_replaces_in_place() {
