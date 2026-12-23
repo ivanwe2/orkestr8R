@@ -68,8 +68,8 @@ async fn each_agent_gets_its_own_folder() {
     }
     let result = result(&out.stdout);
     let installed = result["data"]["installed"].as_array().unwrap();
-    assert_eq!(installed.len(), 5, "{result}");
-    // Codex and "other" share ~/.agents/skills: the second finds it there already.
+    assert_eq!(installed.len(), 6, "{result}");
+    // Codex, Antigravity and "other" share ~/.agents/skills: the others find it there already.
     let changes: Vec<&str> = installed
         .iter()
         .map(|i| i["change"].as_str().unwrap())
@@ -81,6 +81,7 @@ async fn each_agent_gets_its_own_folder() {
             "installed",
             "installed",
             "installed",
+            "unchanged",
             "unchanged"
         ]
     );

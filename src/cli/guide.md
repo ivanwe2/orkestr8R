@@ -352,7 +352,7 @@ start it in a new session: `ork status` lists everything that's open, each with 
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
   `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
-  (claude, codex, gemini, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
+  (claude, codex, gemini, antigravity, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md), installs the skill. Files are
   backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
@@ -389,13 +389,13 @@ start it in a new session: `ork status` lists everything that's open, each with 
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
   `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and `ork_plan_act`: the job
   tools take a plan id too), for agents that work through tools; people register it once
-  (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
+  (`ork init --agent claude`, or codex, gemini, antigravity, opencode). A client with MCP Tasks (Claude Code)
   gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait`
   returns within 50 s (600 for Claude Code): call it again while `data.timed_out`. For a plan,
   `until: "change"` returns as soon as something happened; `ork_result` with no job lists everything
   that's open.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
-  agent reads it: claude, opencode, codex, gemini, other. `ork skill list` shows where it is.
+  agent reads it: claude, opencode, codex, gemini, antigravity, other. `ork skill list` shows where it is.
   People do this once; you don't need to.
 
 ## Exit codes

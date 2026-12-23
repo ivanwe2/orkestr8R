@@ -27,9 +27,9 @@ pub enum SkillCommand {
 
 #[derive(Debug, Args)]
 pub struct InstallArgs {
-    /// The agents: claude, opencode, codex, gemini, other (any agent that reads .agents/skills),
+    /// The agents: claude, opencode, codex, gemini, antigravity, other (any agent that reads .agents/skills),
     /// or all. None, in a terminal: pick them from a list
-    #[arg(value_parser = PossibleValuesParser::new(["claude", "opencode", "codex", "gemini", "other", "all"]))]
+    #[arg(value_parser = PossibleValuesParser::new(["claude", "opencode", "codex", "gemini", "antigravity", "other", "all"]))]
     pub agents: Vec<String>,
     /// Into this repo (to commit, for everyone's agent) instead of your own folders
     #[arg(long)]
@@ -94,7 +94,7 @@ async fn install(ctx: &CliContext, args: InstallArgs) -> anyhow::Result<CommandR
             ids => format!(" On this machine: {}.", ids.join(", ")),
         };
         bail!(
-            "say which agents you use: ork skill install claude (or opencode, codex, gemini, \
+            "say which agents you use: ork skill install claude (or opencode, codex, gemini, antigravity, \
              other, all).{found}"
         );
     }

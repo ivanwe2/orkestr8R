@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Frontier plans. Local executes.</b><br>
-  A delegation harness: your coding agent (Claude Code, OpenCode, Codex, Gemini CLI) hands
+  A delegation harness: your coding agent (Claude Code, OpenCode, Codex, Gemini CLI, Antigravity) hands
   checkable work to your own models. orkestr8R runs it in a git worktree, checks it with real
   commands and reports back, so you stop copy-pasting plans between them.
 </p>
@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/rust-1.99_·_2024_edition-orange?logo=rust" alt="Rust 1.99, 2024 edition">
   <img src="https://img.shields.io/badge/platform-Linux_|_Windows-informational" alt="Linux and Windows">
   <br>
-  <img src="https://img.shields.io/badge/agents-Claude_Code_·_OpenCode_·_Codex_·_Gemini_CLI-5DAE3F" alt="Works with Claude Code, OpenCode, Codex and Gemini CLI">
+  <img src="https://img.shields.io/badge/agents-Claude_Code_·_OpenCode_·_Codex_·_Gemini_CLI_·_Antigravity-5DAE3F" alt="Works with Claude Code, OpenCode, Codex, Gemini CLI and Antigravity">
   <img src="https://img.shields.io/badge/models-any_OpenAI--compatible_server-FFB627" alt="Any OpenAI-compatible server">
 </p>
 
@@ -41,7 +41,7 @@
 
 ## What it's for
 
-You work with a good, expensive agent (Claude Code, Codex, Gemini CLI, OpenCode), and it spends most of its
+You work with a good, expensive agent (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode), and it spends most of its
 tokens on typing: tests, boilerplate, the fifth file of a refactor. With ork it writes an **order** instead: what
 to do, which files may change, and the commands that prove it. A cheap model, or the one on your own GPU, does
 the work. ork runs the checks and hands back a short report, and nothing reaches your branch until you apply it.
@@ -99,7 +99,7 @@ ork diff k7f2
 ork apply k7f2        # or: ork discard k7f2
 ```
 
-**5. Let your agent do it.** `ork init --agent claude` (or `codex`, `gemini`, `opencode`) gives it ork's tools and
+**5. Let your agent do it.** `ork init --agent claude` (or `codex`, `gemini`, `antigravity`, `opencode`) gives it ork's tools and
 the rules for when to use them. From then on, ask for things as you always do: it delegates what a check can judge.
 Leave `ork` open in another terminal to watch, or `ork serve` in a browser.
 
@@ -159,7 +159,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 
 | | |
 |---|---|
-| `ork init` | the setup: the server and the model; `--allow` a command; `--agent claude` (codex, gemini, opencode) registers `ork mcp` with your agent and writes the delegation rules; `--sandbox` sets the repo's sandbox |
+| `ork init` | the setup: the server and the model; `--allow` a command; `--agent claude` (codex, gemini, antigravity, opencode) registers `ork mcp` with your agent and writes the delegation rules; `--sandbox` sets the repo's sandbox |
 | `ork doctor` | is everything in place? config, git, server, tool calling, commands, the sandbox |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…"` | where something is in the code, with the exact lines; with `--path FILE`, a quick answer about those files |
@@ -176,7 +176,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 | `ork mcp` | the MCP server agents start (eleven tools; MCP Tasks for `ork_delegate`, `ork_plan` and `ork_plan_draft`) |
 | `ork guide` | the guide for AI agents |
 | `ork update [--check]` | replace ork with the latest release |
-| `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |
+| `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, Antigravity, or any that reads `.agents/skills` |
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |
 | `ork serve` | the war room: the same in a browser, and on your phone |
 
