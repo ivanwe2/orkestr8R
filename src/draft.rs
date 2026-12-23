@@ -15,14 +15,14 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::events::{EventSink, OrkEvent};
 use crate::grunt::{FinishCall, FinishHandler, FinishVerdict};
 use crate::jobs::write_atomic;
-use crate::plans::{self, Plan};
+use crate::plan_file::{Format, PlanFile};
+use crate::plans;
 use crate::process::CommandPolicy;
 
 /// How many drafts a job may hand in: when the last one still has problems, it gave up.
@@ -44,7 +44,7 @@ pub struct Draft {
 
 /// Where job `id`'s draft goes, relative to the repo root.
 pub fn file_for(id: &str) -> String {
-    format!(".ork/drafts/{id}.json")
+    format!(".ork/drafts/{id}.toml")
 }
 
 /// The `on_finish` of a draft order: a `finish` is accepted when the plan in its summary validates.
@@ -77,32 +77,31 @@ impl Drafter<'_> {
 
     /// Every problem with the plan in `text`, at once.
     fn problems(&self, text: &str) -> Vec<String> {
-        let value: Value = match serde_json::from_str(text) {
-            Ok(value) => value,
-            Err(err) => return vec![format!("the plan isn't valid JSON: {err}")],
+        let file = match PlanFile::parse(text, Format::Json) {
+            Ok(file) => file,
+            Err(err) => return vec![format!("the plan {err}")],
         };
-        let mut problems = plans::unknown_fields(&value);
-        match serde_json::from_value::<Plan>(value) {
-            Ok(plan) => problems.extend(plans::validate(
-                &plan,
-                self.worktree,
-                &self.policy,
-                self.config,
-                self.env,
-            )),
-            Err(err) => problems.push(format!("the plan doesn't fit the format: {err}")),
+        match file.plan() {
+            Ok(plan) => plans::validate(&plan, self.worktree, &self.policy, self.config, self.env),
+            Err(problems) => problems,
         }
-        problems
     }
 
-    /// Writes the draft, valid or not: a bad one may be a small edit away from a good one.
+    /// Writes the draft, valid or not: a bad one may be a small edit away from a good one. A draft
+    /// that isn't a plan file is kept as the model gave it, so the work isn't lost.
     fn write(&self, text: &str) -> anyhow::Result<String> {
-        let file = file_for(self.job);
+        let (file, body) = match PlanFile::parse(text, Format::Json) {
+            Ok(file) => (file_for(self.job), file.to_toml()),
+            Err(_) => (
+                format!(".ork/drafts/{}.json", self.job),
+                format!("{}\n", text.trim()),
+            ),
+        };
         let path: PathBuf = self.repo.join(&file);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        write_atomic(&path, readable(text).as_bytes())?;
+        write_atomic(&path, body.as_bytes())?;
         Ok(file)
     }
 }
@@ -205,15 +204,4 @@ pub fn split(summary: &str) -> (String, Option<String>) {
         ),
         _ => (summary.trim().to_string(), None),
     }
-}
-
-/// The plan as it was written, since someone reads and edits it next; one written on a single line
-/// is laid out first.
-fn readable(text: &str) -> String {
-    let text = text.trim();
-    let laid_out = (!text.contains('\n'))
-        .then(|| serde_json::from_str::<Value>(text).ok())
-        .flatten()
-        .and_then(|value| serde_json::to_string_pretty(&value).ok());
-    format!("{}\n", laid_out.as_deref().unwrap_or(text))
 }

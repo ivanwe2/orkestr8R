@@ -15,6 +15,7 @@ use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
 use crate::jobs::write_atomic;
 use crate::orders::{self, CheckResult, Order, OrderMode};
+use crate::plan_file::{Format, PlanFile};
 use crate::process::CommandPolicy;
 use crate::recover::MAX_RECOVER;
 use crate::tools::guard::scope_set;
@@ -883,6 +884,8 @@ pub struct PlanPaths {
     pub dir: PathBuf,
     /// The plan as given.
     pub plan: PathBuf,
+    /// The plan file as it was given (v0.9 T03): its shared `context` and `defaults` still in it.
+    pub file: PathBuf,
     pub state: PathBuf,
     pub events: PathBuf,
     /// Held by the process running the plan; the OS lets go if it dies.
@@ -924,6 +927,7 @@ impl PlanStore {
         let dir = self.plans_dir().join(id);
         PlanPaths {
             plan: dir.join("plan.json"),
+            file: dir.join("file.json"),
             state: dir.join("state.json"),
             events: dir.join("events.jsonl"),
             lock: dir.join("lock"),
@@ -1012,6 +1016,21 @@ impl PlanStore {
     /// The plan, as it is now: an `ork plan add` or a retry's changes go in it too.
     pub fn save_plan(&self, id: &str, plan: &Plan) -> anyhow::Result<()> {
         write_atomic(&self.paths(id).plan, &serde_json::to_vec_pretty(plan)?)
+    }
+
+    /// Keeps the plan file as it was given, for `ork plan add` to fold its shared parts into a new
+    /// order (v0.9 T03).
+    pub fn save_file(&self, id: &str, file: &PlanFile) -> anyhow::Result<()> {
+        write_atomic(
+            &self.paths(id).file,
+            &serde_json::to_vec_pretty(&file.to_json())?,
+        )
+    }
+
+    /// The plan file as it was given; `None` for a plan from before v0.9.
+    pub fn load_file(&self, id: &str) -> Option<PlanFile> {
+        let text = std::fs::read_to_string(self.paths(id).file).ok()?;
+        PlanFile::parse(&text, Format::Json).ok()
     }
 
     /// Leaves a request for the plan's process: it applies them in the order they came, so it

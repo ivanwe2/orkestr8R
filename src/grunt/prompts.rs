@@ -46,21 +46,30 @@ one JSON block:
 {
   "name": "a short name",
   "checks": ["a command to run after each merge"],
+  "context": "What every order needs to know: names, signatures, conventions",
+  "defaults": {
+    "role": "a role from the config",
+    "paths": ["files every order reads"],
+    "checks": ["a command that proves each order"]
+  },
   "orders": [
     {
       "id": "parser",
       "needs": [],
       "goal": "What to do, and what done looks like",
-      "context": "What the agent has to know: names, signatures, conventions",
-      "paths": ["src/parser.rs"],
-      "write_scope": ["src/parser.rs", "tests/parser.rs"],
-      "checks": ["a command that proves it"]
+      "context": "What only this order needs to know",
+      "write_scope": ["src/parser.rs", "tests/parser.rs"]
     }
   ]
 }
 ```
 
 - `id`: lower-case letters, digits and `-`. `needs`: ids of orders that must be merged first.
+- `context`: what every order needs to know goes here once, not repeated in each order. An order's
+  own `context` comes after it.
+- `defaults`: what the orders share, once: `role`, `kind`, `paths`, `checks`, `max_turns`,
+  `max_repairs`, `max_minutes`, `max_tokens`, `max_cost`, `escalate`, `ask`, `verify`. An order
+  that gives its own value wins, an empty list or `false` too.
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
 - `checks`: each is one command, run without a shell, and starts with one of: {commands}.

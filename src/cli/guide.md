@@ -246,7 +246,7 @@ each merge, and gives you one branch to apply. Two jobs that each pass alone can
 the plan's checks catch it before it lands.
 
 Start from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the code and write
-the plan to `.ork/drafts/<job>.json` (or `--out FILE`; `--detach` writes it in the background).
+the plan to `.ork/drafts/<job>.toml` (or `--out FILE`; `--detach` writes it in the background).
 Read the draft against the code, edit the file, then `ork plan check` it and `ork plan run` it.
 Never run a draft unread. Look for a test that expects the wrong thing, a helper written twice,
 and a check that proves nothing. Check the split too: `needs` only where an order uses another's
@@ -273,6 +273,9 @@ to do, change its `goal`, not only its `context`: a model follows the goal.
 - `"verify": true` (the plan's, or an order's) has another model try to break each passed order
   with a failing test before it merges; a finding holds the order.
 - `"ask": false` on an order when nobody will be there to answer the grunt's questions.
+- Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
+  fields an order leaves out (an order's own value wins). A plan file may be TOML too, and
+  `ork plan show FILE|ID` prints it as text to read before it runs.
 
 Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
 you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --timeout 540`. It ends
@@ -346,8 +349,9 @@ own. `ork doctor --notify` sends one test message.
   worktree. A role with a larger `context_tokens` is shown more of each file, so ask it about
   several big files at once.
 - `ork guide`: this text.
-- Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan run PLAN.json
-  [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`, `ork plan retry ID ORDER
+- Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan show FILE|ID`,
+  `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,
+  `ork plan retry ID ORDER
   --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with `--keep`), `ork plan drop
   ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
   `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the file reads stdin.

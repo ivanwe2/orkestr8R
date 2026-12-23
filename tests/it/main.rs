@@ -27,6 +27,7 @@ mod model;
 mod notify;
 mod openrouter;
 mod output;
+mod plan_file;
 mod plans;
 mod queue;
 mod routing;

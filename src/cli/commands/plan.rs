@@ -13,6 +13,7 @@ use crate::config::{self, OrkConfig};
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::jobs::JobStore;
+use crate::plan_file::{Format, PlanFile};
 use crate::plans::{
     self, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, Request,
 };
@@ -31,6 +32,8 @@ pub enum PlanCommand {
     Draft(DraftArgs),
     /// Validate a plan: its orders, what they need, what may not run side by side
     Check(CheckArgs),
+    /// Show a plan as text: its checks, the shared context once, then each order in running order
+    Show(ShowArgs),
     /// Run a plan: its branch, its orders as what they need merges, the merge queue
     Run(RunArgs),
     /// One plan: each order's status and job, what's held and why, what you can do
@@ -70,7 +73,7 @@ pub struct DraftArgs {
     /// The draft's budget in US dollars (paid roles)
     #[arg(long, value_name = "USD")]
     pub max_cost: Option<f64>,
-    /// Where the plan goes, relative to where you are (default: .ork/drafts/JOB.json)
+    /// Where the plan goes, relative to where you are (default: .ork/drafts/JOB.toml)
     #[arg(long, value_name = "FILE", conflicts_with = "detach")]
     pub out: Option<PathBuf>,
     /// Write it in the background: print the job id and return at once (ork wait JOB: its report
@@ -152,13 +155,13 @@ pub struct OrderArg {
 pub struct AddArgs {
     /// The plan id (p-…)
     pub plan: String,
-    /// The order (JSON: an order with its `id` and `needs`, as in a plan); `-` reads stdin
+    /// The order (JSON or TOML: an order with its `id` and `needs`, as in a plan); `-` reads stdin
     pub file: PathBuf,
 }
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// The plan file (JSON, see docs/cli.md); `-` reads stdin
+    /// The plan file (JSON or TOML, see docs/cli.md); `-` reads stdin
     #[arg(required_unless_present = "resume", conflicts_with = "resume")]
     pub file: Option<PathBuf>,
     /// Run it in the background: this returns its id at once
@@ -182,14 +185,21 @@ pub struct WorkArgs {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// The plan file (JSON, see docs/cli.md); `-` reads stdin
+    /// The plan file (JSON or TOML, see docs/cli.md); `-` reads stdin
     pub file: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct ShowArgs {
+    /// The plan file (JSON or TOML), `-` for stdin, or a plan id (p-…)
+    pub target: String,
 }
 
 pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResult> {
     match args.command {
         PlanCommand::Draft(args) => draft(ctx, args).await,
         PlanCommand::Check(args) => check(ctx, args).await,
+        PlanCommand::Show(args) => show(ctx, args).await,
         PlanCommand::Run(args) => run_plan(ctx, args).await,
         PlanCommand::Status(args) => status(ctx, args).await,
         PlanCommand::Wait(args) => wait(ctx, args).await,
@@ -216,23 +226,33 @@ fn read_input(ctx: &CliContext, file: &Path, what: &str) -> anyhow::Result<Strin
     std::fs::read_to_string(&path).with_context(|| format!("{}: can't read {what}", path.display()))
 }
 
-/// The plan in `file`, checked: every problem at once, as `ork plan check` says them.
+/// The plan file in `file`, read: JSON or TOML, its shared parts still in it.
+fn read_file(ctx: &CliContext, file: &Path) -> anyhow::Result<PlanFile> {
+    let text = read_input(ctx, file, "the plan")?;
+    let format = Format::of(file, &text);
+    PlanFile::parse(&text, format)
+        .map_err(|err| anyhow::anyhow!("{}: the plan {err}", file.display()))
+}
+
+/// The plan in `file`, checked: every problem at once, as `ork plan check` says them. The file
+/// comes back too, for `run` to keep as it was given.
 fn read_checked(
     ctx: &CliContext,
     file: &Path,
     root: &Path,
     config: &OrkConfig,
-) -> anyhow::Result<Plan> {
-    let text = read_input(ctx, file, "the plan")?;
-    let plan: Plan = serde_json::from_str(&text)
-        .with_context(|| format!("{}: the plan isn't valid JSON", file.display()))?;
+) -> anyhow::Result<(Plan, PlanFile)> {
+    let given = read_file(ctx, file)?;
+    let plan = given.plan().map_err(|problems| {
+        anyhow::anyhow!("the plan has problems:\n  {}", problems.join("\n  "))
+    })?;
     let policy = CommandPolicy::new(&config.allow_commands);
     let runner = ProcessRunner::new(ctx.env.clone());
     let problems = plans::validate(&plan, root, &policy, config, runner.env());
     if !problems.is_empty() {
         bail!("the plan has problems:\n  {}", problems.join("\n  "));
     }
-    Ok(plan)
+    Ok((plan, given))
 }
 
 /// `ork plan draft`: a read-only job whose answer is a plan (src/draft.rs). It runs here, like
@@ -266,16 +286,28 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         ),
         None => None,
     };
-    // `--out`: the plan goes there as well.
-    let file = match (&args.out, &text) {
-        (Some(out), Some(text)) => {
+    let given = text.as_deref().and_then(|text| {
+        let format = Format::of(Path::new(drafted.file.as_deref().unwrap_or_default()), text);
+        PlanFile::parse(text, format).ok()
+    });
+    // `--out`: the plan goes there as well, as JSON for a `.json` file, else as TOML.
+    let file = match (&args.out, &given) {
+        (Some(out), Some(given)) => {
             let path = ctx.cwd.join(out);
-            std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+            let body = if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                format!("{}\n", serde_json::to_string_pretty(&given.to_json())?)
+            } else {
+                given.to_toml()
+            };
+            std::fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
             Some(out.display().to_string())
         }
         _ => drafted.file.clone(),
     };
-    let plan: Option<Plan> = text.as_deref().and_then(|t| serde_json::from_str(t).ok());
+    let plan: Option<Plan> = given.as_ref().and_then(|given| given.plan().ok());
     let passed = result.exit_code == crate::cli::exit::OK;
     let mut notes = Vec::new();
 
@@ -318,7 +350,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         "job": report.job,
         "file": file,
         // As it was written, not as it was read: with the fields it left out left out.
-        "plan": text.as_deref().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()),
+        "plan": given.as_ref().map(PlanFile::to_json),
         "notes": notes,
         "problems": drafted.problems,
     }));
@@ -343,7 +375,7 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
     let root = git.repo_root(&ctx.cwd).await?;
     let loaded = config::load(&ctx.cwd, &ctx.env)?;
     let config = &loaded.config;
-    let plan = read_checked(ctx, &args.file, &root, config)?;
+    let (plan, _) = read_checked(ctx, &args.file, &root, config)?;
 
     let orders = plans::in_order(&plan);
     for o in &orders {
@@ -370,6 +402,98 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
         "width": plans::widest(&plan),
     });
     Ok(CommandResult::ok_with(data))
+}
+
+/// `ork plan show`: a plan as text to read before it runs. A file (JSON or TOML, `-` for stdin)
+/// or a plan id.
+pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandResult> {
+    let (plan, file) = if plans::is_plan_id(&args.target) {
+        let (_, _, store) = open(ctx).await?;
+        (
+            store.load_plan(&args.target)?,
+            store.load_file(&args.target),
+        )
+    } else {
+        let given = read_file(ctx, Path::new(&args.target))?;
+        let plan = given.plan().map_err(|problems| {
+            anyhow::anyhow!("the plan has problems:\n  {}", problems.join("\n  "))
+        })?;
+        (plan, Some(given))
+    };
+    let shared = file.as_ref().and_then(PlanFile::context);
+    if let Some(name) = &plan.name {
+        ctx.say(name);
+    }
+    if !plan.checks.is_empty() {
+        ctx.say("checks:");
+        for check in &plan.checks {
+            ctx.say(&format!("  {check}"));
+        }
+    }
+    if let Some(shared) = shared {
+        ctx.say("context:");
+        for line in shared.lines() {
+            ctx.say(&format!("  {line}"));
+        }
+    }
+    for o in plans::in_order(&plan) {
+        ctx.say("");
+        let mut head = o.id.clone();
+        if !o.needs.is_empty() {
+            head.push_str(&format!(" · needs {}", o.needs.join(", ")));
+        }
+        if let Some(role) = &o.order.role {
+            head.push_str(&format!(" · role {role}"));
+        }
+        if let Some(kind) = &o.order.kind {
+            head.push_str(&format!(" · kind {kind}"));
+        }
+        ctx.say(&head);
+        if !o.order.write_scope.is_empty() {
+            ctx.say(&format!("  may change: {}", o.order.write_scope.join(", ")));
+        }
+        if !o.order.paths.is_empty() {
+            ctx.say(&format!("  reads: {}", o.order.paths.join(", ")));
+        }
+        // The plan's own checks are said once, above.
+        let default_checks = file.as_ref().and_then(|f| f.default("checks"));
+        let checks = serde_json::to_value(&o.order.checks).ok();
+        if !o.order.checks.is_empty() && checks.as_ref() != default_checks {
+            ctx.say("  checks:");
+            for check in &o.order.checks {
+                ctx.say(&format!("    {check}"));
+            }
+        }
+        let goal = o.order.goal.trim_end();
+        if !goal.is_empty() {
+            let mut lines = goal.lines();
+            ctx.say(&format!("  goal: {}", lines.next().unwrap_or_default()));
+            for line in lines {
+                ctx.say(&format!("    {line}"));
+            }
+        }
+        if let Some(own) = own_context(o.order.context.as_deref(), shared) {
+            ctx.say("  context:");
+            for line in own.lines() {
+                ctx.say(&format!("    {line}"));
+            }
+        }
+    }
+    Ok(CommandResult::ok_with(json!({ "plan": plan })))
+}
+
+/// An order's own context: the shared text at its start taken off.
+fn own_context<'a>(context: Option<&'a str>, shared: Option<&str>) -> Option<&'a str> {
+    let text = context?.trim_end();
+    let own = match shared {
+        Some(shared) => text
+            .strip_prefix(shared)
+            .map(|rest| rest.trim_start_matches('\n'))
+            .unwrap_or(text),
+        None => text,
+    };
+    let own = own.trim();
+    (!own.is_empty()).then_some(own)
 }
 
 /// `ork plan run`: a new plan from a file (checked first), or `--resume ID`; here (it waits, like
@@ -399,7 +523,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
             id.clone()
         }
         (None, Some(file)) => {
-            let mut plan = read_checked(ctx, file, &root, &config)?;
+            let (mut plan, given) = read_checked(ctx, file, &root, &config)?;
             if let Some(recover) = args.recover {
                 plan.recover = recover;
             }
@@ -424,6 +548,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                 head
             };
             let state = plans.create(&plan, &base, &base_sha)?;
+            plans.save_file(&state.id, &given)?;
             let started = OrkEvent::Plan {
                 plan: state.id.clone(),
                 name: state.name.clone(),
@@ -1059,8 +1184,17 @@ pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResul
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
     let text = read_input(ctx, &args.file, "the order")?;
-    let order: PlanOrder = serde_json::from_str(&text)
-        .with_context(|| format!("{}: the order isn't valid JSON", args.file.display()))?;
+    let format = Format::of(&args.file, &text);
+    let value = crate::plan_file::parse_value(&text, format)
+        .map_err(|err| anyhow::anyhow!("{}: the order {err}", args.file.display()))?;
+    // The plan's own file, when it has one: the new order gets the same shared context and
+    // defaults, once.
+    let value = match plans.load_file(&args.plan) {
+        Some(file) => file.fold(value),
+        None => value,
+    };
+    let order: PlanOrder = serde_json::from_value(value)
+        .with_context(|| format!("{}: not an order", args.file.display()))?;
     for need in &order.needs {
         if state.order(need).map(|o| o.status) == Some(OrderStatus::Dropped) {
             bail!("order {need} was dropped: it can't be needed");
