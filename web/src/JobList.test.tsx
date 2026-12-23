@@ -66,7 +66,7 @@ function group(name: "Now" | "Earlier") {
 
 describe("JobList", () => {
   test("empty list shows the empty message", () => {
-    renderList({ jobs: [] });
+    renderList({ jobs: [], plans: [] });
     expect(screen.getByText("No jobs yet. Your agent starts them; so does ork run.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
@@ -105,12 +105,13 @@ describe("JobList", () => {
     const names = within(now)
       .getAllByRole("button")
       .map((b) => b.textContent ?? "");
-    // j-new (10:10), p-new (10:05) with its job, j-mid (10:02), p-old (09:00, no jobs so left out).
+    // j-new (10:10), p-new (10:05) with its job, j-mid (10:02), p-old (09:00), which has no job yet.
     expect(names[0]).toContain("Goal j-new");
     expect(names[1]).toContain("new-plan");
     expect(names[2]).toContain("one");
     expect(names[3]).toContain("Goal j-mid");
-    expect(names).toHaveLength(4);
+    expect(names[4]).toContain("old-plan");
+    expect(names).toHaveLength(5);
   });
 
   test("a finished plan is one line and its jobs are not listed", () => {
@@ -131,14 +132,16 @@ describe("JobList", () => {
   test("a plan in Now shows how many pieces are done", () => {
     renderList();
     const row = screen.getByRole("button", { name: /csv-import/ });
-    expect(row).toHaveTextContent("1 of 3 done");
+    expect(row).toHaveTextContent("1 of 3 pieces done.");
     expect(row).not.toHaveTextContent("merged");
   });
 
-  test("a plan with no jobs in the list is not shown", () => {
-    const other: PlanRow = { ...plan, id: "p-other", name: "other-plan" };
-    renderList({ plans: [plan, other] });
-    expect(screen.queryByText("other-plan")).not.toBeInTheDocument();
+  test("a plan that has just started, with no job yet, is there already", () => {
+    const other: PlanRow = { ...plan, id: "p-other", name: "other-plan", status: "running", merged: 0 };
+    renderList({ jobs: [], plans: [other] });
+    const row = within(group("Now")).getByRole("button", { name: /other-plan/ });
+    expect(row).toHaveTextContent("0 of 3 pieces done. 3 waiting.");
+    expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
   });
 
   test("plan row falls back to the plan id when it has no name", () => {

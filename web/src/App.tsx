@@ -102,7 +102,7 @@ function Room({ api, onExpired }: { api: Api; onExpired: () => void }) {
           ) : (
             <div className={`app-work${open ? " app-work-open" : ""}`}>
               <div className="app-list">
-                <Overview state={state} onOpenPlan={openPlan} />
+                <Overview state={state} />
                 <NeedsYou
                   jobs={state.jobs}
                   plans={state.plans}

@@ -1,13 +1,9 @@
-// What's going on, at the top of the page: one line on whether anything needs you, and a card for
-// each plan under way. The words are words.ts's; the look is Overview.css.
+// What's going on: the line at the top of the page, and how far a plan is. The words are words.ts's.
 
-import { Pill, Progress } from "./kit";
 import { itemsFor } from "./NeedsYou";
 import { progressText, standing, type Counts } from "./words";
-import type { JobRow, PlanRow, PlanStatus, State } from "./types";
+import type { JobRow, PlanRow, State } from "./types";
 import "./Overview.css";
-
-const SHOWN: PlanStatus[] = ["running", "waiting", "done", "stopped"];
 
 /** One line: does anything need you, and is anything running? */
 export function headline(state: State): string {
@@ -57,7 +53,8 @@ export function planCounts(plan: PlanRow, jobs: JobRow[]): Counts {
   return counts;
 }
 
-function planProgress(plan: PlanRow, jobs: JobRow[]): { done: number; total: number; text: string } {
+/** How far a plan is, as a sentence and the bar under it. */
+export function planProgress(plan: PlanRow, jobs: JobRow[]): { done: number; total: number; text: string } {
   if (plan.status === "done") {
     return {
       done: plan.merged,
@@ -74,43 +71,11 @@ function planProgress(plan: PlanRow, jobs: JobRow[]): { done: number; total: num
   };
 }
 
-export function Overview({ state, onOpenPlan }: { state: State; onOpenPlan: (id: string) => void }) {
-  const plans = state.plans
-    .filter((plan) => SHOWN.includes(plan.status))
-    .slice()
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-    .slice(0, 3);
-
-  const solo = state.jobs.filter((job) => job.plan === null && job.status === "running").length;
-
+/** The line at the top of the page. The plans under way are in the list right below it. */
+export function Overview({ state }: { state: State }) {
   return (
     <section className="overview" aria-label="What's going on">
       <h2 className="overview-headline">{headline(state)}</h2>
-      {plans.length > 0 && (
-        <ul className="overview-plans">
-          {plans.map((plan) => {
-            const { done, total, text } = planProgress(plan, state.jobs);
-            return (
-              <li key={plan.id}>
-                <button type="button" className="overview-plan" onClick={() => onOpenPlan(plan.id)}>
-                  <span className="overview-plan-head">
-                    <span className="overview-plan-name">{plan.name ?? plan.id}</span>
-                    <Pill status={plan.status} />
-                  </span>
-                  <Progress done={done} total={total} text={text} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {solo > 0 && (
-        <p className="overview-solo">
-          {solo === 1
-            ? "1 job on its own is being worked on."
-            : `${solo} jobs on their own are being worked on.`}
-        </p>
-      )}
     </section>
   );
 }

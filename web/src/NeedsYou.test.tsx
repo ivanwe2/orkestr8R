@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { NeedsYou } from "./NeedsYou";
+import { itemsFor, NeedsYou } from "./NeedsYou";
 import { asking, held, running, state } from "./sample";
 import type { JobRow, PlanRow } from "./types";
 
@@ -72,7 +72,7 @@ describe("NeedsYou", () => {
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(3);
     expect(buttons[0]).toHaveTextContent("A question about: Rename the settings file");
-    expect(buttons[1]).toHaveTextContent("csv-import needs you: 1 of 3 pieces done");
+    expect(buttons[1]).toHaveTextContent("Stuck in csv-import: import");
     expect(buttons[2]).toHaveTextContent("Ready to apply: Write the docs for ork serve");
   });
 
@@ -81,10 +81,25 @@ describe("NeedsYou", () => {
     const { onOpenJob, onOpenPlan } = renderNeeds();
     await user.click(screen.getByRole("button", { name: "A question about: Rename the settings file" }));
     expect(onOpenJob).toHaveBeenCalledWith("bbbb");
-    await user.click(screen.getByRole("button", { name: "csv-import needs you: 1 of 3 pieces done" }));
+    await user.click(screen.getByRole("button", { name: "Stuck in csv-import: import" }));
     expect(onOpenPlan).toHaveBeenCalledWith("p-demo");
     await user.click(screen.getByRole("button", { name: "Ready to apply: Write the docs for ork serve" }));
     expect(onOpenJob).toHaveBeenCalledWith("cccc");
+  });
+
+  test("a plan that only a question holds up isn't listed a second time", () => {
+    const waiting = makePlan("p-ask", { status: "waiting" });
+    const asks = makeJob("j1", { status: "waiting", plan: "p-ask", order: "docs", note: "asks" });
+    expect(itemsFor([asks], [waiting])).toEqual([
+      { kind: "job", id: "j1", label: "A question about: Goal j1" },
+    ]);
+  });
+
+  test("a plan that waits as a whole says to open it", () => {
+    const waiting = makePlan("p-env", { status: "waiting", name: "csv-import" });
+    expect(itemsFor([], [waiting])).toEqual([
+      { kind: "plan", id: "p-env", label: "csv-import needs you: open it to see why" },
+    ]);
   });
 
   test("stopped and done plans are shown, running plans are not", () => {

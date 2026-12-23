@@ -18,11 +18,13 @@ export function itemsFor(jobs: JobRow[], plans: PlanRow[]): Item[] {
   for (const plan of plans) {
     const name = plan.name ?? plan.id;
     if (plan.status === "waiting") {
-      items.push({
-        kind: "plan",
-        id: plan.id,
-        label: `${name} needs you: ${plan.merged} of ${plan.total} pieces done`,
-      });
+      const its = jobs.filter((job) => job.plan === plan.id);
+      const stuck = its.filter((job) => job.note?.startsWith("held")).map((job) => job.order ?? job.id);
+      if (stuck.length > 0) {
+        items.push({ kind: "plan", id: plan.id, label: `Stuck in ${name}: ${stuck.join(", ")}` });
+      } else if (!its.some((job) => job.status === "waiting")) {
+        items.push({ kind: "plan", id: plan.id, label: `${name} needs you: open it to see why` });
+      } // else: only a question holds it up, and that's in the list already
     } else if (plan.status === "stopped") {
       items.push({ kind: "plan", id: plan.id, label: `${name} stopped: open it to see why` });
     } else if (plan.status === "done") {

@@ -1,7 +1,7 @@
 // One plan: how it stands, the moves a person can make on it, and on its orders.
 // The graph (the orders as boxes) is another part of the page, passed in under the header.
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ActButton, Pill, Progress } from "./kit";
 import { percent, plural } from "./format";
 import { countPieces, progressText, reasonText } from "./words";
@@ -54,6 +54,14 @@ export function PlanPanel({
   const belowGraph = picked !== null && !needsYou(picked) ? [picked] : [];
   const counts = countPieces(detail.orders.map((o) => o.status));
   const planReason = plan.status === "error" ? reasonText(plan.reason) : null;
+  // A box was tapped: its card may be off the screen, above the graph or below it.
+  const root = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (selected === null) return;
+    const cards = root.current?.querySelectorAll<HTMLElement>("[data-piece]") ?? [];
+    const card = [...cards].find((c) => c.dataset.piece === selected);
+    card?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [selected]);
   const card = (order: OrderNode) => (
     <OrderCard
       key={order.id}
@@ -65,7 +73,7 @@ export function PlanPanel({
   );
 
   return (
-    <section className="plan-panel" aria-label={`plan ${plan.name ?? plan.id}`}>
+    <section ref={root} className="plan-panel" aria-label={`plan ${plan.name ?? plan.id}`}>
       <header className="plan-panel-head">
         <div className="plan-panel-title">
           <h3 className="plan-panel-name">{plan.name ?? plan.id}</h3>
@@ -75,58 +83,44 @@ export function PlanPanel({
         {planReason !== null && <p className="plan-panel-reason">{planReason}</p>}
       </header>
 
-      <div className="plan-panel-moves">
-        {plan.status === "done" && (
-          <div className="plan-panel-apply">
-            <p className="plan-panel-apply-note">
-              All of it is checked. Apply puts it on the branch you're on.
+      {(plan.status === "done" || plan.status === "stopped" || waitsForItself) && (
+        <div className="plan-panel-moves">
+          {plan.status === "done" && (
+            <div className="plan-panel-apply">
+              <p className="plan-panel-apply-note">
+                All of it is checked. Apply puts it on the branch you're on.
+              </p>
+              <label className="plan-panel-field" htmlFor="plan-panel-mode">
+                How it lands
+              </label>
+              <select
+                id="plan-panel-mode"
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ApplyMode)}
+              >
+                {MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <ActButton
+                label="Apply"
+                tone="primary"
+                onAct={() => onAct({ do: "apply", mode, force: false })}
+              />
+            </div>
+          )}
+          {waitsForItself && (
+            <ActButton label="Try again" tone="primary" onAct={() => onAct({ do: "retry" })} />
+          )}
+          {plan.status === "stopped" && (
+            <p className="plan-panel-stopped">
+              {`Its process is gone: ork plan run --resume ${plan.id} carries on.`}
             </p>
-            <label className="plan-panel-field" htmlFor="plan-panel-mode">
-              How it lands
-            </label>
-            <select
-              id="plan-panel-mode"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as ApplyMode)}
-            >
-              {MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-            <ActButton
-              label="Apply"
-              tone="primary"
-              onAct={() => onAct({ do: "apply", mode, force: false })}
-            />
-          </div>
-        )}
-        {waitsForItself && (
-          <ActButton label="Try again" tone="primary" onAct={() => onAct({ do: "retry" })} />
-        )}
-        {live && (
-          <ActButton
-            label="Cancel"
-            tone="danger"
-            confirm="Stop the plan and its pieces? Their work stays."
-            onAct={() => onAct({ do: "cancel" })}
-          />
-        )}
-        {DISCARDABLE.includes(plan.status) && (
-          <ActButton
-            label="Discard"
-            tone="danger"
-            confirm="The plan's branch and its pieces' work will be gone. Discard it?"
-            onAct={() => onAct({ do: "discard" })}
-          />
-        )}
-        {plan.status === "stopped" && (
-          <p className="plan-panel-stopped">
-            {`Its process is gone: ork plan run --resume ${plan.id} carries on.`}
-          </p>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {attention.length > 0 && (
         <section className="plan-panel-orders plan-panel-attention">
@@ -139,6 +133,27 @@ export function PlanPanel({
 
       {belowGraph.length > 0 && (
         <section className="plan-panel-orders plan-panel-picked">{belowGraph.map(card)}</section>
+      )}
+
+      {(live || DISCARDABLE.includes(plan.status)) && (
+        <div className="plan-panel-moves plan-panel-end">
+          {live && (
+            <ActButton
+              label="Cancel"
+              tone="danger"
+              confirm="Stop the plan and its pieces? Their work stays."
+              onAct={() => onAct({ do: "cancel" })}
+            />
+          )}
+          {DISCARDABLE.includes(plan.status) && (
+            <ActButton
+              label="Discard"
+              tone="danger"
+              confirm="The plan's branch and its pieces' work will be gone. Discard it?"
+              onAct={() => onAct({ do: "discard" })}
+            />
+          )}
+        </div>
       )}
 
       <details className="plan-panel-details">
@@ -176,14 +191,17 @@ function OrderCard({
   onOpenJob: (id: string) => void;
 }) {
   const job = order.job;
+  // A detail that's only a code (max_turns) is said as a sentence; anything longer is there in full.
+  const said = order.detail !== null && reasonText(order.detail) !== order.detail;
+  const why = said ? reasonText(order.detail) : reasonText(order.reason);
   return (
-    <article className="plan-panel-order" aria-label={`order ${order.id}`}>
+    <article className="plan-panel-order" data-piece={order.id} aria-label={`order ${order.id}`}>
       <div className="plan-panel-order-head">
         <span className="plan-panel-order-id">{order.id}</span>
         <Pill status={order.status} />
         {job !== null && (
           <button type="button" className="btn plan-panel-job" onClick={() => onOpenJob(job)}>
-            {`job ${job}`}
+            See its work
           </button>
         )}
       </div>
@@ -191,10 +209,13 @@ function OrderCard({
       {order.needs.length > 0 && (
         <p className="plan-panel-needs">{`Comes after: ${order.needs.join(", ")}`}</p>
       )}
-      {order.status === "held" && reasonText(order.reason) !== null && (
-        <p className="plan-panel-order-reason">{reasonText(order.reason)}</p>
+      {order.status === "held" && why !== null && (
+        <p className="plan-panel-order-reason">{why}</p>
       )}
-      {order.detail !== null && (
+      {order.detail !== null && order.status === "waiting" && (
+        <p className="plan-panel-question">{order.detail}</p>
+      )}
+      {order.detail !== null && order.status !== "waiting" && !said && (
         <details className="plan-panel-error-details" open={order.detail.length < 300}>
           <summary>What went wrong, in full</summary>
           <pre className="plan-panel-detail">{order.detail}</pre>
@@ -212,7 +233,7 @@ function OrderCard({
           )}
           {order.status === "waiting" && (
             <div className="plan-panel-asks">
-              <span>Its job asks you something</span>
+              <span>It asks you something</span>
               {job !== null && (
                 <button
                   type="button"
@@ -260,7 +281,7 @@ function RefusedWrites({
 
   return (
     <section className="plan-panel-refused" aria-label="Files outside its scope">
-      <h4 className="plan-panel-refused-title">It wanted to change files outside its scope</h4>
+      <h4 className="plan-panel-refused-title">It wanted to change files it wasn't allowed to</h4>
       <ul className="plan-panel-refused-files">
         {order.refused_writes.map((file) => (
           <li key={file}>

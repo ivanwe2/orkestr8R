@@ -8,6 +8,11 @@ import "./JobPanel.css";
 
 /** One sentence on how the job stands, in plain words. */
 export function jobSentence(job: JobRow): string {
+  // Its own checks passed, but its piece can't go in: that's what matters.
+  const held = /^held: (\w+)/.exec(job.note ?? "")?.[1];
+  if (job.status === "passed" && held !== undefined) {
+    return `${reasonText(held)} It ran for ${duration(job.seconds)}.`;
+  }
   switch (job.status) {
     case "running":
       return `Working for ${duration(job.seconds)}, turn ${job.turns} of ${job.max_turns}.`;
@@ -104,7 +109,7 @@ export function JobPanel({
       isWaiting);
   const landsWithPlan =
     job.plan !== null && job.status !== "applied" && job.status !== "discarded";
-  const hasMoves = isWaiting || canCancel || canApply || landsWithPlan || canDiscard;
+  const hasMoves = isWaiting || canCancel || canApply || canDiscard;
 
   return (
     <article className="job-panel">
@@ -122,6 +127,9 @@ export function JobPanel({
           >
             Part of a plan: see it all
           </button>
+        )}
+        {landsWithPlan && (
+          <p className="job-panel-lands">Its work goes in together with the rest of the plan.</p>
         )}
       </header>
 
@@ -184,8 +192,6 @@ export function JobPanel({
               )}
             </div>
           )}
-
-          {landsWithPlan && <p className="job-panel-lands">It lands with its plan</p>}
 
           {canCancel && (
             <ActButton
@@ -281,7 +287,7 @@ export function JobPanel({
           open={trackOpen}
           onToggle={(e) => setTrackOpen(e.currentTarget.open)}
         >
-          <summary>How it went, turn by turn</summary>
+          <summary>Turn by turn</summary>
           <div className="job-panel-track">{track}</div>
         </details>
       )}

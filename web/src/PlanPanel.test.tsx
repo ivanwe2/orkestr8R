@@ -65,7 +65,7 @@ describe("PlanPanel header", () => {
     expect(screen.getByRole("heading", { name: "csv-import" })).toBeInTheDocument();
     expect(screen.getByText("needs you")).toHaveClass("pill-accent");
     expect(
-      screen.getByText("1 of 3 pieces done, 1 being worked on, 1 stuck."),
+      screen.getByText("1 of 3 pieces done. 1 working, 1 stuck."),
     ).toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "Pieces done" })).toHaveAttribute(
       "aria-valuenow",
@@ -270,7 +270,7 @@ describe("PlanPanel pieces", () => {
     expect(
       within(card).getByText("src/import.rs conflicts with what parser merged"),
     ).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "job dddd" }));
+    await user.click(within(card).getByRole("button", { name: "See its work" }));
     expect(opened).toEqual(["dddd"]);
   });
 
@@ -284,6 +284,20 @@ describe("PlanPanel pieces", () => {
     expect(screen.getByText("What went wrong, in full").closest("details")).toHaveAttribute(
       "open",
     );
+  });
+
+  test("a detail that's only a code is said as a sentence", () => {
+    setup(withOrder({ reason: "gave_up", detail: "max_turns" }), "import");
+    expect(screen.getByText("It used up its turns before it was finished.")).toBeInTheDocument();
+    expect(screen.queryByText("max_turns")).toBeNull();
+    expect(screen.queryByText("What went wrong, in full")).toBeNull();
+  });
+
+  test("what throws work away comes after the pieces", () => {
+    setup(withPlan({ status: "waiting" }));
+    const piece = screen.getByRole("article", { name: "order import" });
+    const discard = screen.getByRole("button", { name: "Discard" });
+    expect(piece.compareDocumentPosition(discard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test("a waiting piece says its job asks and opens it", async () => {
@@ -308,7 +322,9 @@ describe("PlanPanel pieces", () => {
       },
     );
     const { opened } = setup(detail, "docs");
-    expect(screen.getByText("Its job asks you something")).toBeInTheDocument();
+    expect(screen.getByText("It asks you something")).toBeInTheDocument();
+    expect(screen.getByText("Should the old name still be read?")).toBeInTheDocument();
+    expect(screen.queryByText("What went wrong, in full")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Answer it" }));
     expect(opened).toEqual(["ffff"]);
   });
@@ -346,7 +362,7 @@ describe("PlanPanel retry", () => {
       "import",
     );
     const box = screen.getByRole("region", { name: "Files outside its scope" });
-    expect(box).toHaveTextContent("It wanted to change files outside its scope");
+    expect(box).toHaveTextContent("It wanted to change files it wasn't allowed to");
     const first = screen.getByRole("checkbox", { name: "src/import.rs" });
     const second = screen.getByRole("checkbox", {
       name: "docs/a/very/long/path/that/must/wrap/import.md",
@@ -388,7 +404,7 @@ describe("PlanPanel retry", () => {
 
   test("there is no refused-file box without refused files", () => {
     setup(planDetail, "import");
-    expect(screen.queryByText("It wanted to change files outside its scope")).toBeNull();
+    expect(screen.queryByText("It wanted to change files it wasn't allowed to")).toBeNull();
     expect(screen.queryByRole("button", { name: /Allow these/ })).toBeNull();
   });
 

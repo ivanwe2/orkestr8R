@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
-import { Pill } from "./kit";
+import { Pill, Progress } from "./kit";
+import { planProgress } from "./Overview";
 import { duration, money, plural, shortModel, speed } from "./format";
 import { reasonText, standing } from "./words";
 import type { JobRow, PlanRow } from "./types";
@@ -87,7 +88,7 @@ export function JobList({
 }) {
   const [expanded, setExpanded] = useState(false);
 
-  if (jobs.length === 0) {
+  if (jobs.length === 0 && plans.length === 0) {
     return (
       <div className="job-list">
         <p className="job-list-empty">No jobs yet. Your agent starts them; so does ork run.</p>
@@ -110,12 +111,9 @@ export function JobList({
   }
 
   const nowEntries: Entry[] = [];
-  const nowPlanIds = new Set<string>();
   for (const plan of plans) {
     if (!NOW_PLAN.has(plan.status)) continue;
     const planJobs = jobsByPlan.get(plan.id) ?? [];
-    if (planJobs.length === 0) continue;
-    nowPlanIds.add(plan.id);
     nowEntries.push({ kind: "plan", plan, jobs: planJobs });
   }
   for (const job of looseJobs) {
@@ -125,7 +123,7 @@ export function JobList({
 
   const earlierEntries: Entry[] = [];
   for (const plan of plans) {
-    if (nowPlanIds.has(plan.id) || NOW_PLAN.has(plan.status)) continue;
+    if (NOW_PLAN.has(plan.status)) continue;
     earlierEntries.push({ kind: "plan", plan, jobs: [] });
   }
   for (const job of looseJobs) {
@@ -189,9 +187,7 @@ export function JobList({
                     <button type="button" className="job-list-plan" onClick={() => onOpenPlan(plan.id)}>
                       <span className="job-list-plan-name">{plan.name ?? plan.id}</span>
                       <Pill status={plan.status} />
-                      <span className="job-list-plan-count">
-                        {plan.merged} of {plan.total} done
-                      </span>
+                      <Progress {...planProgress(plan, entry.jobs)} />
                     </button>
                   </li>
                   {planJobsForNow(entry.jobs).map(({ job, tries }) => jobRow(job, live, tries, true))}

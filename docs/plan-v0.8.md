@@ -12,7 +12,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 - [x] T02 The web checks in CI (Ivan's: `.github/workflows/`)
 - [x] T03 README, the guide's section, a screenshot
 - [x] T05 `ork serve --phone`: the phone's link as a code to scan
-- [ ] T06 The page for someone who's new to it: what's going on in one sentence, plain words, details last (#215)
+- [x] T06 The page for someone who's new to it: what's going on in one sentence, plain words, details last (#215)
 - [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
 
 ## What it is
@@ -94,3 +94,19 @@ and changed after:
 
 Then a live plan with a question, a held order and a drop was finished and applied from the page alone, at
 a phone's size, in a headless browser. A real phone over Tailscale is T04.
+
+## T06, the page for someone who's new to it
+
+Ivan, after his first look on the phone: "a bit confusing", "not too user friendly". One more plan of ork's,
+p-w4sy: six orders in 9.8 minutes for $0.13, nobody stepping in. The chief wrote `web/src/words.ts` first.
+
+- **The page translates, in one place.** `words.ts` turns ork's states into waiting, working, checking, done,
+  stuck, needs you, ready, applied; one word has one look. The commands and the API keep their words.
+- **On top, one line**: does anything need you. A plan under way is one card with a sentence and a bar, its
+  pieces under it; what's finished is folded into a line each.
+- **What it did first, the numbers last**: folded parts have an arrow, the strip of turns has a legend, and
+  what throws work away comes after everything else.
+
+All 255 tests passed on the plan's branch, and pictures still showed: the same plan three times on the first
+screen, a plan's page 360 pixels wide on a computer (the order said "nothing wider than 360 px"), folded
+parts that looked like plain text, and a question counted as two things. Fixed by hand after.

@@ -101,6 +101,12 @@
   font-weight: 700;
 }
 
+/* A plan under way: how far it is, under its name. */
+.job-list-plan .progress {
+  flex: 1 0 100%;
+  padding: 2px 0 4px;
+}
+
 .job-list-plan-count {
   flex: none;
   color: var(--muted);

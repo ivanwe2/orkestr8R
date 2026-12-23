@@ -55,9 +55,9 @@ describe("progressText", () => {
   test("says how the pieces stand, without the parts that are zero", () => {
     const counts = countPieces(["merged", "merged", "running", "merging", "held", "waiting", "pending", "ready"]);
     expect(progressText(counts)).toBe(
-      "2 of 8 pieces done, 1 being worked on, 1 being checked, 1 asks you something, 1 stuck, 2 waiting.",
+      "2 of 8 pieces done. 1 working, 1 checking, 1 needs you, 1 stuck, 2 waiting.",
     );
-    expect(progressText(countPieces(["merged", "running"]))).toBe("1 of 2 pieces done, 1 being worked on.");
+    expect(progressText(countPieces(["merged", "running"]))).toBe("1 of 2 pieces done. 1 working.");
   });
 
   test("all done, and a dropped piece doesn't count", () => {

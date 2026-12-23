@@ -83,17 +83,18 @@ export interface Counts {
   asking: number;
 }
 
-/** "7 of 9 pieces done, 1 being worked on, 1 waiting." The parts that are 0 are left out. */
+/** "7 of 9 pieces done. 1 working, 1 waiting." In the pills' words; what's 0 is left out. */
 export function progressText(counts: Counts): string {
   const { done, total, working, checking, waiting, stuck, asking } = counts;
   if (total > 0 && done === total) return total === 1 ? "The one piece is done." : `All ${total} pieces are done.`;
-  const parts = [`${done} of ${total} ${total === 1 ? "piece" : "pieces"} done`];
-  if (working > 0) parts.push(`${working} being worked on`);
-  if (checking > 0) parts.push(`${checking} being checked`);
-  if (asking > 0) parts.push(asking === 1 ? "1 asks you something" : `${asking} ask you something`);
+  const head = `${done} of ${total} ${total === 1 ? "piece" : "pieces"} done.`;
+  const parts: string[] = [];
+  if (working > 0) parts.push(`${working} working`);
+  if (checking > 0) parts.push(`${checking} checking`);
+  if (asking > 0) parts.push(asking === 1 ? "1 needs you" : `${asking} need you`);
   if (stuck > 0) parts.push(`${stuck} stuck`);
   if (waiting > 0) parts.push(`${waiting} waiting`);
-  return `${parts.join(", ")}.`;
+  return parts.length === 0 ? head : `${head} ${parts.join(", ")}.`;
 }
 
 /** The counts of these pieces. One that was dropped doesn't count. */

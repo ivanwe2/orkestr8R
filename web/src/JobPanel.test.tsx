@@ -23,6 +23,12 @@ function withJob(detail: JobDetail, patch: Partial<JobDetail["job"]>): JobDetail
 }
 
 describe("jobSentence", () => {
+  test("a passed job whose piece is stuck says why, not that it's done", () => {
+    expect(jobSentence({ ...held, seconds: 268 })).toBe(
+      "It changed the same lines as another piece. It ran for 4m 28s.",
+    );
+  });
+
   function job(patch: Partial<JobRow>): JobRow {
     return { ...passed, ...patch };
   }
@@ -238,7 +244,7 @@ describe("JobPanel moves", () => {
 
   test("plan job that is not applied or discarded lands with its plan, no apply", () => {
     renderPanel(withJob(jobDetail, { plan: "p-demo", order: "import" }));
-    expect(screen.getByText("It lands with its plan")).toBeInTheDocument();
+    expect(screen.getByText("Its work goes in together with the rest of the plan.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Apply anyway" })).toBeNull();
   });
@@ -246,7 +252,7 @@ describe("JobPanel moves", () => {
   test("applied and discarded plan jobs have no moves", () => {
     for (const status of ["applied", "discarded"] as const) {
       const { unmount } = renderPanel(withJob(jobDetail, { status, plan: "p-demo" }));
-      expect(screen.queryByText("It lands with its plan")).toBeNull();
+      expect(screen.queryByText("Its work goes in together with the rest of the plan.")).toBeNull();
       expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
       unmount();
@@ -293,7 +299,7 @@ describe("JobPanel moves", () => {
     expect(
       screen.getByRole("button", { name: "Part of a plan: see it all" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("It lands with its plan")).toBeInTheDocument();
+    expect(screen.getByText("Its work goes in together with the rest of the plan.")).toBeInTheDocument();
   });
 
   test("running sample job has Cancel", () => {

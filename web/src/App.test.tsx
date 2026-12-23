@@ -75,19 +75,19 @@ describe("war room", () => {
     expect(screen.queryByText("Should the old name still be read?")).not.toBeInTheDocument();
   });
 
-  test("shows the overview's headline and opens a plan from it", async () => {
+  test("shows the headline, and opens a plan from its card in the list", async () => {
     sessionStorage.setItem("ork-token", "secret");
     render(<App fetcher={server().fetcher} />);
     expect(await screen.findByRole("heading", { name: "3 things need you." })).toBeInTheDocument();
-    const overview = screen.getByRole("region", { name: "What's going on" });
-    await userEvent.click(within(overview).getByRole("button", { name: /csv-import/ }));
+    const now = screen.getByRole("region", { name: "Now" });
+    await userEvent.click(within(now).getByRole("button", { name: /csv-import/ }));
     expect(await screen.findByRole("heading", { name: "csv-import" })).toBeInTheDocument();
   });
 
   test("opens a plan and picks an order", async () => {
     sessionStorage.setItem("ork-token", "secret");
     render(<App fetcher={server().fetcher} />);
-    await userEvent.click(await screen.findByRole("button", { name: "csv-import needs you: 1 of 3 pieces done" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Stuck in csv-import: import" }));
     const graphNode = await screen.findByRole("button", { name: /parser, working/ });
     await userEvent.click(graphNode);
     expect(graphNode).toHaveAttribute("aria-pressed", "true");
@@ -99,7 +99,7 @@ describe("war room", () => {
     const api = server();
     const user = userEvent.setup();
     render(<App fetcher={api.fetcher} />);
-    await user.click(await screen.findByRole("button", { name: "csv-import needs you: 1 of 3 pieces done" }));
+    await user.click(await screen.findByRole("button", { name: "Stuck in csv-import: import" }));
     await user.click(await screen.findByRole("button", { name: /import, stuck/ }));
     await user.type(screen.getByRole("textbox", { name: "What to do differently" }), "Keep both changes");
     const stateBefore = api.calls.mock.calls.filter(([path]) => path === "/api/state").length;
