@@ -82,7 +82,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [ ] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
-- [ ] T10 Setup and README for someone new
+- [x] T10 Setup and README for someone new
 - [ ] T11 Guide, skill, MCP, dashboard, war room
 - [ ] T12 The test in another project, and v0.9.0
 
@@ -392,12 +392,14 @@ a finding that doesn't exist; a done plan goes on; the report of a plan with a r
   - `ork init` reads the model's window from the server and writes `context_tokens`; `ork doctor` warns when the
     config's is a small part of what the server reports, as it does now when it's more.
   - The guessed commands come from the folders one level down too, each as it's run from the root
-    (`cargo test --manifest-path server/Cargo.toml`, `npm test --prefix web`), and `ork doctor` says when the
+    (an allowed command is a prefix, so `cargo test` allows `cargo test --manifest-path server/Cargo.toml`), and `ork doctor` says when the
     list is a guess.
   - A refused command says how to allow it: the line for `ork.json`, or `ork init --allow "npm test"`, which
     writes it.
   - ork's own `ork.json`, not committed, doesn't count as uncommitted work.
   - A server is named after its host (`openrouter`), not `box`.
+  - A job gets the packages you have installed (`node_modules`, `.venv`) by default, as links, unless it may install
+    some itself or runs in a container. Nothing installed: a warning before the check fails.
 - Then time it: a clean folder, the released binary, a stopwatch, and someone who hasn't seen ork.
 
 **Acceptance:** `cargo test --all-features --test it -- init:: doctor:: config:: scaffold::`, and the stopwatch.

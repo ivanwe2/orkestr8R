@@ -33,6 +33,24 @@ impl CommandPolicy {
             .collect()
     }
 
+    /// True when `cmd` is refused only because it isn't on the allow-list: no shell
+    /// metacharacter, no bad quoting, not empty, and no entry covers it. The refusal sites
+    /// that face a person use this to add how to allow it; a metacharacter refusal is not
+    /// about the list, so it gets no such line.
+    pub fn unlisted(&self, cmd: &str) -> bool {
+        if cmd.chars().any(|c| METACHARACTERS.contains(&c)) {
+            return false;
+        }
+        let Ok(argv) = split(cmd) else {
+            return false;
+        };
+        !argv.is_empty()
+            && !self.entries.iter().any(|(_, tokens)| {
+                argv.len() >= tokens.len()
+                    && argv.iter().zip(tokens).all(|(arg, token)| arg == token)
+            })
+    }
+
     /// The command's arguments if it may run, or why not (written for the model to read).
     pub fn check(&self, cmd: &str) -> Result<Vec<String>, String> {
         if let Some(c) = cmd.chars().find(|c| METACHARACTERS.contains(c)) {
@@ -59,4 +77,22 @@ impl CommandPolicy {
             ))
         }
     }
+}
+
+/// How to allow `cmd`, for a person: the program and its subcommand, as an `ork init --allow` line.
+/// `python -m pytest` and the like take the first three, and a path (`./run.sh`) stands alone.
+/// When a flag comes first (`npm --prefix web test`), the whole command: the bare program would
+/// allow everything it can do.
+pub fn how_to_allow(cmd: &str) -> String {
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    let is_path = |token: &str| token.contains('.') || token.contains('/');
+    let prefix = match tokens.as_slice() {
+        [program, ..] if is_path(program) => &tokens[..1],
+        [_, "-m", _, ..] => &tokens[..3],
+        [_, flag, ..] if flag.starts_with('-') => &tokens[..],
+        [_, word, ..] if !is_path(word) => &tokens[..2],
+        [_, ..] => &tokens[..1],
+        [] => &[],
+    };
+    format!("to allow it: ork init --allow \"{}\"", prefix.join(" "))
 }

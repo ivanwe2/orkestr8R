@@ -179,7 +179,14 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let setup = wanted.setup.iter().map(|cmd| ("setup", cmd));
     for (what, cmd) in setup.chain(wanted.warm.iter().map(|cmd| ("warm", cmd))) {
         match policy.check(cmd) {
-            Err(refused) => problems.push(format!("worktree.{what}: {cmd}: {refused}")),
+            Err(refused) => {
+                let refused = if policy.unlisted(cmd) {
+                    format!("{refused}; {}", crate::process::policy::how_to_allow(cmd))
+                } else {
+                    refused
+                };
+                problems.push(format!("worktree.{what}: {cmd}: {refused}"))
+            }
             Ok(argv) if here && crate::process::find(&argv[0], runner.env(), &root).is_none() => {
                 problems.push(format!(
                     "worktree.{what}: {cmd}: `{}` isn't on PATH",
@@ -223,6 +230,11 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
     warnings.extend(routing_warnings);
+    // A Node folder with no node_modules in your checkout fails in a job, which has only
+    // tracked files: say so before the job starts, not after the check fails.
+    if let Some(message) = not_installed_warning(&root, config, &order.checks) {
+        warnings.push(("not_installed", message));
+    }
     git.claim_ork_dir(&root).await?;
     let head = git
         .head_sha(&root)
@@ -364,6 +376,85 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         print_summary(ctx, report, order.mode == OrderMode::Readonly);
     }
     Ok(result)
+}
+
+/// The folder a Node command runs in, from its own flag for it (`--prefix web`, `-C web`), else the
+/// repo's root.
+fn node_folder<'a>(tokens: &[&'a str]) -> &'a str {
+    let flags = ["--prefix", "-C", "--dir", "--cwd", "--root"];
+    tokens
+        .iter()
+        .enumerate()
+        .find_map(|(i, token)| match token.split_once('=') {
+            Some((flag, folder)) if flags.contains(&flag) => Some(folder),
+            None if flags.contains(token) => tokens.get(i + 1).copied(),
+            _ => None,
+        })
+        .map(|folder| folder.trim_start_matches("./").trim_end_matches('/'))
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or(".")
+}
+
+/// The `not_installed` warning for a check that needs Node packages which aren't in your checkout: its
+/// program is npm, npx, pnpm, yarn or bun, and the folder it runs in has a `package.json` with
+/// dependencies and no `node_modules`. `None` in a container (it has its own) and with a
+/// `worktree.setup`.
+pub fn not_installed_warning(
+    root: &Path,
+    config: &config::OrkConfig,
+    checks: &[String],
+) -> Option<String> {
+    if config.sandbox.mode == config::SandboxMode::Docker || !config.worktree.setup.is_empty() {
+        return None;
+    }
+    for check in checks {
+        let tokens: Vec<&str> = check.split_whitespace().collect();
+        if !matches!(
+            tokens.first(),
+            Some(&"npm" | &"npx" | &"pnpm" | &"yarn" | &"bun")
+        ) {
+            continue;
+        }
+        let name = node_folder(&tokens);
+        // A folder of this repo, by a plain name: on Windows only looking at `\\server\share`
+        // connects to that machine.
+        let plain = Path::new(name).components().all(|part| {
+            use std::path::Component;
+            matches!(part, Component::Normal(_) | Component::CurDir)
+        });
+        if !plain || super::on_another_machine(name) {
+            continue;
+        }
+        let path = root.join(name);
+        let package = path.join("package.json");
+        if !package.is_file() || path.join("node_modules").exists() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&package) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let has_deps = ["dependencies", "devDependencies"].iter().any(|key| {
+            json.get(*key).is_some_and(|deps| {
+                deps.is_object() && !deps.as_object().is_none_or(|deps| deps.is_empty())
+            })
+        });
+        if !has_deps {
+            continue;
+        }
+        let folder = match name {
+            "." => "this repo".to_string(),
+            name => format!("{name}/"),
+        };
+        return Some(format!(
+            "{folder} has a package.json and no node_modules, so `{check}` will probably fail in \
+             a job: install its packages first (npm ci), or have each job do it (worktree.setup in \
+             ork.json)"
+        ));
+    }
+    None
 }
 
 /// The order file (if any), with the flags on top.

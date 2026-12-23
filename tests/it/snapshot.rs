@@ -200,6 +200,18 @@ async fn a_clean_tree_starts_from_head() {
 }
 
 #[tokio::test]
+async fn an_untracked_ork_json_alone_starts_from_head() {
+    let (ws, _server) = workspace(adds_sum()).await;
+    ws.write("ork.json", "{}\n");
+
+    let (job, events) = run(&ws, &[]).await;
+
+    assert_eq!(events[0]["base"], "head");
+    let state = JobStore::new(&ws.repo).load(&job).unwrap();
+    assert_eq!(state.base_sha, git(&ws.repo, &["rev-parse", "HEAD"]).trim());
+}
+
+#[tokio::test]
 async fn a_job_from_your_working_tree_lands_as_uncommitted_changes() {
     let (ws, _server) = workspace(adds_sum()).await;
     // Your work in progress: the file the job edits, another file, a new file.

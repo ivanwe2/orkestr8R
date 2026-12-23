@@ -382,6 +382,57 @@ async fn a_check_whose_program_is_missing_is_refused_before_the_run() {
     assert!(!ws.repo.join(".ork/jobs").exists(), "no job made");
 }
 
+/// A Node folder with no node_modules in your checkout warns before the job starts, and not
+/// when node_modules is there or `worktree.setup` has a command.
+#[test]
+fn a_node_folder_without_node_modules_is_a_warning() {
+    use orkestr8r::cli::commands::run::not_installed_warning;
+    use orkestr8r::config::{OrkConfig, SandboxMode};
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    std::fs::create_dir(&web).unwrap();
+    let package = r#"{ "devDependencies": { "vitest": "^1" } }"#;
+    std::fs::write(web.join("package.json"), package).unwrap();
+    let checks = [
+        "cargo test".to_string(),
+        "npm test --prefix web".to_string(),
+    ];
+    let config = OrkConfig::default();
+
+    let warning = not_installed_warning(dir.path(), &config, &checks).unwrap();
+    assert!(
+        warning
+            .starts_with("web/ has a package.json and no node_modules, so `npm test --prefix web`"),
+        "{warning}"
+    );
+
+    // The root's packages are its own: web/ says nothing about a check that runs in the root.
+    let root_check = ["npm test".to_string()];
+    assert!(not_installed_warning(dir.path(), &config, &root_check).is_none());
+    let other_way = ["npm --prefix=./web/ test".to_string()];
+    assert!(not_installed_warning(dir.path(), &config, &other_way).is_some());
+
+    // Only folders of this repo are looked at.
+    for elsewhere in [r"\\server\share", "../other", "/etc"] {
+        let check = [format!("npm --prefix {elsewhere} test")];
+        assert!(
+            not_installed_warning(dir.path(), &config, &check).is_none(),
+            "{elsewhere}"
+        );
+    }
+
+    // Nothing to say: no check that needs it, a container of its own, a setup command.
+    assert!(not_installed_warning(dir.path(), &config, &checks[..1]).is_none());
+    let mut docker = config.clone();
+    docker.sandbox.mode = SandboxMode::Docker;
+    assert!(not_installed_warning(dir.path(), &docker, &checks).is_none());
+    let mut setup = config.clone();
+    setup.worktree.setup = vec!["npm ci --prefix web".into()];
+    assert!(not_installed_warning(dir.path(), &setup, &checks).is_none());
+    std::fs::create_dir(web.join("node_modules")).unwrap();
+    assert!(not_installed_warning(dir.path(), &config, &checks).is_none());
+}
+
 #[tokio::test]
 async fn a_run_keeps_a_heartbeat() {
     let server = FakeModelServer::start(

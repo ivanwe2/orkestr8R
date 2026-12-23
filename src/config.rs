@@ -290,6 +290,8 @@ pub struct LoadedConfig {
     /// Commands found in the repo's build files and allowed because the repo's `ork.json` doesn't
     /// list its own (they're in `config.allow_commands` too).
     pub detected: Vec<String>,
+    /// Folders linked by itself (`worktree.link` filled in by [`load`], beside `detected`).
+    pub linked: Vec<String>,
 }
 
 /// Loads the config for a command run in `cwd`.
@@ -379,11 +381,27 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
         }
     }
 
+    // A worktree has only tracked files, so a Node or Python project needs its installed
+    // packages linked in. Fill `worktree.link` by itself when nobody set it and nothing can
+    // install packages in a job (an install would empty the linked folder, which is yours).
+    let mut linked = Vec::new();
+    if config.worktree.link.is_empty()
+        && env.get("ORK_CONFIG").is_none()
+        && config.sandbox.mode != SandboxMode::Docker
+        && !can_install_packages(&config.allow_commands)
+        && !can_install_packages(&config.worktree.setup)
+        && let Some(root) = repo_root(cwd)
+    {
+        linked = detect_links(&root);
+        config.worktree.link = linked.clone();
+    }
+
     Ok(LoadedConfig {
         config,
         sources: files.into_iter().map(|(path, _)| path).collect(),
         warnings,
         detected,
+        linked,
     })
 }
 
@@ -528,9 +546,12 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
     Some(dir.join("orkestr8r").join("ork.json"))
 }
 
-/// The build and test commands a repo's build files at `dir` imply: what checks and the grunt
-/// need there. `ork init` writes them into the repo's `ork.json`; [`load`] adds them when the repo
-/// doesn't list its own.
+/// The build and test commands a repo's build files imply: what checks and the grunt need
+/// there. `ork init` writes them into the repo's `ork.json`; [`load`] adds them when the repo
+/// doesn't list its own. The root and each folder directly below it count (sorted by name),
+/// except folders starting with `.` and `node_modules`, `target`, `dist`, `build` and `vendor`:
+/// a monorepo's `server/Cargo.toml` and `web/package.json` are found the same as a root one.
+/// Each command appears once, in root-then-subfolder order.
 ///
 /// - `Cargo.toml`: `cargo build|test|clippy|fmt`; `go.mod`: `go build|test|vet`;
 ///   a `.sln`/`.slnx`/`.csproj`: `dotnet build|test`;
@@ -538,6 +559,53 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
 ///   `<pm> test`), with the package manager its lockfile names (pnpm, yarn, bun, else npm);
 /// - `pyproject.toml`, `setup.py` or `pytest.ini`: `pytest`, `python -m pytest`.
 pub fn detect_commands(dir: &Path) -> Vec<String> {
+    let mut commands: Vec<String> = Vec::new();
+    for (_, found) in detected_in(dir) {
+        for command in found {
+            if !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+    }
+    commands
+}
+
+/// What [`detect_commands`] found, per folder: `"."` for the root first, then each folder
+/// directly below it (sorted by name) that had build files. Folders with nothing found are
+/// left out.
+pub fn detected_in(dir: &Path) -> Vec<(String, Vec<String>)> {
+    project_folders(dir)
+        .into_iter()
+        .map(|(name, path)| (name, detect_one(&path)))
+        .filter(|(_, commands)| !commands.is_empty())
+        .collect()
+}
+
+/// Where a project's parts may be: the repo's root (`"."`) and each folder directly below it, by
+/// name. Hidden folders and those with installed or built things in them don't count.
+pub fn project_folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut below: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            )
+        })
+        .filter(|(name, path)| {
+            let skipped = ["node_modules", "target", "dist", "build", "vendor"];
+            !name.starts_with('.') && !skipped.contains(&name.as_str()) && path.is_dir()
+        })
+        .collect();
+    below.sort();
+    let mut folders = vec![(".".to_string(), dir.to_path_buf())];
+    folders.extend(below);
+    folders
+}
+
+fn detect_one(dir: &Path) -> Vec<String> {
     let has_file = |name: &str| dir.join(name).is_file();
     let has_extension = |extensions: &[&str]| {
         std::fs::read_dir(dir)
@@ -610,6 +678,77 @@ fn node_commands(dir: &Path) -> Vec<String> {
         commands.push(format!("{pm} run {name}"));
     }
     commands
+}
+
+/// Whether any command in `commands` can change what's installed. A job that did would do it through
+/// the link, in the user's own folder, so a link is only filled in when none of these can run.
+///
+/// Only what's known to leave the packages alone counts as harmless; the rest may change them. It
+/// keeps an ordinary job from emptying your folder by accident. It's no sandbox: a check runs code
+/// the job wrote, whatever its name (SECURITY.md).
+pub fn can_install_packages(commands: &[String]) -> bool {
+    commands.iter().any(|command| {
+        let tokens: Vec<&str> = command.split_whitespace().collect();
+        changes_packages(&tokens)
+    })
+}
+
+/// [`can_install_packages`] for one command, or for the one a launcher starts. An allowed command
+/// is a prefix: a bare program name allows everything it can do, and a flag right after it
+/// (`npm --prefix web`) says nothing about what follows.
+fn changes_packages(tokens: &[&str]) -> bool {
+    let harmless: &[&str] = match tokens {
+        [
+            "npm" | "pnpm" | "yarn" | "bun",
+            "run" | "run-script",
+            script,
+            ..,
+        ] => {
+            return matches!(*script, "ci" | "install" | "i");
+        }
+        ["poetry", "run", rest @ ..] | ["npx" | "bunx", rest @ ..] => {
+            return rest.is_empty() || changes_packages(rest);
+        }
+        ["python" | "python3", "-m", "pip", rest @ ..] | ["pip" | "pip3", rest @ ..] => {
+            return !matches!(rest, ["list" | "show" | "freeze" | "check", ..]);
+        }
+        ["python" | "python3"] | ["python" | "python3", "-m"] => return true,
+        ["npm" | "pnpm" | "yarn" | "bun", ..] => &["test", "t", "run", "run-script", "start"],
+        ["poetry", ..] => &["check"],
+        ["uv", ..] => &["version"],
+        _ => return false,
+    };
+    tokens.get(1).is_none_or(|word| !harmless.contains(word))
+}
+
+/// The installed-package folders to link into a worktree, relative to `dir` with `/`: the root
+/// and each folder directly below it ([`project_folders`]). `node_modules`
+/// when it has a `package.json` beside it, and `.venv` or `venv` when it has a `pyproject.toml`,
+/// `setup.py` or `requirements.txt` beside it. Only folders that are there.
+pub fn detect_links(dir: &Path) -> Vec<String> {
+    let mut links = Vec::new();
+    for (name, path) in project_folders(dir) {
+        let prefix = if name == "." {
+            String::new()
+        } else {
+            format!("{name}/")
+        };
+        if path.join("package.json").is_file() && path.join("node_modules").is_dir() {
+            links.push(format!("{prefix}node_modules"));
+        }
+        if path.join("pyproject.toml").is_file()
+            || path.join("setup.py").is_file()
+            || path.join("requirements.txt").is_file()
+        {
+            for venv in [".venv", "venv"] {
+                if path.join(venv).is_dir() {
+                    links.push(format!("{prefix}{venv}"));
+                    break;
+                }
+            }
+        }
+    }
+    links
 }
 
 /// The nearest directory, from `cwd` up, with a `.git` entry (a directory, or a file in a
@@ -788,6 +927,45 @@ impl OrkConfig {
         }
 
         problems
+    }
+}
+
+/// The name `ork init` gives a server from its URL: `box` for a local address (localhost, an
+/// IP, a name without a dot, or one ending in `.local`, `.lan`, `.home` or `.internal`), else
+/// the label before the last dot of the host, lower case, only `a-z`, `0-9` and `-`.
+pub fn server_name_for_url(url: &str) -> String {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let local = host == "localhost"
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || !host.contains('.')
+        || [".local", ".lan", ".home", ".internal"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix));
+    if local || host.is_empty() {
+        return "box".to_string();
+    }
+    // The label before the last dot: `api.deepseek.com` gives `deepseek`, `openrouter.ai` gives
+    // `openrouter`.
+    let word = host.rsplit('.').nth(1).unwrap_or(&host);
+    let name: String = word
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    if name.is_empty() {
+        "box".to_string()
+    } else {
+        name
     }
 }
 

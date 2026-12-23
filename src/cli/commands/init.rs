@@ -23,10 +23,18 @@ use crate::skill::{self, Agent, Scope};
 #[derive(Debug, Args)]
 pub struct InitArgs {
     /// The server's OpenAI-compatible URL, ending in /v1 (e.g. http://gpu-box:9876/v1)
-    #[arg(long, required_unless_present_any = ["agents", "sandbox"], requires = "model")]
+    #[arg(
+        long,
+        required_unless_present_any = ["agents", "sandbox", "allow"],
+        requires = "model"
+    )]
     pub url: Option<String>,
     /// The grunt's model, as the server names it
-    #[arg(long, required_unless_present_any = ["agents", "sandbox"], requires = "url")]
+    #[arg(
+        long,
+        required_unless_present_any = ["agents", "sandbox", "allow"],
+        requires = "url"
+    )]
     pub model: Option<String>,
     /// The environment variable that holds the API key (the key itself never goes in the file).
     /// Needs --user.
@@ -52,6 +60,10 @@ pub struct InitArgs {
     /// The container image for --sandbox docker (sandbox.image)
     #[arg(long, requires = "sandbox")]
     pub image: Option<String>,
+    /// Allow a command in the repo's ork.json (allow_commands; repeat for more). Without --url
+    /// and --model, only this
+    #[arg(long = "allow", value_name = "CMD")]
+    pub allow: Vec<String>,
 }
 
 pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResult> {
@@ -72,6 +84,9 @@ pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResu
     }
     if let Some(mode) = &args.sandbox {
         data["sandbox"] = write_sandbox(ctx, mode, args.image.as_deref())?;
+    }
+    if !args.allow.is_empty() {
+        data["allow"] = write_allow(ctx, &args.allow)?;
     }
     if !picked.is_empty() {
         let root = config::repo_root(&ctx.cwd)
@@ -126,16 +141,19 @@ async fn write_config(
         });
     }
 
+    let name = config::server_name_for_url(url);
     let mut server = json!({ "url": url });
     if let Some(key_env) = &args.key_env {
         server["key_env"] = json!(key_env);
     }
-    let mut grunt = json!({ "server": "box", "model": model });
+    let mut grunt = json!({ "server": name, "model": model });
     if let Some(tokens) = args.context_tokens {
+        grunt["context_tokens"] = json!(tokens);
+    } else if let Some(tokens) = ask_server_for_window(ctx, args, url, model).await {
         grunt["context_tokens"] = json!(tokens);
     }
     let mut file = json!({
-        "servers": { "box": server },
+        "servers": { name: server },
         "roles": { "grunt": grunt },
     });
     if !args.user {
@@ -161,6 +179,90 @@ async fn write_config(
 
     ctx.say(&format!("wrote {}", path.display()));
     Ok(json!({ "path": path.display().to_string() }))
+}
+
+/// Ask the server how big `model`'s context window is, for `context_tokens` when `--context-tokens`
+/// wasn't given. The client is for the server and role about to be written, with at most 5 s and
+/// the key from `--key-env` when it's set. A reported window is capped at
+/// [`crate::model::MOST_CONTEXT_TOKENS`]. When the server can't be reached or doesn't say, a
+/// `window_unknown` warning says jobs will use 32,768 and how to set it; the file is written all
+/// the same. A model that isn't in the server's list gets a warning naming up to three that look
+/// like it. Returns the tokens to write, or `None` to leave `context_tokens` out.
+async fn ask_server_for_window(
+    ctx: &CliContext,
+    args: &InitArgs,
+    url: &str,
+    model: &str,
+) -> Option<u32> {
+    use crate::model::{
+        MOST_CONTEXT_TOKENS, format_tokens, reported_context_limit, similar_models,
+    };
+    let server = config::ServerConfig {
+        url: url.to_string(),
+        key_env: args.key_env.clone(),
+        ..Default::default()
+    };
+    let role = config::RoleConfig {
+        server: config::server_name_for_url(url),
+        model: model.to_string(),
+        ..Default::default()
+    };
+    let key = config::api_key(&server, &ctx.env);
+    let unknown = |why: &str| {
+        ctx.emit(OrkEvent::Warning {
+            code: "window_unknown".into(),
+            message: format!(
+                "{why} how big {model}'s context window is, so context_tokens isn't written: jobs \
+                 will use 32,768. To set it, run the same command again with --context-tokens N \
+                 --force"
+            ),
+        });
+    };
+    let asked = async {
+        let mut client =
+            crate::model::ModelClient::new(&server, &role, key, Duration::from_secs(5))?;
+        client.retry_delays.clear();
+        client.list_models_raw().await
+    };
+    let Ok(models) = asked.await else {
+        unknown(&format!("couldn't ask {url}"));
+        return None;
+    };
+    let listed = models
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .any(|id| id == model);
+    if !listed {
+        let similar = similar_models(&models, model);
+        let message = if similar.is_empty() {
+            format!(
+                "{model} isn't in the server's list of models; the request may still work, \
+                 e.g. through an alias"
+            )
+        } else {
+            format!(
+                "{model} isn't in the server's list of models; did you mean {}?",
+                similar.join(", ")
+            )
+        };
+        ctx.emit(OrkEvent::Warning {
+            code: "model_not_listed".into(),
+            message,
+        });
+    }
+    let Some(limit) = reported_context_limit(&models, model) else {
+        unknown(&format!("{url} doesn't say"));
+        return None;
+    };
+    let tokens = u32::try_from(limit)
+        .unwrap_or(u32::MAX)
+        .min(MOST_CONTEXT_TOKENS);
+    ctx.say(&format!(
+        "the model's window: {} tokens; using {} (context_tokens)",
+        format_tokens(limit),
+        format_tokens(u64::from(tokens))
+    ));
+    Some(tokens)
 }
 
 /// The repo's sandbox (`--sandbox`): `sandbox.mode` (and `sandbox.image` for docker) in the repo's
@@ -203,6 +305,68 @@ fn write_sandbox(ctx: &CliContext, mode: &str, image: Option<&str>) -> anyhow::R
     Ok(json!({
         "file": path.display().to_string(),
         "mode": mode,
+        "changed": changed
+    }))
+}
+
+/// The repo's `allow_commands` (`--allow`): each command added to the repo's ork.json, keeping
+/// the rest of the file as it is, and creating the file when there's none. A file with no
+/// `allow_commands` yet starts from what `detect_commands` finds, since listing some turns the
+/// guessing off. A rerun changes nothing.
+fn write_allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
+    for command in commands {
+        if command.trim().is_empty() {
+            bail!("--allow: the command is empty");
+        }
+        // The same characters `CommandPolicy` refuses: a command with one could never run.
+        if command
+            .chars()
+            .any(|c| matches!(c, ';' | '&' | '|' | '<' | '>' | '$' | '`' | '\n' | '\r'))
+        {
+            bail!(
+                "--allow: {command} has a shell metacharacter; commands run without a shell, one at a time"
+            );
+        }
+    }
+    let root = config::repo_root(&ctx.cwd)
+        .context("not inside a git repository: ork init --allow sets a repo's allow_commands")?;
+    let path = root.join("ork.json");
+    let mut file = if path.exists() {
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
+    } else {
+        json!({})
+    };
+    let before = file.clone();
+    let mut list: Vec<String> = match file.get("allow_commands") {
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        Some(_) => bail!("allow_commands in {} isn't a list", path.display()),
+        None => config::detect_commands(&root),
+    };
+    for command in commands {
+        if !list.contains(command) {
+            list.push(command.clone());
+        }
+    }
+    file["allow_commands"] = json!(list);
+    let changed = file != before;
+    if changed {
+        std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    ctx.say(&format!(
+        "{}: allow_commands: {}",
+        path.display(),
+        list.join(", ")
+    ));
+    Ok(json!({
+        "file": path.display().to_string(),
+        "allow_commands": list,
         "changed": changed
     }))
 }

@@ -243,6 +243,13 @@ pub fn validate_but(
     }
     for check in &order.checks {
         if let Err(refused) = policy.check(check) {
+            // A person fixing the order needs the next step; the model-facing refusal
+            // alone doesn't say how to allow it.
+            let refused = if policy.unlisted(check) {
+                format!("{refused}; {}", crate::process::policy::how_to_allow(check))
+            } else {
+                refused
+            };
             problems.push(format!("checks: {check}: {refused}"));
         }
     }

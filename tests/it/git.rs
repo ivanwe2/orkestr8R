@@ -280,6 +280,25 @@ async fn is_clean_ignores_dot_ork() {
 }
 
 #[tokio::test]
+async fn is_clean_ignores_an_untracked_ork_json_in_the_root() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let git = new_git();
+    repo.write("ork.json", "{}\n");
+
+    assert!(git.is_clean(&repo.path).await.unwrap());
+
+    // A tracked ork.json that changed still counts.
+    repo.commit("ork.json");
+    repo.write("ork.json", "{\"changed\": true}\n");
+    assert!(!git.is_clean(&repo.path).await.unwrap());
+
+    // So does an untracked ork.json in another folder.
+    repo.commit("changed ork.json");
+    repo.write("sub/ork.json", "{}\n");
+    assert!(!git.is_clean(&repo.path).await.unwrap());
+}
+
+#[tokio::test]
 async fn ls_files_lists_tracked_and_untracked_but_not_ignored() {
     let repo = TempRepo::with_files(&[("a.txt", "a\n"), (".gitignore", "target/\n")]);
     repo.write("b.txt", "new\n");

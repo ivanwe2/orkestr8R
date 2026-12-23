@@ -137,6 +137,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             ctx,
             &loaded.config.allow_commands,
             &loaded.detected,
+            &loaded.linked,
         ));
         checks.push(check_sandbox(ctx, &loaded.config));
     }
@@ -299,7 +300,7 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
             // The server says how much context the model has; a role asking for more than
             // that can't use it all. Still passing: the request may work, just cut short.
             if check.hint.is_none()
-                && let Some(limit) = reported_context_limit(&models, client.model())
+                && let Some(limit) = crate::model::reported_context_limit(&models, client.model())
                 && u64::from(context_tokens) > limit
             {
                 check = check.with_hint(format!(
@@ -307,6 +308,20 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
                      {limit} for {}: lower it",
                     client.model()
                 ));
+            } else if check.hint.is_none()
+                && let Some(limit) = crate::model::reported_context_limit(&models, client.model())
+            {
+                // The other way round: the config uses only a small part of the window.
+                // Count at most MOST_CONTEXT_TOKENS, the most `ork init` would write.
+                let room = limit.min(u64::from(crate::model::MOST_CONTEXT_TOKENS));
+                if u64::from(context_tokens) * 2 <= room {
+                    check = check.with_hint(format!(
+                        "the model has room for {} tokens, the config uses {}: set \
+                         roles.{role}.context_tokens",
+                        crate::model::format_tokens(room),
+                        crate::model::format_tokens(u64::from(context_tokens))
+                    ));
+                }
             }
             check
         }
@@ -316,18 +331,6 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
             "is the server running, and is the url right (it ends in /v1)?",
         ),
     }
-}
-
-/// The context limit the server reports for `model` in its `/models` entries: the first
-/// present of `meta.n_ctx`, `context_length` and `max_model_len`.
-fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
-    let entry = models
-        .iter()
-        .find(|entry| entry["id"].as_str() == Some(model))?;
-    entry["meta"]["n_ctx"]
-        .as_u64()
-        .or_else(|| entry["context_length"].as_u64())
-        .or_else(|| entry["max_model_len"].as_u64())
 }
 
 /// `ork doctor --parallel N`: what the role's local server can take. Levels of 1, 2, 4, …
@@ -625,37 +628,92 @@ fn check_agents(ctx: &CliContext) -> Check {
     }
 }
 
-fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Check {
-    if allow.is_empty() {
-        return Check::pass("commands", "none allowed").with_hint(
-            "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")",
-        );
-    }
-    let mut missing: Vec<&str> = Vec::new();
-    for program in allow
-        .iter()
-        .filter_map(|entry| entry.split_whitespace().next())
-    {
-        if !missing.contains(&program) && process::find(program, &ctx.env, &ctx.cwd).is_none() {
-            missing.push(program);
-        }
-    }
-    if missing.is_empty() {
-        let check = Check::pass("commands", allow.join(", "));
-        if detected.is_empty() {
-            check
-        } else {
-            check.with_hint(format!(
-                "from this repo's build files: {} (list allow_commands in its ork.json to choose)",
-                detected.join(", ")
-            ))
-        }
+fn check_commands(
+    ctx: &CliContext,
+    allow: &[String],
+    detected: &[String],
+    linked: &[String],
+) -> Check {
+    // Folders linked by itself: jobs use your installed packages, so say so.
+    let linked_hint = if linked.is_empty() {
+        None
     } else {
+        Some(format!(
+            "jobs use your {}",
+            linked
+                .iter()
+                .map(|path| path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
+    if allow.is_empty() {
+        let hint = "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")";
+        let hint = match linked_hint {
+            Some(linked) => format!("{hint}; {linked}"),
+            None => hint.to_string(),
+        };
+        return Check::pass("commands", "none allowed").with_hint(hint);
+    }
+    let program = |entry: &String| {
+        entry
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let here = |name: &String| process::find(name, &ctx.env, &ctx.cwd).is_some();
+    let mut missing: Vec<String> = Vec::new();
+    for name in allow.iter().map(program) {
+        if !missing.contains(&name) && !here(&name) {
+            missing.push(name);
+        }
+    }
+    // Guessed commands are in the detail, so a newcomer sees where they came from.
+    let own: Vec<&str> = allow
+        .iter()
+        .filter(|entry| !detected.contains(entry))
+        .map(String::as_str)
+        .collect();
+    let mut detail = own.join(", ");
+    if !detected.is_empty() {
+        if !detail.is_empty() {
+            detail.push_str("; ");
+        }
+        detail.push_str(&format!(
+            "guessed from build files: {}",
+            detected.join(", ")
+        ));
+    }
+    // A program only a guess needs may never be used here (a Python folder in a Rust project):
+    // it isn't a failure, as long as something can run.
+    let needed = own.iter().any(|entry| {
+        let name = entry.split_whitespace().next().unwrap_or_default();
+        missing.iter().any(|missing| missing == name)
+    });
+    let nothing_runs = allow
+        .iter()
+        .map(program)
+        .all(|name| missing.contains(&name));
+    let check = if missing.is_empty() {
+        Check::pass("commands", detail)
+    } else if needed || nothing_runs {
         Check::fail(
             "commands",
             format!("not on PATH: {}", missing.join(", ")),
-            "install them, or remove them from allow_commands",
+            "install it, or say yourself which commands jobs may run: ork init --allow \"…\"",
         )
+    } else {
+        Check::pass("commands", detail).with_hint(format!(
+            "not on PATH: {} (only guessed: install it if you want checks that use it)",
+            missing.join(", ")
+        ))
+    };
+    // After another hint, if there's one.
+    match (check.hint.clone(), linked_hint) {
+        (Some(hint), Some(linked)) => check.with_hint(format!("{hint}; {linked}")),
+        (None, Some(linked)) => check.with_hint(linked),
+        _ => check,
     }
 }
 

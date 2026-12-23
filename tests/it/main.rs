@@ -26,6 +26,7 @@ mod merge;
 mod model;
 mod notify;
 mod openrouter;
+mod orders;
 mod output;
 mod plan_file;
 mod plans;

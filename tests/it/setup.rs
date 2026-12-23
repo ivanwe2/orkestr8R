@@ -240,6 +240,52 @@ async fn a_setup_command_that_isnt_allowed_is_refused_at_submit() {
     assert!(server.requests().is_empty());
 }
 
+/// A job in a repo with `web/node_modules` installed sees it, with no `worktree.link` set: the
+/// config fills it in by itself. The config is the repo's own file, not `ORK_CONFIG`, so the
+/// default applies.
+#[tokio::test]
+async fn a_job_sees_installed_packages_linked_by_itself() {
+    let server = FakeModelServer::start(adds_sum()).await;
+    let mut ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep", "git --version"],
+    }));
+    ws.write("src/calc.rs", CALC);
+    ws.write(".gitignore", "node_modules/\n");
+    ws.write(
+        "web/package.json",
+        "{\"scripts\": {\"test\": \"vitest run\"}, \"devDependencies\": {\"vitest\": \"^1\"}}\n",
+    );
+    ws.commit("initial");
+    ws.write("web/node_modules/pkg/index.js", "module.exports = 1;\n");
+    // The repo's own file, and no ORK_CONFIG: the default applies.
+    let config = ws.repo.join("ork.json");
+    std::fs::rename(ws.env.get("ORK_CONFIG").unwrap_or_default(), &config).unwrap();
+    let process = orkestr8r::env::Env::from_process();
+    let empty = ws.dir().join("empty-config-home").display().to_string();
+    ws.env =
+        orkestr8r::env::Env::from_pairs(process.iter().filter(|(name, _)| *name != "ORK_CONFIG"))
+            .with("APPDATA", &empty)
+            .with("XDG_CONFIG_HOME", &empty);
+
+    let (code, events) = run(&ws).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let id = job(&events);
+    let linked = JobStore::new(&ws.repo)
+        .worktree_path(&id)
+        .join("web/node_modules");
+    assert!(
+        linked.symlink_metadata().unwrap().file_type().is_symlink(),
+        "linked by itself, not a copy"
+    );
+    assert_eq!(
+        std::fs::read_to_string(linked.join("pkg/index.js")).unwrap(),
+        "module.exports = 1;\n"
+    );
+}
+
 /// Whatever the name says, the real path decides: a symlink in your checkout that points out of
 /// the repo, or into .git, isn't linked.
 #[cfg(unix)]

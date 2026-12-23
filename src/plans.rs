@@ -148,6 +148,11 @@ pub fn validate(
     }
     for cmd in &plan.checks {
         if let Err(refused) = policy.check(cmd) {
+            let refused = if policy.unlisted(cmd) {
+                format!("{refused}; {}", crate::process::policy::how_to_allow(cmd))
+            } else {
+                refused
+            };
             problems.push(format!("checks: {cmd}: {refused}"));
         } else if let Some(program) = missing(cmd) {
             problems.push(format!("checks: {cmd}: `{program}` isn't on PATH"));

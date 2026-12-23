@@ -618,6 +618,54 @@ fn a_repo_without_its_own_list_gets_the_commands_its_build_files_imply() {
 }
 
 #[test]
+fn detect_commands_looks_one_folder_down_and_skips_the_built_in_folders() {
+    let setup = Setup::new();
+    fs::write(setup.repo().join("pyproject.toml"), "[project]\n").unwrap();
+    fs::create_dir_all(setup.repo().join("server")).unwrap();
+    fs::write(setup.repo().join("server/Cargo.toml"), "[package]\n").unwrap();
+    fs::create_dir_all(setup.repo().join("web")).unwrap();
+    write_json(
+        &setup.repo().join("web/package.json"),
+        json!({ "scripts": { "test": "vitest run", "lint": "eslint ." } }),
+    );
+    fs::create_dir_all(setup.repo().join("node_modules/pkg")).unwrap();
+    write_json(
+        &setup.repo().join("node_modules/pkg/package.json"),
+        json!({ "scripts": { "test": "vitest run" } }),
+    );
+
+    let commands = config::detect_commands(&setup.repo());
+
+    assert_eq!(
+        commands,
+        [
+            "pytest",
+            "python -m pytest",
+            "cargo build",
+            "cargo test",
+            "cargo clippy",
+            "cargo fmt",
+            "npm test",
+            "npm run lint",
+            "npm run test",
+        ],
+        "root first, then server and web by name; node_modules doesn't count"
+    );
+    let per_folder = config::detected_in(&setup.repo());
+    assert_eq!(
+        per_folder
+            .iter()
+            .map(|(folder, _)| folder.as_str())
+            .collect::<Vec<_>>(),
+        [".", "server", "web"]
+    );
+    assert_eq!(
+        per_folder[1].1,
+        ["cargo build", "cargo test", "cargo clippy", "cargo fmt"]
+    );
+}
+
+#[test]
 fn the_lockfile_names_the_package_manager() {
     let setup = Setup::new();
     node_repo(&setup, "pnpm-lock.yaml");
@@ -684,7 +732,7 @@ async fn doctor_says_which_commands_came_from_the_repo() {
         .clone();
     let said = format!("{} {}", commands["detail"], commands["hint"]);
     assert!(said.contains("cargo test"), "{said}");
-    assert!(said.contains("from this repo's build files"), "{said}");
+    assert!(said.contains("guessed from build files"), "{said}");
 }
 
 #[test]
@@ -1073,6 +1121,139 @@ fn a_repo_may_turn_the_sandbox_on_and_tighten_it() {
     assert_eq!(loaded.config.sandbox.mode, config::SandboxMode::Native);
     assert!(!loaded.config.sandbox.network);
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
+fn web_with_node_modules(setup: &Setup) {
+    write_json(
+        &setup.repo().join("web/package.json"),
+        json!({ "scripts": { "test": "vitest run" }, "devDependencies": { "vitest": "^1" } }),
+    );
+    fs::create_dir_all(setup.repo().join("web/node_modules/pkg")).unwrap();
+    fs::write(setup.repo().join("web/node_modules/pkg/index.js"), "1\n").unwrap();
+}
+
+#[test]
+fn load_links_installed_packages_by_itself() {
+    let setup = Setup::new();
+    write_json(&setup.user_file(), grunt_config("qwen"));
+    web_with_node_modules(&setup);
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.linked, ["web/node_modules"]);
+    assert_eq!(loaded.config.worktree.link, ["web/node_modules"]);
+}
+
+#[test]
+fn load_does_not_link_with_docker_or_an_installer_or_a_link_of_its_own() {
+    // docker: a container is another system.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["sandbox"] = json!({ "mode": "docker", "image": "node:22" });
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert!(loaded.config.worktree.link.is_empty());
+
+    // `npm ci` allowed: an install in a job would empty the linked folder.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["allow_commands"] = json!(["npm ci"]);
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+
+    // A link of its own stands.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["worktree"] = json!({ "link": ["web/node_modules"] });
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert_eq!(loaded.config.worktree.link, ["web/node_modules"]);
+
+    // ORK_CONFIG is exact: nothing is added to it.
+    let setup = Setup::new();
+    let exact = setup.dir.path().join("exact.json");
+    write_json(&exact, grunt_config("qwen"));
+    web_with_node_modules(&setup);
+    let env = setup
+        .env
+        .clone()
+        .with("ORK_CONFIG", exact.display().to_string());
+    let loaded = config::load(&setup.repo(), &env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert!(loaded.config.worktree.link.is_empty());
+}
+
+#[test]
+fn can_install_packages_names_the_installers() {
+    let yes = [
+        "npm",
+        "npm ci",
+        "npm install",
+        "npm i",
+        "pnpm ci",
+        "yarn install",
+        "bun i",
+        "pip",
+        "pip install",
+        "python -m pip",
+        "python -m pip install",
+        "uv",
+        "uv sync",
+        "poetry",
+        "poetry install",
+        // What the first review of this found (v0.9 T05): `add`, and a flag before the word.
+        "npm add",
+        "pnpm add",
+        "yarn add",
+        "bun add",
+        "npm update",
+        "npm --prefix web",
+        "uv run pytest", // brings .venv in line with the lock file first
+        // A launcher can start any of them, and yarn has more words than anyone lists.
+        "npm exec",
+        "npx",
+        "npx npm ci",
+        "poetry run",
+        "poetry run pip install x",
+        "python",
+        "python -m",
+        "npm run ci",
+        "yarn workspaces focus",
+        "yarn upgrade-interactive",
+    ];
+    let no = [
+        "npm test",
+        "npm run test",
+        "pnpm run lint",
+        "yarn test",
+        "bun test",
+        "pip list",
+        "python -m pytest",
+        "poetry run pytest",
+        "npm run",
+        "yarn run lint",
+        "npx vitest",
+        "cargo test",
+        "git status",
+    ];
+    for command in yes {
+        assert!(
+            config::can_install_packages(&[command.to_string()]),
+            "{command}"
+        );
+    }
+    for command in no {
+        assert!(
+            !config::can_install_packages(&[command.to_string()]),
+            "{command}"
+        );
+    }
 }
 
 #[test]
