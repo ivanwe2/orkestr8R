@@ -882,7 +882,7 @@ impl PlanState {
 #[derive(Debug, Clone)]
 pub struct PlanPaths {
     pub dir: PathBuf,
-    /// The plan as given.
+    /// The plan as it runs: what its file shares is folded into each order.
     pub plan: PathBuf,
     /// The plan file as it was given (v0.9 T03): its shared `context` and `defaults` still in it.
     pub file: PathBuf,

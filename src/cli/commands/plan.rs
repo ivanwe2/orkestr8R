@@ -436,6 +436,15 @@ pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandRes
             ctx.say(&format!("  {line}"));
         }
     }
+    // What an order runs when it says nothing: said here once, and not again below.
+    let default_checks = file.as_ref().and_then(|file| file.default("checks"));
+    let listed = default_checks.and_then(serde_json::Value::as_array);
+    if let Some(checks) = listed.filter(|checks| !checks.is_empty()) {
+        ctx.say("checks of an order that has none of its own:");
+        for check in checks {
+            ctx.say(&format!("  {}", check.as_str().unwrap_or_default()));
+        }
+    }
     for o in plans::in_order(&plan) {
         ctx.say("");
         let mut head = o.id.clone();
@@ -455,8 +464,6 @@ pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandRes
         if !o.order.paths.is_empty() {
             ctx.say(&format!("  reads: {}", o.order.paths.join(", ")));
         }
-        // The plan's own checks are said once, above.
-        let default_checks = file.as_ref().and_then(|f| f.default("checks"));
         let checks = serde_json::to_value(&o.order.checks).ok();
         if !o.order.checks.is_empty() && checks.as_ref() != default_checks {
             ctx.say("  checks:");

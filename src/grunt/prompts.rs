@@ -47,29 +47,25 @@ one JSON block:
   "name": "a short name",
   "checks": ["a command to run after each merge"],
   "context": "What every order needs to know: names, signatures, conventions",
-  "defaults": {
-    "role": "a role from the config",
-    "paths": ["files every order reads"],
-    "checks": ["a command that proves each order"]
-  },
+  "defaults": { "kind": "feature", "paths": ["a file every order reads"] },
   "orders": [
     {
       "id": "parser",
       "needs": [],
       "goal": "What to do, and what done looks like",
       "context": "What only this order needs to know",
-      "write_scope": ["src/parser.rs", "tests/parser.rs"]
+      "paths": ["src/parser.rs"],
+      "write_scope": ["src/parser.rs", "tests/parser.rs"],
+      "checks": ["a command that proves it"]
     }
   ]
 }
 ```
 
 - `id`: lower-case letters, digits and `-`. `needs`: ids of orders that must be merged first.
-- `context`: what every order needs to know goes here once, not repeated in each order. An order's
-  own `context` comes after it.
-- `defaults`: what the orders share, once: `role`, `kind`, `paths`, `checks`, `max_turns`,
-  `max_repairs`, `max_minutes`, `max_tokens`, `max_cost`, `escalate`, `ask`, `verify`. An order
-  that gives its own value wins, an empty list or `false` too.
+- The plan's `context` is put before every order's own: say there, once, what they all need to know.
+- `defaults`: fields that are the same for the orders (`kind`, `paths`, `checks`), once. An order's
+  own value replaces it, a list too. Leave it and `context` out when the orders share nothing.
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
 - `checks`: each is one command, run without a shell, and starts with one of: {commands}.

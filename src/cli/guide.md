@@ -351,10 +351,10 @@ own. `ork doctor --notify` sends one test message.
 - `ork guide`: this text.
 - Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan show FILE|ID`,
   `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,
-  `ork plan retry ID ORDER
-  --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with `--keep`), `ork plan drop
-  ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
-  `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the file reads stdin.
+  `ork plan retry ID ORDER --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with
+  `--keep`), `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`,
+  `ork plan apply ID` (`--squash`, `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the
+  file reads stdin.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,

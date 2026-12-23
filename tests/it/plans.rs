@@ -2076,6 +2076,7 @@ async fn show_of_a_file_says_the_shared_text_once_and_the_orders_in_running_orde
 context = "Shared text."
 [defaults]
 role = "grunt"
+checks = ["git grep -q shared"]
 
 [[orders]]
 id = "b"
@@ -2089,7 +2090,6 @@ checks = ["git grep -q x"]
 id = "a"
 goal = "First"
 write_scope = ["src/a.rs"]
-checks = ["git grep -q x"]
 "#,
     )
     .unwrap();
@@ -2104,6 +2104,9 @@ checks = ["git grep -q x"]
     let text = out.stdout;
     assert_eq!(text.matches("Shared text.").count(), 1, "{text}");
     assert_eq!(text.matches("Own text.").count(), 1, "{text}");
+    // The checks a runs, since it has none of its own, and b's own.
+    assert_eq!(text.matches("git grep -q shared").count(), 1, "{text}");
+    assert_eq!(text.matches("git grep -q x").count(), 1, "{text}");
     let a = text
         .find("\na · role grunt")
         .unwrap_or_else(|| panic!("{text}"));
