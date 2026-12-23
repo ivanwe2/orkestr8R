@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::jobs::passing_job;
 use crate::plans::{held_plan, order, plan_workspace, wait_done, writes};
+use crate::support::fake_server::Script;
 use crate::support::temp_repo::git;
 use crate::support::workspace::Workspace;
 
@@ -415,6 +416,82 @@ async fn a_held_plan_is_retried_finished_and_applied_from_the_page() {
     );
     let (_, state) = running.get("/api/state").await;
     assert_eq!(state["plans"][0]["status"], "applied");
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_order_whose_scope_missed_a_file_is_retried_with_scope_and_keep() {
+    // f's first job writes src/f.txt, tries src/extra.txt (refused), and finishes; its check fails
+    // because src/extra.txt isn't there. Its second job writes only src/extra.txt.
+    let first = Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/f.txt", "content": "FFF\n" }),
+        )
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/extra.txt", "content": "XXX\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "done" }));
+    let second = Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "src/extra.txt", "content": "XXX\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "done" }));
+    let (ws, _servers) = plan_workspace(vec![first.then(second)]).await;
+    let mut f = order("f", "grunt", "src/f.txt", "FFF", &[]);
+    f["checks"] = json!([
+        "git grep -q --untracked FFF -- src/f.txt",
+        "git grep -q --untracked XXX -- src/extra.txt",
+    ]);
+    let id = held_plan(&ws, json!({ "orders": [f] })).await;
+    let running = Running::start(&ws).await;
+
+    let (status, detail) = running.get(&format!("/api/plans/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["orders"][0]["status"], "held");
+    assert_eq!(
+        detail["orders"][0]["refused_writes"],
+        json!(["src/extra.txt"])
+    );
+
+    let (status, body) = running
+        .post_json(
+            &format!("/api/plans/{id}/retry"),
+            json!({ "order": "f", "scope": ["src/extra.txt"], "keep": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    wait_done(&ws, &id).await;
+
+    let (status, detail) = running.get(&format!("/api/plans/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["plan"]["status"], "done");
+    let job = detail["orders"][0]["job"].as_str().unwrap().to_string();
+    let (status, diff) = running.get(&format!("/api/jobs/{job}/diff")).await;
+    assert_eq!(status, StatusCode::OK, "{diff}");
+    let text = diff["diff"].as_str().unwrap();
+    assert!(
+        text.contains("src/f.txt") && text.contains("src/extra.txt"),
+        "{text}"
+    );
+
+    let (status, body) = running
+        .post_json(
+            &format!("/api/plans/{id}/apply"),
+            json!({ "mode": "squash", "force": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/f.txt")).unwrap(),
+        "FFF\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join("src/extra.txt")).unwrap(),
+        "XXX\n"
+    );
     running.stop().await;
 }
 
