@@ -366,6 +366,12 @@ impl JobStore {
         Ok(serde_json::from_str(&text)?)
     }
 
+    /// The job's stored order, as it will run next: `ork answer --scope` widens it before the
+    /// worker starts again.
+    pub fn save_order(&self, id: &str, order: &Order) -> anyhow::Result<()> {
+        write_atomic(&self.paths(id).order, &serde_json::to_vec_pretty(order)?)
+    }
+
     /// Every job, newest first. Directories without a readable `state.json` are skipped.
     pub fn list(&self) -> anyhow::Result<Vec<JobState>> {
         let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {

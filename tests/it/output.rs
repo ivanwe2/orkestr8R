@@ -57,6 +57,7 @@ fn report() -> Report {
         open_questions: vec![],
         reason: None,
         rechecked: false,
+        checks_pass: false,
         verification: None,
         draft: None,
         places: vec![],

@@ -102,6 +102,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         open_questions: vec![],
         reason: None,
         rechecked: false,
+        checks_pass: false,
         verification: None,
         draft: None,
         places: vec![],

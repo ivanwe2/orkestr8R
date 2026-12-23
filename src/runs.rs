@@ -113,6 +113,9 @@ impl RunService<'_> {
             ctx.runner.clone(),
             Duration::from_secs(self.config.defaults.check_timeout_seconds),
         );
+        // A second handle for the checks run once, after a give-up at a limit (below): the judge's
+        // copy is moved into the handler, and that run is not a repair turn.
+        let at_limit_runner = checks.clone();
         let judge = Judge {
             checks: &order.checks,
             runner: checks,
@@ -260,6 +263,21 @@ impl RunService<'_> {
             .await
             .unwrap_or_default();
 
+        // Gave up at a limit with changes behind: run the checks once on what it left, so the
+        // report says whether the work is usable. Not a repair turn (no `finish` was rejected),
+        // and the status stays GaveUp either way.
+        let mut at_limit: Option<CheckRun> = None;
+        if outcome.end == LoopEnd::GaveUp
+            && at_limit_reason(outcome.reason.as_deref())
+            && !files_changed.is_empty()
+            && !order.checks.is_empty()
+            && let Ok(run) = at_limit_runner
+                .run(&order.checks, &ctx.root, events, &cancel)
+                .await
+        {
+            at_limit = Some(run);
+        }
+
         let failure = judge
             .as_ref()
             .and_then(|judge| judge.last.as_ref())
@@ -345,10 +363,15 @@ impl RunService<'_> {
                 summary => summary.unwrap_or_default(),
             },
             files_changed,
-            checks: judge
+            checks: at_limit
                 .as_ref()
-                .and_then(|judge| judge.last.as_ref())
                 .map(|run| run.results.clone())
+                .or_else(|| {
+                    judge
+                        .as_ref()
+                        .and_then(|judge| judge.last.as_ref())
+                        .map(|run| run.results.clone())
+                })
                 .unwrap_or_default(),
             repairs_used: judge.as_ref().map_or(0, |judge| judge.repairs_used),
             turns: outcome.turns,
@@ -392,6 +415,7 @@ impl RunService<'_> {
             open_questions: outcome.open_questions.clone(),
             reason: reason.clone(),
             rechecked: false,
+            checks_pass: at_limit.as_ref().is_some_and(CheckRun::passed),
             verification: None,
             draft,
             places,
@@ -975,6 +999,16 @@ impl FinishHandler for Judge<'_> {
         self.last = Some(run);
         verdict
     }
+}
+
+/// Whether a give-up reason is a limit the checks-at-limit run applies to: the turn, minute,
+/// token and cost budgets, and the repeating/circling guards. Other give-ups (a streak of text
+/// replies, malformed calls, …) leave nothing the checks would judge.
+fn at_limit_reason(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some("max_turns" | "max_minutes" | "max_tokens" | "max_cost" | "repeating")
+    ) || reason.is_some_and(|reason| reason.starts_with("circling"))
 }
 
 /// The goal's first line, for the commit message (at most 72 characters).

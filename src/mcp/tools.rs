@@ -215,6 +215,10 @@ pub struct PlanActArgs {
     /// retry: merge the job it has, which passed, with no new one (what stopped the merge is fixed)
     #[serde(default)]
     pub same_job: bool,
+    /// retry: you finished it yourself in its job's worktree: ork commits what's there, runs its
+    /// checks (this takes as long as they do), and merges it when they pass
+    #[serde(default)]
+    pub fixed: bool,
     /// retry: more files (globs) its next job may change
     #[serde(default)]
     pub scope: Vec<String>,
@@ -297,6 +301,9 @@ pub struct AnswerArgs {
     pub job: String,
     /// The answer
     pub answer: String,
+    /// Globs of files it may change too from here on, e.g. "src/**"
+    #[serde(default)]
+    pub scope: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -522,6 +529,7 @@ impl OrkServer {
                             context: args.context.clone(),
                             needs: args.needs.clone(),
                             same_job: args.same_job,
+                            fixed: args.fixed,
                             scope: args.scope.clone(),
                             keep: args.keep,
                             plan_checks: args.plan_checks.clone(),
@@ -577,6 +585,7 @@ impl OrkServer {
         let answer_args = jobs::AnswerArgs {
             job: args.job,
             answer: args.answer,
+            scope: args.scope,
         };
         let ctx = self.context(None);
         tool_result(settle(&ctx, jobs::answer(&ctx, answer_args)).await)

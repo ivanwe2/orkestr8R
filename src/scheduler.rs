@@ -878,11 +878,7 @@ fn apply_requests(
                         o.needs.push(need);
                     }
                 }
-                for glob in &scope {
-                    if !o.order.write_scope.contains(glob) {
-                        o.order.write_scope.push(glob.clone());
-                    }
-                }
+                o.order.widen(&scope);
                 if let Some(s) = state.order_mut(&order) {
                     s.reason = None;
                     s.detail = None;
@@ -959,6 +955,11 @@ fn apply_requests(
             Request::PlanChecks { checks } => {
                 plan.checks = checks;
                 state.start_checks = None;
+            }
+            Request::Scope { order, scope } => {
+                if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
+                    o.order.widen(&scope);
+                }
             }
             Request::Drop { order } => {
                 for dropped in with_dependents(plan, &order) {

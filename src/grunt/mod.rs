@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 pub use context::ContextKeeper;
-pub use guards::{LoopGuards, REPEAT_NOTE, Repeat};
+pub use guards::{Circle, LoopGuards, REPEAT_NOTE, Repeat};
 pub use transcript::Transcript;
 
 use crate::config::{OrkConfig, RoleConfig};
@@ -48,13 +48,19 @@ pub const NUDGE_BUDGET: &str = "You have used 80% of this job's budget. Finish n
 pub const NUDGE_REREAD: &str = "You have read these files before; their old output was trimmed from the history to fit the context. Don't read them again in full: write your change now, and read only the few lines you need.";
 /// The user message once the grunt has read for many turns without writing a file (#152).
 pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
-/// The user message once a read-only job has used 80% of its turns. A write order that runs out leaves
-/// its changes behind; a read-only one that never calls `finish` leaves nothing at all.
+/// What a job is told when it goes round in circles (`guards::CIRCLE_NUDGE`).
+pub const NUDGE_CIRCLING: &str = "You're going round in circles: you keep making calls you've made before, and you haven't changed a file since. Make the change now with what you know, or call finish and put what blocks you in open_questions.";
 /// How many turns that hand nothing in don't count once only finish is left.
 const MAX_LATE: u32 = 4;
+/// What a read-only job is told when `finish` is the only tool left (`finish_only_after`).
 pub const FINISH_ONLY: &str =
     "finish is the only tool left now: your turns are nearly gone. Call it with what you have.";
+/// The user message once a read-only job has used 80% of its turns: one that never calls `finish`
+/// leaves nothing at all. A write order gets [`NUDGE_TURNS_WRITE`].
 pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
+/// The user message once a write order has used 80% of its turns: its changes are kept either way,
+/// so the nudge is to finish if done, else to get the checks to pass with the smallest change.
+pub const NUDGE_TURNS_WRITE: &str = "You have used 80% of this job's turns. Finish now if you are done; if not, make the smallest change that gets the checks to pass, then call finish.";
 /// Turns without a write before NUDGE_WRITE, in an order that can write.
 pub const WRITE_NUDGE_AFTER: u32 = 12;
 
@@ -159,7 +165,7 @@ pub struct LoopSettings {
     /// Turns without a write_file or edit_file call before the one NUDGE_WRITE; `None`: never, as
     /// in a read-only order.
     pub write_nudge_after: Option<u32>,
-    /// Turns before the one NUDGE_TURNS, in a read-only order; `None`: never.
+    /// Turns before the one NUDGE_TURNS (read-only) or NUDGE_TURNS_WRITE (write); `None`: never.
     pub turn_nudge_after: Option<u32>,
     /// Turns after which `finish` is the only tool, in a read-only order; `None`: never. Told to
     /// finish, some models read on until their turns were gone, and everything they had found out
@@ -185,7 +191,7 @@ impl LoopSettings {
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
             write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
-            turn_nudge_after: (!writes).then_some(max_turns * 4 / 5),
+            turn_nudge_after: Some(max_turns * 4 / 5),
             // Three turns: a first try, and two to put right what ork sends back.
             finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
             extra_turns: 0,
@@ -318,6 +324,8 @@ impl<'a> GruntLoop<'a> {
         let (mut reread_nudged, mut reread_now) = (false, false);
         // The write nudge works the same way: once per job, after too many turns without a write.
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
+        // The circling nudge goes out as the next turn's first message, like the others.
+        let mut circling_now = false;
         let mut told_finish_only = false;
 
         // Not a `for` over a range: that's fixed when the loop starts, and the limit may grow.
@@ -334,6 +342,10 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_REREAD));
                 reread_now = false;
             }
+            if circling_now {
+                self.push(&mut messages, turn, WireMessage::user(NUDGE_CIRCLING));
+                circling_now = false;
+            }
             if self
                 .settings
                 .turn_nudge_after
@@ -342,12 +354,17 @@ impl<'a> GruntLoop<'a> {
                 self.events.emit(&OrkEvent::Warning {
                     code: "turn_budget".into(),
                     message: format!(
-                        "{} of {} turns used: the grunt is told to finish",
+                        "{} of {} turns used: the grunt is told to bring it to an end",
                         turn - 1,
                         self.settings.limit()
                     ),
                 });
-                self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
+                let nudge = if self.settings.write_nudge_after.is_some() {
+                    NUDGE_TURNS_WRITE
+                } else {
+                    NUDGE_TURNS
+                };
+                self.push(&mut messages, turn, WireMessage::user(nudge));
             }
             let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
             if !finish_only {
@@ -641,6 +658,17 @@ impl<'a> GruntLoop<'a> {
                     }
                 };
                 let repeat = guards.good_call(&call.name, &args);
+                let circle = guards.circle(&call.name, &args);
+                if circle == Circle::Nudge {
+                    circling_now = true;
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "circling".into(),
+                        message: format!(
+                            "the grunt repeated {} calls since it last changed a file: it's told to write",
+                            guards::CIRCLE_NUDGE
+                        ),
+                    });
+                }
                 if call.name == "write_file" || call.name == "edit_file" {
                     wrote = true;
                 }
@@ -686,6 +714,14 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::tool(&call.id, content));
                 if repeat == Repeat::GiveUp {
                     return tally.end(LoopEnd::GaveUp, "repeating");
+                }
+                if circle == Circle::GiveUp {
+                    let ident = guards::circle_ident(&call.name, &args);
+                    return tally.end(LoopEnd::GaveUp, format!("circling: {ident}"));
+                }
+                if (call.name == "write_file" || call.name == "edit_file") && result.ok {
+                    guards.reset_circles();
+                    circling_now = false;
                 }
             }
             if cut_off {

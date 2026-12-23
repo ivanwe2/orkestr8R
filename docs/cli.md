@@ -69,7 +69,8 @@ ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
 ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
-ork answer JOB "ANSWER"                     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer
+ork answer JOB "ANSWER" [--scope GLOB]…     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer;
+                                            --scope adds each glob to what it may write from here on (a plan's order too)
 ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
                                            (found, exit 4), or none (held_up, exit 0)
 ork review JOB [--role R] [--max-cost USD] another model reads a finished job's change and says what's wrong with it
@@ -403,8 +404,10 @@ examples below leave `ts` out after the first two.
   so far committed on its branch. `ork answer JOB "…"` starts its worker again and the same
   conversation goes on from the transcript: the answer is the `ask` call's result, and the turns,
   tokens and cost count on from the first run (`max_turns` covers both; the report adds them
-  up). `"ask": false` leaves the tool out, for an order nobody will be there to answer. A
-  read-only order never has it.
+  up). `--scope GLOB` (repeatable) also adds each glob to what the job may write from here on,
+  so a resumed grunt is not refused for a file it wanted before it asked; a plan's order gets
+  them too. A secret file stays refused whatever the scope says. `"ask": false` leaves the tool
+  out, for an order nobody will be there to answer. A read-only order never has it.
 - **`role`** (`--role`): the role that runs it, a name in the config's `roles`, or `auto`. Left
   out (or `auto`), with a `routing.pool` in the config, ork picks it (Routing, below); with no
   pool, `grunt`. An unknown role is a problem with the order. `ork models` lists the roles; goblin (small,
@@ -459,6 +462,9 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 }
 ```
 
+- `checks_pass` (left out when false): the job ran into a limit (turns, minutes, tokens, cost) or went
+  round in circles, had changed files, and its checks, run once on what it left, all pass. It's still
+  `gave_up`: whether it's finished is yours to say. `checks` has that run either way.
 - `duration_s`: wall time from the job's start to its report. `tool_calls` and `failed_tool_calls`
   count the grunt's tool calls (`finish` isn't one).
 - `files_read` (read-only orders only, left out when empty): the files the grunt read, each once,
@@ -635,6 +641,13 @@ end, the conflicted files, the plan check that broke and its tail) and what you 
   needs a last job that didn't pass (`failed_checks`, `gave_up` or `error`). When that work conflicts
   with the branch, the order is held again and says so: retry without `--keep`. Neither goes with
   `--same-job`.
+- `ork plan retry ID ORDER --fixed` (v0.9): you finished it yourself, in its last job's worktree
+  (`ork plan status ID` says where). ork commits what's there, runs the order's checks, and merges it
+  when they pass. When they don't, it stays held and says what failed; your work is on the job's
+  branch. It's also the way to take a job that ran out with its checks passing (`checks_pass`). Files
+  outside the order's scope are taken and named; a secret file is refused before anything is committed.
+  The scoreboard doesn't count such a job as the model's (`rechecked`). It goes with none of
+  `--same-job`, `--keep`, `--role`, `--context`, `--needs` and `--scope`.
 - `ork plan retry ID [ORDER] --plan-check "CMD"`: the plan's checks from now on, instead of the ones it
   has. They run on the branch before the next merges, as at the start.
 - `ork plan retry ID`: a plan that waits for `environment` carries on. The check runs again first; if it
@@ -758,7 +771,7 @@ A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. 
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),
 `running`, `verifying`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
 `ork answer JOB` lets it go on, and the plan with it), `dropped`. A waiting order's write scope
-stays taken.
+stays taken: no other order writes there meanwhile. `ork answer JOB --scope GLOB` widens it.
 
 ## Config: ork.json
 
@@ -1087,7 +1100,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
-| `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
+| `ork_answer` | `job`, `answer`, `scope[]` (globs it may change too from here on) | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |

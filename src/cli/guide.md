@@ -181,6 +181,8 @@ The `result` line carries the `report`:
 - `files_changed`, `checks` (each with its exit code and last lines), `repairs_used`, `turns`,
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
   read-only orders
+- `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the
+  diff before you retry it
 - `open_questions`: what the grunt needed to know; `reason`: why it stopped, when it didn't pass
 - `refused_writes`: the files it tried to change outside its `write_scope`, each once, in the order
   first tried. The write was refused; it was told to say so instead of trying again.
@@ -361,7 +363,8 @@ start it in a new session: `ork status` lists everything that's open, each with 
 - A cloud role's model usually has a large window: give it a larger `context_tokens` in the config
   (e.g. 131072). With too small a context a model can reread trimmed files in circles (ork nudges
   it once, `reread_nudge`). A grunt that reads for 12 turns without writing a file is nudged
-  once too (`write_nudge`), and a read-only job is told to finish at 80% of its turns (`turn_budget`).
+  once too (`write_nudge`), and every job is told at 80% of its turns to bring it to an end (`turn_budget`).
+  One that keeps making the same calls without changing a file is told so, then stopped (`circling`).
 - A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With

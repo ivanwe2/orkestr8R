@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::checks::CheckRunner;
 use crate::cli::{CliContext, CommandResult, exit};
 use crate::config::{self, OrkConfig};
-use crate::events::{CompositeSink, EventLine, EventSink, FileSink, OrkEvent};
+use crate::events::{CompositeSink, EventLine, EventSink, FileSink, OrkEvent, step_words};
 use crate::git::Git;
 use crate::grunt::short_args;
 use crate::jobs::{Base, JobState, JobStore};
@@ -41,6 +41,9 @@ pub struct AnswerArgs {
     pub job: String,
     /// The answer to its question
     pub answer: String,
+    /// It may change this file (or glob) too from here on (repeat for more)
+    #[arg(long = "scope", value_name = "GLOB")]
+    pub scope: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -162,6 +165,7 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     let report = store.load_report(id)?;
 
     let mut result = super::follow::with_escalated(job_result(&store, id)?, &climbed);
+    // An ended job's last event is its result, which is all here already.
     if state.status.is_live()
         && let Some(last) = last_event(&store, id)
     {
@@ -236,8 +240,77 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
             }
         }
     }
+    if matches!(
+        state.status,
+        JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error
+    ) {
+        say_failed(ctx, &store, &state, report.as_ref());
+    }
 
     Ok(result)
+}
+
+/// What a job that didn't pass leaves to know, without its logs: the failing check's lines that
+/// matter, what it did last, where its work is, and the moves that work for it.
+fn say_failed(
+    ctx: &CliContext,
+    store: &JobStore,
+    state: &JobState,
+    report: Option<&crate::orders::Report>,
+) {
+    let id = &state.id;
+    let checks = report.map(|r| r.checks.as_slice()).unwrap_or_default();
+    if let Some(check) = checks.iter().find(|check| check.exit != 0) {
+        let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
+        for line in crate::plans::detail_excerpt(&output, 6) {
+            ctx.say(&format!("  {line}"));
+        }
+    }
+    if let Some(last) = last_step(store, id) {
+        ctx.say(&format!("last: {last}"));
+    }
+    let writes = store
+        .load_order(id)
+        .is_ok_and(|order| order.mode == OrderMode::Write);
+    let moves = match (&state.plan, &state.plan_order) {
+        // Nothing of a read-only job's is left to check or apply.
+        _ if !writes => vec![format!("ork logs {id}")],
+        (Some(plan), Some(order)) => vec![
+            format!("ork plan retry {plan} {order}"),
+            format!(
+                "ork plan retry {plan} {order} --fixed, once you've finished it in its worktree"
+            ),
+            format!("ork diff {id}"),
+        ],
+        // It never got to a report: there's nothing to check again.
+        _ if state.status == JobStatus::Error => {
+            vec![format!("ork logs {id}"), format!("ork diff {id}")]
+        }
+        _ => vec![
+            format!("ork recheck {id}"),
+            format!("ork apply {id} --force"),
+            format!("ork diff {id}"),
+        ],
+    };
+    let worktree = store.worktree_path(id);
+    if writes && worktree.exists() {
+        ctx.say(&format!("worktree: {}", worktree.display()));
+    }
+    ctx.say(&format!("next: {}", moves.join(" · ")));
+}
+
+/// The job's last call of a tool, in words; a job that never called one: its last step of any kind.
+fn last_step(store: &JobStore, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(store.paths(id).events).ok()?;
+    let steps: Vec<OrkEvent> = text
+        .lines()
+        .filter_map(EventLine::parse)
+        .map(|line| line.event)
+        .filter(|event| !matches!(event, OrkEvent::Warning { .. }))
+        .collect();
+    let tool = steps.iter().rfind(|e| matches!(e, OrkEvent::Tool { .. }));
+    tool.and_then(step_words)
+        .or_else(|| steps.iter().rev().find_map(step_words))
 }
 
 /// The result of a finished or running job: its status, `ork run`'s exit code for it, its report
@@ -927,6 +1000,37 @@ pub async fn answer(ctx: &CliContext, args: AnswerArgs) -> anyhow::Result<Comman
     if args.answer.trim().is_empty() {
         bail!("the answer is empty");
     }
+    if !args.scope.is_empty() {
+        // A glob that isn't one is refused before anything moves; a secret file stays refused
+        // whatever the scope says (the guard checks secrets before scope).
+        crate::tools::guard::scope_set(&args.scope).with_context(|| "the --scope globs")?;
+        let mut order = store.load_order(id)?;
+        order.widen(&args.scope);
+        if let (Some(plan), Some(order_id)) = (&state.plan, &state.plan_order) {
+            let plans = crate::plans::PlanStore::new(&root);
+            let mut plan_state = plans.load(plan)?;
+            let mut plan_doc = plans.load_plan(plan)?;
+            crate::plans::with_requests(
+                &mut plan_doc,
+                &mut plan_state,
+                plans.pending_requests(plan),
+            );
+            if let Some(o) = plan_doc.orders.iter_mut().find(|o| &o.id == order_id) {
+                o.order.widen(&args.scope);
+            }
+            super::plan::check_changed(ctx, &root, &plan_doc)?;
+            // The plan's own process writes its files: leave the change as a request, applied
+            // before the wake below starts it.
+            plans.request(
+                plan,
+                &crate::plans::Request::Scope {
+                    order: order_id.clone(),
+                    scope: args.scope.clone(),
+                },
+            )?;
+        }
+        store.save_order(id, &order)?;
+    }
     crate::jobs::write_atomic(&store.paths(id).answer, args.answer.as_bytes())?;
     // Its heartbeat is as old as the question: fresh, or the queued job would read as stopped.
     store.beat(id)?;
@@ -1151,6 +1255,7 @@ async fn run_checks_again(
         .map(|failure| format!("{} exited {}", failure.cmd, failure.exit));
     let mut report = report;
     report.checks = run.results;
+    report.checks_pass = false; // the job's status says it now
     report.status = status;
     report.reason = reason.clone();
     report.failing_before.clear();
@@ -1161,6 +1266,93 @@ async fn run_checks_again(
     let result = job_result(store, id)?;
     // The job's events end with its latest result, as after a run (ork watch, the dashboard).
     FileSink::new(store.paths(id).events).emit(&result.clone().into_event());
+    Ok(result)
+}
+
+/// `ork plan retry … --fixed`: someone finished the job by hand, in its worktree. What's there is
+/// committed on its branch, and its checks decide, as they did for the model. When they fail nothing
+/// is lost: the commit and the worktree stay.
+pub(crate) async fn take_fixed(
+    ctx: &CliContext,
+    id: &str,
+    order: &crate::orders::Order,
+) -> anyhow::Result<CommandResult> {
+    let (git, root, store) = open(ctx).await?;
+    let state = store.load(id)?;
+    let worktree = store.worktree_path(id);
+    if state.status.is_live() || !worktree.exists() {
+        bail!(
+            "job {id} is {}, or its worktree is gone: there's nothing finished there to take",
+            state.status.as_str()
+        );
+    }
+    let mut report = store
+        .load_report(id)?
+        .with_context(|| format!("job {id} has no report: it never got to work"))?;
+    let config = crate::config::load(&ctx.cwd, &ctx.env)?.config;
+    // In the worktree by git's own record of it, with no hooks (Git::in_job).
+    let in_job = git.in_job(&root, &worktree).await?;
+    if in_job.restore_git_file()? {
+        ctx.emit(OrkEvent::Warning {
+            code: "git_file_changed".into(),
+            message: format!("job {id}'s .git file had been changed by a command; ork put it back"),
+        });
+    }
+    // What ork linked or copied there isn't the job's.
+    let links = crate::worktree::load(&store.paths(id).links);
+    let leave_out: Vec<String> = links.iter().map(|l| l.path.clone()).collect();
+    let linked = |path: &str| {
+        let under = |link: &String| path == link || path.starts_with(&format!("{link}/"));
+        leave_out.iter().any(under)
+    };
+    let mut left = in_job.dirty_paths(&worktree).await?;
+    left.retain(|path| !linked(path));
+    let secrets = crate::secrets::Secrets::new(&config.secrets.deny, &config.secrets.allow)?;
+    let secret: Vec<&str> = left
+        .iter()
+        .map(String::as_str)
+        .filter(|path| secrets.is_secret(path))
+        .collect();
+    if !secret.is_empty() {
+        bail!(
+            "{}: ork commits no secret files; take them out of {}",
+            secret.join(", "),
+            worktree.display()
+        );
+    }
+    if !left.is_empty() {
+        let message = format!("ork({id}): finished by hand");
+        in_job.commit_all(&worktree, &message, &leave_out).await?;
+    }
+    report.files_changed = git.num_stat(&root, &state.base_sha, &state.branch).await?;
+    if report.files_changed.is_empty() {
+        bail!("job {id} changed nothing: there's nothing to merge");
+    }
+    // Yours to decide, so it's said and not refused.
+    let scope = crate::tools::guard::scope_set(&order.write_scope)?;
+    let outside: Vec<&str> = report
+        .files_changed
+        .iter()
+        .map(|file| file.path.as_str())
+        .filter(|path| !scope.is_match(path))
+        .collect();
+    if !outside.is_empty() {
+        ctx.say(&format!(
+            "outside its scope, and taken: {}",
+            outside.join(", ")
+        ));
+    }
+    // A verifier's verdict was about the work before.
+    report.verification = None;
+    store.write_report(id, &report)?;
+    let result = run_checks_again(ctx, &store, id, &order.checks, &config, true).await?;
+    let failing = result.report.as_ref();
+    if let Some(check) = failing.and_then(|r| r.checks.iter().find(|check| check.exit != 0)) {
+        let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
+        for line in crate::plans::detail_excerpt(&output, 6) {
+            ctx.say(&format!("  {line}"));
+        }
+    }
     Ok(result)
 }
 

@@ -458,6 +458,117 @@ async fn an_order_with_an_answer_that_can_write_is_refused() {
     assert!(server.requests().is_empty());
 }
 
+/// Asks first; once answered, writes `docs/extra.txt` (outside `src/**`) and finishes.
+fn asks_then_writes_outside() -> Script {
+    Script::new()
+        .tool_call("ask", json!({ "question": "Where should the note go?" }))
+        .tool_call(
+            "write_file",
+            json!({ "path": "docs/extra.txt", "content": "extra\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "wrote the note" }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answer_with_scope_persists_the_glob_and_the_resumed_run_writes_it() {
+    let server = FakeModelServer::start(asks_then_writes_outside()).await;
+    let ws = workspace(&server);
+    ws.write("docs/keep.txt", "keep\n");
+    ws.commit("a docs folder");
+
+    let (code, result) = ork(
+        &ws,
+        &[
+            "run",
+            "--goal",
+            "Write the note",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q extra -- docs/extra.txt",
+        ],
+    )
+    .await;
+    assert_eq!(code, exit::WAITING, "{result:#}");
+    let job = result["job"].as_str().unwrap().to_string();
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    assert_eq!(
+        store.load_order(&job).unwrap().write_scope,
+        vec!["src/**".to_string()]
+    );
+
+    // The same glob twice, plus one already there: each lands once.
+    let (code, result) = ork(
+        &ws,
+        &[
+            "answer",
+            &job,
+            "docs/extra.txt",
+            "--scope",
+            "docs/**",
+            "--scope",
+            "docs/**",
+            "--scope",
+            "src/**",
+        ],
+    )
+    .await;
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(
+        store.load_order(&job).unwrap().write_scope,
+        vec!["src/**".to_string(), "docs/**".to_string()]
+    );
+    // The guard built from the stored order accepts the file now.
+    let guard = orkestr8r::tools::PathGuard::new(
+        &ws.repo.join(format!(".ork/worktrees/{job}")),
+        &store.load_order(&job).unwrap().write_scope,
+        orkestr8r::secrets::Secrets::built_in(),
+    )
+    .unwrap();
+    assert!(guard.resolve("docs/extra.txt", true).is_ok());
+
+    let (code, result) = ork(&ws, &["wait", &job, "--timeout", "60"]).await;
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    let extra =
+        std::fs::read_to_string(ws.repo.join(format!(".ork/worktrees/{job}/docs/extra.txt")))
+            .unwrap();
+    assert_eq!(extra, "extra\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answer_with_a_bad_glob_is_refused_and_the_job_stays_waiting() {
+    let server = FakeModelServer::start(asks_then_works()).await;
+    let ws = workspace(&server);
+    let (code, result) = ork(
+        &ws,
+        &[
+            "run",
+            "--goal",
+            "Add a sum function",
+            "--scope",
+            "src/**",
+            "--check",
+            CHECK,
+        ],
+    )
+    .await;
+    assert_eq!(code, exit::WAITING, "{result:#}");
+    let job = result["job"].as_str().unwrap().to_string();
+
+    let (code, result) = ork(&ws, &["answer", &job, "Sum", "--scope", "[bad"]).await;
+    assert_eq!(code, exit::ERROR, "{result:#}");
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    assert_eq!(
+        store.load_order(&job).unwrap().write_scope,
+        vec!["src/**".to_string()]
+    );
+    assert_eq!(
+        store.load(&job).unwrap().status,
+        orkestr8r::orders::JobStatus::Waiting
+    );
+}
+
 #[test]
 fn an_old_order_with_draft_true_reads_as_a_plan() {
     let order: Order = serde_json::from_value(json!({

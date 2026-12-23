@@ -2664,7 +2664,7 @@ fn next_command_points_at_the_one_move() {
     assert_eq!(next_command(&held, false, None), "ork plan retry p-test b");
     // A question first: its job has its work open.
     assert_eq!(
-        next_command(&held, false, Some("abcd")),
+        next_command(&held, false, Some("ork answer abcd \"…\"")),
         "ork answer abcd \"…\""
     );
     // Its own checks fail before any merge: the plan itself is retried.
@@ -2863,6 +2863,94 @@ async fn plan_wait_change_reports_what_happened_once() {
     assert_ne!(code, 0);
 }
 
+/// A plan order whose grunt asks, then writes outside its scope once answered.
+fn asks_then_writes_outside() -> Script {
+    Script::new()
+        .tool_call("ask", json!({ "question": "Where should the note go?" }))
+        .tool_call(
+            "write_file",
+            json!({ "path": "docs/extra.txt", "content": "extra\n" }),
+        )
+        .tool_call("finish", json!({ "summary": "wrote the note" }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answer_with_scope_widens_the_plan_order_and_status_suggests_it() {
+    let (ws, _servers) = plan_workspace(vec![asks_then_writes_outside()]).await;
+    ws.write("docs/keep.txt", "keep\n");
+    ws.commit("a docs folder");
+    let mut note = order("note", "grunt", "src/note.txt", "NOTE", &[]);
+    note["write_scope"] = json!(["src/note.txt"]);
+    note["checks"] = json!(["git grep -q --untracked extra -- docs/extra.txt"]);
+    let id = held_plan(&ws, json!({ "orders": [note] })).await;
+
+    let plans = PlanStore::new(&ws.repo);
+    let state = plans.load(&id).unwrap();
+    let job = state.orders[0].job.clone().unwrap();
+    let jobs = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let (last, _) = jobs.last_rung(&job).unwrap();
+    // The first run asked, so the order waits; its report has no refused writes yet.
+    assert_eq!(
+        jobs.load(&last).unwrap().status,
+        orkestr8r::orders::JobStatus::Waiting
+    );
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&format!("ork answer {last}")),
+        "{}",
+        out.stdout
+    );
+
+    // Answer with the scope: the job's stored order and the plan's order both grow.
+    let (code, _, stderr) = ork(
+        &ws,
+        &["answer", &last, "docs/extra.txt", "--scope", "docs/**"],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        jobs.load_order(&last).unwrap().write_scope,
+        vec!["src/note.txt".to_string(), "docs/**".to_string()]
+    );
+    // The plan's own process applies the request before it wakes: wait for the plan to end.
+    let state = wait_done(&ws, &id).await;
+    assert_eq!(state["orders"][0]["status"], "merged", "{state}");
+    let plan = plans.load_plan(&id).unwrap();
+    assert_eq!(
+        plan.orders[0].order.write_scope,
+        vec!["src/note.txt".to_string(), "docs/**".to_string()]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_status_suggests_scope_when_the_last_report_refused_writes() {
+    let (ws, _servers) = plan_workspace(vec![asks_then_writes_outside()]).await;
+    ws.write("docs/keep.txt", "keep\n");
+    ws.commit("a docs folder");
+    let mut note = order("note", "grunt", "src/note.txt", "NOTE", &[]);
+    note["write_scope"] = json!(["src/note.txt"]);
+    note["checks"] = json!(["git grep -q --untracked extra -- docs/extra.txt"]);
+    let id = held_plan(&ws, json!({ "orders": [note] })).await;
+    let plans = PlanStore::new(&ws.repo);
+    let state = plans.load(&id).unwrap();
+    let job = state.orders[0].job.clone().unwrap();
+    let jobs = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let (last, _) = jobs.last_rung(&job).unwrap();
+    // The grunt tried docs/extra.txt before asking: the report remembers it.
+    let mut report = jobs.load_report(&last).unwrap().unwrap();
+    report.refused_writes = vec!["docs/extra.txt".to_string()];
+    jobs.write_report(&last, &report).unwrap();
+
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 3, "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains(&format!("ork answer {last} \"…\" --scope docs/extra.txt")),
+        "{}",
+        out.stdout
+    );
+}
+
 /// What's in a plan's state ends up in commands that an agent runs: an id that isn't one is refused.
 #[test]
 fn a_plan_state_with_an_id_that_isnt_one_is_refused() {
@@ -2875,5 +2963,118 @@ fn a_plan_state_with_an_id_that_isnt_one_is_refused() {
     for (from, to) in [("\"abcd\"", "\"a; rm -rf ~\""), ("\"one\"", "\"$(id)\"")] {
         std::fs::write(&path, good.replace(from, to)).unwrap();
         assert!(plans.load("p-abcd").is_err(), "{to}");
+    }
+}
+
+/// A model wrote the paths, and an agent runs the command: only plain ones go into it.
+#[test]
+fn only_plain_paths_go_into_a_suggested_command() {
+    let refused = [
+        "src/a-b_c.rs",
+        "x; rm -rf ~",
+        "$(id).rs",
+        "--force",
+        "docs/cli.md",
+    ];
+    let refused = refused.map(String::from);
+    let flags = orkestr8r::cli::commands::plan::scope_flags(&refused);
+    assert_eq!(flags, " --scope src/a-b_c.rs --scope docs/cli.md");
+}
+
+// --- ork plan retry --fixed (v0.9 T08) ------------------------------------------------------------
+
+/// A plan of one order that's held, because its grunt wrote `wrote` where the check wants AAA. Its
+/// id, its job's id, and the job's worktree.
+async fn held_by_hand(ws: &Workspace, more: Value) -> (String, String, std::path::PathBuf) {
+    let mut one = order("a", "grunt", "src/a.txt", "AAA", &[]);
+    for (key, value) in more.as_object().unwrap() {
+        one[key] = value.clone();
+    }
+    let (code, events, stderr) = run_plan(ws, json!({ "orders": [one] }), &[]).await;
+    let result = events.last().unwrap();
+    assert_eq!(code, 3, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let job = state["orders"][0]["job"].as_str().unwrap().to_string();
+    let worktree = ws.repo.join(".ork/worktrees").join(&job);
+    (state["id"].as_str().unwrap().to_string(), job, worktree)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_finished_by_hand_is_checked_and_merged() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "wrong\n")]).await;
+    let (id, job, worktree) = held_by_hand(&ws, json!({})).await;
+    let status = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    let offer = format!("or finish it in {}, then", worktree.display());
+    assert!(status.stdout.contains(&offer), "{}", status.stdout);
+
+    // Not right yet: it stays held, and the work is kept.
+    std::fs::write(worktree.join("src/a.txt"), "nearly\n").unwrap();
+    let fixed = ["plan", "retry", &id, "a", "--fixed"];
+    let (code, result, _) = ork(&ws, &fixed).await;
+    assert_eq!(code, 4, "{result:#}");
+    let kept = git(&ws.repo, &["show", &format!("ork/{job}:src/a.txt")]);
+    assert_eq!(kept.trim(), "nearly");
+
+    // Right, with a file of its own outside the scope: taken, and named.
+    std::fs::write(worktree.join("src/a.txt"), "AAA\n").unwrap();
+    std::fs::write(worktree.join("notes.txt"), "why\n").unwrap();
+    let out = run_cli(&fixed, &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("outside its scope, and taken: notes.txt"),
+        "{}",
+        out.stdout
+    );
+    let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+    assert_eq!(code, 0, "{result:#}");
+    assert_eq!(result["status"], "done", "{result:#}");
+    let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
+    assert_eq!(landed.trim(), "AAA");
+    // The scoreboard leaves it out: it isn't the model's work.
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    assert!(store.load_report(&job).unwrap().unwrap().rechecked);
+}
+
+/// Its checks were run when it ran out, and they pass: nothing left to do but to take it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_ran_out_with_its_checks_passing_can_be_taken() {
+    let only_writes = Script::new().tool_call(
+        "write_file",
+        json!({ "path": "src/a.txt", "content": "AAA\n" }),
+    );
+    let (ws, _servers) = plan_workspace(vec![only_writes]).await;
+    let (id, _, _) = held_by_hand(&ws, json!({ "max_turns": 1 })).await;
+    let status = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    let next = format!("next: ork plan retry {id} a --fixed\n");
+    assert!(status.stdout.ends_with(&next), "{}", status.stdout);
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--fixed"]).await;
+
+    assert_eq!(code, 0, "{result:#}");
+    let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+    assert_eq!(code, 0, "{result:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_file_is_refused_before_anything_is_committed() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "wrong\n")]).await;
+    let (id, job, worktree) = held_by_hand(&ws, json!({})).await;
+    std::fs::write(worktree.join("src/a.txt"), "AAA\n").unwrap();
+    std::fs::write(worktree.join("server.pem"), "a key\n").unwrap();
+    let tip = git(&ws.repo, &["rev-parse", &format!("ork/{job}")]);
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--fixed"]).await;
+
+    assert_eq!(code, 1, "{result:#}");
+    assert!(result["error"].as_str().unwrap().contains("server.pem"));
+    assert_eq!(git(&ws.repo, &["rev-parse", &format!("ork/{job}")]), tip);
+
+    // And it goes with nothing that starts a new job.
+    for more in [["--role", "b"], ["--context", "x"], ["--scope", "x"]] {
+        let args = [&["plan", "retry", &id, "a", "--fixed"][..], &more].concat();
+        let (code, result, _) = ork(&ws, &args).await;
+        assert_eq!(code, 1, "{result:#}");
+        assert!(result["error"].as_str().unwrap().contains("--fixed merges"));
     }
 }
