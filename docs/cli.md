@@ -559,11 +559,11 @@ end, the conflicted files, the plan check that broke and its tail) and what you 
   is merged again, as it is. It has to have passed (held for `conflict`, `plan_checks` or
   `environment`), with no verifier's test failing on it.
 - `ork plan retry ID ORDER --scope GLOB…`: its next jobs may change those files too, in addition to
-  its `write_scope`. Only after a job that didn't pass (`failed_checks`, `gave_up` or `error`).
-  `--keep` starts the next job from the work of the last one, with the plan's branch merged into it,
-  instead of from the plan's branch alone; its diff still shows the whole change. When its work
-  conflicts with the branch, the order is held again and says so: retry without `--keep`. Neither
-  goes with `--same-job`.
+  its `write_scope`. `--keep` starts the next job from the work of the last one, with the plan's branch
+  merged into it, instead of from the plan's branch alone; its diff still shows the whole change. It
+  needs a last job that didn't pass (`failed_checks`, `gave_up` or `error`). When that work conflicts
+  with the branch, the order is held again and says so: retry without `--keep`. Neither goes with
+  `--same-job`.
 - `ork plan retry ID [ORDER] --plan-check "CMD"`: the plan's checks from now on, instead of the ones it
   has. They run on the branch before the next merges, as at the start.
 - `ork plan retry ID`: a plan that waits for `environment` carries on. The check runs again first; if it

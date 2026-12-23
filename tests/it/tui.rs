@@ -1770,6 +1770,17 @@ fn a_held_order_counts_the_rest_of_the_files_it_wanted() {
 }
 
 #[test]
+fn a_file_name_it_wanted_cant_drive_the_terminal() {
+    let (_repo, store, _plan, _job) = held_with_refused(&["src/\u{1b}[2Jx.rs"]);
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+    assert!(!s.contains('\u{1b}'), "{s}");
+    assert!(s.contains(r"wanted src/\u{1b}[2Jx.rs"), "{s}");
+    assert!(s.contains(r"outside its scope: src/\u{1b}[2Jx.rs"), "{s}");
+}
+
+#[test]
 fn the_selected_job_panel_lists_the_files_it_wanted() {
     let (_repo, store, _plan, job) = held_with_refused(&["src/stats.rs", "src/events.rs"]);
     let mut app = App::new(store, setup(), ThemeName::Dark);

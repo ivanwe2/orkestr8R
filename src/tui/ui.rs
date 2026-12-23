@@ -874,7 +874,7 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
                 Span::styled(
                     format!(
                         "wanted to change, outside its scope: {}",
-                        report.refused_writes.join(", ")
+                        crate::text::clean(&report.refused_writes.join(", "))
                     ),
                     t.fg(t.amber),
                 ),

@@ -464,9 +464,11 @@ impl App {
                 .map(|r| &r.refused_writes)
                 .filter(|w| !w.is_empty())
         {
+            // A path the model wrote: safe for the terminal, as all its text.
+            let first = crate::text::clean(&refused[0]);
             let wanted = match refused.len() {
-                1 => format!("wanted {}", refused[0]),
-                n => format!("wanted {} +{}", refused[0], n - 1),
+                1 => format!("wanted {first}"),
+                n => format!("wanted {first} +{}", n - 1),
             };
             note = Some(match note {
                 Some(note) => format!("{note} · {wanted}"),
