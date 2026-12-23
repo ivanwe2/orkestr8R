@@ -441,8 +441,14 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
                         resume: None,
                         recover: None,
                     };
-                    let plan = run_plan(ctx, run_args).await?;
-                    started = plan.data.map(|data| data["plan"]["id"].clone());
+                    // The draft is there and valid whatever comes of starting it.
+                    match run_plan(ctx, run_args).await {
+                        Ok(plan) => started = plan.data.map(|data| data["plan"]["id"].clone()),
+                        Err(err) => {
+                            ctx.say(&format!("not started: {err:#}"));
+                            ctx.say(&next);
+                        }
+                    }
                 }
                 Some(why) if args.run => {
                     ctx.say(&format!("not started: {why}"));

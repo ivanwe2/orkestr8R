@@ -292,10 +292,16 @@ impl Drafter<'_> {
         let Some(text) = self.kept.take() else {
             return;
         };
-        let file = self.write(&text).ok();
+        let (file, problems) = match self.write(&text) {
+            Ok(file) => (Some(file), Vec::new()),
+            Err(err) => (
+                None,
+                vec![format!("the draft couldn't be written: {err:#}")],
+            ),
+        };
         self.last = Some(Draft {
             file,
-            problems: Vec::new(),
+            problems,
             checked: self.checked.clone(),
         });
     }

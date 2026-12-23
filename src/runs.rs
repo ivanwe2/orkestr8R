@@ -829,8 +829,8 @@ impl PlanJudge<'_> {
         checked.findings = report
             .ok_or("the second model's report can't be read")?
             .criticism;
-        // It answered: nothing of it is needed any more, as with `ork review`'s own job.
-        let _ = self.git.branch_delete(root, &critic.branch, true).await;
+        // It answered: nothing of it is needed any more, as with `ork review`'s own job. (A read-only
+        // job's worktree and branch go when it ends.)
         let _ = self
             .store
             .set_status(&critic.id, JobStatus::Discarded, None);

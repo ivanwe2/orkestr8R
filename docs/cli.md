@@ -692,8 +692,8 @@ third draft that still has some ends the job `gave_up` (exit 4).
 - `--revise DRAFT "what to change"` goes on in the drafter's own conversation, with the plan file
   as it is now, your edits included. `DRAFT` is a draft's job id, or its file under `.ork/drafts`.
   The draft's job must have ended and still have its transcript, else an error says so. The new job
-  is a draft order with the old one's goal and context, the old one's role unless `--role` is given,
-  and a fresh budget. It takes no `--from`, `--context` or `--path`, and the goal argument is what
+  is a draft order with the old one's context, the old one's role unless `--role` is given, and a
+  fresh budget; its goal is what to change. It takes no `--from`, `--context` or `--path`, and the goal argument is what
   to change. The new draft is a file of its own (`.ork/drafts/<new job>.toml`); the old one stays
   as it was, and the new one's `notes` get the change on a line of its own at the end
   (`Then: <the text>`). The new job's transcript starts with the messages it took over, so it can
