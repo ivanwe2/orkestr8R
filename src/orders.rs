@@ -244,6 +244,12 @@ pub fn validate_but(
              readonly, no checks)"
         ));
     }
+    if order.answer == Some(Form::Proof) && order.mode != OrderMode::Write {
+        problems.push(
+            "answer: proof: it writes a test, and a failing check is the proof (mode: write)"
+                .into(),
+        );
+    }
     if let Some(continues) = &order.continues {
         if order.answer != Some(Form::Plan) {
             problems.push(format!(

@@ -192,6 +192,25 @@ pub fn validate(
             problems.push(format!("review: role \"{role}\" isn't in roles"));
         }
     }
+    // Every field of the setting may be left out, so nothing at all parses as well.
+    let empty = |setting: &crate::verify::VerifySetting| {
+        let nothing = crate::verify::VerifySetting::Role {
+            role: None,
+            prove: None,
+        };
+        *setting == nothing
+    };
+    for (what, setting) in std::iter::once(("the plan", [&plan.verify, &plan.review])).chain(
+        plan.orders
+            .iter()
+            .map(|o| (o.id.as_str(), [&o.verify, &o.review])),
+    ) {
+        if setting.into_iter().flatten().any(empty) {
+            problems.push(format!(
+                "{what}: an empty verify or review: true, false, or its fields (role; prove)"
+            ));
+        }
+    }
     // `prove` belongs to a review, not a verifier.
     let prove_in_verify = |verify: &crate::verify::VerifySetting| {
         matches!(
@@ -496,8 +515,13 @@ fn most_it_costs(plan: &Plan) -> Option<String> {
     } else {
         ""
     };
+    let fixes = if proving {
+        ", and proving and fixing up to three findings,"
+    } else {
+        ""
+    };
     Some(format!(
-        "at most {} for {} (max_cost per job, recoveries, verifiers and reviews included{climbs}){rest}",
+        "at most {} for {} (max_cost per job, recoveries, verifiers, reviews{fixes} included{climbs}){rest}",
         crate::stats::money(budgets.iter().copied().sum::<f64>() + extra),
         if budgets.len() == 1 {
             "1 order".to_string()
@@ -1015,6 +1039,34 @@ pub enum ProofStatus {
     Unproved,
 }
 
+impl FindingProof {
+    /// A job is at it.
+    pub fn proving(job: &str) -> Self {
+        Self::of(ProofStatus::Proving, Some(job))
+    }
+
+    /// No test showed it, or none was tried: it stays an opinion.
+    pub fn unproved(job: Option<&str>, reason: String) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::of(ProofStatus::Unproved, job)
+        }
+    }
+
+    pub fn of(status: ProofStatus, job: Option<&str>) -> Self {
+        Self {
+            status,
+            job: job.map(str::to_string),
+            test: None,
+            fix: None,
+            commit: None,
+            sentence: None,
+            source: None,
+            reason: None,
+        }
+    }
+}
+
 /// What a plan keeps about a finding's proof (v0.9 T09): `None` on the finding means not tried.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindingProof {
@@ -1031,6 +1083,7 @@ pub struct FindingProof {
     pub sentence: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Why it wasn't proved, or why its fix didn't make it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

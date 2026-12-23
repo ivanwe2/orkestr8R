@@ -267,7 +267,7 @@ async fn a_failing_test_with_its_name_and_message_is_proved() {
 
     let (code, result) = proof_order(&ws, &proof_order_json()).await;
 
-    assert_eq!(code, exit::CHECKS_FAILED, "{result:#}");
+    assert_eq!(code, exit::OK, "{result:#}");
     let proof = &result["report"]["proof"];
     assert_eq!(proof["proved"], true, "{result:#}");
     assert_eq!(proof["test"], "test_sum_fails");
@@ -296,7 +296,7 @@ async fn a_message_not_in_the_output_goes_back() {
 
     let (code, result) = proof_order(&ws, &proof_order_json()).await;
 
-    assert_eq!(code, exit::CHECKS_FAILED, "{result:#}");
+    assert_eq!(code, exit::OK, "{result:#}");
     let proof = &result["report"]["proof"];
     assert_eq!(proof["proved"], false, "{result:#}");
     assert!(
@@ -333,4 +333,42 @@ async fn proved_false_with_a_reason_passes_and_runs_no_checks() {
         "{result:#}"
     );
     assert_eq!(result["report"]["checks"], json!([]), "{result:#}");
+}
+
+/// A claim the checks didn't bear out is no proof, also when the job ends before it's put right.
+#[tokio::test]
+async fn a_rejected_claim_of_a_job_that_stops_proves_nothing() {
+    let claim = json!({
+        "summary": "Wrote the test.",
+        "answer": {
+            "proved": true, "test": "test_sum_fails", "message": "not in the output",
+            "sentence": SENTENCE, "source": "order",
+        },
+    });
+    let script = writes_failing_check()
+        .tool_call("finish", claim)
+        .text("Hm.")
+        .text("Hm.")
+        .text("Hm.");
+    let (ws, _server) = proving_workspace(script).await;
+    let mut order = proof_order_json();
+    order["max_repairs"] = json!(2);
+
+    let (_, result) = proof_order(&ws, &order).await;
+
+    assert_eq!(result["status"], "gave_up", "{result:#}");
+    assert!(result["report"].get("proof").is_none(), "{result:#}");
+}
+
+/// It writes a test and a check has to fail: a read-only one could never be proved.
+#[tokio::test]
+async fn a_read_only_proof_is_refused() {
+    let (ws, server) = proving_workspace(Script::new()).await;
+    let order = json!({ "goal": "g", "mode": "readonly", "answer": "proof" });
+
+    let (code, result) = proof_order(&ws, &order).await;
+
+    assert_eq!(code, exit::ERROR, "{result:#}");
+    assert!(result.to_string().contains("mode: write"), "{result:#}");
+    assert!(server.requests().is_empty());
 }

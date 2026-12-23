@@ -66,6 +66,11 @@ pub fn cut(text: &str, max: usize) -> (&str, bool) {
     }
 }
 
+/// `text` with its runs of whitespace cut to one space, so line endings and indentation don't matter.
+pub fn squash(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `text` shortened to at most `max` chars: unchanged when it fits, otherwise its first
 /// `max - 1` chars followed by `…`. Counts chars, not bytes.
 pub fn ellipsize(text: &str, max: usize) -> String {

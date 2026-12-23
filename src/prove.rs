@@ -20,7 +20,7 @@ use crate::tools::PathGuard;
 
 /// The smallest valid answer, on one line: what the model is shown when it called `finish`
 /// without one.
-pub const EXAMPLE: &str = r#"{"proved": true, "test": "test_name", "message": "the message it fails with", "sentence": "the sentence, word for word", "source": "src/a.rs", "reason": "why no test can show it"}"#;
+pub const EXAMPLE: &str = r#"{"proved": true, "test": "test_name", "message": "the message it fails with", "sentence": "the sentence, word for word", "source": "src/a.rs"}"#;
 
 /// What the model is told when its `finish` had no `answer`.
 fn no_answer() -> String {
@@ -102,6 +102,69 @@ pub fn prove_order(finding: &Finding, order: &Order, role: &str) -> Order {
     }
 }
 
+/// The order that fixes a proved finding (v0.9 T09): `number` is the finding's, `files` what the proof
+/// job wrote. It starts from that job's work, so the test is there and fails; it's merged like any
+/// other, with the test.
+pub fn fix_order(
+    plan: &crate::plans::Plan,
+    found: &crate::plans::PlanFinding,
+    number: usize,
+    proof: &Proof,
+    files: &[String],
+) -> crate::plans::PlanOrder {
+    let made_for = plan.orders.iter().find(|o| o.id == found.order);
+    let made_for = made_for.map(|o| o.order.clone()).unwrap_or_default();
+    let Finding {
+        path,
+        line,
+        what,
+        case,
+    } = &found.finding;
+    let told = |field: &Option<String>| field.clone().unwrap_or_default();
+    let mut paths = made_for.paths.clone();
+    for file in std::iter::once(path).chain(files) {
+        if !paths.contains(file) {
+            paths.push(file.clone());
+        }
+    }
+    let mut order = Order {
+        goal: format!(
+            "Fix what a review found, at its cause.\nFinding: {path}:{line}: {what}\nCase: {case}\n\
+             A test in your worktree fails because of it: {}. Make it pass. Don't weaken, skip or \
+             delete it.",
+            told(&proof.test)
+        ),
+        context: Some(format!(
+            "The test fails with: {}\nIt asks for what this sentence says ({}): \"{}\"\n\n\
+             The order the code was made for:\n{}\n\n{}",
+            told(&proof.message),
+            told(&proof.source),
+            told(&proof.sentence),
+            made_for.goal,
+            told(&made_for.context)
+        )),
+        paths,
+        write_scope: made_for.write_scope.clone(),
+        checks: made_for.checks.clone(),
+        kind: Some("fix".into()),
+        // Nobody asked for this order, so nobody waits for its questions.
+        ask: Some(false),
+        max_cost: made_for.max_cost,
+        max_turns: made_for.max_turns,
+        max_minutes: made_for.max_minutes,
+        ..Order::default()
+    };
+    let files: Vec<String> = files.iter().map(|file| globset::escape(file)).collect();
+    order.write_scope.extend(files);
+    crate::plans::PlanOrder {
+        id: crate::plans::next_fix_id(plan),
+        needs: vec![found.order.clone()],
+        fixes: vec![number],
+        order,
+        ..Default::default()
+    }
+}
+
 /// The `on_finish` of a proof job: a `finish` is accepted when the form checks out (the checks
 /// themselves are judged in `runs.rs`, where a failing check can prove it).
 pub struct Prover {
@@ -131,6 +194,12 @@ impl Prover {
     /// accepted with `proved: false`).
     pub fn set_proof(&mut self, proof: Proof) {
         self.last = Some(proof);
+    }
+
+    /// The checks didn't bear the last try out: if the job ends before the next one, it proved
+    /// nothing.
+    pub fn withdraw(&mut self) {
+        self.last = None;
     }
 
     fn check(&mut self, text: &str) -> Vec<String> {
@@ -264,8 +333,7 @@ impl Prover {
 
 /// Whether `sentence` is in `text`, word for word: whitespace runs count as one space.
 fn contains_word_for_word(text: &str, sentence: &str) -> bool {
-    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    norm(text).contains(&norm(sentence))
+    crate::text::squash(text).contains(&crate::text::squash(sentence))
 }
 
 impl AnswerForm for Prover {

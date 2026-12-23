@@ -25,7 +25,7 @@ const MAX_DIFF_LINES: usize = 400;
 /// `verify` in a plan or one of its orders: `true`, `false`, or `{ "role": NAME }`. A `review`
 /// may also carry `prove`: `{ "prove": false }` leaves proving its findings out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum VerifySetting {
     Flag(bool),
     Role {

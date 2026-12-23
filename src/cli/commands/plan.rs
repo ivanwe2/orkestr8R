@@ -929,7 +929,10 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
 fn proof_line(proof: &crate::plans::FindingProof) -> String {
     use crate::plans::ProofStatus;
     match proof.status {
-        ProofStatus::Proving => format!("proving ({})", proof.job.as_deref().unwrap_or_default()),
+        ProofStatus::Proving => match &proof.job {
+            Some(job) => format!("being proved ({job})"),
+            None => "being proved".to_string(),
+        },
         ProofStatus::Proved => {
             let mut line = match (&proof.test, &proof.sentence) {
                 (Some(test), Some(sentence)) => {
@@ -943,10 +946,13 @@ fn proof_line(proof: &crate::plans::FindingProof) -> String {
                 line.push_str(&format!(" ({source})"));
             }
             if let Some(fix) = &proof.fix {
-                line.push_str(&format!(" · fixed by {fix}"));
-                if let Some(commit) = &proof.commit {
-                    line.push_str(&format!(" ({})", &commit[..commit.len().min(7)]));
-                }
+                line += &match (&proof.commit, &proof.reason) {
+                    (Some(commit), _) => {
+                        format!(" · fixed by {fix} ({})", &commit[..commit.len().min(7)])
+                    }
+                    (None, Some(why)) => format!(" · {fix} couldn't fix it: {why}"),
+                    (None, None) => format!(" · {fix} is to fix it"),
+                };
             }
             line
         }
@@ -1681,6 +1687,10 @@ pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResul
         Some(file) => file.fold(value),
         None => value,
     };
+    let unknown = plans::unknown_fields(&json!({ "orders": [&value] }));
+    if !unknown.is_empty() {
+        bail!("{}: {}", args.file.display(), unknown.join("; "));
+    }
     let order: PlanOrder = serde_json::from_value(value)
         .with_context(|| format!("{}: not an order", args.file.display()))?;
     for need in &order.needs {
@@ -2027,6 +2037,17 @@ async fn retire(
             )
         {
             super::jobs::discard_one(ctx, git, root, &jobs, review).await?;
+        }
+    }
+    // The proofs too: their tests land only through a fix order.
+    for proof in state.orders.iter().flat_map(|o| o.proofs.iter()) {
+        if let Ok(p) = jobs.load(proof)
+            && !matches!(
+                p.status,
+                crate::orders::JobStatus::Applied | crate::orders::JobStatus::Discarded
+            )
+        {
+            super::jobs::discard_one(ctx, git, root, &jobs, proof).await?;
         }
     }
     let paths = plans.paths(&state.id);

@@ -284,6 +284,8 @@ impl RunService<'_> {
             && at_limit_reason(outcome.reason.as_deref())
             && !files_changed.is_empty()
             && !order.checks.is_empty()
+            // A proof's checks are to fail: passing, they'd say nothing about it.
+            && order.answer.is_none()
             && let Ok(run) = at_limit_runner
                 .run(&order.checks, &ctx.root, events, &cancel)
                 .await
@@ -291,8 +293,11 @@ impl RunService<'_> {
             at_limit = Some(run);
         }
 
+        // A proof job that answered has done its work, whichever way: its failing check is what it
+        // was asked for, and no fault of the model's.
         let failure = judge
             .as_ref()
+            .filter(|_| proof.is_none())
             .and_then(|judge| judge.last.as_ref())
             .and_then(|run| run.failure.as_ref());
         let (status, reason) = match outcome.end {
@@ -974,36 +979,30 @@ impl Judge<'_> {
         // The first time a command fails: run it on the base commit, right then, so a broken check
         // shows at once. It's run at most once per job, and the result is remembered for the
         // report.
-        let _fails_on_base = if let Some(failure) = run.failure.as_ref() {
-            if let Some(found) = self.base.get(&failure.cmd) {
-                Some(found.is_some())
-            } else {
-                let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
-                    Ok(found) => found,
-                    Err(err) => {
-                        self.events.emit(&OrkEvent::Warning {
-                            code: "baseline_failed".into(),
-                            message: format!("couldn't run the check on the base commit: {err:#}"),
-                        });
-                        None
-                    }
-                };
-                let fails = found.is_some();
-                self.base.insert(failure.cmd.clone(), found);
-                if fails {
+        if let Some(failure) = run.failure.as_ref()
+            && !self.base.contains_key(&failure.cmd)
+        {
+            let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
+                Ok(found) => found,
+                Err(err) => {
                     self.events.emit(&OrkEvent::Warning {
-                        code: "already_failing".into(),
-                        message: format!(
-                            "`{}` fails on the base commit too: the grunt didn't break it",
-                            failure.cmd
-                        ),
+                        code: "baseline_failed".into(),
+                        message: format!("couldn't run the check on the base commit: {err:#}"),
                     });
+                    None
                 }
-                Some(fails)
+            };
+            if found.is_some() {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "already_failing".into(),
+                    message: format!(
+                        "`{}` fails on the base commit too: the grunt didn't break it",
+                        failure.cmd
+                    ),
+                });
             }
-        } else {
-            None
-        };
+            self.base.insert(failure.cmd.clone(), found);
+        }
         self.last = Some(run.clone());
         Some(run)
     }
@@ -1100,6 +1099,13 @@ impl FinishHandler for ProofJudge<'_> {
                             "the check's output doesn't have the message: {message}"
                         ));
                     }
+                    // It failed before the job wrote anything: that's no proof of this finding.
+                    let before = self.judge.base.get(&failure.cmd).and_then(Option::as_ref);
+                    if let Some(test) = &proof.test
+                        && before.is_some_and(|run| run.tail.contains(test.as_str()))
+                    {
+                        problems.push(format!("{test} failed before your change too"));
+                    }
                     if output.contains("could not compile") || output.contains("error[") {
                         problems.push(
                             "the check's output has a compile error: a test that doesn't compile \
@@ -1118,6 +1124,7 @@ impl FinishHandler for ProofJudge<'_> {
             self.judge.events.emit(&OrkEvent::Repair {
                 attempt: self.judge.repairs_used,
             });
+            self.prover.withdraw();
             return FinishVerdict::Reject(format!(
                 "The proof isn't proved yet:\n- {}\nFix all of them, then call finish again.",
                 problems.join("\n- ")

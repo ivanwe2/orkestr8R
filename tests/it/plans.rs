@@ -1873,7 +1873,7 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
     let (code, events, stderr) = run_plan(
         &ws,
         json!({
-            "review": { "role": "c" },
+            "review": { "role": "c", "prove": false },
             "defaults": { "max_cost": 0.2 },
             "orders": [
                 order("a", "grunt", "src/a.txt", "AAA", &[]),
@@ -3039,7 +3039,8 @@ fn wants_prove_follows_the_review_and_never_a_fix() {
 #[test]
 fn the_three_review_settings_parse_and_wanted_gives_some_none_without_a_role() {
     let parse = |text: &str| serde_json::from_str::<VerifySetting>(text).unwrap();
-    assert_eq!(parse(r#"{"prove": false}"#), parse(r#"{"prove": false}"#));
+    // A typo is refused, not taken for "a review by anyone".
+    assert!(serde_json::from_str::<VerifySetting>(r#"{"rol": "x"}"#).is_err());
     assert_eq!(
         parse(r#"{"prove": false}"#).wanted(),
         Some(None),
@@ -3177,7 +3178,7 @@ async fn plan_status_shows_a_findings_proof_under_it() {
     let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(
-        out.stdout.contains("      proving (ef01)\n"),
+        out.stdout.contains("      being proved (ef01)\n"),
         "{}",
         out.stdout
     );
@@ -3375,4 +3376,183 @@ async fn work_finished_by_hand_is_verified_again_before_it_merges() {
     assert_eq!(state.orders[0].verifiers.len(), 2, "looked at twice");
     let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
     assert_eq!(landed.trim(), "AAA better");
+}
+
+// --- Findings that are proved get fixed (v0.9 T09) --------------------------------------------------
+
+/// Its check runs every `tests/*.sh`, as a project's test command does.
+const CHECK_SH: &str =
+    "for t in tests/*.sh; do [ -e \"$t\" ] || continue; sh \"$t\" || exit 1; done\n";
+
+/// A workspace whose one order, `one`, writes src/a.txt, with a check that runs the tests there are.
+/// Role `b` reviews, and so it proves too.
+async fn proving_workspace(grunt: Script, other: Script) -> (Workspace, Vec<FakeModelServer>) {
+    let (ws, servers) = plan_workspace(vec![grunt, other]).await;
+    let path = ws.config_path.clone();
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    config["allow_commands"] = json!(["git grep", "sh check.sh"]);
+    std::fs::write(&path, config.to_string()).unwrap();
+    ws.write("check.sh", CHECK_SH);
+    ws.commit("a check that runs the tests");
+    (ws, servers)
+}
+
+fn proving_plan(more: Value) -> Value {
+    let mut one = order("one", "grunt", "src/a.txt", "x", &[]);
+    one["checks"] = json!(["sh check.sh"]);
+    one["goal"] = json!("Write src/a.txt. It has no bad words.");
+    let mut plan = json!({ "review": { "role": "b" }, "orders": [one] });
+    for (key, value) in more.as_object().unwrap() {
+        plan[key] = value.clone();
+    }
+    plan
+}
+
+/// A prover that writes a test for one bad word, and hands it in.
+fn proves(word: &str) -> Script {
+    let test = format!(
+        "echo test_no_{word}\nif grep -q {word} src/a.txt; then echo '{word} is in it'; exit 1; fi\n"
+    );
+    Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": format!("tests/{word}.sh"), "content": test }),
+        )
+        .tool_call(
+            "finish",
+            json!({ "summary": "Wrote a test.", "answer": {
+                "proved": true,
+                "test": format!("test_no_{word}"),
+                "message": format!("{word} is in it"),
+                "sentence": "It has no bad words.",
+                "source": "order",
+            }}),
+        )
+}
+
+fn bad_words(words: &[&str]) -> Script {
+    let findings: Vec<Value> = words
+        .iter()
+        .map(|word| json!({ "path": "src/a.txt", "line": 1, "what": word, "case": "it's read" }))
+        .collect();
+    hands_in(&json!({ "findings": findings, "checked": "Read the change." }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proved_finding_is_fixed_once_and_its_test_lands_with_it() {
+    let (ws, _servers) = proving_workspace(
+        writes("src/a.txt", "darn it\n").then(
+            Script::new()
+                .tool_call(
+                    "edit_file",
+                    json!({ "path": "src/a.txt", "old": "darn it", "new": "good" }),
+                )
+                .tool_call("finish", json!({ "summary": "fixed" })),
+        ),
+        // The fix is reviewed too: what that finds isn't tried again, or it might never end.
+        bad_words(&["darn"])
+            .then(proves("darn"))
+            .then(bad_words(&["good"])),
+    )
+    .await;
+
+    let mut plan = proving_plan(json!({}));
+    plan["orders"][0]["write_scope"] = json!(["src/a.txt", "tests/**"]);
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    assert_eq!(state["orders"].as_array().unwrap().len(), 2, "{state:#}");
+    let fix = &state["orders"][1];
+    assert_eq!(fix["id"], "fix-1");
+    assert_eq!(fix["status"], "merged", "{state:#}");
+    let proof = &state["findings"][0]["proof"];
+    assert_eq!(proof["status"], "proved", "{state:#}");
+    assert_eq!(proof["test"], "test_no_darn");
+    assert_eq!(proof["commit"], fix["commit"]);
+    assert_eq!(state["findings"][1]["order"], "fix-1");
+    assert!(state["findings"][1].get("proof").is_none(), "{state:#}");
+    // The test and the fix are both on the plan's branch.
+    let id = state["id"].as_str().unwrap();
+    let on_branch = |path: &str| git(&ws.repo, &["show", &format!("ork/{id}:{path}")]);
+    assert!(on_branch("tests/darn.sh").contains("test_no_darn"));
+    assert_eq!(on_branch("src/a.txt").trim(), "good");
+    // What the fixer was told: the finding, and that the test stays.
+    let told = job_order(&ws, &fix["jobs"][0]);
+    assert!(told.goal.contains("test_no_darn") && told.goal.contains("Don't weaken"));
+
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    let says = "proved by test_no_darn: \"It has no bad words.\" (order) · fixed by fix-1 (";
+    assert!(out.stdout.contains(says), "{}", out.stdout);
+}
+
+/// What no test shows stays an opinion, and so does everything when proving is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finding_that_isnt_proved_changes_nothing() {
+    let no = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "No.", "answer": { "proved": false, "reason": "only a matter of taste" } }),
+    );
+    for (more, says) in [
+        (json!({}), Some("not proved: only a matter of taste")),
+        (json!({ "review": { "role": "b", "prove": false } }), None),
+    ] {
+        let (ws, servers) = proving_workspace(
+            writes("src/a.txt", "darn it\n"),
+            bad_words(&["darn"]).then(no.clone()),
+        )
+        .await;
+
+        let (code, events, stderr) = run_plan(&ws, proving_plan(more), &[]).await;
+
+        let result = events.last().unwrap();
+        assert_eq!(code, 0, "{result:#}\n{stderr}");
+        let state = &result["data"]["plan"];
+        assert_eq!(state["orders"].as_array().unwrap().len(), 1, "{state:#}");
+        let id = state["id"].as_str().unwrap();
+        let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+        match says {
+            Some(says) => assert!(out.stdout.contains(says), "{}", out.stdout),
+            None => assert_eq!(servers[1].requests().len(), 1, "a review and no proof"),
+        }
+    }
+}
+
+/// Three at most, and a fix that fails doesn't make the plan wait: nobody asked for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_three_are_fixed_and_a_fix_that_fails_is_let_go() {
+    let nothing = || Script::new().tool_call("finish", json!({ "summary": "can't" }));
+    let mut grunt = writes("src/a.txt", "darn heck blast drat\n");
+    for _ in 0..3 {
+        grunt = grunt.then(nothing());
+    }
+    let words = ["darn", "heck", "blast", "drat"];
+    let mut other = bad_words(&words);
+    for word in &words[..3] {
+        other = other.then(proves(word));
+    }
+    let (ws, _servers) = proving_workspace(grunt, other).await;
+    let mut plan = proving_plan(json!({}));
+    plan["orders"][0]["write_scope"] = json!(["src/a.txt", "tests/**"]);
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let orders = state["orders"].as_array().unwrap();
+    let statuses: Vec<&str> = orders
+        .iter()
+        .map(|o| o["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["merged", "dropped", "dropped", "dropped"]);
+    assert!(state["findings"][3].get("proof").is_none(), "{state:#}");
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("fix-1 couldn't fix it: failed_checks"),
+        "{}",
+        out.stdout
+    );
 }
