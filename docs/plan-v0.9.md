@@ -74,7 +74,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 ## Progress
 
 - [x] T01 The bugs the trial reviews found (#222), and Apply on Windows (#216)
-- [ ] T02 A first look at another project
+- [x] T02 A first look at another project
 - [x] T03 A plan that's quick to write, and to read
 - [ ] T04 `ork ask` finds the code by itself · explain
 - [ ] T05 `ork review`: a second model reads the change before you do · explain
@@ -348,9 +348,12 @@ doesn't go with `--same-job`, `--keep`, `--role` or `--context`.
     `max_cost`. `"review": { "prove": false }` leaves it out.
   - The report and `ork plan status` name each one: the finding, the test, the fix. The chief still reads them,
     since a test can also "prove" a wrong finding by asking for the wrong thing.
-  - **Try it first**, on the trial's findings, right and wrong ones, before building. Build it if no wrong
-    finding gets "proved" and at least half of the right ones that a test can show do. Else the chief picks
-    them all, and the log says so.
+  - **Tried first** (docs/dogfood/v0.9.md): 6 of 7 right findings proved, none of 3 false ones, for a cent each.
+    Two that were true but not wanted were proved as well, each from a loose sentence in a doc or an order. So
+    the test quotes what asks for it, ork checks that the quote is there, and the report shows it beside the
+    fix: that's what the chief has to judge.
+  - **A failing check alone is no proof**, a test that doesn't compile fails too. The verifier hands in the test's
+    name and the message it fails with (a form, T04's mechanism); ork finds both in the check's output.
 - **`ork plan fix ID 1 3 4`** adds an order that fixes those findings: their text, the goals of the orders
   they're about, those orders' scopes and checks. `--note "…"` adds your own words, or replaces the numbers.
   It works on a plan that's `done`: the plan goes on, and the fix is merged, checked and reviewed like any
@@ -377,9 +380,20 @@ a finding that doesn't exist; a done plan goes on; the report of a plan with a r
   seven versions. Those go to a CHANGELOG.md.
 - **Two ways in, side by side:** you have a local model, or you only have an API key. The second needs no GPU
   and is the faster test.
-- **What T02 found**, fixed in `ork init` and `ork doctor` first and explained in the README only when it
-  can't be.
-- Then time it: a clean folder, the released binary, a stopwatch.
+- **What T02 found** (docs/dogfood/v0.9.md), fixed in the tool first and explained in the README only when it
+  can't be:
+  - `ork init` reads the model's window from the server and writes `context_tokens`; `ork doctor` warns when the
+    config's is a small part of what the server reports, as it does now when it's more.
+  - The guessed commands come from the folders one level down too, each as it's run from the root
+    (`cargo test --manifest-path server/Cargo.toml`, `npm test --prefix web`), and `ork doctor` says when the
+    list is a guess.
+  - A refused command says how to allow it: the line for `ork.json`, or `ork init --allow "npm test"`, which
+    writes it.
+  - ork's own `ork.json`, not committed, doesn't count as uncommitted work.
+  - A server is named after its host (`openrouter`), not `box`.
+- Then time it: a clean folder, the released binary, a stopwatch, and someone who hasn't seen ork.
+
+**Acceptance:** `cargo test --all-features --test it -- init:: doctor:: config:: scaffold::`, and the stopwatch.
 
 ### T11 · Guide, skill, MCP, dashboard, war room
 
