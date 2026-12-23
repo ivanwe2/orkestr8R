@@ -535,6 +535,54 @@ async fn a_held_order_retried_through_ork_plan_act() {
     assert!(error, "{result}");
 }
 
+#[tokio::test]
+async fn ork_plan_act_schema_has_scope_and_keep_for_a_retry() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    let act = tools
+        .iter()
+        .find(|tool| tool.name == "ork_plan_act")
+        .unwrap();
+    let properties = &act.input_schema["properties"];
+    for field in ["scope", "keep"] {
+        let property = &properties[field];
+        assert_ne!(property, &Value::Null, "ork_plan_act has no {field}");
+        assert!(
+            property["description"]
+                .as_str()
+                .is_some_and(|d| !d.is_empty()),
+            "{field} has no description: {property}"
+        );
+    }
+    assert_eq!(properties["scope"]["type"], json!("array"));
+    assert_eq!(properties["keep"]["type"], json!("boolean"));
+    // Both are retry-only extras: a retry without them still works.
+    assert!(
+        !act.input_schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&json!("scope"))),
+        "scope is required: {:?}",
+        act.input_schema
+    );
+    assert!(
+        !act.input_schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&json!("keep"))),
+        "keep is required: {:?}",
+        act.input_schema
+    );
+    assert!(
+        act.description
+            .as_deref()
+            .is_some_and(|d| d.contains("refused_writes")),
+        "ork_plan_act's description doesn't point at refused_writes: {:?}",
+        act.description
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn with_tasks_a_plan_is_a_task_that_completes_when_it_is_done() {
     use rmcp::model::{CallToolResponse, CallToolResult, TaskPayload};

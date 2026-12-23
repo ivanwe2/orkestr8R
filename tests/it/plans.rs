@@ -767,6 +767,108 @@ async fn a_held_order_retried_with_more_context_finishes_the_plan() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_retry_with_scope_and_keep_goes_on_from_the_last_jobs_work() {
+    // f's first job writes src/f.txt and fails its check (src/extra.txt is missing); its second
+    // writes src/extra.txt, which it may change only with --scope, and starts from the first's work.
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "FFF\n").then(writes("src/extra.txt", "XXX\n")),
+    ])
+    .await;
+    let mut f = order("f", "grunt", "src/f.txt", "FFF", &[]);
+    f["checks"] = json!([
+        "git grep -q --untracked FFF -- src/f.txt",
+        "git grep -q --untracked XXX -- src/extra.txt",
+    ]);
+    // No repair turn: it would take the second job's replies from the one script.
+    f["max_repairs"] = json!(0);
+    let id = held_plan(&ws, json!({ "orders": [f] })).await;
+
+    let (code, _, stderr) = ork(
+        &ws,
+        &[
+            "plan",
+            "retry",
+            &id,
+            "f",
+            "--scope",
+            "src/extra.txt",
+            "--keep",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, &id).await;
+    let f = &state["orders"][0];
+    assert_eq!(f["status"], "merged", "{f:#}");
+    let jobs = f["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2, "{f:#}");
+    let second = jobs[1].as_str().unwrap();
+
+    // The second job's worktree had the first one's file: its diff has both.
+    let (code, result, stderr) = ork(&ws, &["diff", second, "--stat"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let stat = result["data"]["diff"].as_str().unwrap_or_default();
+    assert!(
+        stat.contains("src/f.txt") && stat.contains("src/extra.txt"),
+        "{stat}"
+    );
+    // And it was told what it goes on from.
+    let told = job_order(&ws, &jobs[1]).context.unwrap_or_default();
+    assert!(told.contains("earlier attempt"), "{told}");
+    assert!(told.contains("src/f.txt"), "{told}");
+    assert!(told.contains("src/extra.txt"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keep_after_a_passed_job_is_refused() {
+    let (ws, _servers) = plan_workspace(vec![rewrites_base("other")]).await;
+    let mut breaks = order("breaks", "grunt", "src/base.txt", "other", &[]);
+    breaks["checks"] = json!(["git grep -q --untracked other -- src/base.txt"]);
+    let id = held_plan(&ws, json!({ "checks": [BASE], "orders": [breaks] })).await;
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "breaks", "--keep"]).await;
+    assert_eq!(code, 1, "{result:#}");
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(error.contains("passed"), "{error}");
+    assert!(error.contains("leave out --keep"), "{error}");
+    // Nothing was sent: the plan still waits.
+    let (code, _, _) = ork(&ws, &["plan", "wait", &id]).await;
+    assert_eq!(code, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_offers_the_scope_and_keep_retry_when_a_file_was_refused() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/f.txt", "nope\n")]).await;
+    let id = held_plan(
+        &ws,
+        json!({ "orders": [order("f", "grunt", "src/f.txt", "FFF", &[])] }),
+    )
+    .await;
+    let state = PlanStore::new(&ws.repo).load(&id).unwrap();
+    let job = state.orders[0].job.clone().unwrap();
+    let jobs = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let mut report = jobs.load_report(&job).unwrap().unwrap();
+    report.refused_writes = vec!["src/extra.txt".into(), "src/other.txt".into()];
+    jobs.write_report(&job, &report).unwrap();
+
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 3);
+    assert!(
+        out.stdout
+            .contains("wanted to change, outside its scope: src/extra.txt, src/other.txt"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(&format!(
+            "ork plan retry {id} f --scope src/extra.txt --scope src/other.txt --keep"
+        )),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn dropping_an_order_drops_what_needs_it_and_the_plan_finishes() {
     let (ws, _servers) = plan_workspace(vec![
         writes("src/f.txt", "nope\n"),

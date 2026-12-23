@@ -266,7 +266,18 @@ impl RunService<'_> {
             },
             failing_before,
             failing_alike,
-            refused_writes: Vec::new(),
+            refused_writes: {
+                let mut refused = earlier
+                    .as_ref()
+                    .map(|r| r.refused_writes.clone())
+                    .unwrap_or_default();
+                for path in ctx.guard.refused_writes() {
+                    if !refused.contains(&path) {
+                        refused.push(path);
+                    }
+                }
+                refused
+            },
             tokens: TokenCount {
                 input: outcome.tokens_in,
                 output: outcome.tokens_out,

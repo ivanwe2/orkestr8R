@@ -237,6 +237,31 @@
   resize: vertical;
 }
 
+.plan-panel-refused {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.plan-panel-refused-title {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-refused-files {
+  align-self: stretch;
+  min-width: 0;
+}
+
 .plan-panel-check {
   display: flex;
   align-items: center;
@@ -244,6 +269,21 @@
   min-height: 40px;
   font-size: 13px;
   color: var(--text);
+}
+
+.plan-panel-refused-file {
+  min-width: 0;
+  cursor: pointer;
+}
+
+.plan-panel-refused-file input {
+  flex: 0 0 auto;
+}
+
+.plan-panel-refused-file span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .plan-panel-retry button[type="submit"] {

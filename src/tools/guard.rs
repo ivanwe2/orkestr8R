@@ -2,11 +2,15 @@
 //! its worktree, into `.git`, or (for writes) outside the order's `write_scope`.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::secrets::Secrets;
+
+/// How many refused writes a guard remembers (the report's `refused_writes`).
+const MAX_REFUSED: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct PathGuard {
@@ -16,6 +20,9 @@ pub struct PathGuard {
     scope_patterns: Vec<String>,
     /// Files never read or written (`.env`, keys): see src/secrets.rs.
     secrets: Secrets,
+    /// The paths a write was refused for, outside the scope: each once, in the order first tried.
+    /// Shared, so a clone of the guard (the context's) sees what the tools recorded.
+    refused: Arc<Mutex<Vec<String>>>,
 }
 
 /// An order's `write_scope` as a matcher for paths relative to the root, with `/`.
@@ -43,11 +50,30 @@ impl PathGuard {
             scope: scope_set(write_scope)?,
             scope_patterns: write_scope.to_vec(),
             secrets,
+            refused: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The paths a write was refused for, outside the scope: each once, in the order first tried.
+    pub fn refused_writes(&self) -> Vec<String> {
+        self.refused
+            .lock()
+            .map(|refused| refused.clone())
+            .unwrap_or_default()
+    }
+
+    /// Remembers `path` as a refused write, once, up to [`MAX_REFUSED`].
+    fn remember_refused(&self, path: &str) {
+        if let Ok(mut refused) = self.refused.lock()
+            && !refused.iter().any(|seen| seen == path)
+            && refused.len() < MAX_REFUSED
+        {
+            refused.push(path.to_string());
+        }
     }
 
     /// The real full path for `rel`, or why it's refused (written for the model to read).
@@ -120,8 +146,11 @@ impl PathGuard {
                 ));
             }
             if !self.scope.is_match(&rel_slash) {
+                self.remember_refused(&rel_slash);
                 return Err(format!(
-                    "refused: {rel_slash} is outside the files you may change ({})",
+                    "refused: {rel_slash} is outside the files you may change ({}). Don't try \
+                     another way to it: if the order can't be done without it, stop and say so: \
+                     call ask, or finish, and name the file and the change it needs.",
                     self.scope_patterns.join(", ")
                 ));
             }

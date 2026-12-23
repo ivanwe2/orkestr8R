@@ -534,6 +534,7 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
                 role,
                 needs,
                 same_job,
+                scope,
                 ..
             } => {
                 if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
@@ -541,6 +542,11 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
                         o.order.role = Some(role);
                     }
                     o.needs.extend(needs);
+                    for glob in scope {
+                        if !o.order.write_scope.contains(&glob) {
+                            o.order.write_scope.push(glob);
+                        }
+                    }
                 }
                 if let Some(s) = state.order_mut(&order) {
                     s.status = if same_job {

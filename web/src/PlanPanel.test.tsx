@@ -2,10 +2,21 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PlanPanel } from "./PlanPanel";
 import { planDetail } from "./sample";
-import type { PlanAction, PlanDetail, PlanStatus } from "./types";
+import type { OrderNode, PlanAction, PlanDetail, PlanStatus } from "./types";
 
 function withPlan(patch: Partial<PlanDetail["plan"]>, rest: Partial<PlanDetail> = {}): PlanDetail {
   return { ...planDetail, ...rest, plan: { ...planDetail.plan, ...patch } };
+}
+
+function withOrder(patch: Partial<OrderNode>): PlanDetail {
+  return withPlan(
+    {},
+    {
+      orders: planDetail.orders.map((order) =>
+        order.id === "import" ? { ...order, ...patch } : order,
+      ),
+    },
+  );
 }
 
 function setup(detail: PlanDetail, selected: string | null = null) {
@@ -250,6 +261,81 @@ describe("PlanPanel orders", () => {
 });
 
 describe("PlanPanel retry", () => {
+  test("refused files start checked, and unchecking one leaves it out of the action", async () => {
+    const user = userEvent.setup();
+    const { acts } = setup(
+      withOrder({
+        reason: "failed_checks",
+        refused_writes: ["src/import.rs", "docs/a/very/long/path/that/must/wrap/import.md"],
+      }),
+      "import",
+    );
+    const box = screen.getByRole("region", { name: "Files outside its scope" });
+    expect(box).toHaveTextContent("It wanted to change files outside its scope");
+    const first = screen.getByRole("checkbox", { name: "src/import.rs" });
+    const second = screen.getByRole("checkbox", {
+      name: "docs/a/very/long/path/that/must/wrap/import.md",
+    });
+    expect(first).toBeChecked();
+    expect(second).toBeChecked();
+    await user.click(first);
+    await user.click(screen.getByRole("button", { name: "Allow these and go on" }));
+    expect(acts).toEqual([
+      {
+        do: "retry",
+        order: "import",
+        scope: ["docs/a/very/long/path/that/must/wrap/import.md"],
+        keep: true,
+      },
+    ]);
+  });
+
+  test("unchecking every refused file disables allowing them", async () => {
+    const user = userEvent.setup();
+    setup(withOrder({ refused_writes: ["src/import.rs"] }), "import");
+    const allow = screen.getByRole("button", { name: "Allow these and try again" });
+    expect(allow).toBeEnabled();
+    await user.click(screen.getByRole("checkbox", { name: "src/import.rs" }));
+    expect(allow).toBeDisabled();
+  });
+
+  test("a passed job allows refused files without keep", async () => {
+    const user = userEvent.setup();
+    const { acts } = setup(
+      withOrder({ reason: "conflict", refused_writes: ["src/import.rs", "docs/import.md"] }),
+      "import",
+    );
+    await user.click(screen.getByRole("button", { name: "Allow these and try again" }));
+    expect(acts).toEqual([
+      { do: "retry", order: "import", scope: ["src/import.rs", "docs/import.md"] },
+    ]);
+  });
+
+  test("there is no refused-file box without refused files", () => {
+    setup(planDetail, "import");
+    expect(screen.queryByText("It wanted to change files outside its scope")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Allow these/ })).toBeNull();
+  });
+
+  test("failed jobs offer keep and passed jobs offer merging the same job", async () => {
+    const user = userEvent.setup();
+    for (const reason of ["failed_checks", "gave_up", "error"]) {
+      const { acts, view } = setup(withOrder({ reason }), "import");
+      expect(screen.getByRole("checkbox", { name: "Go on from its last work" })).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "Merge the same job again" })).toBeNull();
+      await user.click(screen.getByRole("checkbox", { name: "Go on from its last work" }));
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(acts).toEqual([{ do: "retry", order: "import", keep: true }]);
+      view.unmount();
+    }
+    for (const reason of ["conflict", "plan_checks", "verifier", "environment"]) {
+      const { view } = setup(withOrder({ reason }), "import");
+      expect(screen.getByRole("checkbox", { name: "Merge the same job again" })).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "Go on from its last work" })).toBeNull();
+      view.unmount();
+    }
+  });
+
   test("sends only the order when nothing was given", async () => {
     const user = userEvent.setup();
     const { acts } = setup(planDetail, "import");
@@ -281,16 +367,20 @@ describe("PlanPanel retry", () => {
     expect(acts).toEqual([{ do: "retry", order: "import", same_job: true }]);
   });
 
-  test("what was typed survives new detail props, and goes when another order is picked", async () => {
+  test("what was typed and checked survives new detail props, and goes when another order is picked", async () => {
     const user = userEvent.setup();
     const acts: PlanAction[] = [];
     const onAct = (a: PlanAction) => {
       acts.push(a);
       return Promise.resolve();
     };
+    const starting = withOrder({
+      reason: "failed_checks",
+      refused_writes: ["src/import.rs", "docs/import.md"],
+    });
     const { rerender } = render(
       <PlanPanel
-        detail={planDetail}
+        detail={starting}
         graph={null}
         selected="import"
         onAct={onAct}
@@ -298,9 +388,14 @@ describe("PlanPanel retry", () => {
       />,
     );
     await user.type(screen.getByLabelText("What to do differently"), "keep it");
+    await user.click(screen.getByRole("checkbox", { name: "Go on from its last work" }));
+    await user.click(screen.getByRole("checkbox", { name: "src/import.rs" }));
     rerender(
       <PlanPanel
-        detail={{ ...planDetail }}
+        detail={withOrder({
+          reason: "failed_checks",
+          refused_writes: ["src/import.rs", "docs/import.md"],
+        })}
         graph={null}
         selected="import"
         onAct={onAct}
@@ -308,6 +403,9 @@ describe("PlanPanel retry", () => {
       />,
     );
     expect(screen.getByLabelText("What to do differently")).toHaveValue("keep it");
+    expect(screen.getByRole("checkbox", { name: "Go on from its last work" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "src/import.rs" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "docs/import.md" })).toBeChecked();
 
     const other = withPlan(
       { status: "running" },
@@ -339,6 +437,8 @@ describe("PlanPanel retry", () => {
       />,
     );
     expect(screen.getByLabelText("What to do differently")).toHaveValue("");
+    expect(screen.getByRole("checkbox", { name: "Merge the same job again" })).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Go on from its last work" })).toBeNull();
   });
 
   test("a failed retry shows the error", async () => {

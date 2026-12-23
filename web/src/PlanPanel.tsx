@@ -15,6 +15,7 @@ const MODES: { value: ApplyMode; label: string }[] = [
 
 const LIVE: PlanStatus[] = ["running", "waiting"];
 const DISCARDABLE: PlanStatus[] = ["done", "waiting", "error", "stopped"];
+const KEEP_REASONS = ["failed_checks", "gave_up", "error"];
 
 function widthLine(detail: PlanDetail): string {
   const w = detail.width;
@@ -170,7 +171,14 @@ function OrderCard({
       {order.detail !== null && <pre className="plan-panel-detail">{order.detail}</pre>}
       {live && (
         <div className="plan-panel-order-moves">
-          {order.status === "held" && <RetryForm order={order} onAct={onAct} />}
+          {order.status === "held" && (
+            <>
+              {order.refused_writes.length > 0 && (
+                <RefusedWrites order={order} onAct={onAct} />
+              )}
+              <RetryForm order={order} onAct={onAct} />
+            </>
+          )}
           {order.status === "waiting" && (
             <div className="plan-panel-asks">
               <span>Its job asks you something</span>
@@ -199,6 +207,61 @@ function OrderCard({
   );
 }
 
+function RefusedWrites({
+  order,
+  onAct,
+}: {
+  order: OrderNode;
+  onAct: (action: PlanAction) => Promise<void>;
+}) {
+  const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set());
+  const canKeep = order.reason !== null && KEEP_REASONS.includes(order.reason);
+  const scope = order.refused_writes.filter((file) => !unchecked.has(file));
+
+  function toggle(file: string, allow: boolean) {
+    setUnchecked((before) => {
+      const next = new Set(before);
+      if (allow) next.delete(file);
+      else next.add(file);
+      return next;
+    });
+  }
+
+  return (
+    <section className="plan-panel-refused" aria-label="Files outside its scope">
+      <h4 className="plan-panel-refused-title">It wanted to change files outside its scope</h4>
+      <ul className="plan-panel-refused-files">
+        {order.refused_writes.map((file) => (
+          <li key={file}>
+            <label className="plan-panel-check plan-panel-refused-file">
+              <input
+                type="checkbox"
+                checked={!unchecked.has(file)}
+                onChange={(e) => toggle(file, e.target.checked)}
+              />
+              <span>{file}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <ActButton
+        label={canKeep ? "Allow these and go on" : "Allow these and try again"}
+        tone="primary"
+        disabled={scope.length === 0}
+        onAct={() => {
+          const action: Extract<PlanAction, { do: "retry" }> = {
+            do: "retry",
+            order: order.id,
+            scope,
+          };
+          if (canKeep) action.keep = true;
+          return onAct(action);
+        }}
+      />
+    </section>
+  );
+}
+
 function RetryForm({
   order,
   onAct,
@@ -209,9 +272,12 @@ function RetryForm({
   const [context, setContext] = useState("");
   const [role, setRole] = useState("");
   const [sameJob, setSameJob] = useState(false);
+  const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const canKeep = order.reason !== null && KEEP_REASONS.includes(order.reason);
+  const canMerge = !canKeep;
   const contextId = `plan-panel-context-${order.id}`;
   const roleId = `plan-panel-role-${order.id}`;
 
@@ -220,7 +286,7 @@ function RetryForm({
     setError(null);
     setBusy(true);
     const action: Extract<PlanAction, { do: "retry" }> = { do: "retry", order: order.id };
-    if (sameJob) {
+    if (canMerge && sameJob) {
       action.same_job = true;
     } else {
       const c = context.trim();
@@ -228,6 +294,7 @@ function RetryForm({
       if (c !== "") action.context = c;
       if (r !== "") action.role = r;
     }
+    if (canKeep && keep) action.keep = true;
     try {
       await onAct(action);
     } catch (err) {
@@ -253,7 +320,7 @@ function RetryForm({
         id={contextId}
         value={context}
         rows={2}
-        disabled={sameJob}
+        disabled={canMerge && sameJob}
         onChange={(e) => setContext(e.target.value)}
       />
       <label className="plan-panel-field" htmlFor={roleId}>
@@ -263,17 +330,29 @@ function RetryForm({
         id={roleId}
         type="text"
         value={role}
-        disabled={sameJob}
+        disabled={canMerge && sameJob}
         onChange={(e) => setRole(e.target.value)}
       />
-      <label className="plan-panel-check">
-        <input
-          type="checkbox"
-          checked={sameJob}
-          onChange={(e) => setSameJob(e.target.checked)}
-        />
-        Merge the same job again
-      </label>
+      {canKeep && (
+        <label className="plan-panel-check">
+          <input
+            type="checkbox"
+            checked={keep}
+            onChange={(e) => setKeep(e.target.checked)}
+          />
+          Go on from its last work
+        </label>
+      )}
+      {canMerge && (
+        <label className="plan-panel-check">
+          <input
+            type="checkbox"
+            checked={sameJob}
+            onChange={(e) => setSameJob(e.target.checked)}
+          />
+          Merge the same job again
+        </label>
+      )}
       <button type="submit" className="btn btn-primary" disabled={busy}>
         {busy ? "Retry…" : "Retry"}
       </button>
