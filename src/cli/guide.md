@@ -231,8 +231,9 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   each model has used in all, asks included, local and cloud apart.
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
   `ork status JOB --json` instead.
-- `ork serve [--port N]`: the war room, a web page on this repo's jobs and plans for people (not
-  for you): on 127.0.0.1 only, printing a link with a fresh token.
+- `ork serve [--port N]`: the war room, the same as a web page, for people too. Tell yours about it when
+  they want to watch a plan or act on it from a phone. Its link is a key: never put it in a file or a
+  message to anyone else.
 
 ## Plans
 
