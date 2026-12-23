@@ -447,7 +447,7 @@ async fn ask_without_a_path_leaves_out_what_does_not_fit_in_lines() {
     );
     assert!(
         out.stdout
-            .contains("src/a.rs:3-3 · three\n(left out: --lines 2 shows more)\n"),
+            .contains("src/a.rs:3-3 · three\n(left out: over --lines 2)\n"),
         "{}",
         out.stdout
     );
@@ -471,7 +471,12 @@ async fn ask_without_a_path_with_json_has_places_with_text() {
 
     assert_eq!(out.code, exit::OK, "{}", out.stderr);
     let events = json_lines(&out.stdout);
-    let data = &events.last().unwrap()["data"];
+    let result = events.last().unwrap();
+    assert!(
+        result["report"].is_null(),
+        "the lines are sent once: {result:#}"
+    );
+    let data = &result["data"];
     assert_eq!(data["answer"], "one is on line 1.");
     assert_eq!(
         data["places"],
@@ -518,18 +523,18 @@ fn within_keeps_what_fits_and_skips_what_does_not() {
         from,
         to,
         why: String::new(),
-        text: format!("{from}-{to}"),
+        text: "x\n".repeat(to - from + 1),
     };
     let places = [place(1, 2), place(3, 5), place(6, 6)];
     assert_eq!(
         within(&places, 3),
-        vec![Some("1-2"), None, Some("6-6")],
+        vec![Some("x\nx\n"), None, Some("x\n")],
         "a later, shorter one still fits"
     );
     assert_eq!(within(&places, 0), vec![None, None, None]);
     assert_eq!(
         within(&places, 6),
-        vec![Some("1-2"), Some("3-5"), Some("6-6")]
+        vec![Some("x\nx\n"), Some("x\nx\nx\n"), Some("x\n")]
     );
 }
 

@@ -23,6 +23,11 @@ pub trait AnswerForm {
     fn again(&self, problems: &[String], tries: u32) -> String;
     /// Why the job gave up, when its last try still had problems.
     fn gave_up(&self, tries: u32) -> String;
+    /// The last try still has `problems`: whether what's right in it is worth having without the
+    /// rest. No, unless the form says so (half a plan is no plan; eleven of twelve places are).
+    fn settle(&mut self, _problems: &[String]) -> bool {
+        false
+    }
 }
 
 /// The `on_finish` of a job whose answer is in a set form: a `finish` is accepted when the form
@@ -57,7 +62,13 @@ impl<F: AnswerForm + Send> FinishHandler for FormJudge<F> {
         let (_, given) = split(&call.summary);
         let problems = self.form.problems(given.as_deref());
         self.problems = problems.clone();
-        if problems.is_empty() || self.tries >= MAX_TRIES {
+        if problems.is_empty() {
+            return FinishVerdict::Accept;
+        }
+        if self.tries >= MAX_TRIES {
+            if self.form.settle(&problems) {
+                self.problems.clear();
+            }
             return FinishVerdict::Accept;
         }
         FinishVerdict::Reject(self.form.again(&problems, self.tries))

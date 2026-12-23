@@ -134,6 +134,29 @@ async fn the_snapshot_has_your_uncommitted_work_but_not_ignored_files() {
     assert!(leftovers.is_empty(), "the temporary index is removed");
 }
 
+/// Two that write the same new object at once fail on Windows: they take turns.
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshots_made_at_once_all_work() {
+    let (ws, _server) = workspace(Script::new()).await;
+    for i in 0..20 {
+        ws.write(
+            &format!("src/new_{i}.rs"),
+            &format!("pub fn new_{i}() {{}}\n"),
+        );
+    }
+
+    let made = (0..8).map(|_| {
+        let root = ws.repo.clone();
+        tokio::spawn(async move { new_git().snapshot(&root).await })
+    });
+    for snapshot in futures::future::join_all(made).await {
+        let commit = snapshot.unwrap().unwrap().expect("uncommitted files");
+        let files = git(&ws.repo, &["ls-tree", "-r", "--name-only", &commit]);
+        assert!(files.contains("src/new_19.rs"), "{files}");
+        assert!(!files.contains(".ork/"), "{files}");
+    }
+}
+
 #[tokio::test]
 async fn a_clean_tree_needs_no_snapshot() {
     let repo = TempRepo::with_files(&[("a.txt", "a\n")]);

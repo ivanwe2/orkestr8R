@@ -36,8 +36,8 @@ one ```json block in this form:
 - `path`: relative to the repository's root. `from` and `to`: the first and last line to read, the
   numbers read_file shows.
 - `why`: one short line: what's there and why it matters.
-- Places in the order someone should read them: the few that matter, not every mention, each as
-  short as it can be while it still makes sense alone.
+- Places in the order someone should read them: the few that matter (at most 12), not every mention,
+  each as short as it can be while it still makes sense alone (its first 80 lines are shown).
 - Say in `answer` what you couldn't find.
 "#;
 

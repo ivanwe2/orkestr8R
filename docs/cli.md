@@ -619,10 +619,10 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 
 **Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
 that looks for the answer and hands in places: a file, first and last line, and why. ork checks
-each one: the file is there and isn't a secret one, the lines exist, at most 12 places of at most
-80 lines. What's wrong goes back to the model, and it hands in again. ork then prints the lines
-itself from the disk, numbered, up to `--lines N` (400) in all, so a model can point to the wrong
-place but can't misquote. With `--path` it stays a one-shot answer about those files. `--json`
+each one: the file is there and isn't a secret one, the lines exist, at most 12 places. What's wrong
+goes back to the model, and it hands in again; after three tries ork keeps the places that are
+right. It then prints the lines itself from the disk, numbered, at most 80 of one place and
+`--lines N` (400) in all, so a model can point to the wrong place but can't misquote. With `--path` it stays a one-shot answer about those files. `--json`
 without paths has `data.answer` and `data.places[]` (`path`, `from`, `to`, `why`, `text`: the
 exact lines, numbered, or `null` when a place doesn't fit in `--lines`), plus `job`, `model`,
 `role`, `tokens_in`, `tokens_out`, `cost` and `seconds`.

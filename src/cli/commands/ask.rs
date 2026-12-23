@@ -202,7 +202,7 @@ async fn find(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResult> 
             ));
             match text {
                 Some(text) => ctx.say(text.trim_end()),
-                None => ctx.say(&format!("(left out: --lines {} shows more)", args.lines)),
+                None => ctx.say(&format!("(left out: over --lines {})", args.lines)),
             }
         }
         json!({
@@ -224,6 +224,8 @@ async fn find(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResult> 
         })
     };
     result.data = Some(data);
+    // The report has the same lines again: whoever asked pays for each of them.
+    result.report = None;
     Ok(result)
 }
 

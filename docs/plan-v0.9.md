@@ -76,7 +76,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T01 The bugs the trial reviews found (#222), and Apply on Windows (#216)
 - [ ] T02 A first look at another project
 - [x] T03 A plan that's quick to write, and to read
-- [ ] T04 `ork ask` finds the code by itself · explain
+- [x] T04 `ork ask` finds the code by itself · explain
 - [ ] T05 `ork review`: a second model reads the change before you do · explain
 - [ ] T06 A draft from your decisions, checked by a second model
 - [ ] T07 See what's going on: a running job, the next change, everything open
@@ -214,8 +214,9 @@ the shared text once.
 
 - **`ork ask "QUESTION"` with no `--path`** starts a read-only job. Its `finish` hands in `{ answer, places:
   [{ path, from, to, why }] }`: the answer in a few sentences, and where to look, in reading order.
-- **ork checks the places:** the file exists and isn't a secret one, the lines are there, at most 12 places of
-  at most 80 lines. What's wrong goes back to the model, as a draft's problems do.
+- **ork checks the places:** the file exists and isn't a secret one, the lines are there, at most 12 places.
+  What's wrong goes back to the model, as a draft's problems do; after three tries the right ones are kept. A
+  place longer than 80 lines is cut, not refused: it points to the right code all the same.
 - **ork prints the lines itself**, numbered, from what the job read (your uncommitted work included), up to
   `--lines N` (400) in all; past that, only `path:from-to` and why.
 - With `--path` it stays what it is: one request about those files.
@@ -320,6 +321,11 @@ open says so; an old worktree is named with its `ork discard`.
 - **A job that runs into a limit runs its checks once**, if it changed files: turns, minutes, tokens, cost, or
   repeating itself. It stays `gave_up`; the report has the checks and `checks_pass`. An order that can write
   is told at 80% of its turns to finish too, as a read-only one is.
+- **A job that goes round in circles is told, then stopped.** Counted since it last changed a file: calls it has
+  made before with the very same arguments. In 174 old jobs, none that passed got past 2; all 9 that got to 3
+  gave up, two of them after 80 turns without writing a line. So: at 4, it's told that it's going round, and to
+  write its change or to call finish with what blocks it in `open_questions`; at 8, it ends `gave_up`,
+  `circling`, with the file it kept reading. (Now only the same call twice in a row is noticed.)
 - **`ork status JOB` on a job that didn't pass** says what's wrong without its logs: the failing check's lines
   that matter, what it did last, its worktree, and the moves.
 - **`ork plan retry PLAN ORDER --fixed`:** you finished it in its worktree. ork commits what's there (secret
@@ -329,7 +335,8 @@ open says so; an old worktree is named with its `ork discard`.
 - `ork plan status` offers it for a held order whose job didn't pass, with the worktree's path. MCP:
   `ork_plan_act` with `fixed`.
 
-**Tests:** checks after each limit, and none when nothing changed; uncommitted work lands and isn't lost when
+**Tests:** the circling guard: told at 4, stopped at 8, counted again from zero after a change to a file; checks
+after each limit, and none when nothing changed; uncommitted work lands and isn't lost when
 a check fails; a file outside the scope is named; a new worktree file that's a secret is refused; `--fixed`
 doesn't go with `--same-job`, `--keep`, `--role` or `--context`.
 

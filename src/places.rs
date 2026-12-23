@@ -12,7 +12,8 @@ use crate::tools::PathGuard;
 
 /// At most this many places in one answer.
 pub const MAX_PLACES: usize = 12;
-/// At most this many lines in one place.
+/// The most lines of one place that are kept and shown: a longer one (a big enum, say) points to the
+/// right code all the same, so it's cut and not sent back.
 pub const MAX_LINES: usize = 80;
 
 const NO_ANSWER: &str =
@@ -130,25 +131,21 @@ impl Finder<'_> {
                 bad(format!("the file has {lines} lines"));
                 ok = false;
             }
-            if ok && place.to - place.from + 1 > MAX_LINES {
-                bad(format!(
-                    "{} lines, at most {MAX_LINES} in one place",
-                    place.to - place.from + 1
-                ));
-                ok = false;
-            }
             if ok {
                 // The lines come from the file just read, not from the model: a made-up `text`
                 // in its answer is overwritten here.
                 let content = String::from_utf8_lossy(&bytes);
+                let count = place.to - place.from + 1;
                 let slice: String = content
                     .lines()
                     .skip(place.from - 1)
-                    .take(place.to - place.from + 1)
+                    .take(count.min(MAX_LINES))
                     .collect::<Vec<_>>()
                     .join("\n");
-                let (text, _) =
-                    crate::text::numbered(&slice, place.from, place.to - place.from + 1);
+                let (mut text, _) = crate::text::numbered(&slice, place.from, MAX_LINES);
+                if count > MAX_LINES {
+                    text.push_str(&format!("… {} more lines\n", count - MAX_LINES));
+                }
                 self.places.push(Place {
                     path: self.guard.display(&full),
                     text,
@@ -161,13 +158,13 @@ impl Finder<'_> {
 }
 
 /// Each place's text, in order, while it fits in what's left of `max_lines` (a place counts
-/// `to - from + 1`). One that doesn't fit is `None`; a later, shorter one may still fit.
+/// the lines it shows). One that doesn't fit is `None`; a later, shorter one may still fit.
 pub fn within(places: &[Place], max_lines: usize) -> Vec<Option<&str>> {
     let mut left = max_lines;
     places
         .iter()
         .map(|place| {
-            let count = place.to.saturating_sub(place.from).saturating_add(1);
+            let count = place.text.lines().count();
             if count <= left {
                 left -= count;
                 Some(place.text.as_str())
@@ -198,5 +195,15 @@ impl AnswerForm for Finder<'_> {
 
     fn gave_up(&self, tries: u32) -> String {
         format!("no valid places in {tries} tries")
+    }
+
+    fn settle(&mut self, problems: &[String]) -> bool {
+        if self.places.is_empty() || self.answer.is_empty() {
+            return false;
+        }
+        self.places.truncate(MAX_PLACES);
+        self.answer
+            .push_str(&format!("\n(left out: {})", problems.join("; ")));
+        true
     }
 }

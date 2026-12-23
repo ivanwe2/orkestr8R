@@ -307,6 +307,57 @@ async fn three_bad_tries_give_up() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn after_three_tries_the_places_that_are_right_are_kept() {
+    let half = hands_in(&json!({
+        "answer": "Here.",
+        "places": [
+            { "path": "src/a.rs", "from": 1, "to": 1, "why": "one" },
+            { "path": "src/gone.rs", "from": 1, "to": 1, "why": "x" },
+        ],
+    }));
+    let (ws, server) = placing(half.clone().then(half.clone()).then(half)).await;
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(server.requests().len(), 3);
+    let report = &result["report"];
+    let places = report["places"].as_array().unwrap();
+    assert_eq!(places.len(), 1, "{report:#}");
+    assert_eq!(places[0]["path"], "src/a.rs");
+    let summary = report["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("Here.\n(left out: places[1] src/gone.rs"),
+        "{summary}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_place_is_cut_not_sent_back() {
+    let answer = json!({
+        "answer": "The whole file.",
+        "places": [{ "path": "src/long.rs", "from": 11, "to": 110, "why": "all of it" }],
+    });
+    let (ws, server) = placing(hands_in(&answer)).await;
+    let long: String = (1..=120).map(|n| format!("line {n}\n")).collect();
+    ws.write("src/long.rs", &long);
+    ws.commit("a long file");
+
+    let (code, result) = places_order(&ws, &places_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(server.requests().len(), 1);
+    let place = &result["report"]["places"][0];
+    assert_eq!((&place["from"], &place["to"]), (&json!(11), &json!(110)));
+    let text = place["text"].as_str().unwrap();
+    assert!(text.starts_with("   11 │ line 11\n"), "{text}");
+    assert!(
+        text.ends_with("   90 │ line 90\n… 20 more lines\n"),
+        "{text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_order_with_an_answer_that_can_write_is_refused() {
     let (ws, server) = placing(Script::new()).await;
     let order = json!({
