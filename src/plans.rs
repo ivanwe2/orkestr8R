@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
+use crate::events::{EventLine, OrkEvent};
 use crate::jobs::write_atomic;
 use crate::orders::{self, CheckResult, Order, OrderMode};
 use crate::plan_file::{Format, PlanFile};
@@ -530,6 +531,96 @@ pub fn widest(plan: &Plan) -> usize {
                 s.status = OrderStatus::Merged;
             }
         }
+    }
+}
+
+/// One actionable change in a plan's events, for `ork plan wait --change`: what happened, and
+/// which order and job it was about (when the event names them).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanChange {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+}
+
+/// The actionable changes in `text[from..]`, and the byte offset just past the last scanned line.
+/// A cursor past the end, or inside a character, counts as the end. A line that does not parse
+/// (a partial last line, while the scheduler appends) stops the scan, so the cursor never
+/// advances past it.
+pub fn changes_in(text: &str, from: usize) -> (Vec<PlanChange>, usize) {
+    let mut start = from.min(text.len());
+    if !text.is_char_boundary(start) {
+        start = text.len();
+    }
+    let mut changes = Vec::new();
+    let mut offset = start;
+    let mut rest = &text[start..];
+    while let Some(newline) = rest.find('\n') {
+        let line = &rest[..newline];
+        let Some(parsed) = EventLine::parse(line) else {
+            break;
+        };
+        offset = start + newline + 1;
+        if let Some(change) = change_of(&parsed.event) {
+            changes.push(change);
+        }
+        start = offset;
+        rest = &text[start..];
+    }
+    (changes, offset)
+}
+
+/// The first actionable change in `text[from..]`, and the byte offset just past its line.
+/// `None` when there is none (a cursor past the end, or inside a character, counts as the end).
+/// A line that does not parse stops the scan, as in [`changes_in`].
+pub fn first_change(text: &str, from: usize) -> Option<(PlanChange, usize)> {
+    let mut start = from.min(text.len());
+    if !text.is_char_boundary(start) {
+        return None;
+    }
+    let mut rest = &text[start..];
+    while let Some(newline) = rest.find('\n') {
+        let parsed = EventLine::parse(&rest[..newline])?;
+        let offset = start + newline + 1;
+        if let Some(change) = change_of(&parsed.event) {
+            return Some((change, offset));
+        }
+        start = offset;
+        rest = &text[start..];
+    }
+    None
+}
+
+/// The change an event is, or `None` for events that need no action.
+fn change_of(event: &OrkEvent) -> Option<PlanChange> {
+    match event {
+        OrkEvent::Merge { order, job, ok, .. } if *ok => Some(PlanChange {
+            kind: "merged".to_string(),
+            order: Some(order.clone()),
+            job: Some(job.clone()),
+        }),
+        OrkEvent::Order {
+            order, status, job, ..
+        } if status == "held" => Some(PlanChange {
+            kind: "held".to_string(),
+            order: Some(order.clone()),
+            job: job.clone(),
+        }),
+        OrkEvent::Order {
+            order, status, job, ..
+        } if status == "waiting" => Some(PlanChange {
+            kind: "asks".to_string(),
+            order: Some(order.clone()),
+            job: job.clone(),
+        }),
+        OrkEvent::Review { review_job, .. } => Some(PlanChange {
+            kind: "review".to_string(),
+            order: None,
+            job: Some(review_job.clone()),
+        }),
+        _ => None,
     }
 }
 

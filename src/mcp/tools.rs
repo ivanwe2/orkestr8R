@@ -16,6 +16,7 @@
 //! dies, the CLI (or a new server) still finds it.
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Context;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -44,11 +45,13 @@ use crate::tools::PathGuard;
 /// Codex gives a tool call 60 s by default: a wait returns well before that.
 const MAX_WAIT_S: u64 = 50;
 const DEFAULT_WAIT_S: u64 = 45;
+/// Claude Code gives a tool call 10 min by default: a wait may use most of it.
+const CLAUDE_MAX_WAIT_S: u64 = 600;
 const DEFAULT_DIFF_LINES: usize = 300;
 /// How often a client should poll a task: a job takes minutes.
 const TASK_POLL_MS: u64 = 5_000;
 
-const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Several orders that land together, or one that needs another: ork_plan (ork_plan_draft has a model write it). Run `ork guide` for when to delegate and how to write an order.";
+const INSTRUCTIONS: &str = "orkestr8R runs coding orders on a local or cheaper model, each in its own git worktree, and checks the work with real commands. ork_delegate an order, ork_wait for it (again while data.timed_out), read the report, then ork_apply or ork_discard. Several orders that land together, or one that needs another: ork_plan (ork_plan_draft has a model write it), then ork_wait with until: \"change\" on the plan id, passing data.cursor back as since. ork_result with no job lists what is open. Run `ork guide` for when to delegate and how to write an order.";
 
 /// The server: where it was started (the agent's project) and how to start a command there.
 #[derive(Clone)]
@@ -59,6 +62,8 @@ pub struct OrkServer {
     tool_router: ToolRouter<Self>,
     /// The tasks this server made (MCP Tasks); they live as long as it does.
     tasks: TaskManager,
+    /// The client name from the initialize handshake, once it arrives.
+    client_name: Arc<OnceLock<String>>,
 }
 
 impl OrkServer {
@@ -69,7 +74,13 @@ impl OrkServer {
             cancel,
             tool_router: Self::tool_router(),
             tasks: TaskManager::new(),
+            client_name: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// The longest wait this client allows: Claude Code's cap, else the 50 s one.
+    fn wait_cap(&self) -> u64 {
+        wait_cap(self.client_name.get().map(String::as_str))
     }
 
     /// A context like the CLI's with `--json`, whose output goes into memory and is dropped: the
@@ -217,21 +228,35 @@ pub struct PlanActArgs {
     pub new_order: Option<Value>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Until {
+    End,
+    Change,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitArgs {
     /// The job ids, or one plan id (p-…)
     pub jobs: Vec<String>,
-    /// Return after this many seconds with the jobs as they are (default 45, at most 50)
+    /// Return after this many seconds with the jobs as they are (default 45, at most 50, or 600
+    /// for Claude Code)
     pub timeout_s: Option<u64>,
     /// Return as soon as one of the jobs has ended
     #[serde(default)]
     pub any: bool,
+    /// end (default): until the jobs end. change (one plan id only): until the first change in
+    /// the plan's events, or the plan ends; the result has data.change and data.cursor
+    #[serde(default)]
+    pub until: Option<Until>,
+    /// With until "change": the data.cursor from a previous wait; only changes after it count
+    pub since: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ResultArgs {
-    /// The job id, or a plan id (p-…)
-    pub job: String,
+    /// The job id, or a plan id (p-…). Leave it out for everything open: data.open
+    pub job: Option<String>,
     /// Add the job's diff
     #[serde(default)]
     pub include_diff: bool,
@@ -319,11 +344,17 @@ impl OrkServer {
         tool_result(self.delegate(args).await)
     }
 
-    /// Wait for jobs to end, at most timeout_s (45 by default, 50 at most); while they're still
-    /// going the result has data.timed_out: call it again.
+    /// Wait for jobs to end, at most timeout_s (45 by default, 50 at most, 600 for Claude Code);
+    /// while they're still going the result has data.timed_out: call it again. On one plan id,
+    /// until "change" returns at the first change in its events (or the plan ends), with
+    /// data.change and data.cursor: pass the cursor back as since.
     #[tool]
     async fn ork_wait(&self, Parameters(args): Parameters<WaitArgs>) -> CallToolResult {
-        let timeout = Some(args.timeout_s.unwrap_or(DEFAULT_WAIT_S).min(MAX_WAIT_S));
+        let timeout = Some(
+            args.timeout_s
+                .unwrap_or(DEFAULT_WAIT_S)
+                .min(self.wait_cap()),
+        );
         if args.jobs.iter().any(|id| is_plan_id(id)) {
             let ctx = self.context(None);
             let result = settle(&ctx, async {
@@ -335,12 +366,20 @@ impl OrkServer {
                     plan::WaitArgs {
                         plan: id.clone(),
                         timeout,
+                        change: args.until == Some(Until::Change),
+                        since: args.since,
                     },
                 )
                 .await
             })
             .await;
             return tool_result(result);
+        }
+        if args.until == Some(Until::Change) {
+            let ctx = self.context(None);
+            return tool_result(
+                settle(&ctx, async { anyhow::bail!("change waits are for plans") }).await,
+            );
         }
         let wait_args = follow::WaitArgs {
             jobs: args.jobs,
@@ -351,31 +390,30 @@ impl OrkServer {
         tool_result(settle(&ctx, follow::wait(&ctx, wait_args)).await)
     }
 
-    /// A job's state and report, and its diff with include_diff.
+    /// A job's state and report, and its diff with include_diff. With no job: everything open
+    /// (data.open), as `ork status` with no job.
     #[tool]
     async fn ork_result(&self, Parameters(args): Parameters<ResultArgs>) -> CallToolResult {
         let ctx = self.context(None);
-        if is_plan_id(&args.job) {
-            let status = plan::status(&ctx, plan::PlanIdArg { plan: args.job });
+        let Some(job) = args.job else {
+            return tool_result(
+                settle(&ctx, jobs::status(&ctx, jobs::StatusArgs { job: None })).await,
+            );
+        };
+        if is_plan_id(&job) {
+            let status = plan::status(&ctx, plan::PlanIdArg { plan: job });
             return tool_result(settle(&ctx, status).await);
         }
         let result = settle(&ctx, async {
             let mut result = jobs::status(
                 &ctx,
-                jobs::JobArg {
-                    job: args.job.clone(),
+                jobs::StatusArgs {
+                    job: Some(job.clone()),
                 },
             )
             .await?;
             if args.include_diff {
-                let diff = jobs::diff(
-                    &ctx,
-                    jobs::DiffArgs {
-                        job: args.job,
-                        stat: false,
-                    },
-                )
-                .await?;
+                let diff = jobs::diff(&ctx, jobs::DiffArgs { job, stat: false }).await?;
                 let text = diff
                     .data
                     .as_ref()
@@ -714,6 +752,7 @@ impl OrkServer {
                 let wait = plan::WaitArgs {
                     plan: id.clone(),
                     timeout: None,
+                    ..Default::default()
                 };
                 tokio::select! {
                     _ = task.cancelled() => {
@@ -819,6 +858,15 @@ fn is_plan_id(id: &str) -> bool {
     crate::plans::is_plan_id(id)
 }
 
+/// The longest wait this client allows: Claude Code's 600 s, else the 50 s one.
+fn wait_cap(client: Option<&str>) -> u64 {
+    if client == Some("claude-code") {
+        CLAUDE_MAX_WAIT_S
+    } else {
+        MAX_WAIT_S
+    }
+}
+
 /// The jobs `ork run` started: one (`job`), or a comparison's (`data.jobs[].id`).
 fn started_jobs(result: &CommandResult) -> Vec<String> {
     match &result.job {
@@ -871,6 +919,14 @@ impl ServerHandler for OrkServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // The initialize handshake's client name, for `ork_wait`'s cap.
+        if let Some(name) = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.to_string())
+        {
+            let _ = self.client_name.set(name);
+        }
         let tasks = context
             .client_capabilities()
             .is_some_and(|caps| caps.supports_tasks());

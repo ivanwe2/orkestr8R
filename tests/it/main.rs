@@ -31,6 +31,7 @@ mod orders;
 mod output;
 mod plan_file;
 mod plans;
+mod progress;
 mod queue;
 mod review;
 mod routing;

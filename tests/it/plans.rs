@@ -1,9 +1,10 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
+use orkestr8r::cli::commands::plan::{context_first_lines, next_command};
 use orkestr8r::plans::{
-    PlanStore, Request, detail_excerpt, in_order, is_plan_id, scopes_may_overlap,
-    width as plan_width,
+    PlanChange, PlanState, PlanStore, Request, changes_in, detail_excerpt, in_order, is_plan_id,
+    scopes_may_overlap, width as plan_width,
 };
 use serde_json::{Value, json};
 
@@ -305,6 +306,83 @@ fn width_is_the_wall_time_the_work_and_the_share_with_three_or_more() {
     // Nothing ran, or in no time at all: no division by zero.
     assert_eq!(plan_width(&[]).average, 0.0);
     assert_eq!(plan_width(&[(start, start)]).share_3, 0.0);
+}
+
+#[test]
+fn changes_in_reports_merged_held_and_review_and_skips_the_rest() {
+    let text = concat!(
+        r#"{"event":"plan","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","orders":["a","b"],"branch":"ork/p-abcd","base":"head"}"#,
+        "\n",
+        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"running","job":"j1"}"#,
+        "\n",
+        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","job":"j1","commit":"abc123","checks":[],"ok":true}"#,
+        "\n",
+        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","status":"held","job":"j2","reason":"failed_checks"}"#,
+        "\n",
+        r#"{"event":"review","ts":"2026-01-01T00:00:00.000Z","job":"j1","review_job":"r1","findings":0,"no_answer":false}"#,
+        "\n",
+        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","job":"j2","checks":[],"ok":false}"#,
+        "\n",
+    );
+    let (changes, offset) = changes_in(text, 0);
+    assert_eq!(
+        changes,
+        vec![
+            PlanChange {
+                kind: "merged".to_string(),
+                order: Some("a".to_string()),
+                job: Some("j1".to_string()),
+            },
+            PlanChange {
+                kind: "held".to_string(),
+                order: Some("b".to_string()),
+                job: Some("j2".to_string()),
+            },
+            PlanChange {
+                kind: "review".to_string(),
+                order: None,
+                job: Some("r1".to_string()),
+            },
+        ]
+    );
+    assert_eq!(offset, text.len());
+    // From the end, nothing again.
+    let (again, offset) = changes_in(text, offset);
+    assert!(again.is_empty());
+    assert_eq!(offset, text.len());
+    // From mid-file, earlier events are skipped.
+    let mid = text
+        .find(r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","status":"held""#)
+        .unwrap();
+    let (from_mid, _) = changes_in(text, mid);
+    assert_eq!(
+        from_mid.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(),
+        ["held", "review"]
+    );
+    // A cursor past the end counts as the end.
+    let (past, offset) = changes_in(text, text.len() + 10);
+    assert!(past.is_empty());
+    assert_eq!(offset, text.len());
+}
+
+#[test]
+fn changes_in_reports_asks_and_stops_at_a_partial_line() {
+    let text = concat!(
+        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"waiting","job":"j1"}"#,
+        "\n",
+        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","job":"j1","ok":tr"#,
+    );
+    let (changes, offset) = changes_in(text, 0);
+    assert_eq!(
+        changes,
+        vec![PlanChange {
+            kind: "asks".to_string(),
+            order: Some("a".to_string()),
+            job: Some("j1".to_string()),
+        }]
+    );
+    // The partial line is not scanned past.
+    assert_eq!(offset, text.find('\n').unwrap() + 1);
 }
 
 // --- ork plan run (T03) --------------------------------------------------------------------------
@@ -2548,6 +2626,152 @@ write_scope = ["src/a.rs"]
     assert!(plan.get("defaults").is_none(), "{plan:#}");
 }
 
+/// A plan state from JSON, for `next_command`: id `p-test`, one order per entry.
+fn next_state(status: &str, orders: Value) -> PlanState {
+    serde_json::from_value(json!({
+        "id": "p-test",
+        "status": status,
+        "branch": "ork/p-test",
+        "base": "head",
+        "base_sha": "abc123",
+        "orders": orders,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
+}
+
+#[test]
+fn next_command_points_at_the_one_move() {
+    let running = next_state("running", json!([{ "id": "a", "status": "running" }]));
+    assert_eq!(
+        next_command(&running, false),
+        "ork plan wait p-test --change"
+    );
+
+    let held = next_state(
+        "waiting",
+        json!([
+            { "id": "a", "status": "merged" },
+            { "id": "b", "status": "held" },
+        ]),
+    );
+    assert_eq!(next_command(&held, false), "ork plan retry p-test b");
+
+    let done = next_state("done", json!([{ "id": "a", "status": "merged" }]));
+    assert_eq!(next_command(&done, false), "ork plan apply p-test");
+
+    // A stale plan's process is gone, whatever its status says.
+    assert_eq!(next_command(&running, true), "ork plan run --resume p-test");
+
+    let applied = next_state("applied", json!([{ "id": "a", "status": "merged" }]));
+    assert_eq!(next_command(&applied, false), "nothing to do");
+}
+
+#[test]
+fn context_first_lines_keeps_five_and_truncates() {
+    let context = format!(
+        "\nfirst\n\nsecond\n{}\nfourth\nfifth\nsixth\n",
+        "x".repeat(200)
+    );
+    let lines = context_first_lines(&context);
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[0], "first");
+    assert_eq!(lines[1], "second");
+    assert_eq!(lines[2].chars().count(), 120);
+    assert_eq!(lines[3], "fourth");
+    assert_eq!(lines[4], "fifth");
+}
+
+/// A plan with one running order, and its job, written by hand: no run behind either.
+fn hand_written_running_plan(ws: &Workspace) {
+    let now = chrono::Utc::now().to_rfc3339();
+    ws.write(
+        ".ork/plans/p-abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "p-abcd",
+            "status": "running",
+            "branch": "ork/p-abcd",
+            "base": "head",
+            "base_sha": "a".repeat(64),
+            "orders": [{
+                "id": "one",
+                "status": "running",
+                "job": "abcd",
+                "jobs": ["abcd"],
+            }],
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/plans/p-abcd/plan.json",
+        &serde_json::to_string_pretty(&json!({
+            "orders": [{
+                "id": "one",
+                "goal": "Do the thing",
+                "write_scope": ["src/**"],
+                "checks": ["git grep -q x"],
+            }],
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "abcd",
+            "status": "running",
+            "goal": "Do the thing",
+            "base_sha": "a".repeat(64),
+            "branch": "ork/abcd",
+            "worktree": ".ork/worktrees/abcd",
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/order.json",
+        &serde_json::to_string_pretty(&json!({
+            "goal": "Do the thing",
+            "max_turns": 60,
+            "max_minutes": 40,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/events.jsonl",
+        concat!(
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":1,"model":"m","server":"s","tokens_in":1000,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":2,"model":"m","server":"s","tokens_in":3100,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"tool","ts":"2026-01-01T00:00:00.000Z","turn":2,"name":"write_file","args":{"path":"src/a.rs"},"ok":true,"ms":5}"#,
+            "\n",
+        ),
+    );
+}
+
+#[tokio::test]
+async fn plan_status_shows_a_running_orders_progress_under_it() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    let order = lines
+        .iter()
+        .position(|line| line.contains("one") && line.contains("running"))
+        .unwrap_or_else(|| panic!("no running order line: {}", out.stdout));
+    assert!(
+        lines[order + 1].contains("turn 2 of 60"),
+        "progress not under the order: {}",
+        out.stdout
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn show_of_an_id_prints_the_plan_it_ran() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
@@ -2582,4 +2806,56 @@ async fn show_of_an_id_prints_the_plan_it_ran() {
     assert_eq!(plan["orders"][0]["context"], "Shared text.");
     assert_eq!(plan["orders"][0]["role"], "grunt");
     assert!(plan.get("defaults").is_none(), "{plan:#}");
+}
+
+#[tokio::test]
+async fn plan_wait_change_reports_a_merge_once_from_a_cursor() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    ws.write(
+        ".ork/plans/p-abcd/events.jsonl",
+        concat!(
+            r#"{"event":"plan","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","orders":["one"],"branch":"ork/p-abcd","base":"head"}"#,
+            "\n",
+            r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"one","job":"abcd","commit":"abc123","checks":[],"ok":true}"#,
+            "\n",
+        ),
+    );
+    let (code, result, stderr) = ork(
+        &ws,
+        &[
+            "plan",
+            "wait",
+            "p-abcd",
+            "--change",
+            "--since",
+            "0",
+            "--timeout",
+            "5",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["change"]["kind"], "merged", "{result:#}");
+    assert_eq!(result["data"]["change"]["order"], "one", "{result:#}");
+    let cursor = result["data"]["cursor"].as_u64().expect("a cursor");
+    // The cursor is just past the merge line, so the next wait sees nothing new.
+    let (code, result, stderr) = ork(
+        &ws,
+        &[
+            "plan",
+            "wait",
+            "p-abcd",
+            "--change",
+            "--since",
+            &cursor.to_string(),
+            "--timeout",
+            "1",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["timed_out"], true, "{result:#}");
+    assert!(result["data"].get("change").is_none(), "{result:#}");
+    assert_eq!(result["data"]["cursor"], cursor, "{result:#}");
 }

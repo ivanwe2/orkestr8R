@@ -335,6 +335,12 @@ every job starts on that build cache instead of building cold. It does nothing o
 job waits or ends: `https`, or `http` to a private or local address. A job of a plan sends none of its
 own. `ork doctor --notify` sends one test message.
 
+## Starting fresh
+
+A fresh session is worth it when the work has gone on for a day or more, because every step re-reads
+the chief's whole context. Start the new session with `ork status`, then `ork plan status ID` for the
+plan's notes, shared context and next command.
+
 ## Setup and the rest
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and

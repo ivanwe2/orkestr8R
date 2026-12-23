@@ -28,6 +28,7 @@ pub mod places;
 pub mod plan_file;
 pub mod plans;
 pub mod process;
+pub mod progress;
 pub mod queue;
 pub mod recover;
 pub mod review;

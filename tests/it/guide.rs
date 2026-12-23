@@ -115,6 +115,18 @@ fn the_skill_and_rules_mention_drafting() {
     );
 }
 
+#[test]
+fn the_guide_has_a_starting_fresh_section() {
+    assert!(
+        GUIDE.contains("Starting fresh"),
+        "no Starting fresh section"
+    );
+    assert!(
+        GUIDE.contains("ork status"),
+        "the section doesn't start with ork status"
+    );
+}
+
 #[tokio::test]
 async fn ork_guide_prints_the_guide() {
     let out = run_cli(&["guide"], &std::env::temp_dir(), Env::default()).await;

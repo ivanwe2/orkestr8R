@@ -56,7 +56,7 @@ pub enum Commands {
     /// The scoreboard: finished jobs per model (or role) and kind
     Stats(commands::stats::StatsArgs),
     /// One job: status, the last event while running, the report when done
-    Status(commands::jobs::JobArg),
+    Status(commands::jobs::StatusArgs),
     /// Follow a job's events live until it ends
     Watch(commands::jobs::JobArg),
     /// Block until the job(s) end; the same result as ork run

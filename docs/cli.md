@@ -58,7 +58,7 @@ ork stats [--by model|role] [--kind KIND] [--all]
                                            and what delegating saved the chief (an estimate: the applied jobs' tokens against
                                            its orders and reports, in dollars with the chief's prices). JSON: `data.rows` (the
                                            scoreboard), `data.tokens` (`rows`, `total`, `places`), `data.saved`
-ork status JOB                             one job: status, the last event while running, the report when done
+ork status [JOB]                           one job: status, the last event while running, the report when done; with no job, everything open (data.open)
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
 ork diff JOB [--stat]                      the job's changes
@@ -646,6 +646,13 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
 
+`ork plan wait ID --change [--since CURSOR]` returns at the first actionable change in the plan's
+events (an order merged, held, or asking, or a review in) or when the plan ends. The result has
+`data.change` (`kind`, and the `order` and `job` when the event names them) and `data.cursor`: a
+decimal byte offset into `.ork/plans/<id>/events.jsonl`, just past the triggering line, or the
+current end of the file on timeout. Pass it back as `--since` on the next wait, so nothing between
+waits is missed. With no `--since`, the wait starts from the beginning of the file.
+
 **Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
 that looks for the answer and hands in places: a file, first and last line, and why. ork checks
 each one: the file is there and isn't a secret one, the lines exist, at most 12 places. What's wrong
@@ -1067,8 +1074,8 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
-| `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50), `any` | `ork wait … --timeout` (`ork plan wait`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again |
-| `ork_result` | `job` (or a plan id), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
+| `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50, or 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.change` and `data.cursor` (pass the cursor back as `since`) |
+| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
@@ -1084,7 +1091,8 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 - A command error is a tool result with `isError: true` and the message in `error`, never a
   protocol error, which clients hide from the agent. A job that failed its checks isn't an error:
   its report says what happened.
-- `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default.
+- `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default. Claude Code
+  gives 10 min, so for it the cap is 600 s.
 - stdout carries only the protocol; messages for people go to stderr.
 
 **MCP Tasks.** The server advertises the `io.modelcontextprotocol/tasks` extension. A client that
