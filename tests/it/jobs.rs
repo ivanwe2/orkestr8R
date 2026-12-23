@@ -411,7 +411,9 @@ async fn status_with_no_job_lists_everything_open_with_its_next_command() {
     hand_job(&ws, "pass1", "passed", None);
     hand_order(&ws, "pass1", write.clone());
     hand_job(&ws, "draft1", "passed", None);
-    hand_order(&ws, "draft1", read.clone());
+    let revision =
+        json!({ "goal": "g", "mode": "readonly", "answer": "plan", "continues": "before" });
+    hand_order(&ws, "draft1", revision);
     let draft = |file: &str| json!({ "draft": { "file": file, "problems": [] } });
     hand_report(&ws, "draft1", draft(".ork/drafts/draft1.toml"));
     ws.write(
@@ -428,6 +430,14 @@ async fn status_with_no_job_lists_everything_open_with_its_next_command() {
         "stuck one",
         "waiting",
         &[("a", "merged"), ("b", "held")],
+    );
+    // One that was revised: the new one took its place.
+    hand_job(&ws, "before", "passed", None);
+    hand_order(&ws, "before", read.clone());
+    hand_report(&ws, "before", draft(".ork/drafts/before.toml"));
+    ws.write(
+        ".ork/drafts/before.toml",
+        "name = \"older\"\n[[orders]]\nid = \"a\"\ngoal = \"g\"\n",
     );
     // Its plan came later, under the same name: it ran.
     hand_job(&ws, "ran", "passed", None);

@@ -79,7 +79,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T04 `ork ask` finds the code by itself · explain
 - [x] T05 `ork review`: a second model reads the change before you do · explain
 - [x] T06 A draft from your decisions, checked by a second model
-- [ ] T07 See what's going on: a running job, the next change, everything open
+- [x] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [x] T10 Setup and README for someone new
@@ -303,17 +303,18 @@ way, and the edits are counted.
   changed so far, and its last five steps in words. Now it repeats the goal. `ork plan status` has the first
   line for each running order. `data.progress` in the JSON.
 - **The next change:** `ork plan wait ID --change` returns as soon as an order has merged, is held or asks, a
-  review is in, or the plan ends, and says which. `--since CURSOR`, from the last result, so that nothing
-  between two waits is missed. MCP: `ork_wait` with `until: "change"`.
+  review is in, or the plan ends, and says which: everything since `--since CURSOR` at once, so that nothing
+  between two waits is missed and no step is spent on each. MCP: `ork_wait` with `until: "change"`.
 - **Longer waits where the client allows it:** `ork_wait` returns within 50 s because of clients that stop a
-  call at 60. For Claude Code, which has no such limit (docs/ideas.md, "MCP"), up to 10 minutes.
+  call at 60. For Claude Code, which has no such limit (docs/ideas.md, "MCP"), 10 minutes, also by default.
 - **`ork status` with no job: everything that's open**, each with its next command: questions, held orders,
   plans and jobs to apply, drafts not run, what's running, and what was left behind (a worktree whose job
   ended over a week ago). It's what an agent asks first in a new session. MCP: `ork_result` with no job.
 - **A fresh session can take a plan over.** Every step reads the chief's whole context again, and after a day's
-  work much of that is about something else. So `ork status` and `ork plan status ID` say enough to go on
-  without the conversation that started the plan: its decisions (the notes it was drafted from), what's
-  proved, what's open, and the next command. The guide says when it's worth starting fresh.
+  work much of that is about something else. So `ork status` lists what's open, `ork plan show ID` has what was
+  decided (the notes the plan was drafted from), and `ork plan status ID` ends with the next command. The status
+  itself stays short, since a chief asks for it again and again: a line per finding, `--findings` for all of it.
+  The guide says when it's worth starting fresh.
 
 **Tests:** progress from a job's events; `--change` wakes for each kind, and `--since` misses none; nothing
 open says so; an old worktree is named with its `ork discard`.

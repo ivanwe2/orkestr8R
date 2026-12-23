@@ -170,7 +170,14 @@ pub fn everything(
         }
     }
 
-    for job in alone.iter().filter(|job| within(job, DRAFT_DAYS)) {
+    // A revised draft took the place of the one it goes on from.
+    let revised: Vec<String> = alone
+        .iter()
+        .filter(|job| within(job, DRAFT_DAYS))
+        .filter_map(|job| jobs.load_order(&job.id).ok()?.continues)
+        .collect();
+    let latest = |job: &&JobState| within(job, DRAFT_DAYS) && !revised.contains(&job.id);
+    for job in alone.iter().filter(latest) {
         let draft = report(job).and_then(|r| draft_to_run(jobs, &every_plan, job, &r));
         if let Some((file, name)) = draft {
             let what = short(name.as_deref().unwrap_or(&job.goal));
