@@ -45,6 +45,7 @@ describe("standing", () => {
 describe("reasonText", () => {
   test("a known reason is a sentence, an unknown one stays, none is none", () => {
     expect(reasonText("max_turns")).toBe("It used up its turns before it was finished.");
+    expect(reasonText("no_tool_calls")).toBe("It only wrote text and did nothing.");
     expect(reasonText("the server answered 500")).toBe("the server answered 500");
     expect(reasonText(null)).toBeNull();
     expect(reasonText("")).toBeNull();
