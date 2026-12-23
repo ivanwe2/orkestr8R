@@ -2848,6 +2848,7 @@ async fn plan_wait_change_reports_what_happened_once() {
     let (code, result, stderr) = ork(&ws, &since).await;
     assert_eq!(code, 0, "{result:#}\n{stderr}");
     assert_eq!(result["data"]["timed_out"], true, "{result:#}");
+    assert_eq!(result["data"]["changes"], json!([]), "{result:#}");
     assert_eq!(result["data"]["cursor"].to_string(), cursor);
 
     // A plan that ended says so at once, with its own exit code.

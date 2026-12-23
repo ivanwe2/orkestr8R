@@ -1179,7 +1179,13 @@ pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandRes
         }
         if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) || ctx.cancel.is_cancelled() {
             if args.change {
-                let data = json!({ "plan": state.id, "timed_out": true, "cursor": cursor });
+                let data = json!({
+                    "plan": state.id,
+                    "timed_out": true,
+                    "changes": [],
+                    "cursor": cursor,
+                    "next": format!("ork plan wait {} --change --since {cursor}", state.id),
+                });
                 return Ok(
                     CommandResult::new(state.status.as_str(), crate::cli::exit::OK).with_data(data),
                 );

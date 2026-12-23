@@ -1142,7 +1142,7 @@ impl PlanStore {
         let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
         // The ids inside end up in the commands ork suggests, and an agent runs those.
         let ids = state.orders.iter().all(|o| {
-            let jobs = [&o.job, &o.review].into_iter().flatten();
+            let jobs = [&o.job, &o.review, &o.verifier].into_iter().flatten();
             let jobs = jobs.chain(&o.jobs).chain(&o.reviews).chain(&o.verifiers);
             valid_id(&o.id) && jobs.into_iter().all(|job| crate::jobs::is_job_id(job))
         });
