@@ -28,10 +28,18 @@ impl Setup {
             fs::create_dir_all(dir.path().join(sub)).unwrap();
         }
         let home = dir.path().join("home").display().to_string();
+        let config = dir
+            .path()
+            .join("home")
+            .join(".config")
+            .display()
+            .to_string();
         let bin = dir.path().join("bin").display().to_string();
         let env = Env::from_pairs([
             ("HOME", home.as_str()),
             ("USERPROFILE", home.as_str()),
+            // Where the user file is on Windows; on Linux it is ~/.config, the same folder here.
+            ("APPDATA", config.as_str()),
             ("PATH", bin.as_str()),
         ]);
         Self { dir, env }
