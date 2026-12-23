@@ -1024,14 +1024,20 @@ async fn ork_wait_until_change_on_a_plan_returns_the_change_and_cursor() {
     .await;
 
     assert!(!error, "{result}");
-    assert_eq!(result["data"]["change"]["kind"], "merged", "{result}");
-    assert_eq!(result["data"]["change"]["order"], "one", "{result}");
-    assert_eq!(result["data"]["change"]["job"], "j1", "{result}");
-    assert_eq!(
-        result["data"]["cursor"],
-        json!(cursor.parse::<u64>().unwrap()),
-        "{result}"
-    );
+    let changes = json!([{ "kind": "merged", "order": "one", "job": "j1" }]);
+    assert_eq!(result["data"]["changes"], changes, "{result}");
+    assert_eq!(result["data"]["cursor"].to_string(), cursor, "{result}");
+
+    // The cursor goes back as it came, a number: nothing more has happened since.
+    let since = result["data"]["cursor"].clone();
+    let (error, result) = call(
+        &client,
+        "ork_wait",
+        json!({ "jobs": [id], "until": "change", "since": since, "timeout_s": 1 }),
+    )
+    .await;
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["timed_out"], true, "{result}");
 }
 
 #[tokio::test]
@@ -1052,7 +1058,7 @@ async fn ork_wait_until_change_on_a_job_is_an_error() {
         result["error"]
             .as_str()
             .unwrap()
-            .contains("change waits are for plans"),
+            .contains("is for a plan: j1 is a job"),
         "{result}"
     );
 }
@@ -1097,4 +1103,13 @@ async fn ork_plan_draft_says_what_is_missing_or_too_much() {
         assert!(result["error"].as_str().unwrap().contains(says), "{result}");
     }
     assert!(server.requests().is_empty());
+}
+
+/// Codex stops a tool call at 60 s; Claude Code doesn't, and each call costs it a step.
+#[test]
+fn a_wait_is_as_long_as_the_client_allows() {
+    use orkestr8r::mcp::wait_s;
+    assert_eq!(wait_s(None), (45, 50));
+    assert_eq!(wait_s(Some("codex-mcp-client")), (45, 50));
+    assert_eq!(wait_s(Some("claude-code")), (600, 600));
 }

@@ -72,3 +72,22 @@ fn progress_line_omits_unknown_context_and_speed() {
     assert_eq!(progress.tokens_per_second, None);
     assert_eq!(progress.line(), "turn 1 of 60 · 0 min of 40");
 }
+
+/// The last five steps, in order: what's before them is in the log.
+#[test]
+fn only_the_last_five_steps_are_kept() {
+    let step = |attempt: u32| {
+        format!(r#"{{"event":"repair","ts":"2026-01-01T00:00:00.000Z","attempt":{attempt}}}"#)
+    };
+    let text = (1..=7).map(step).collect::<Vec<_>>().join("\n");
+    let progress = progress(
+        &lines(&text),
+        &JobStats::from_log(&text),
+        &limits(None),
+        now(),
+    );
+    assert_eq!(
+        progress.steps,
+        ["repair 3", "repair 4", "repair 5", "repair 6", "repair 7"]
+    );
+}

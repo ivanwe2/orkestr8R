@@ -116,15 +116,13 @@ fn the_skill_and_rules_mention_drafting() {
 }
 
 #[test]
-fn the_guide_has_a_starting_fresh_section() {
-    assert!(
-        GUIDE.contains("Starting fresh"),
-        "no Starting fresh section"
-    );
-    assert!(
-        GUIDE.contains("ork status"),
-        "the section doesn't start with ork status"
-    );
+fn the_guide_says_how_a_new_session_starts() {
+    let section = GUIDE
+        .split("## Starting fresh")
+        .nth(1)
+        .expect("the section");
+    let section = section.split("\n## ").next().unwrap();
+    assert!(section.contains("`ork status`") && section.contains("`ork plan show ID`"));
 }
 
 #[tokio::test]

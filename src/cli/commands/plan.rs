@@ -125,13 +125,13 @@ pub struct WaitArgs {
     /// Give up after this many seconds: the plan as it is, marked timed_out (exit 0)
     #[arg(long, value_name = "S")]
     pub timeout: Option<u64>,
-    /// Return at the first actionable change (merged, held, asks, review) or when the plan ends,
-    /// with a cursor to pass back as --since
+    /// Return as soon as something happened that may need you: an order merged, is held or asks, a
+    /// review is in, or the plan ended. The result has every change and a cursor for the next wait
     #[arg(long)]
     pub change: bool,
-    /// The cursor from a previous --change wait: only changes after it are reported
-    #[arg(long, value_name = "CURSOR")]
-    pub since: Option<String>,
+    /// With --change: only what happened after this cursor, from the last wait's result
+    #[arg(long, value_name = "CURSOR", requires = "change")]
+    pub since: Option<usize>,
 }
 
 #[derive(Debug, Args)]
@@ -916,9 +916,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
     let plan = plans.load_plan(&args.plan)?;
     let jobs = JobStore::new(&root);
     // Loaded once, for every running order's progress below.
-    let config = config::load(&ctx.cwd, &ctx.env)
-        .ok()
-        .map(|loaded| loaded.config);
+    let config = super::jobs::config_for_status(ctx);
     let stale = plans.is_stale(&state);
     let (merged, all) = state.merged();
     ctx.say(&format!(
@@ -996,10 +994,11 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         }
         ctx.say(&line);
         if o.status == OrderStatus::Running
-            && let (Some(last), Some(config)) = (&last, &config)
-            && let Ok(job_state) = jobs.load(last)
-            && let Some(progress) = super::jobs::job_progress(&jobs, last, &job_state, config)
+            && let Some(last) = &last
+            && let Ok(job) = jobs.load(last)
+            && job.status.is_live()
         {
+            let progress = super::jobs::job_progress(&jobs, last, &job, &config);
             ctx.say(&format!("      {}", progress.line()));
         }
         if o.status == OrderStatus::Waiting {
@@ -1069,73 +1068,50 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         ctx.say(&width_line(&state, width));
     }
     say_findings(ctx, &state);
-    // The takeover page: what was decided and the shared context, from the plan file as it was
-    // given, then the one move to make next. A plan from before file.json existed has neither.
+    // For a session that didn't start the plan: where to read what it's about, in a line, since a
+    // chief asks for this status again and again.
     let file = plans.load_file(&args.plan);
-    let notes = file.as_ref().and_then(PlanFile::notes).map(str::to_string);
-    if let Some(notes) = &notes {
-        ctx.say("decided:");
-        let mut lines = notes.lines();
-        for line in lines.by_ref().take(30) {
-            ctx.say(&format!("  {line}"));
-        }
-        if lines.next().is_some() {
-            ctx.say(&format!("  … ork plan show {}", state.id));
-        }
+    if file.is_some_and(|f| f.notes().is_some() || f.context().is_some()) {
+        ctx.say(&format!("what was decided: ork plan show {}", state.id));
     }
-    if let Some(context) = file.as_ref().and_then(PlanFile::context) {
-        ctx.say("context:");
-        for line in context_first_lines(context) {
-            ctx.say(&format!("  {line}"));
-        }
-    }
-    let next = next_command(&state, stale);
+    let next = next_command(&state, stale, asked_by(&state, &jobs).as_deref());
     ctx.say(&format!("next: {next}"));
     Ok(
         CommandResult::new(state.status.as_str(), state.status.exit_code())
-            .with_data(json!({ "plan": state, "stale": stale, "notes": notes, "next": next })),
+            .with_data(json!({ "plan": state, "stale": stale, "next": next })),
     )
 }
 
-/// The one move to make next, for a fresh session reading `ork plan status`: what the plan is
-/// waiting on, or where it goes from here.
-pub fn next_command(state: &PlanState, stale: bool) -> String {
+/// The waiting job of the first order that asks: the last rung, when it climbed.
+fn asked_by(state: &PlanState, jobs: &JobStore) -> Option<String> {
+    let waiting = state
+        .orders
+        .iter()
+        .find(|o| o.status == OrderStatus::Waiting)?;
+    super::open::asking(jobs, waiting.job.as_deref())
+}
+
+/// The one move to make next: what the plan waits for, or where it goes from here. `asks`: the job
+/// that asked something. A question comes before a held order: its job has its work open.
+pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> String {
     if stale {
         return format!("ork plan run --resume {}", state.id);
     }
     match state.status {
         PlanStatus::Running => format!("ork plan wait {} --change", state.id),
         PlanStatus::Waiting => {
-            if let Some(held) = state.orders.iter().find(|o| o.status == OrderStatus::Held) {
-                return format!("ork plan retry {} {}", state.id, held.id);
+            let held = state.orders.iter().find(|o| o.status == OrderStatus::Held);
+            match (asks, held) {
+                (Some(job), _) => format!("ork answer {job} \"…\""),
+                (None, Some(order)) => format!("ork plan retry {} {}", state.id, order.id),
+                // Its checks fail before any merge.
+                (None, None) => format!("ork plan retry {}", state.id),
             }
-            if let Some(waiting) = state
-                .orders
-                .iter()
-                .find(|o| o.status == OrderStatus::Waiting && o.job.is_some())
-            {
-                return format!(
-                    "ork answer {} \"…\"",
-                    waiting.job.as_deref().unwrap_or_default()
-                );
-            }
-            format!("ork plan status {}", state.id)
         }
         PlanStatus::Done => format!("ork plan apply {}", state.id),
         PlanStatus::Error => format!("ork plan run --resume {}", state.id),
         PlanStatus::Applied | PlanStatus::Discarded => "nothing to do".to_string(),
     }
-}
-
-/// The first five non-empty lines of a plan's shared context, each cut to 120 chars: enough for a
-/// fresh session to pick up, without the whole text.
-pub fn context_first_lines(context: &str) -> Vec<String> {
-    context
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(5)
-        .map(|line| crate::text::cut(line, 120).0.to_string())
-        .collect()
 }
 
 /// How wide a plan ran, one line for people (`ork plan status`): `5 orders in 14.0 min · 31.2 min of
@@ -1156,68 +1132,34 @@ fn width_line(state: &PlanState, width: &PlanWidth) -> String {
 /// error, with the way to carry on. With `--change`, until the first actionable change in its
 /// events (or the plan ends), with a cursor for the next wait.
 pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandResult> {
-    let (_, _, plans) = open(ctx).await?;
+    let (_, root, plans) = open(ctx).await?;
     let deadline = args
         .timeout
         .map(|s| tokio::time::Instant::now() + std::time::Duration::from_secs(s));
-    let mut cursor = 0usize;
-    if args.change {
-        cursor = match &args.since {
-            Some(since) => since.parse::<usize>().map_err(|_| {
-                anyhow::anyhow!("bad cursor {since:?}: a number from a previous wait")
-            })?,
-            None => 0,
-        };
-    }
+    let mut cursor = args.since.unwrap_or(0);
     loop {
         let state = plans.load(&args.plan)?;
-        if state.status != PlanStatus::Running {
-            if args.change {
-                let cursor = events_len(&plans, &args.plan);
-                ctx.say(&format!("plan {} {}", state.id, state.status.as_str()));
-                return Ok(
-                    CommandResult::new(state.status.as_str(), crate::cli::exit::OK).with_data(
-                        json!({
-                            "plan": state,
-                            "cursor": cursor,
-                            "change": { "kind": "ended", "status": state.status.as_str() },
-                        }),
-                    ),
-                );
-            }
-            return Ok(finished(ctx, &state));
-        }
+        let ended = state.status != PlanStatus::Running;
         if args.change {
-            let text = read_events(&plans, &args.plan);
-            if let Some((first, offset)) = plans::first_change(&text, cursor) {
-                say_change(ctx, &first);
-                return Ok(
-                    CommandResult::new(state.status.as_str(), crate::cli::exit::OK).with_data(
-                        json!({
-                            "plan": state,
-                            "cursor": offset,
-                            "change": first,
-                        }),
-                    ),
-                );
+            // The log after the state: once the plan has ended, all of it is there.
+            let log = std::fs::read(plans.paths(&args.plan).events).unwrap_or_default();
+            let (changes, seen) = plans::changes_in(&log, cursor);
+            cursor = seen;
+            if ended || !changes.is_empty() {
+                let jobs = JobStore::new(&root);
+                return Ok(changed(ctx, &jobs, &state, changes, cursor));
             }
-            // No change yet: keep the cursor at the last scanned line, so a partial last
-            // line is retried, not skipped.
-            cursor = plans::changes_in(&text, cursor).1;
+        } else if ended {
+            return Ok(finished(ctx, &state));
         }
         if plans.is_stale(&state) {
             bail!("{}", stale_hint(&state.id));
         }
         if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) || ctx.cancel.is_cancelled() {
             if args.change {
+                let data = json!({ "plan": state.id, "timed_out": true, "cursor": cursor });
                 return Ok(
-                    CommandResult::new(state.status.as_str(), crate::cli::exit::OK).with_data(
-                        json!({
-                            "plan": state,
-                            "timed_out": true,
-                            "cursor": events_len(&plans, &args.plan),
-                        }),
-                    ),
+                    CommandResult::new(state.status.as_str(), crate::cli::exit::OK).with_data(data),
                 );
             }
             return Ok(
@@ -1232,28 +1174,55 @@ pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandRes
     }
 }
 
-/// The plan's events file as text; empty when it doesn't exist yet.
-fn read_events(plans: &PlanStore, id: &str) -> String {
-    std::fs::read_to_string(plans.paths(id).events).unwrap_or_default()
-}
-
-/// The plan's events file length in bytes: the cursor for a wait that saw everything.
-fn events_len(plans: &PlanStore, id: &str) -> usize {
-    std::fs::metadata(plans.paths(id).events)
-        .map(|meta| meta.len() as usize)
-        .unwrap_or(0)
-}
-
-/// One short line naming a change, for people.
-fn say_change(ctx: &CliContext, change: &plans::PlanChange) {
-    let line = match change.kind.as_str() {
-        "merged" => format!("merged {}", change.order.as_deref().unwrap_or_default()),
-        "held" => format!("held: {}", change.order.as_deref().unwrap_or_default()),
-        "asks" => format!("asks: {}", change.order.as_deref().unwrap_or_default()),
-        "review" => format!("review in: {}", change.order.as_deref().unwrap_or_default()),
-        _ => change.kind.clone(),
+/// What a `--change` wait hands over: what happened, how far the plan is, and the next command. Not
+/// the plan's whole state: whoever waits reads this after every change.
+fn changed(
+    ctx: &CliContext,
+    jobs: &JobStore,
+    state: &PlanState,
+    mut changes: Vec<plans::PlanChange>,
+    cursor: usize,
+) -> CommandResult {
+    for change in &mut changes {
+        // A review's event names its jobs, not the order.
+        if change.order.is_none()
+            && let Some(job) = &change.job
+        {
+            change.order = state
+                .orders
+                .iter()
+                .find(|o| o.reviews.contains(job))
+                .map(|o| o.id.clone());
+        }
+        say_change(ctx, change);
+    }
+    let (merged, all) = state.merged();
+    let next = match state.status {
+        PlanStatus::Running => format!("ork plan wait {} --change --since {cursor}", state.id),
+        _ => next_command(state, false, asked_by(state, jobs).as_deref()),
     };
-    ctx.say(&line);
+    ctx.say(&format!(
+        "plan {} {}: {merged} of {all} merged",
+        state.id,
+        state.status.as_str()
+    ));
+    ctx.say(&format!("next: {next}"));
+    CommandResult::new(state.status.as_str(), state.status.exit_code()).with_data(json!({
+        "plan": state.id,
+        "changes": changes,
+        "cursor": cursor,
+        "merged": merged,
+        "orders": all,
+        "next": next,
+    }))
+}
+
+/// A change in a line: `merged   critic`, `review   critic: 4 findings`.
+fn say_change(ctx: &CliContext, change: &plans::PlanChange) {
+    let order = change.order.as_deref().unwrap_or_default();
+    let detail = change.detail.as_deref();
+    let detail = detail.map(|d| format!(": {d}")).unwrap_or_default();
+    ctx.say(&format!("{:<8} {order}{detail}", change.kind));
 }
 
 /// Leaves `request` for the plan's process, and starts one when none runs (a plan that waits has

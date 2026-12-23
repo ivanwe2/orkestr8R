@@ -148,7 +148,7 @@ pub async fn jobs(ctx: &CliContext) -> anyhow::Result<CommandResult> {
 /// exactly what the run would have returned.
 pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<CommandResult> {
     let Some(job) = args.job else {
-        return open_status(ctx).await;
+        return super::open::status(ctx).await;
     };
     let (_, _, store) = open(ctx).await?;
     let asked = job_id(&job);
@@ -168,13 +168,10 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
         result.data.as_mut().unwrap()["last_event"] = last;
     }
     // A live job shows how far it has got, not its goal again.
-    let progress = if state.status.is_live() {
-        config::load(&ctx.cwd, &ctx.env)
-            .ok()
-            .and_then(|loaded| job_progress(&store, id, &state, &loaded.config))
-    } else {
-        None
-    };
+    let progress = state
+        .status
+        .is_live()
+        .then(|| job_progress(&store, id, &state, &config_for_status(ctx)));
     if let Some(progress) = &progress {
         let data = result.data.get_or_insert_with(|| json!({}));
         data["progress"] = serde_json::to_value(progress)?;
@@ -243,202 +240,6 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     Ok(result)
 }
 
-/// `ork status` with no job: everything open in the repo, grouped so the next move is clear.
-/// Each entry is `{"kind", "id", "next", "detail"}`; the human lines end with the next command.
-pub async fn open_status(ctx: &CliContext) -> anyhow::Result<CommandResult> {
-    use crate::plans::{OrderStatus, PlanStatus, PlanStore};
-    let (_, root, store) = open(ctx).await?;
-    let plans = PlanStore::new(&root);
-    let jobs = store.list()?;
-    let plan_states = plans.list()?;
-    let now = Utc::now();
-    let mut open: Vec<Value> = Vec::new();
-    let mut lines: Vec<String> = Vec::new();
-    let mut push = |kind: &str, id: &str, next: String, detail: String, line: String| {
-        open.push(json!({ "kind": kind, "id": id, "next": next, "detail": detail }));
-        lines.push(line);
-    };
-
-    // (1) Questions: waiting jobs, then waiting plan orders (deduped by job id).
-    let mut seen_jobs: Vec<String> = Vec::new();
-    for job in &jobs {
-        if job.status == JobStatus::Waiting {
-            seen_jobs.push(job.id.clone());
-            let next = format!("ork answer {} \"…\"", job.id);
-            let detail = job.goal.clone();
-            push(
-                "question",
-                &job.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-    for plan in &plan_states {
-        for order in &plan.orders {
-            if order.status == OrderStatus::Waiting
-                && let Some(job) = &order.job
-            {
-                if seen_jobs.contains(job) {
-                    continue;
-                }
-                seen_jobs.push(job.clone());
-                let next = format!("ork answer {job} \"…\"");
-                let detail = order.detail.clone().unwrap_or_default();
-                push(
-                    "question",
-                    job,
-                    next.clone(),
-                    detail.clone(),
-                    format!("{detail} · next: {next}"),
-                );
-            }
-        }
-    }
-
-    // (2) Held plan orders.
-    for plan in &plan_states {
-        for order in &plan.orders {
-            if order.status == OrderStatus::Held {
-                let next = format!("ork plan retry {} {}", plan.id, order.id);
-                let detail = order.detail.clone().unwrap_or_default();
-                push(
-                    "held",
-                    &order.id,
-                    next.clone(),
-                    detail.clone(),
-                    format!("{detail} · next: {next}"),
-                );
-            }
-        }
-    }
-
-    // (3) To apply: standalone passed jobs, then done plans. A draft job is not to apply:
-    // it is to run (group 4).
-    for job in &jobs {
-        if job.status == JobStatus::Passed
-            && job.plan.is_none()
-            && !store
-                .load_report(&job.id)
-                .ok()
-                .flatten()
-                .and_then(|report| report.draft)
-                .and_then(|draft| draft.file)
-                .is_some()
-        {
-            let next = format!("ork apply {}", job.id);
-            let detail = job.goal.clone();
-            push(
-                "apply",
-                &job.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-    for plan in &plan_states {
-        if plan.status == PlanStatus::Done {
-            let next = format!("ork plan apply {}", plan.id);
-            let detail = plan.name.clone().unwrap_or_default();
-            push(
-                "apply",
-                &plan.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-
-    // (4) Drafts nobody ran.
-    for job in &jobs {
-        if job.status != JobStatus::Passed
-            || matches!(job.status, JobStatus::Applied | JobStatus::Discarded)
-        {
-            continue;
-        }
-        if let Ok(Some(report)) = store.load_report(&job.id)
-            && let Some(draft) = &report.draft
-            && let Some(file) = &draft.file
-            && root.join(file).exists()
-        {
-            let next = format!("ork plan run {file}");
-            let detail = file.clone();
-            push(
-                "draft",
-                &job.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-
-    // (5) Running: live jobs, then running plans.
-    let loaded_config = config::load(&ctx.cwd, &ctx.env).ok().map(|l| l.config);
-    for job in &jobs {
-        if job.status.is_live() {
-            let progress = loaded_config
-                .as_ref()
-                .and_then(|cfg| job_progress(&store, &job.id, job, cfg));
-            let detail = progress.as_ref().map(|p| p.line()).unwrap_or_default();
-            let next = format!("ork wait {}", job.id);
-            let line = if detail.is_empty() {
-                format!("{} · next: {next}", job.id)
-            } else {
-                format!("{detail} · next: {next}")
-            };
-            push("running", &job.id, next, detail, line);
-        }
-    }
-    for plan in &plan_states {
-        if plan.status == PlanStatus::Running {
-            let (merged, all) = plan.merged();
-            let detail = format!("plan {}: {merged} of {all} merged", plan.id);
-            let next = format!("ork plan status {}", plan.id);
-            push(
-                "running",
-                &plan.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-
-    // (6) Left behind: finished over 7 days ago, not applied/discarded, worktree still there.
-    for job in &jobs {
-        if matches!(job.status, JobStatus::Applied | JobStatus::Discarded) {
-            continue;
-        }
-        if let Some(finished) = job.finished_at
-            && now - finished > chrono::Duration::days(7)
-            && root.join(&job.worktree).exists()
-        {
-            let next = format!("ork discard {}", job.id);
-            let detail = job.goal.clone();
-            push(
-                "left_behind",
-                &job.id,
-                next.clone(),
-                detail.clone(),
-                format!("{detail} · next: {next}"),
-            );
-        }
-    }
-
-    if open.is_empty() {
-        ctx.say("nothing open");
-        return Ok(CommandResult::ok_with(json!({ "open": [] })));
-    }
-    for line in &lines {
-        ctx.say(line);
-    }
-    Ok(CommandResult::ok_with(json!({ "open": open })))
-}
-
 /// The result of a finished or running job: its status, `ork run`'s exit code for it, its report
 /// and its state. `status`, `watch` and `wait` all end with it, so polling a job ends with exactly
 /// what the run would have returned.
@@ -466,17 +267,14 @@ pub fn job_result(store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
     Ok(result)
 }
 
-/// A live job's progress, from its events and its limits. `None` when the events can't be
-/// read: the status still shows, just without progress.
-pub fn job_progress(
-    store: &JobStore,
-    id: &str,
-    state: &JobState,
-    config: &OrkConfig,
-) -> Option<Progress> {
-    let text = std::fs::read_to_string(store.paths(id).events).ok()?;
+/// A live job's progress, from its events and its limits. A queued job has no events yet: turn 0.
+pub fn job_progress(store: &JobStore, id: &str, state: &JobState, config: &OrkConfig) -> Progress {
+    let text = std::fs::read_to_string(store.paths(id).events).unwrap_or_default();
     let lines: Vec<EventLine> = text.lines().filter_map(EventLine::parse).collect();
-    let stats = JobStats::from_log(&text);
+    let mut stats = JobStats::default();
+    for line in &lines {
+        stats.push(line);
+    }
     let order = store.load_order(id).ok();
     let (max_turns, max_minutes) = match &order {
         Some(order) => (
@@ -493,7 +291,7 @@ pub fn job_progress(
         .as_deref()
         .and_then(|role| config.roles.get(role))
         .map(|role| role.context_tokens);
-    Some(progress::progress(
+    progress::progress(
         &lines,
         &stats,
         &ProgressLimits {
@@ -503,7 +301,7 @@ pub fn job_progress(
             started_at: state.started_at.unwrap_or(state.created_at),
         },
         Utc::now(),
-    ))
+    )
 }
 
 /// The last line of the job's events.jsonl.
@@ -1581,5 +1379,20 @@ fn age(job: &JobState) -> String {
         60..3600 => format!("{}m", seconds / 60),
         3600..86_400 => format!("{}h", seconds / 3600),
         _ => format!("{}d", seconds / 86_400),
+    }
+}
+
+/// The config a status needs, for limits and context windows. One that doesn't load is said, and the
+/// status stands without it.
+pub fn config_for_status(ctx: &CliContext) -> OrkConfig {
+    match config::load(&ctx.cwd, &ctx.env) {
+        Ok(loaded) => loaded.config,
+        Err(err) => {
+            ctx.emit(OrkEvent::Warning {
+                code: "config".into(),
+                message: format!("{err:#}"),
+            });
+            OrkConfig::default()
+        }
     }
 }

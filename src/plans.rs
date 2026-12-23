@@ -534,94 +534,75 @@ pub fn widest(plan: &Plan) -> usize {
     }
 }
 
-/// One actionable change in a plan's events, for `ork plan wait --change`: what happened, and
-/// which order and job it was about (when the event names them).
+/// Something that happened in a plan that whoever waits for it may act on (`ork plan wait --change`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlanChange {
+    /// `merged`, `held`, `asks` or `review`.
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<String>,
+    /// Why it's held, or what came of a review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
-/// The actionable changes in `text[from..]`, and the byte offset just past the last scanned line.
-/// A cursor past the end, or inside a character, counts as the end. A line that does not parse
-/// (a partial last line, while the scheduler appends) stops the scan, so the cursor never
-/// advances past it.
-pub fn changes_in(text: &str, from: usize) -> (Vec<PlanChange>, usize) {
-    let mut start = from.min(text.len());
-    if !text.is_char_boundary(start) {
-        start = text.len();
-    }
+/// The changes in a plan's events from byte `from` on, and where the next look goes on: after the
+/// last whole line. A line still being written waits for its end; a whole one that can't be read (an
+/// event of a newer ork, say) is passed over, or a wait would hang on it for good.
+pub fn changes_in(log: &[u8], from: usize) -> (Vec<PlanChange>, usize) {
+    let mut at = from.min(log.len());
     let mut changes = Vec::new();
-    let mut offset = start;
-    let mut rest = &text[start..];
-    while let Some(newline) = rest.find('\n') {
-        let line = &rest[..newline];
-        let Some(parsed) = EventLine::parse(line) else {
-            break;
-        };
-        offset = start + newline + 1;
-        if let Some(change) = change_of(&parsed.event) {
-            changes.push(change);
-        }
-        start = offset;
-        rest = &text[start..];
+    while let Some(len) = log[at..].iter().position(|byte| *byte == b'\n') {
+        let line = String::from_utf8_lossy(&log[at..at + len]);
+        changes.extend(EventLine::parse(&line).and_then(|line| change_of(&line.event)));
+        at += len + 1;
     }
-    (changes, offset)
+    (changes, at)
 }
 
-/// The first actionable change in `text[from..]`, and the byte offset just past its line.
-/// `None` when there is none (a cursor past the end, or inside a character, counts as the end).
-/// A line that does not parse stops the scan, as in [`changes_in`].
-pub fn first_change(text: &str, from: usize) -> Option<(PlanChange, usize)> {
-    let mut start = from.min(text.len());
-    if !text.is_char_boundary(start) {
-        return None;
-    }
-    let mut rest = &text[start..];
-    while let Some(newline) = rest.find('\n') {
-        let parsed = EventLine::parse(&rest[..newline])?;
-        let offset = start + newline + 1;
-        if let Some(change) = change_of(&parsed.event) {
-            return Some((change, offset));
-        }
-        start = offset;
-        rest = &text[start..];
-    }
-    None
-}
-
-/// The change an event is, or `None` for events that need no action.
+/// The change an event is; `None` for one nobody has to act on.
 fn change_of(event: &OrkEvent) -> Option<PlanChange> {
-    match event {
-        OrkEvent::Merge { order, job, ok, .. } if *ok => Some(PlanChange {
-            kind: "merged".to_string(),
-            order: Some(order.clone()),
-            job: Some(job.clone()),
-        }),
+    let (kind, order, job, detail) = match event {
+        OrkEvent::Merge { order, job, ok, .. } if *ok => {
+            ("merged", Some(order.clone()), Some(job.clone()), None)
+        }
         OrkEvent::Order {
-            order, status, job, ..
-        } if status == "held" => Some(PlanChange {
-            kind: "held".to_string(),
-            order: Some(order.clone()),
-            job: job.clone(),
-        }),
-        OrkEvent::Order {
-            order, status, job, ..
-        } if status == "waiting" => Some(PlanChange {
-            kind: "asks".to_string(),
-            order: Some(order.clone()),
-            job: job.clone(),
-        }),
-        OrkEvent::Review { review_job, .. } => Some(PlanChange {
-            kind: "review".to_string(),
-            order: None,
-            job: Some(review_job.clone()),
-        }),
-        _ => None,
-    }
+            order,
+            status,
+            job,
+            reason,
+            ..
+        } => {
+            let kind = match status.as_str() {
+                "held" => "held",
+                "waiting" => "asks",
+                _ => return None,
+            };
+            (kind, Some(order.clone()), job.clone(), reason.clone())
+        }
+        OrkEvent::Review {
+            review_job,
+            findings,
+            no_answer,
+            ..
+        } => {
+            let came = match findings {
+                _ if *no_answer => "no answer".to_string(),
+                1 => "1 finding".to_string(),
+                n => format!("{n} findings"),
+            };
+            ("review", None, Some(review_job.clone()), Some(came))
+        }
+        _ => return None,
+    };
+    Some(PlanChange {
+        kind: kind.to_string(),
+        order,
+        job,
+        detail,
+    })
 }
 
 /// The chief's moves on a plan (T04), as `ork plan retry`, `drop` and `add` leave them.

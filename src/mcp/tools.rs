@@ -45,7 +45,7 @@ use crate::tools::PathGuard;
 /// Codex gives a tool call 60 s by default: a wait returns well before that.
 const MAX_WAIT_S: u64 = 50;
 const DEFAULT_WAIT_S: u64 = 45;
-/// Claude Code gives a tool call 10 min by default: a wait may use most of it.
+/// Claude Code has no such limit, and keeps a long call in the background.
 const CLAUDE_MAX_WAIT_S: u64 = 600;
 const DEFAULT_DIFF_LINES: usize = 300;
 /// How often a client should poll a task: a job takes minutes.
@@ -78,9 +78,9 @@ impl OrkServer {
         }
     }
 
-    /// The longest wait this client allows: Claude Code's cap, else the 50 s one.
-    fn wait_cap(&self) -> u64 {
-        wait_cap(self.client_name.get().map(String::as_str))
+    /// How long a wait takes when nothing says, and at most.
+    fn wait_s(&self) -> (u64, u64) {
+        wait_s(self.client_name.get().map(String::as_str))
     }
 
     /// A context like the CLI's with `--json`, whose output goes into memory and is dropped: the
@@ -239,18 +239,18 @@ pub enum Until {
 pub struct WaitArgs {
     /// The job ids, or one plan id (p-…)
     pub jobs: Vec<String>,
-    /// Return after this many seconds with the jobs as they are (default 45, at most 50, or 600
-    /// for Claude Code)
+    /// Return after this many seconds with the jobs as they are (default 45, at most 50; for
+    /// Claude Code 600)
     pub timeout_s: Option<u64>,
     /// Return as soon as one of the jobs has ended
     #[serde(default)]
     pub any: bool,
-    /// end (default): until the jobs end. change (one plan id only): until the first change in
-    /// the plan's events, or the plan ends; the result has data.change and data.cursor
+    /// change, with one plan id: until something happened that may need you (an order merged, is
+    /// held or asks, a review is in) or the plan ended. Default: until the end
     #[serde(default)]
     pub until: Option<Until>,
-    /// With until "change": the data.cursor from a previous wait; only changes after it count
-    pub since: Option<String>,
+    /// With until "change": data.cursor from the last wait, for only what came after
+    pub since: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -344,29 +344,32 @@ impl OrkServer {
         tool_result(self.delegate(args).await)
     }
 
-    /// Wait for jobs to end, at most timeout_s (45 by default, 50 at most, 600 for Claude Code);
-    /// while they're still going the result has data.timed_out: call it again. On one plan id,
-    /// until "change" returns at the first change in its events (or the plan ends), with
-    /// data.change and data.cursor: pass the cursor back as since.
+    /// Wait for jobs to end; while they're still going after timeout_s, the result has
+    /// data.timed_out: call it again. With one plan id and until "change", it returns as soon as
+    /// something happened: data.changes, and data.cursor to pass back as since.
     #[tool]
     async fn ork_wait(&self, Parameters(args): Parameters<WaitArgs>) -> CallToolResult {
         let timeout = Some(
             args.timeout_s
-                .unwrap_or(DEFAULT_WAIT_S)
-                .min(self.wait_cap()),
+                .unwrap_or(self.wait_s().0)
+                .min(self.wait_s().1),
         );
-        if args.jobs.iter().any(|id| is_plan_id(id)) {
+        let change = args.until == Some(Until::Change);
+        if change || args.jobs.iter().any(|id| is_plan_id(id)) {
             let ctx = self.context(None);
             let result = settle(&ctx, async {
                 let [id] = args.jobs.as_slice() else {
                     anyhow::bail!("wait for one plan, or for jobs");
                 };
+                if change && !is_plan_id(id) {
+                    anyhow::bail!("until \"change\" is for a plan: {id} is a job");
+                }
                 plan::wait(
                     &ctx,
                     plan::WaitArgs {
                         plan: id.clone(),
                         timeout,
-                        change: args.until == Some(Until::Change),
+                        change,
                         since: args.since,
                     },
                 )
@@ -374,12 +377,6 @@ impl OrkServer {
             })
             .await;
             return tool_result(result);
-        }
-        if args.until == Some(Until::Change) {
-            let ctx = self.context(None);
-            return tool_result(
-                settle(&ctx, async { anyhow::bail!("change waits are for plans") }).await,
-            );
         }
         let wait_args = follow::WaitArgs {
             jobs: args.jobs,
@@ -858,12 +855,12 @@ fn is_plan_id(id: &str) -> bool {
     crate::plans::is_plan_id(id)
 }
 
-/// The longest wait this client allows: Claude Code's 600 s, else the 50 s one.
-fn wait_cap(client: Option<&str>) -> u64 {
-    if client == Some("claude-code") {
-        CLAUDE_MAX_WAIT_S
-    } else {
-        MAX_WAIT_S
+/// How long a wait takes for this client when nothing says, and at most: every call costs the agent a
+/// step, so as long as its tool calls may take.
+pub fn wait_s(client: Option<&str>) -> (u64, u64) {
+    match client {
+        Some("claude-code") => (CLAUDE_MAX_WAIT_S, CLAUDE_MAX_WAIT_S),
+        _ => (DEFAULT_WAIT_S, MAX_WAIT_S),
     }
 }
 

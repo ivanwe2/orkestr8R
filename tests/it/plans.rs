@@ -1,7 +1,7 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::cli::commands::plan::{context_first_lines, next_command};
+use orkestr8r::cli::commands::plan::next_command;
 use orkestr8r::plans::{
     PlanChange, PlanState, PlanStore, Request, changes_in, detail_excerpt, in_order, is_plan_id,
     scopes_may_overlap, width as plan_width,
@@ -324,25 +324,20 @@ fn changes_in_reports_merged_held_and_review_and_skips_the_rest() {
         r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","job":"j2","checks":[],"ok":false}"#,
         "\n",
     );
+    let text = text.as_bytes();
+    let change = |kind: &str, order: Option<&str>, job: &str, detail: Option<&str>| PlanChange {
+        kind: kind.into(),
+        order: order.map(Into::into),
+        job: Some(job.into()),
+        detail: detail.map(Into::into),
+    };
     let (changes, offset) = changes_in(text, 0);
     assert_eq!(
         changes,
         vec![
-            PlanChange {
-                kind: "merged".to_string(),
-                order: Some("a".to_string()),
-                job: Some("j1".to_string()),
-            },
-            PlanChange {
-                kind: "held".to_string(),
-                order: Some("b".to_string()),
-                job: Some("j2".to_string()),
-            },
-            PlanChange {
-                kind: "review".to_string(),
-                order: None,
-                job: Some("r1".to_string()),
-            },
+            change("merged", Some("a"), "j1", None),
+            change("held", Some("b"), "j2", Some("failed_checks")),
+            change("review", None, "r1", Some("0 findings")),
         ]
     );
     assert_eq!(offset, text.len());
@@ -350,39 +345,37 @@ fn changes_in_reports_merged_held_and_review_and_skips_the_rest() {
     let (again, offset) = changes_in(text, offset);
     assert!(again.is_empty());
     assert_eq!(offset, text.len());
-    // From mid-file, earlier events are skipped.
-    let mid = text
-        .find(r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","status":"held""#)
-        .unwrap();
-    let (from_mid, _) = changes_in(text, mid);
-    assert_eq!(
-        from_mid.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(),
-        ["held", "review"]
-    );
+    // From mid-file, earlier events are skipped; from the middle of a line, that line too.
+    let first_line = text.iter().position(|b| *b == b'\n').unwrap() + 1;
+    assert_eq!(changes_in(text, first_line).0.len(), 3);
+    let after_merge = String::from_utf8_lossy(text).find("\"held\"").unwrap();
+    let kinds: Vec<String> = changes_in(text, after_merge)
+        .0
+        .into_iter()
+        .map(|c| c.kind)
+        .collect();
+    assert_eq!(kinds, ["review"]);
     // A cursor past the end counts as the end.
     let (past, offset) = changes_in(text, text.len() + 10);
     assert!(past.is_empty());
     assert_eq!(offset, text.len());
 }
 
+/// A line that's still being written waits, even when it's cut inside a character; a whole line that
+/// can't be read (a newer ork's event) is passed over, or a wait would hang on it for good.
 #[test]
-fn changes_in_reports_asks_and_stops_at_a_partial_line() {
-    let text = concat!(
-        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"waiting","job":"j1"}"#,
-        "\n",
-        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","job":"j1","ok":tr"#,
-    );
-    let (changes, offset) = changes_in(text, 0);
-    assert_eq!(
-        changes,
-        vec![PlanChange {
-            kind: "asks".to_string(),
-            order: Some("a".to_string()),
-            job: Some("j1".to_string()),
-        }]
-    );
-    // The partial line is not scanned past.
-    assert_eq!(offset, text.find('\n').unwrap() + 1);
+fn changes_in_waits_for_half_a_line_and_passes_over_an_unknown_one() {
+    let asks = r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"waiting","job":"j1"}"#;
+    let whole = format!("{{\"event\":\"from_the_future\"}}\n{asks}\n");
+    let mut log = whole.clone().into_bytes();
+    log.extend_from_slice(r#"{"event":"merge","plan":"é"#.as_bytes());
+    log.pop();
+
+    let (changes, offset) = changes_in(&log, 0);
+
+    let kinds: Vec<&str> = changes.iter().map(|c| c.kind.as_str()).collect();
+    assert_eq!(kinds, ["asks"]);
+    assert_eq!(offset, whole.len(), "the half line is looked at again");
 }
 
 // --- ork plan run (T03) --------------------------------------------------------------------------
@@ -2645,7 +2638,7 @@ fn next_state(status: &str, orders: Value) -> PlanState {
 fn next_command_points_at_the_one_move() {
     let running = next_state("running", json!([{ "id": "a", "status": "running" }]));
     assert_eq!(
-        next_command(&running, false),
+        next_command(&running, false, None),
         "ork plan wait p-test --change"
     );
 
@@ -2656,31 +2649,27 @@ fn next_command_points_at_the_one_move() {
             { "id": "b", "status": "held" },
         ]),
     );
-    assert_eq!(next_command(&held, false), "ork plan retry p-test b");
+    assert_eq!(next_command(&held, false, None), "ork plan retry p-test b");
+    // A question first: its job has its work open.
+    assert_eq!(
+        next_command(&held, false, Some("abcd")),
+        "ork answer abcd \"…\""
+    );
+    // Its own checks fail before any merge: the plan itself is retried.
+    let checks = next_state("waiting", json!([{ "id": "a", "status": "pending" }]));
+    assert_eq!(next_command(&checks, false, None), "ork plan retry p-test");
 
     let done = next_state("done", json!([{ "id": "a", "status": "merged" }]));
-    assert_eq!(next_command(&done, false), "ork plan apply p-test");
+    assert_eq!(next_command(&done, false, None), "ork plan apply p-test");
 
     // A stale plan's process is gone, whatever its status says.
-    assert_eq!(next_command(&running, true), "ork plan run --resume p-test");
+    assert_eq!(
+        next_command(&running, true, None),
+        "ork plan run --resume p-test"
+    );
 
     let applied = next_state("applied", json!([{ "id": "a", "status": "merged" }]));
-    assert_eq!(next_command(&applied, false), "nothing to do");
-}
-
-#[test]
-fn context_first_lines_keeps_five_and_truncates() {
-    let context = format!(
-        "\nfirst\n\nsecond\n{}\nfourth\nfifth\nsixth\n",
-        "x".repeat(200)
-    );
-    let lines = context_first_lines(&context);
-    assert_eq!(lines.len(), 5);
-    assert_eq!(lines[0], "first");
-    assert_eq!(lines[1], "second");
-    assert_eq!(lines[2].chars().count(), 120);
-    assert_eq!(lines[3], "fourth");
-    assert_eq!(lines[4], "fifth");
+    assert_eq!(next_command(&applied, false, None), "nothing to do");
 }
 
 /// A plan with one running order, and its job, written by hand: no run behind either.
@@ -2808,10 +2797,16 @@ async fn show_of_an_id_prints_the_plan_it_ran() {
     assert!(plan.get("defaults").is_none(), "{plan:#}");
 }
 
+/// Everything that happened since the cursor in one go, and nothing twice.
 #[tokio::test]
-async fn plan_wait_change_reports_a_merge_once_from_a_cursor() {
+async fn plan_wait_change_reports_what_happened_once() {
     let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
     hand_written_running_plan(&ws);
+    let state = ".ork/plans/p-abcd/state.json";
+    let text = std::fs::read_to_string(ws.repo.join(state)).unwrap();
+    let mut with_review: Value = serde_json::from_str(&text).unwrap();
+    with_review["orders"][0]["reviews"] = json!(["rev1"]);
+    ws.write(state, &with_review.to_string());
     ws.write(
         ".ork/plans/p-abcd/events.jsonl",
         concat!(
@@ -2819,43 +2814,38 @@ async fn plan_wait_change_reports_a_merge_once_from_a_cursor() {
             "\n",
             r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"one","job":"abcd","commit":"abc123","checks":[],"ok":true}"#,
             "\n",
+            r#"{"event":"review","ts":"2026-01-01T00:00:00.000Z","job":"abcd","review_job":"rev1","findings":2,"no_answer":false}"#,
+            "\n",
         ),
     );
-    let (code, result, stderr) = ork(
-        &ws,
-        &[
-            "plan",
-            "wait",
-            "p-abcd",
-            "--change",
-            "--since",
-            "0",
-            "--timeout",
-            "5",
-        ],
-    )
-    .await;
+    let wait = ["plan", "wait", "p-abcd", "--change", "--timeout", "1"];
+
+    let (code, result, stderr) = ork(&ws, &wait).await;
     assert_eq!(code, 0, "{result:#}\n{stderr}");
-    assert_eq!(result["data"]["change"]["kind"], "merged", "{result:#}");
-    assert_eq!(result["data"]["change"]["order"], "one", "{result:#}");
-    let cursor = result["data"]["cursor"].as_u64().expect("a cursor");
-    // The cursor is just past the merge line, so the next wait sees nothing new.
-    let (code, result, stderr) = ork(
-        &ws,
-        &[
-            "plan",
-            "wait",
-            "p-abcd",
-            "--change",
-            "--since",
-            &cursor.to_string(),
-            "--timeout",
-            "1",
-        ],
-    )
-    .await;
+    let data = &result["data"];
+    assert_eq!(data["changes"][0]["kind"], "merged", "{result:#}");
+    assert_eq!(data["changes"][1]["order"], "one", "{result:#}");
+    assert_eq!(data["changes"][1]["detail"], "2 findings", "{result:#}");
+    let cursor = data["cursor"].to_string();
+    assert_eq!(
+        data["next"],
+        format!("ork plan wait p-abcd --change --since {cursor}")
+    );
+
+    let since = [&wait[..], &["--since", &cursor]].concat();
+    let (code, result, stderr) = ork(&ws, &since).await;
     assert_eq!(code, 0, "{result:#}\n{stderr}");
     assert_eq!(result["data"]["timed_out"], true, "{result:#}");
-    assert!(result["data"].get("change").is_none(), "{result:#}");
-    assert_eq!(result["data"]["cursor"], cursor, "{result:#}");
+    assert_eq!(result["data"]["cursor"].to_string(), cursor);
+
+    // A plan that ended says so at once, with its own exit code.
+    with_review["status"] = json!("waiting");
+    ws.write(state, &with_review.to_string());
+    let (code, result, _) = ork(&ws, &since).await;
+    assert_eq!(code, 3, "{result:#}");
+    assert_eq!(result["data"]["changes"], json!([]));
+
+    // A cursor without --change would be passed over without a word.
+    let (code, ..) = ork(&ws, &["plan", "wait", "p-abcd", "--since", "0"]).await;
+    assert_ne!(code, 0);
 }

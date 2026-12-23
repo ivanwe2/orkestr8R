@@ -58,7 +58,7 @@ ork stats [--by model|role] [--kind KIND] [--all]
                                            and what delegating saved the chief (an estimate: the applied jobs' tokens against
                                            its orders and reports, in dollars with the chief's prices). JSON: `data.rows` (the
                                            scoreboard), `data.tokens` (`rows`, `total`, `places`), `data.saved`
-ork status [JOB]                           one job: status, the last event while running, the report when done; with no job, everything open (data.open)
+ork status [JOB]                           one job: how far it is while it runs, how it ended after; without a job, everything that's open
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
 ork diff JOB [--stat]                      the job's changes
@@ -164,13 +164,21 @@ again in its worktree (the order's, or the corrected ones given with `--check`),
 report and status, and marks the report `rechecked`, so the scoreboard doesn't count it as the
 model's first try.
 
+**`ork status` without a job** (v0.9) lists everything in this repo that's open, a line each with its next
+command: `data.open[]` with `kind`, `id`, `detail` and `next`. The kinds, in this order: `asks` (a question),
+`stuck` (a held order, a job that failed, a plan whose process is gone), `apply` (a plan or a job that's
+done), `draft` (a valid one nobody ran), `running`, and `left_behind` (it failed over a week ago and its
+worktree is still there). A plan speaks for its jobs. It's what an agent asks first in a new session.
+
 `ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
 order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,
 hidden, cut off from the terminal, its output in `.ork/jobs/<id>/worker.log`) and ends with a
 `result` whose status is `queued` (exit 0) and whose `job` is the id. The worker runs the job exactly
 as `ork run` would, writing its events to `events.jsonl`. Poll `ork status JOB --json`: its `result`
 has the job's status (`queued`, then `running`) and, once it has ended, the same report and exit
-code `ork run` gives. A job is `queued` from when it's made until it starts (a background worker
+code `ork run` gives. While it runs, `data.progress` has `turn`, `max_turns`, `elapsed_s`,
+`max_minutes`, `context_pct`, `tokens_per_second`, `files_changed` and `steps`, its last five in words;
+`ork plan status ID` says the first line of it under each running order. A job is `queued` from when it's made until it starts (a background worker
 starting, a server with no free slot: v0.2), then `running`. `ork cancel JOB` asks it to stop (a
 `cancel` file in its job directory, checked every second) and waits up to 30 s: it ends as `error`,
 reason `cancelled`, with its work committed on its branch and a report. A running job keeps a heartbeat (`.ork/jobs/<id>/heartbeat`, rewritten
@@ -646,12 +654,12 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
 
-`ork plan wait ID --change [--since CURSOR]` returns at the first actionable change in the plan's
-events (an order merged, held, or asking, or a review in) or when the plan ends. The result has
-`data.change` (`kind`, and the `order` and `job` when the event names them) and `data.cursor`: a
-decimal byte offset into `.ork/plans/<id>/events.jsonl`, just past the triggering line, or the
-current end of the file on timeout. Pass it back as `--since` on the next wait, so nothing between
-waits is missed. With no `--since`, the wait starts from the beginning of the file.
+`ork plan wait ID --change [--since CURSOR]` returns as soon as something happened that whoever waits
+may act on: an order merged, is held or asks, a review is in, or the plan ended (then with its own exit
+code). `data.changes` has everything since the cursor: `kind` (`merged`, `held`, `asks`, `review`),
+`order`, `job` and `detail` (why it's held, how many findings). `data.cursor` goes into the next wait's
+`--since`, so nothing between two waits is missed; without one, the changes since the plan started.
+Also `data.merged` and `data.orders` (how many of how many) and `data.next`, the next command.
 
 **Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
 that looks for the answer and hands in places: a file, first and last line, and why. ork checks
@@ -1074,7 +1082,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | Tool | Arguments | Same as | Returns |
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
-| `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50, or 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.change` and `data.cursor` (pass the cursor back as `since`) |
+| `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50; 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.change` and `data.cursor` (pass the cursor back as `since`) |
 | `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
@@ -1091,8 +1099,8 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 - A command error is a tool result with `isError: true` and the message in `error`, never a
   protocol error, which clients hide from the agent. A job that failed its checks isn't an error:
   its report says what happened.
-- `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default. Claude Code
-  gives 10 min, so for it the cap is 600 s.
+- `ork_wait` returns within 50 s, because Codex gives a tool call 60 s by default. For
+  Claude Code, which has no such limit, both the default and the most are 600 s.
 - stdout carries only the protocol; messages for people go to stderr.
 
 **MCP Tasks.** The server advertises the `io.modelcontextprotocol/tasks` extension. A client that
