@@ -7,7 +7,7 @@ use orkestr8r::plans::{
 };
 use serde_json::{Value, json};
 
-use crate::support::cli::run_cli;
+use crate::support::cli::{run_cli, run_cli_stdin};
 use crate::support::fake_server::{FakeModelServer, Script};
 use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
@@ -1898,4 +1898,270 @@ fn take_requests_reports_a_file_that_isnt_valid_json_naming_the_file() {
     assert_eq!(taken[1], Ok(drop_a()));
     // The bad file is taken too.
     assert!(store.take_requests("p-test").is_empty());
+}
+
+// --- Plan files (v0.9 T03) ------------------------------------------------------------------------
+
+/// A TOML plan with a shared context and defaults, and one order that leaves both out.
+fn shared_toml() -> String {
+    r#"name = "shared"
+checks = ["git grep -q --untracked base -- src/base.txt"]
+context = "Shared text."
+[defaults]
+role = "grunt"
+max_repairs = 0
+
+[[orders]]
+id = "a"
+goal = "Write src/a.txt"
+write_scope = ["src/a.txt"]
+checks = ["git grep -q --untracked AAA -- src/a.txt"]
+"#
+    .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_toml_plan_with_context_and_defaults_runs_and_keeps_the_file_as_given() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let file = ws.dir().join("plan.toml");
+    std::fs::write(&file, shared_toml()).unwrap();
+
+    let out = run_cli(
+        &["plan", "run", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let events = json_lines(&out.stdout);
+    let result = events.last().unwrap();
+    assert_eq!(out.code, 0, "{result:#}\n{}", out.stderr);
+    let state = &result["data"]["plan"];
+    let id = state["id"].as_str().unwrap();
+    let job = state["orders"][0]["job"].as_str().unwrap();
+    let order = job_order(&ws, &json!(job));
+    assert_eq!(order.context.as_deref(), Some("Shared text."));
+    assert_eq!(order.role.as_deref(), Some("grunt"));
+    assert_eq!(order.max_repairs, Some(0));
+
+    // plan.json has them folded in; file.json has them as given.
+    let dir = ws.repo.join(format!(".ork/plans/{id}"));
+    let plan: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(plan["orders"][0]["context"], "Shared text.");
+    assert_eq!(plan["orders"][0]["role"], "grunt");
+    assert!(
+        plan.get("context").is_none() && plan.get("defaults").is_none(),
+        "{plan:#}"
+    );
+    let given: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("file.json")).unwrap()).unwrap();
+    assert_eq!(given["context"], "Shared text.");
+    assert_eq!(given["defaults"]["role"], "grunt");
+    assert!(given["orders"][0].get("context").is_none(), "{given:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_added_order_gets_the_shared_context_once_and_the_defaults() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let file = ws.dir().join("plan.toml");
+    std::fs::write(&file, shared_toml()).unwrap();
+    let out = run_cli(
+        &["plan", "run", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let events = json_lines(&out.stdout);
+    let result = events.last().unwrap();
+    assert_eq!(out.code, 0, "{result:#}\n{}", out.stderr);
+    let id = result["data"]["plan"]["id"].as_str().unwrap().to_string();
+
+    let order_file = ws.dir().join("b.toml");
+    std::fs::write(
+        &order_file,
+        r#"id = "b"
+role = "b"
+goal = "Write src/b.txt"
+write_scope = ["src/b.txt"]
+checks = ["git grep -q --untracked BBB -- src/b.txt"]
+"#,
+    )
+    .unwrap();
+    let (code, _, stderr) = ork(&ws, &["plan", "add", &id, order_file.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{stderr}");
+    wait_done(&ws, &id).await;
+
+    let plan: Value = serde_json::from_str(
+        &std::fs::read_to_string(ws.repo.join(format!(".ork/plans/{id}/plan.json"))).unwrap(),
+    )
+    .unwrap();
+    let b = plan["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "b")
+        .unwrap();
+    assert_eq!(b["context"], "Shared text.");
+    assert_eq!(b["role"], "b");
+    assert_eq!(b["max_repairs"], 0);
+}
+
+#[tokio::test]
+async fn a_toml_plan_reads_from_stdin() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let out = run_cli_stdin(
+        &["plan", "check", "-"],
+        &ws.repo,
+        ws.env.clone(),
+        &shared_toml(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains('a'), "{}", out.stdout);
+}
+
+#[tokio::test]
+async fn a_broken_toml_plan_names_the_line() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let file = ws.dir().join("plan.toml");
+    std::fs::write(&file, "name = \"x\"\nchecks = [\norders = []\n").unwrap();
+    let out = run_cli(
+        &["plan", "check", file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("line 3"), "{}", out.stderr);
+}
+
+#[tokio::test]
+async fn a_key_nothing_reads_is_a_problem_of_check() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let file = ws.dir().join("plan.json");
+    let plan = json!({ "orders": [{
+        "id": "a",
+        "depends_on": ["b"],
+        "goal": "Do it",
+        "write_scope": ["src/a.rs"],
+        "checks": ["git grep -q x"],
+    }]});
+    std::fs::write(&file, plan.to_string()).unwrap();
+    let out = run_cli(
+        &["plan", "check", file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("depends_on"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("not a field of an order"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test]
+async fn show_of_a_file_says_the_shared_text_once_and_the_orders_in_running_order() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let file = ws.dir().join("plan.toml");
+    std::fs::write(
+        &file,
+        r#"name = "two"
+context = "Shared text."
+[defaults]
+role = "grunt"
+checks = ["git grep -q shared"]
+
+[[orders]]
+id = "b"
+needs = ["a"]
+goal = "Second"
+context = "Own text."
+write_scope = ["src/b.rs"]
+checks = ["git grep -q x"]
+
+[[orders]]
+id = "a"
+goal = "First"
+write_scope = ["src/a.rs"]
+"#,
+    )
+    .unwrap();
+
+    let out = run_cli(
+        &["plan", "show", file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.stdout;
+    assert_eq!(text.matches("Shared text.").count(), 1, "{text}");
+    assert_eq!(text.matches("Own text.").count(), 1, "{text}");
+    // The checks a runs, since it has none of its own, and b's own.
+    assert_eq!(text.matches("git grep -q shared").count(), 1, "{text}");
+    assert_eq!(text.matches("git grep -q x").count(), 1, "{text}");
+    let a = text
+        .find("\na · role grunt")
+        .unwrap_or_else(|| panic!("{text}"));
+    let b = text
+        .find("\nb · needs a")
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(a < b, "{text}");
+    assert!(text.contains("role grunt"), "{text}");
+
+    let (code, result, stderr) = ork(&ws, &["plan", "show", file.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let plan = &result["data"]["plan"];
+    let b = plan["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "b")
+        .unwrap();
+    assert_eq!(b["context"], "Shared text.\n\nOwn text.");
+    assert_eq!(b["role"], "grunt");
+    assert!(plan.get("defaults").is_none(), "{plan:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn show_of_an_id_prints_the_plan_it_ran() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let file = ws.dir().join("plan.toml");
+    std::fs::write(&file, shared_toml()).unwrap();
+    let out = run_cli(
+        &["plan", "run", file.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let events = json_lines(&out.stdout);
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let out = run_cli(&["plan", "show", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains("shared"), "{}", out.stdout);
+    assert_eq!(
+        out.stdout.matches("Shared text.").count(),
+        1,
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("\na · role grunt"), "{}", out.stdout);
+
+    let (code, result, stderr) = ork(&ws, &["plan", "show", &id]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let plan = &result["data"]["plan"];
+    assert_eq!(plan["orders"][0]["context"], "Shared text.");
+    assert_eq!(plan["orders"][0]["role"], "grunt");
+    assert!(plan.get("defaults").is_none(), "{plan:#}");
 }

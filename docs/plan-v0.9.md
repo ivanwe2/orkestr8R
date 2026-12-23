@@ -75,7 +75,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 
 - [x] T01 The bugs the trial reviews found (#222), and Apply on Windows (#216)
 - [x] T02 A first look at another project
-- [ ] T03 A plan that's quick to write, and to read
+- [x] T03 A plan that's quick to write, and to read
 - [ ] T04 `ork ask` finds the code by itself · explain
 - [ ] T05 `ork review`: a second model reads the change before you do · explain
 - [ ] T06 A draft from your decisions, checked by a second model
@@ -174,8 +174,11 @@ small real order from its issues, and one `ork ask`.
   replace the default's, they aren't added to it.
 - **Two types:** `PlanFile` is what's read, `PlanFile::resolve() -> Plan` what runs. plan.json holds the
   `Plan`, so the scheduler, the dashboard and the war room don't change. The plan's folder keeps the file as
-  given: `ork plan add` folds the same context and defaults into the new order. (The draft resolved a plan
+  given (`file.json`): `ork plan add` folds the same context and defaults into the new order. Folding works on
+  the plain data, before it's typed, so an order's own `false` or empty list wins. (The draft resolved a plan
   that was resolved already, which repeats the context.)
+- **A key nothing reads is a problem of `ork plan check` and `run` too**, as it was for a draft: a `depends_on`
+  for `needs` was dropped without a word.
 - **TOML:** `check`, `run`, `add` and MCP's `file` take a `.toml` file; on stdin, anything that doesn't start
   with `{`. The same fields and validation, and an error names the line. JSON stays.
 - **Drafts are written as TOML**, long texts as multi-line strings. The model still hands in JSON.

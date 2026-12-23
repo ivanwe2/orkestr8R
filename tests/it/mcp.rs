@@ -636,11 +636,11 @@ async fn a_drafted_plan_runs_from_its_file() {
     let drafted = wait_for(&client, started["job"].as_str().unwrap()).await;
     assert_eq!(drafted["status"], "passed", "{drafted}");
     let file = drafted["report"]["draft"]["file"].as_str().unwrap();
+    assert!(file.ends_with(".toml"), "{file}");
     let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&written).unwrap(),
-        two_orders()
-    );
+    let given = orkestr8r::plan_file::PlanFile::parse(&written, orkestr8r::plan_file::Format::Toml)
+        .unwrap();
+    assert_eq!(given.to_json(), two_orders());
 
     let (error, started) = call(&client, "ork_plan", json!({ "file": file })).await;
     assert!(!error, "{started}");

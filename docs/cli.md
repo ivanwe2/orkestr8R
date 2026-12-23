@@ -29,6 +29,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
 ork plan draft "GOAL" [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--out FILE | --detach]
                                            a model writes the plan (v0.7): a read-only job whose answer is a plan that validates
 ork plan check PLAN.json                    validate a plan (v0.6): its orders, what they need, what may not run side by side
+ork plan show FILE|ID                       a plan as text to read before it runs (v0.9): its checks, the shared context once, each order in running order
 ork plan run PLAN.json|- [--detach] [--recover N] · ork plan run --resume ID [--detach]
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID · ork plan wait ID [--timeout S]
@@ -495,6 +496,37 @@ A plan is an order file's shape plus `id` and `needs` per order, and checks for 
   `base` isn't allowed in a plan's order: the scheduler sets it. `mode: readonly` isn't either: a
   plan changes code; send investigations with `ork_ask` or `ork run --readonly`.
 
+**Said once (v0.9).** A plan file may be JSON or TOML (`.toml`, or on stdin anything that doesn't
+start with `{`), and it may have two keys of its own: `context`, put before every order's own, and
+`defaults`, values for the fields an order leaves out (`role`, `kind`, `paths`, `checks`,
+`max_turns`, `max_repairs`, `max_minutes`, `max_tokens`, `max_cost`, `escalate`, `ask`, `verify`).
+An order's own field wins, `"escalate": false` too; its own `paths` or `checks` replace the
+default's, they aren't added to it. `plan.json` in the plan's folder holds the plan as it runs, with
+those folded in; `file.json` holds the file as you gave it, so `ork plan add` gives a new order the
+same shared context and defaults, once.
+
+```toml
+name = "orders-pagination"
+checks = ["cargo test -- orders::"]
+context = '''
+Page numbers start at 1. Use the existing Page<T>.
+'''
+[defaults]
+kind = "feature"
+max_cost = 0.3
+
+[[orders]]
+id = "query"
+goal = "Add page and page_size to OrderQuery"
+write_scope = ["src/orders/query.rs"]
+checks = ["cargo test -- orders::query"]
+```
+
+`ork plan show FILE|ID` prints a plan as text to read before it runs: its name and checks, the
+shared context once, then each order in running order with what it needs, its role and kind, what
+it may change, what it reads, its checks when they aren't the default ones, its goal and its own
+context. `--json` gives the resolved plan in `data.plan`.
+
 `ork plan check PLAN.json` finds every problem at once (an order's own problems prefixed with its
 id, a duplicate or malformed id, a `needs` naming no order, a cycle, a plan check the allow-list
 refuses or that isn't on PATH, a role that doesn't exist), or prints the orders in the order of
@@ -592,7 +624,9 @@ in a plan with `finish`. ork checks it as `ork plan check` does, and refuses a f
 third draft that still has some ends the job `gave_up` (exit 4).
 - It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
   `ork wait JOB`, whose report says where the plan is.
-- The plan is written to `.ork/drafts/JOB.json`, valid or not, and with `--out` to that file too.
+- The plan is written to `.ork/drafts/JOB.toml`, valid or not, and with `--out` to that file too
+  (JSON when it ends in `.json`). A draft that isn't a plan file is kept as it came, at
+  `.ork/drafts/JOB.json`.
 - `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side, and how wide
   the plan is), `problems`
   (empty when it's valid). The job's report has `draft`: `file` and `problems`.
@@ -951,7 +985,7 @@ the plan ids (`p-…`) go through the job tools.
 | `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
 | `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
-| `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
+| `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal`, `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 

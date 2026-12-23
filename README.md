@@ -234,7 +234,7 @@ caught before they land; at the end you apply one branch.
 ### One goal in, one checked branch out (v0.7)
 
 - **A draft from one sentence.** `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the
-  code and write the plan to `.ork/drafts/<job>.json`. Read it against the code, edit the file,
+  code and write the plan to `.ork/drafts/<job>.toml`. Read it against the code, edit the file,
   then `ork plan check` and `ork plan run` it. Never run a draft unread.
 - **Warm starts.** `worktree.warm` (docker only) builds the repo's HEAD once, so every job starts
   on that build cache instead of building cold.
