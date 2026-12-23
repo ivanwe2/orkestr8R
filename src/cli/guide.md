@@ -45,7 +45,10 @@ fields are the same as below.
 
 A report whose status is `waiting`: the grunt asked a question; `ork_answer` it. Several orders
 that land together: `ork_plan` (see Plans); the job tools take its id (`p-…`), and `ork_plan_act`
-makes your moves on it. `ork_verify` has another model try to break a passed job.
+makes your moves on it. `ork_verify` has another model try to break a passed job. `ork_review`
+has another model read a finished job's change (`job`, or `since` for your own branch) and say
+what's wrong, with the exact case: opinions, not a gate. Read the diff first, then the findings,
+and check each one in the code before you act on it.
 
 `ork_ask` answers a question about files, read-only; with no paths it finds the code itself and returns the exact lines. Everything else (`ork stats`, `ork refresh`,
 `ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
@@ -217,6 +220,11 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   (`found`, exit 4: read its test with `ork diff VERIFIER`) or finds nothing (`held_up`). Worth it
   for a change that's easy to get subtly wrong; in a plan, `"verify": true` does it before each
   merge.
+- `ork review JOB [--role R]`: another model reads a finished job's change and says what's wrong
+  with it, as findings (a place, what's wrong, the case in which it shows). Findings are opinions:
+  they hold nothing up, so they exit 0 and go into the job's report (`review`); "nothing found"
+  and "no answer" (exit 1) are different things. `ork review --since REF [--goal "…"]` reviews
+  your own branch from where HEAD left REF to HEAD, told the commits' messages.
 - `ork recheck JOB [--check "CMD"]`: when the job looks right but a check of yours was wrong (a
   typo, a flag in the wrong place), run the corrected one in its worktree; the report and status
   follow, marked `rechecked`.
@@ -272,6 +280,10 @@ to do, change its `goal`, not only its `context`: a model follows the goal.
   own checks run.
 - `"verify": true` (the plan's, or an order's) has another model try to break each passed order
   with a failing test before it merges; a finding holds the order.
+- `"review": true` in `defaults` (or on an order) has another model read each merged order's
+  change and say what's wrong, as findings in `ork plan status`, numbered. A review is a second
+  pair of eyes, not a gate: it holds nothing up. Read the diff first, then the findings, and check
+  each one in the code before you act on it.
 - `"ask": false` on an order when nobody will be there to answer the grunt's questions.
 - Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
   fields an order leaves out (an order's own value wins). A plan file may be TOML too, and
@@ -359,7 +371,7 @@ own. `ork doctor --notify` sends one test message.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
-  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, and for plans `ork_plan` and `ork_plan_act`: the job
+  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and `ork_plan_act`: the job
   tools take a plan id too), for agents that work through tools; people register it once
   (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
   gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait` returns within 50 s: call it again while

@@ -17,7 +17,7 @@ pub enum OrderMode {
 }
 
 /// What a job hands in through `finish`, in a set form ork checks (v0.9): a plan (`ork plan
-/// draft`) or places in the code (`ork ask`).
+/// draft`), places in the code (`ork ask`) or findings about a change (`ork review`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Form {
@@ -25,6 +25,8 @@ pub enum Form {
     Plan,
     /// Where the answer is in the code: a file and the lines to read there, and why.
     Places,
+    /// What's wrong with a change: a place, what's wrong, and the case in which it shows.
+    Findings,
 }
 
 /// Reads `answer` from an order: a form's name, or `true`/`false`/`null` from before forms had
@@ -203,6 +205,7 @@ pub fn validate_but(
         let name = match form {
             Form::Plan => "plan",
             Form::Places => "places",
+            Form::Findings => "findings",
         };
         problems.push(format!(
             "answer: {name}: an answer in a set form only reads, and its form is its check (mode: \
@@ -345,4 +348,10 @@ pub struct Report {
     /// A places job (`ork ask`, v0.9): where the answer is in the code, checked against the disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<crate::places::Place>,
+    /// A review job (`ork review`, v0.9): what's wrong with the change, checked against the disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<crate::review::Finding>,
+    /// What a reviewer made of it (`ork review`, v0.9): its findings, or why it gave no answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::review::Review>,
 }

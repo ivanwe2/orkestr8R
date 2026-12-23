@@ -402,6 +402,8 @@ fn the_job_store_keeps_state_order_and_report() {
         verification: None,
         draft: None,
         places: vec![],
+        findings: vec![],
+        review: None,
     };
     store.write_report(&first.id, &report).unwrap();
     assert_eq!(store.load_report(&first.id).unwrap(), Some(report));

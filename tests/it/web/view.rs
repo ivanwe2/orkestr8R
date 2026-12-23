@@ -127,6 +127,8 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         verification: None,
         draft: None,
         places: vec![],
+        findings: vec![],
+        review: None,
     }
 }
 
@@ -351,6 +353,7 @@ fn plan_order(id: &str, goal: &str, needs: &[&str]) -> PlanOrder {
         id: id.into(),
         needs: needs.iter().map(|n| n.to_string()).collect(),
         verify: None,
+        review: None,
         order: Order {
             goal: goal.into(),
             ..Default::default()
@@ -382,6 +385,7 @@ fn a_plan_detail_shows_a_held_order_and_needs() {
         checks: vec!["cargo test".into()],
         base: None,
         verify: None,
+        review: None,
         recover: 0,
         orders: vec![
             plan_order("types", "The record types", &[]),

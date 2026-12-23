@@ -39,4 +39,6 @@ that's `waiting` asked you a question: `ork answer JOB "…"`.
 Start a plan from a draft: `ork plan draft "GOAL"` (`ork_plan_draft`), read it against the code,
 edit the file, then `ork plan check` and `ork plan run` it. Never run a draft unread.
 
+`ork_review` has another model read a finished change and say what's wrong: read the diff first, then check each finding in the code.
+
 Run `ork guide` for the commands, the order fields, long runs and how to read the report.

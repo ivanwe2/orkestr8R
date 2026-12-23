@@ -1759,6 +1759,400 @@ async fn a_verifier_that_finds_nothing_lets_the_order_merge() {
     assert!(at(&events, order_event("a", "verifying")) < at(&events, order_event("a", "merged")));
 }
 
+// --- Reviews in a plan (v0.9 T05) -----------------------------------------------------------------
+
+/// A reviewer that hands in `answer` in a JSON block.
+fn hands_in(answer: &Value) -> Script {
+    let answer = serde_json::to_string_pretty(answer).unwrap();
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": format!("Here it is.\n\n```json\n{answer}\n```") }),
+    )
+}
+
+/// A reviewer that hands in one finding on line 1 of `path`.
+fn finds_one(path: &str) -> Script {
+    hands_in(&json!({
+        "findings": [{ "path": path, "line": 1, "what": "worth a look", "case": "it shows on the first line" }],
+        "checked": "Read the change.",
+    }))
+}
+
+/// A reviewer that hands in no findings.
+fn finds_nothing() -> Script {
+    hands_in(&json!({ "findings": [], "checked": "Read the change; it holds." }))
+}
+
+/// A reviewer that never hands in a valid answer: three bad tries, then it gave up.
+fn gives_up_review() -> Script {
+    let bad = hands_in(&json!({ "findings": [], "checked": "" }));
+    bad.clone().then(bad.clone()).then(bad)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reviews_findings_are_numbered_over_the_whole_plan() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+        finds_one("src/a.txt").then(finds_one("src/b.txt")),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "c" },
+            "orders": [
+                order("a", "grunt", "src/a.txt", "AAA", &[]),
+                order("b", "b", "src/b.txt", "BBB", &["a"]),
+            ],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done");
+    let state = &result["data"]["plan"];
+    let findings = state["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{state:#}");
+    // Numbered by place in the list: the first review event's job is findings[0]'s.
+    let review_events: Vec<&Value> = events.iter().filter(|e| e["event"] == "review").collect();
+    assert_eq!(review_events.len(), 2);
+    assert_eq!(review_events[0]["review_job"], findings[0]["job"]);
+    assert_eq!(review_events[1]["review_job"], findings[1]["job"]);
+    assert_eq!(review_events[0]["findings"], json!(1));
+    assert_eq!(review_events[0]["no_answer"], json!(false));
+    let mut orders: Vec<&str> = findings
+        .iter()
+        .map(|f| f["order"].as_str().unwrap())
+        .collect();
+    orders.sort_unstable();
+    assert_eq!(orders, ["a", "b"]);
+    for f in findings {
+        assert_eq!(
+            f["path"],
+            format!("src/{}.txt", f["order"].as_str().unwrap())
+        );
+        assert_eq!(f["line"], json!(1));
+    }
+    assert!(
+        state
+            .get("unreviewed")
+            .is_none_or(|u| u.as_array().unwrap().is_empty())
+    );
+    for o in state["orders"].as_array().unwrap() {
+        assert_eq!(o["reviews"].as_array().unwrap().len(), 1);
+        let report = orkestr8r::jobs::JobStore::new(&ws.repo)
+            .load_report(o["job"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.review.unwrap().findings.len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_that_needs_the_reviewed_one_starts_before_the_review_ends() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+        Script::new().delay(3_000).then(finds_nothing()),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "c" },
+            "orders": [
+                order("a", "grunt", "src/a.txt", "AAA", &[]),
+                order("b", "b", "src/b.txt", "BBB", &["a"]),
+            ],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert!(
+        at(&events, order_event("b", "running")) < at(&events, |e| e["event"] == "review"),
+        "b waited for the review: {events:#?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_with_a_slow_review_is_not_done_until_it_is_in() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        Script::new().delay(2_000).then(finds_one("src/a.txt")),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "b" },
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done");
+    assert_eq!(
+        result["data"]["plan"]["findings"].as_array().unwrap().len(),
+        1
+    );
+    assert!(at(&events, |e| e["event"] == "review") < events.len() - 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_that_gives_up_leaves_the_plan_done_and_says_so() {
+    let (ws, _servers) =
+        plan_workspace(vec![writes("src/a.txt", "AAA\n"), gives_up_review()]).await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "b" },
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "done");
+    let state = &result["data"]["plan"];
+    assert_eq!(state["unreviewed"], json!(["a"]));
+    assert!(
+        state
+            .get("findings")
+            .is_none_or(|f| f.as_array().unwrap().is_empty())
+    );
+    let review = &events[at(&events, |e| e["event"] == "review")];
+    assert_eq!(review["no_answer"], json!(true));
+    assert_eq!(review["findings"], json!(0));
+    assert!(
+        events
+            .iter()
+            .any(|e| { e["event"] == "warning" && e["code"] == "review_no_answer" })
+    );
+    let report = orkestr8r::jobs::JobStore::new(&ws.repo)
+        .load_report(state["orders"][0]["job"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(report.review.unwrap().no_answer.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_review_picks_another_model_than_the_authors() {
+    let servers = [
+        FakeModelServer::with_models(writes("src/a.txt", "AAA\n"), &["m0"]).await,
+        FakeModelServer::with_models(finds_nothing(), &["m1"]).await,
+        FakeModelServer::with_models(finds_nothing(), &["m2"]).await,
+    ];
+    let ws = Workspace::with_config(json!({
+        "servers": {
+            "s0": { "url": servers[0].base_url() },
+            "s1": { "url": servers[1].base_url() },
+            "s2": { "url": servers[2].base_url() },
+        },
+        "roles": {
+            "grunt": { "server": "s0", "model": "m0" },
+            "b": { "server": "s1", "model": "m1" },
+            "c": { "server": "s2", "model": "m2" },
+        },
+        "routing": { "pool": ["grunt", "b", "c"] },
+        "allow_commands": ["git grep"],
+    }));
+    ws.write("src/base.txt", "base\n");
+    ws.commit("initial");
+
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": true,
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let review = result["data"]["plan"]["orders"][0]["reviews"][0]
+        .as_str()
+        .unwrap();
+    let state = orkestr8r::jobs::JobStore::new(&ws.repo)
+        .load(review)
+        .unwrap();
+    assert_eq!(state.role.as_deref(), Some("b"));
+    assert_ne!(state.model.as_deref(), Some("m0"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_review_is_told_which_orders_arent_in_yet() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+        finds_nothing(),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "c" },
+            "orders": [
+                order("a", "grunt", "src/a.txt", "AAA", &[]),
+                order("b", "b", "src/b.txt", "BBB", &["a"]),
+            ],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let review = result["data"]["plan"]["orders"][0]["reviews"][0]
+        .as_str()
+        .unwrap();
+    let context = job_order(&ws, &json!(review)).context.unwrap();
+    assert!(context.contains("- b: Write src/b.txt"), "{context}");
+    assert!(!context.contains("- a:"), "{context}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_the_plan_cancels_its_running_review() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        Script::new().delay(60_000).then(finds_nothing()),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "b" },
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+        &["--detach"],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    let id = events.last().unwrap()["data"]["plan"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Wait until the review job exists, then cancel.
+    let plans = orkestr8r::plans::PlanStore::new(&ws.repo);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let review = loop {
+        let state = plans.load(&id).unwrap();
+        if let Some(review) = state.orders[0].reviews.first() {
+            break review.clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the review never started"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+
+    let (code, result, stderr) = ork(&ws, &["plan", "cancel", &id]).await;
+
+    assert_eq!(code, 1, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["plan"]["reason"], "cancelled");
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let job = loop {
+        let job = store.load(&review).unwrap();
+        if !job.status.is_live() {
+            break job;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the review never stopped"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert_eq!(job.status, orkestr8r::orders::JobStatus::Error);
+    assert!(
+        job.reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("cancelled")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn applying_the_plan_leaves_no_worktree_of_a_review() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n"), finds_nothing()]).await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "review": { "role": "b" },
+            "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+        }),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = events.last().unwrap()["data"]["plan"].clone();
+    let id = state["id"].as_str().unwrap();
+    let review = state["orders"][0]["reviews"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (code, result, stderr) = ork(&ws, &["plan", "apply", id]).await;
+
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert!(!ws.repo.join(format!(".ork/worktrees/{review}")).exists());
+    assert_eq!(
+        orkestr8r::jobs::JobStore::new(&ws.repo)
+            .load(&review)
+            .unwrap()
+            .status,
+        orkestr8r::orders::JobStatus::Discarded
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn review_from_defaults_and_an_orders_own_false() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n").then(finds_nothing()),
+    ])
+    .await;
+    let (code, events, stderr) = run_plan(
+        &ws,
+        json!({
+            "defaults": { "review": { "role": "b" } },
+            "orders": [
+                { "id": "a", "role": "grunt", "goal": "Write src/a.txt",
+                  "write_scope": ["src/a.txt"],
+                  "checks": ["git grep -q --untracked AAA -- src/a.txt"],
+                  "max_repairs": 0, "review": false },
+                order("b", "b", "src/b.txt", "BBB", &[]),
+            ],
+        }),
+        &[],
+    )
+    .await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    assert!(state["orders"][0].get("reviews").is_none());
+    assert_eq!(state["orders"][1]["reviews"].as_array().unwrap().len(), 1);
+    assert!(
+        state
+            .get("unreviewed")
+            .is_none_or(|u| u.as_array().unwrap().is_empty())
+    );
+}
+
 // --- in_order and is_plan_id ----------------------------------------------------------------------
 
 fn plan_from(orders: Value) -> orkestr8r::plans::Plan {

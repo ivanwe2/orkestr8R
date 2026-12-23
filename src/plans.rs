@@ -31,6 +31,10 @@ pub struct PlanOrder {
     /// the plan's `verify`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<crate::verify::VerifySetting>,
+    /// A review after its merge (v0.9 T05): `true`, `false` or `{ "role": NAME }`; wins over the
+    /// plan's `review`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::verify::VerifySetting>,
     #[serde(flatten)]
     pub order: Order,
 }
@@ -48,6 +52,9 @@ pub struct Plan {
     /// A verifier for every order before its merge (v0.6 T09): `true` or `{ "role": NAME }`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verify: Option<crate::verify::VerifySetting>,
+    /// A review for every order after its merge (v0.9 T05): `true` or `{ "role": NAME }`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::verify::VerifySetting>,
     /// How many times each order may run again by itself after its merge broke something (v0.7
     /// T08, src/recover.rs): 0 (the default: held for the chief) to 2.
     #[serde(skip_serializing_if = "is_zero")]
@@ -169,6 +176,17 @@ pub fn validate(
             problems.push(format!("verify: role \"{role}\" isn't in roles"));
         }
     }
+    // A reviewer's role, when one is named, must exist too.
+    let review_roles = plan
+        .review
+        .iter()
+        .chain(plan.orders.iter().filter_map(|o| o.review.as_ref()))
+        .filter_map(|v| v.wanted().flatten());
+    for role in review_roles {
+        if !config.roles.contains_key(&role) {
+            problems.push(format!("review: role \"{role}\" isn't in roles"));
+        }
+    }
     if let Some(base) = &plan.base
         && base != "head"
         && base != "worktree"
@@ -196,7 +214,7 @@ pub fn unknown_fields(plan: &Value) -> Vec<String> {
         };
         let id = fields.remove("id");
         let id = id.as_ref().and_then(Value::as_str).map(str::to_string);
-        for own in ["needs", "verify"] {
+        for own in ["needs", "verify", "review"] {
             fields.remove(own);
         }
         let _: Result<Order, _> = serde_ignored::deserialize(Value::Object(fields), |path| {
@@ -409,18 +427,20 @@ pub fn notes(plan: &Plan) -> Vec<String> {
 }
 
 /// The most the orders with a `max_cost` can spend: it's a budget per job, so each recovery may
-/// spend it again, and so may each job's verifier. None when no order has one.
+/// spend it again, and so may each job's verifier and its review. None when no order has one.
 fn most_it_costs(plan: &Plan) -> Option<String> {
     let budgets: Vec<f64> = plan
         .orders
         .iter()
         .filter_map(|o| {
             let jobs = f64::from(1 + plan.recover);
-            let each = if wants_verifier(plan, &o.id).is_some() {
-                2.0
-            } else {
-                1.0
-            };
+            let mut each = 1.0;
+            if wants_verifier(plan, &o.id).is_some() {
+                each += 1.0;
+            }
+            if wants_reviewer(plan, &o.id).is_some() {
+                each += 1.0;
+            }
             o.order.max_cost.map(|cost| cost * jobs * each)
         })
         .collect();
@@ -439,7 +459,7 @@ fn most_it_costs(plan: &Plan) -> Option<String> {
         ""
     };
     Some(format!(
-        "at most {} for {} (max_cost per job, recoveries and verifiers included{climbs}){rest}",
+        "at most {} for {} (max_cost per job, recoveries, verifiers and reviews included{climbs}){rest}",
         crate::stats::money(budgets.iter().sum()),
         if budgets.len() == 1 {
             "1 order".to_string()
@@ -458,6 +478,18 @@ pub fn wants_verifier(plan: &Plan, order: &str) -> Option<Option<String>> {
         .find(|o| o.id == order)
         .and_then(|o| o.verify.as_ref());
     own.or(plan.verify.as_ref())
+        .and_then(crate::verify::VerifySetting::wanted)
+}
+
+/// The reviewer's role an order wants (`Some(None)`: picked), or `None` for no review: the order's
+/// own `review`, else the plan's.
+pub fn wants_reviewer(plan: &Plan, order: &str) -> Option<Option<String>> {
+    let own = plan
+        .orders
+        .iter()
+        .find(|o| o.id == order)
+        .and_then(|o| o.review.as_ref());
+    own.or(plan.review.as_ref())
         .and_then(crate::verify::VerifySetting::wanted)
 }
 
@@ -483,6 +515,8 @@ pub fn widest(plan: &Plan) -> usize {
         reason: None,
         start_checks: None,
         width: None,
+        findings: Vec::new(),
+        unreviewed: Vec::new(),
     };
     let mut widest = 0;
     loop {
@@ -703,6 +737,12 @@ pub struct OrderState {
     /// Every verifier started for it, for whoever cleans up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verifiers: Vec<String>,
+    /// The review of its merged job, while it runs and after (v0.9 T05).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    /// Every review started for it, for whoever cleans up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviews: Vec<String>,
     /// The branch's tip before its merge, while it merges: a resumed plan goes back to it, since
     /// a merge nobody saw through may not have been checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -746,6 +786,8 @@ impl OrderState {
             commit: None,
             verifier: None,
             verifiers: Vec::new(),
+            review: None,
+            reviews: Vec::new(),
             tip_before: None,
             reason: None,
             detail: None,
@@ -818,6 +860,18 @@ pub fn width(intervals: &[(DateTime<Utc>, DateTime<Utc>)]) -> PlanWidth {
     }
 }
 
+/// One finding of a plan's reviews, numbered by its place in [`PlanState::findings`] plus one: the
+/// number never changes when more come in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanFinding {
+    /// The order whose change it's about.
+    pub order: String,
+    /// The review job that found it.
+    pub job: String,
+    #[serde(flatten)]
+    pub finding: crate::review::Finding,
+}
+
 /// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on
 /// from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -847,6 +901,13 @@ pub struct PlanState {
     /// How wide the plan ran, once it ends (v0.7 T03).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<PlanWidth>,
+    /// Every finding of its reviews, in the order they came in (v0.9 T05): a finding's number is its
+    /// place here plus one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<PlanFinding>,
+    /// Orders whose review gave no answer, by id (v0.9 T05): not the same as finding nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreviewed: Vec<String>,
 }
 
 impl PlanState {
@@ -986,6 +1047,8 @@ impl PlanStore {
             reason: None,
             start_checks: None,
             width: None,
+            findings: Vec::new(),
+            unreviewed: Vec::new(),
             id,
         };
         self.save(&mut state)?;
