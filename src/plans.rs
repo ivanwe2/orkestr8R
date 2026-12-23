@@ -1040,6 +1040,51 @@ pub enum ProofStatus {
 }
 
 impl FindingProof {
+    /// One line under a finding for its proof: `being proved (job)`, `proved by TEST: "SENTENCE" (SOURCE)
+    /// · fixed by fix-1 (abc1234)`, or `not proved: REASON`. The parts a proof didn't keep are left out.
+    pub fn line(&self) -> String {
+        let proof = self;
+        match proof.status {
+            ProofStatus::Proving => match &proof.job {
+                Some(job) => format!("being proved ({job})"),
+                None => "being proved".to_string(),
+            },
+            ProofStatus::Proved => {
+                let mut line = match (&proof.test, &proof.sentence) {
+                    (Some(test), Some(sentence)) => {
+                        format!("proved by {test}: \"{sentence}\"")
+                    }
+                    (Some(test), None) => format!("proved by {test}"),
+                    (None, Some(sentence)) => format!("proved: \"{sentence}\""),
+                    (None, None) => "proved".to_string(),
+                };
+                if let Some(source) = &proof.source {
+                    line.push_str(&format!(" ({source})"));
+                }
+                if let Some(fix) = &proof.fix {
+                    line += &match (&proof.commit, &proof.reason) {
+                        (Some(commit), _) => {
+                            format!(" · fixed by {fix} ({})", &commit[..commit.len().min(7)])
+                        }
+                        (None, Some(why)) => format!(" · {fix} couldn't fix it: {why}"),
+                        (None, None) => format!(" · {fix} is to fix it"),
+                    };
+                }
+                line
+            }
+            // An opinion you had fixed.
+            ProofStatus::Unproved if proof.commit.is_some() => {
+                let commit = proof.commit.as_deref().unwrap_or_default();
+                let fix = proof.fix.as_deref().unwrap_or("a fix");
+                format!("fixed by {fix} ({})", &commit[..commit.len().min(7)])
+            }
+            ProofStatus::Unproved => match &proof.reason {
+                Some(reason) => format!("not proved: {reason}"),
+                None => "not proved".to_string(),
+            },
+        }
+    }
+
     /// A job is at it.
     pub fn proving(job: &str) -> Self {
         Self::of(ProofStatus::Proving, Some(job))
@@ -1101,6 +1146,21 @@ pub struct PlanFinding {
     /// What a proof of it found, once tried (v0.9 T09); `None` means not tried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<FindingProof>,
+}
+
+impl PlanFinding {
+    /// What came of it, in one word: `proving`, `fixing`, `fixed`, `not_fixed` or `unproved`. `None`:
+    /// nobody has tried it.
+    pub fn outcome(&self) -> Option<&'static str> {
+        let proof = self.proof.as_ref()?;
+        Some(match proof.status {
+            _ if proof.commit.is_some() => "fixed",
+            ProofStatus::Proving => "proving",
+            ProofStatus::Proved if proof.reason.is_some() => "not_fixed",
+            ProofStatus::Proved => "fixing",
+            ProofStatus::Unproved => "unproved",
+        })
+    }
 }
 
 /// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on

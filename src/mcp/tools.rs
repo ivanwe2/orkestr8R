@@ -272,6 +272,9 @@ pub struct ResultArgs {
     pub include_diff: bool,
     /// At most this many lines of the diff (default 300)
     pub max_diff_lines: Option<usize>,
+    /// With a plan id: its report (what each order did, the findings, the numbers by model)
+    #[serde(default)]
+    pub report: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -411,6 +414,10 @@ impl OrkServer {
             );
         };
         if is_plan_id(&job) {
+            if args.report {
+                let report = plan::report(&ctx, plan::ReportArgs { plan: job });
+                return tool_result(settle(&ctx, report).await);
+            }
             let status = plan::status(
                 &ctx,
                 plan::StatusArgs {

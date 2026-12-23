@@ -34,6 +34,7 @@ mod plans;
 mod progress;
 mod prove;
 mod queue;
+mod report;
 mod review;
 mod routing;
 // runs ork-testtool, which is only built with --features testtool

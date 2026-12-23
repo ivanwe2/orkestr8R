@@ -1162,6 +1162,30 @@ async fn ork_wait_until_change_on_a_job_is_an_error() {
 }
 
 #[tokio::test]
+async fn ork_result_report_on_a_plan_returns_the_report() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let id = "p-abcd1234";
+    hand_plan(&ws, id);
+    // A plan.json the report loads, with the one order.
+    let plan = json!({ "orders": [{ "id": "one", "goal": "do it", "write_scope": ["src/**"], "checks": ["true"] }] });
+    let dir = ws.repo.join(".ork").join("plans").join(id);
+    std::fs::write(
+        dir.join("plan.json"),
+        serde_json::to_string_pretty(&plan).unwrap(),
+    )
+    .unwrap();
+
+    let (error, result) = call(&client, "ork_result", json!({ "job": id, "report": true })).await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["plan"], id, "{result}");
+    assert_eq!(result["data"]["branch"], format!("ork/{id}"), "{result}");
+    assert_eq!(result["data"]["orders"][0]["id"], "one", "{result}");
+}
+
+#[tokio::test]
 async fn ork_result_with_no_job_returns_the_open_list() {
     let server = FakeModelServer::start(Script::new()).await;
     let ws = workspace(&server);

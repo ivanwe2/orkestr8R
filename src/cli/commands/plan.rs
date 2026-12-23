@@ -58,6 +58,9 @@ pub enum PlanCommand {
     Discard(PlanIdArg),
     /// Every plan, newest first
     List,
+    /// Markdown for a pull request: what each order did, the findings and what came of each,
+    /// open questions, and the numbers by model
+    Report(ReportArgs),
 }
 
 #[derive(Debug, Args)]
@@ -118,6 +121,12 @@ pub struct PlanApplyArgs {
 
 #[derive(Debug, Args)]
 pub struct PlanIdArg {
+    /// The plan id (p-…)
+    pub plan: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportArgs {
     /// The plan id (p-…)
     pub plan: String,
 }
@@ -261,6 +270,7 @@ pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResu
         PlanCommand::Apply(args) => apply(ctx, args).await,
         PlanCommand::Discard(args) => discard(ctx, args).await,
         PlanCommand::List => list(ctx).await,
+        PlanCommand::Report(args) => report(ctx, args).await,
     }
 }
 
@@ -911,7 +921,7 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
                 ctx.say(&format!("      {}", found.finding.case));
             }
             if let Some(proof) = &found.proof {
-                ctx.say(&format!("      {}", proof_line(proof)));
+                ctx.say(&format!("      {}", proof.line()));
             }
         }
         if !in_full {
@@ -937,51 +947,6 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
         && state.orders.iter().any(|o| !o.reviews.is_empty())
     {
         ctx.say("reviews: nothing found");
-    }
-}
-
-/// One line under a finding for its proof: `being proved (job)`, `proved by TEST: "SENTENCE" (SOURCE)
-/// · fixed by fix-1 (abc1234)`, or `not proved: REASON`. The parts a proof didn't keep are left out.
-fn proof_line(proof: &crate::plans::FindingProof) -> String {
-    use crate::plans::ProofStatus;
-    match proof.status {
-        ProofStatus::Proving => match &proof.job {
-            Some(job) => format!("being proved ({job})"),
-            None => "being proved".to_string(),
-        },
-        ProofStatus::Proved => {
-            let mut line = match (&proof.test, &proof.sentence) {
-                (Some(test), Some(sentence)) => {
-                    format!("proved by {test}: \"{sentence}\"")
-                }
-                (Some(test), None) => format!("proved by {test}"),
-                (None, Some(sentence)) => format!("proved: \"{sentence}\""),
-                (None, None) => "proved".to_string(),
-            };
-            if let Some(source) = &proof.source {
-                line.push_str(&format!(" ({source})"));
-            }
-            if let Some(fix) = &proof.fix {
-                line += &match (&proof.commit, &proof.reason) {
-                    (Some(commit), _) => {
-                        format!(" · fixed by {fix} ({})", &commit[..commit.len().min(7)])
-                    }
-                    (None, Some(why)) => format!(" · {fix} couldn't fix it: {why}"),
-                    (None, None) => format!(" · {fix} is to fix it"),
-                };
-            }
-            line
-        }
-        // An opinion you had fixed.
-        ProofStatus::Unproved if proof.commit.is_some() => {
-            let commit = proof.commit.as_deref().unwrap_or_default();
-            let fix = proof.fix.as_deref().unwrap_or("a fix");
-            format!("fixed by {fix} ({})", &commit[..commit.len().min(7)])
-        }
-        ProofStatus::Unproved => match &proof.reason {
-            Some(reason) => format!("not proved: {reason}"),
-            None => "not proved".to_string(),
-        },
     }
 }
 
@@ -2265,4 +2230,22 @@ async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
         ctx.say("no plans yet: ork plan run PLAN.json");
     }
     Ok(CommandResult::ok_with(json!({ "plans": rows })))
+}
+
+/// `ork plan report`: the plan as Markdown for a pull request; `--json` has the numbers.
+pub async fn report(ctx: &CliContext, args: ReportArgs) -> anyhow::Result<CommandResult> {
+    let (_, root, plans) = open(ctx).await?;
+    let state = plans.load(&args.plan)?;
+    let jobs = JobStore::new(&root);
+    let report = crate::plan_report::build(
+        &state,
+        |job| jobs.load_report(job).ok().flatten(),
+        |job| jobs.ladder(job),
+    );
+    if !ctx.json {
+        for line in crate::plan_report::markdown(&report).lines() {
+            ctx.say(line);
+        }
+    }
+    Ok(CommandResult::ok_with(json!(report)))
 }

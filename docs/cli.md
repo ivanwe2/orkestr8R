@@ -49,6 +49,7 @@ ork plan add ID ORDER.json · ork plan fix ID [N]… [--note "…"] · ork plan 
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
 ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
                                            land a done plan's branch on yours (as a job lands); drop a plan; every plan
+ork plan report ID                         the plan as Markdown for a pull request: what it does, what the reviews found and what came of it, what it took by model (v0.9)
 ork jobs                                   every job, newest first
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
@@ -624,11 +625,12 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   `average` (`job_s / wall_s`) and `share_3` (the share of `wall_s` with three or more jobs running).
   `ork plan status`, `wait` and `run` say it in a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at
   once · 3 or more for 52%`.
-- **Resume.** The plan's state is written after every step (`.ork/plans/<id>/state.json`, with
-  `plan.json`, `events.jsonl`, `lock`, `heartbeat`, `worker.log`). If its process dies,
-  `ork plan run --resume ID` carries on: jobs that ended meanwhile are merged, and a merge nobody
-  saw through is undone and done again, checks included.
-- A plan's job lands with the plan: `ork apply JOB` refuses it.
+- **The report.** `ork plan report ID` prints Markdown for a pull request or a log: `## What it does` (the
+  first two lines of what each order that landed says it did, and which ones aren't in it), `## What the
+  reviews found` (each finding, with its test and its fix, or why there's none), `## Still open` (what the
+  jobs that landed asked) and `## What it took` (a table by model: jobs, work, orders at the first try,
+  tokens, cost; reviews, proofs and jobs that didn't land count too). `--json` has the same as `data`; over
+  MCP it's `ork_result` with `report: true`.
 
 **Your moves.** When a plan waits (exit 3), `ork plan status ID` says what's held, why (the job's
 end, the conflicted files, the plan check that broke and its tail) and what you can do:
@@ -1105,7 +1107,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
 | `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50; 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.changes` and `data.cursor` (pass the cursor back as `since`) |
-| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
+| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300), `report` (with a plan id: its report) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |

@@ -26,6 +26,7 @@ pub mod openrouter;
 pub mod orders;
 pub mod places;
 pub mod plan_file;
+pub mod plan_report;
 pub mod plans;
 pub mod process;
 pub mod progress;
