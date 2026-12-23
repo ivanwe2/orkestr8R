@@ -207,7 +207,8 @@ fn prover_rejects_no_json_block() {
 
 fn proof_order_json() -> Value {
     json!({
-        "goal": format!("Prove the finding. {SENTENCE}"),
+        "goal": "Prove the finding. It must return 3, says the finding.",
+        "context": format!("The order it was made for:\nAdd Sum. {SENTENCE}"),
         "write_scope": ["**"],
         "checks": ["sh prove.sh"],
         "answer": "proof",
@@ -371,4 +372,53 @@ async fn a_read_only_proof_is_refused() {
     assert_eq!(code, exit::ERROR, "{result:#}");
     assert!(result.to_string().contains("mode: write"), "{result:#}");
     assert!(server.requests().is_empty());
+}
+
+/// A sentence from the finding, or one the prover wrote into a file itself, asks for nothing: with
+/// those, any claim could be "proved". Both were possible, and the first one happened.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quote_from_the_finding_or_from_its_own_file_is_no_proof() {
+    let own = "It must be 3, I say.";
+    let notes = Script::new().tool_call(
+        "write_file",
+        json!({ "path": "docs/notes.md", "content": format!("{own}\n") }),
+    );
+    for (first, sentence, source, says) in [
+        (
+            Script::new(),
+            "It must return 3, says the finding.",
+            "order",
+            "not in the order",
+        ),
+        (notes, own, "docs/notes.md", "when you started"),
+    ] {
+        let script = first
+            .tool_call(
+                "write_file",
+                json!({
+                    "path": "prove.sh",
+                    "content": "echo test_sum_fails\necho 'expected 3, got 2'\nexit 1\n",
+                }),
+            )
+            .tool_call(
+                "finish",
+                json!({ "summary": "Wrote the test.", "answer": {
+                    "proved": true,
+                    "test": "test_sum_fails",
+                    "message": "expected 3, got 2",
+                    "sentence": sentence,
+                    "source": source,
+                }}),
+            );
+        let (ws, _server) = proving_workspace(script).await;
+
+        let (_, result) = proof_order(&ws, &proof_order_json()).await;
+
+        let proof = &result["report"]["proof"];
+        assert_eq!(proof["proved"], false, "{result:#}");
+        assert!(
+            proof["reason"].as_str().unwrap().contains(says),
+            "{result:#}"
+        );
+    }
 }

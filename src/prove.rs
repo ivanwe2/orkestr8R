@@ -83,7 +83,8 @@ pub fn prove_order(finding: &Finding, order: &Order, role: &str) -> Order {
              tests.\n\
              Then call finish with `answer` in the proof form: the test's name, the message it \
              fails with, and the sentence that asks for what the test expects, with where that \
-             stands.\n\
+             stands: a file as it was before you started, or the order in the context (source: \
+             order). The finding itself doesn't count.\n\
              If no test can show it, change nothing and call finish with proved: false and why \
              not.",
             finding.path, finding.line, finding.what, finding.case
@@ -170,7 +171,8 @@ pub fn fix_order(
 pub struct Prover {
     /// The guard the tools go through: a source it refuses to read is a problem.
     pub guard: PathGuard,
-    /// The source order's goal and context: where a sentence may stand as `order`.
+    /// The order the code was made for, its goal and context: where a sentence may stand as `order`.
+    /// Never the finding itself.
     pub order_text: String,
     /// The last try that checked out; in the report.
     last: Option<Proof>,
@@ -332,7 +334,7 @@ impl Prover {
 }
 
 /// Whether `sentence` is in `text`, word for word: whitespace runs count as one space.
-fn contains_word_for_word(text: &str, sentence: &str) -> bool {
+pub fn contains_word_for_word(text: &str, sentence: &str) -> bool {
     crate::text::squash(text).contains(&crate::text::squash(sentence))
 }
 

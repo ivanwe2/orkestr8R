@@ -204,11 +204,9 @@ impl RunService<'_> {
                 checked: String::new(),
             }))),
             Some(Form::Proof) => {
-                let mut order_text = order.goal.clone();
-                if let Some(context) = &order.context {
-                    order_text.push('\n');
-                    order_text.push_str(context);
-                }
+                // The order the code was made for is in the context. The goal has the finding: a
+                // reviewer's own words quoted back would prove anything.
+                let order_text = order.context.clone().unwrap_or_default();
                 Handler::Proof(Box::new(ProofJudge {
                     judge,
                     prover: crate::prove::Prover::new(ctx.guard.clone(), order_text),
@@ -1059,6 +1057,31 @@ impl ProofJudge<'_> {
             .is_none()
             .then(|| "no valid proof".to_string())
     }
+
+    /// The problem with a quote from a file that didn't have it when the job started: the prover
+    /// may write files, and a sentence it wrote itself asks for nothing.
+    async fn written_by_itself(&self) -> Option<String> {
+        let proof = self.prover.proof()?;
+        let (sentence, source) = (proof.sentence.as_deref()?, proof.source.as_deref()?);
+        if source == "order" {
+            return None;
+        }
+        let path = source.replace('\\', "/");
+        let at_start = format!(
+            "{}:{}",
+            self.judge.base_run.base_sha,
+            path.trim_start_matches("./")
+        );
+        let base = &self.judge.base_run;
+        let before = base
+            .git
+            .run(&base.root, &["show", "--end-of-options", &at_start])
+            .await
+            .unwrap_or_default();
+        (!crate::prove::contains_word_for_word(&before, sentence)).then(|| {
+            format!("source: {source} didn't have that sentence when you started: quote one that was there")
+        })
+    }
 }
 
 impl FinishHandler for ProofJudge<'_> {
@@ -1078,6 +1101,7 @@ impl FinishHandler for ProofJudge<'_> {
         let mut problems = problems;
         let proved = self.prover.proof().is_some_and(|proof| proof.proved);
         if proved {
+            problems.extend(self.written_by_itself().await);
             match &run.failure {
                 None => problems.push(
                     "the checks passed: a test that passes proves nothing; the test must fail \
