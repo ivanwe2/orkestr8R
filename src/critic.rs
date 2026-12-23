@@ -231,41 +231,62 @@ fn toml_block(context: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Waits for the critic's job to end: its state, polled every second, until it isn't live. When
-/// `cancel` fires, the critic is cancelled too and the wait ends. Its own `max_minutes` bounds it.
-/// A job still queued after two minutes is cancelled: the drafter holds its server's slot while it
-/// waits, so a critic on the same server may never get one.
+/// What the drafter is told of the findings. They're opinions: it has read the code too.
+pub fn sent_back(findings: &[DraftFinding]) -> String {
+    let mut text =
+        "The plan is valid. A second model read it against the code and says:\n".to_string();
+    for (i, finding) in findings.iter().enumerate() {
+        let DraftFinding { order, what, fix } = finding;
+        text += &format!("{}. order {order}: {what}\n   fix: {fix}\n", i + 1);
+    }
+    text + "Fix the ones that are right. Leave the ones that aren't, and say in the summary which and \
+            why. Then call finish again with the whole plan."
+}
+
+/// How long the critic's job may wait for a slot on its server: the drafter holds one while it waits,
+/// so on a server with a single slot the critic would never get it.
+const MAX_QUEUED: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Waits for the critic's job to end, looking every second. When `cancel` fires, or no slot comes
+/// free, the job is cancelled too. Its own `max_minutes` bounds the rest.
 pub async fn wait_for(
     store: &crate::jobs::JobStore,
     id: &str,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<crate::jobs::JobState> {
-    let mut queued_since = std::time::Instant::now();
+    let mut queued_since: Option<std::time::Instant> = None;
     loop {
-        if cancel.is_cancelled() {
-            let _ = store.request_cancel(id);
-            return Err(anyhow::anyhow!("cancelled"));
-        }
         let state = store.load(id)?;
         if !state.status.is_live() {
             return Ok(state);
         }
-        if state.status == crate::orders::JobStatus::Queued {
-            if queued_since.elapsed() >= std::time::Duration::from_secs(120) {
+        // Only the wait for a slot counts, not the setup of its worktree before it.
+        match queued_since {
+            _ if !waits_for_a_slot(store, id) => queued_since = None,
+            None => queued_since = Some(std::time::Instant::now()),
+            Some(since) if since.elapsed() >= MAX_QUEUED => {
                 let _ = store.request_cancel(id);
-                return Err(anyhow::anyhow!("no free slot for a second model"));
+                anyhow::bail!("no free slot for a second model");
             }
-        } else {
-            queued_since = std::time::Instant::now();
+            Some(_) => {}
         }
         tokio::select! {
             _ = cancel.cancelled() => {
                 let _ = store.request_cancel(id);
-                return Err(anyhow::anyhow!("cancelled"));
+                anyhow::bail!("cancelled");
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
         }
     }
+}
+
+/// Whether the last thing the job said is that it's queued for its server.
+fn waits_for_a_slot(store: &crate::jobs::JobStore, id: &str) -> bool {
+    let log = std::fs::read_to_string(store.paths(id).events).unwrap_or_default();
+    log.lines()
+        .last()
+        .and_then(crate::events::EventLine::parse)
+        .is_some_and(|line| matches!(line.event, crate::events::OrkEvent::Queued { .. }))
 }
 
 /// The critic's order: read-only, its answer in the criticism form, the plan in its context as

@@ -264,7 +264,7 @@ impl PlanFile {
             table.insert("orders".to_string(), toml::Value::Array(orders));
         }
         // The table is ours, so it always prints.
-        toml::to_string_pretty(&table).unwrap_or_default()
+        in_blocks(&toml::to_string_pretty(&table).unwrap_or_default())
     }
 }
 
@@ -333,4 +333,30 @@ fn order_table(order: &Value) -> toml::Table {
         }
     }
     table_of(pairs)
+}
+
+/// A long text on one line as a `'''` block. In `'…'` an apostrophe someone adds ends the text, and
+/// the file is broken; the plans are there to be edited.
+fn in_blocks(text: &str) -> String {
+    const LONG: usize = 100;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let block = (line.len() > LONG)
+            .then(|| toml::from_str::<toml::Table>(line).ok())
+            .flatten()
+            .and_then(|table| match table.into_iter().next() {
+                Some((key, toml::Value::String(text))) => Some((key, text)),
+                _ => None,
+            })
+            // What a literal block can't hold stays as it was.
+            .filter(|(_, text)| {
+                let control = text.chars().any(|c| c.is_control() && c != '\t');
+                !control && !text.contains("'''") && !text.ends_with('\'')
+            });
+        match block {
+            Some((key, text)) => out += &format!("{key} = '''\n{text}'''\n"),
+            None => out += line,
+        }
+    }
+    out
 }

@@ -27,7 +27,7 @@ use crate::process::CommandPolicy;
 
 /// The smallest valid plan, on one line: what the model is shown when it called `finish` without
 /// an `answer`.
-pub const EXAMPLE: &str = r#"{"orders": [{"id": "one", "goal": "what to do, and what done looks like", "write_scope": ["src/a.rs"], "checks": ["a command that proves it"]}]}"#;
+pub const EXAMPLE: &str = r#"{"orders": [{"id": "one", "goal": "what to do, and what done looks like", "write_scope": ["src/a.rs"], "checks": ["an allowed command that proves it"]}]}"#;
 
 /// What the model is told when its `finish` had no `answer`.
 fn no_plan() -> String {
@@ -62,6 +62,7 @@ pub fn schema() -> serde_json::Value {
                     "type": "object",
                     "properties": {
                         "id": { "type": "string", "description": "Lower-case letters, digits and `-`" },
+                        "kind": { "type": "string", "description": "feature, fix, test, refactor, docs or chore" },
                         "needs": {
                             "type": "array",
                             "items": { "type": "string" },
@@ -85,6 +86,7 @@ pub fn schema() -> serde_json::Value {
                             "description": "Commands that prove it"
                         }
                     },
+                    "additionalProperties": true,
                     "required": ["id", "goal", "write_scope", "checks"]
                 }
             }
@@ -108,7 +110,7 @@ pub struct Draft {
 }
 
 /// The second model's check of a draft (v0.9 T06).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Checked {
     /// The critic's job.
     pub job: String,
@@ -125,6 +127,31 @@ pub struct Checked {
 /// Where job `id`'s draft goes, relative to the repo root.
 pub fn file_for(id: &str) -> String {
     format!(".ork/drafts/{id}.toml")
+}
+
+/// What the drafter is told after someone's notes (`ork plan draft --from`).
+const THIS_STANDS: &str = "This stands. Keep the pieces, their ids when they have one, and every \
+     decision, also where you'd choose differently. Your part is what can be looked up: names and \
+     signatures, line numbers, every file a change touches, the tests to add and what they expect, \
+     the checks. Where the code contradicts a decision, keep the decision and say in open_questions \
+     what contradicts it, with path:line. Don't add pieces nobody asked for.";
+
+const DECIDED: &str = "What's decided:\n";
+
+/// A draft order's context when it's made from someone's notes.
+pub fn context_of(notes: &str, context: Option<&str>) -> String {
+    let before = match context.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(context) => format!("{context}\n\n"),
+        None => String::new(),
+    };
+    format!("{before}{DECIDED}{}\n\n{THIS_STANDS}", notes.trim_end())
+}
+
+/// The notes in a context [`context_of`] made; `None` for any other.
+pub fn notes_in(context: &str) -> Option<&str> {
+    let before = context.trim_end().strip_suffix(THIS_STANDS)?;
+    let at = before.find(DECIDED)?;
+    Some(before[at + DECIDED.len()..].trim_end())
 }
 
 /// The file job `id`'s draft went to, relative to the repo root: its report's, else the default.
@@ -260,7 +287,7 @@ impl AnswerForm for Drafter<'_> {
 
 impl Drafter<'_> {
     /// The draft that was valid when the critic ran, written back when the revision after its
-    /// findings never hands in a valid plan again: a check never loses a draft.
+    /// findings never came: a check never loses a draft.
     pub fn restore_kept(&mut self) {
         let Some(text) = self.kept.take() else {
             return;

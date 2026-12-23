@@ -430,28 +430,6 @@ async fn a_finish_with_an_answer_as_text_becomes_a_json_block() {
 }
 
 #[tokio::test]
-async fn a_finish_without_an_answer_is_not_malformed() {
-    // The form's judge says what's missing, so the loop hands it on as-is.
-    let script = Script::new()
-        .tool_call("finish", json!({ "summary": "No defects." }))
-        .tool_call(
-            "finish",
-            json!({ "summary": "No defects.", "answer": { "findings": [], "checked": "Read it." } }),
-        );
-    let options = Options {
-        order: answer_order(Form::Findings, 10),
-        ..Default::default()
-    };
-    let mut handler = RejectOnce::default();
-
-    let run = run_loop(script, &mut handler, options).await;
-
-    assert_eq!(run.outcome.end, LoopEnd::Finished);
-    assert_eq!(handler.calls[0].summary, "No defects.");
-    assert_eq!(run.outcome.turns, 2);
-}
-
-#[tokio::test]
 async fn the_last_turns_offer_the_finish_with_answer() {
     let script = Script::new()
         .tool_call("read_file", json!({ "path": "src/calc.rs" }))
@@ -484,7 +462,7 @@ async fn the_last_turns_offer_the_finish_with_answer() {
             finish["function"]["description"]
                 .as_str()
                 .unwrap()
-                .contains("Hand in the answer in `answer`")
+                .contains("all of it in `answer`")
         );
     }
 }

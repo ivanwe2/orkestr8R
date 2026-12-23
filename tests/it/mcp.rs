@@ -976,3 +976,23 @@ fn a_local_path_isnt_on_another_machine() {
         );
     }
 }
+
+/// What the command line refuses, the tool has to refuse itself.
+#[tokio::test]
+async fn ork_plan_draft_says_what_is_missing_or_too_much() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    for (args, says) in [
+        (json!({}), "what should the plan do?"),
+        (
+            json!({ "goal": "x", "revise": "abcd", "from": "notes" }),
+            "not both",
+        ),
+    ] {
+        let (error, result) = call(&client, "ork_plan_draft", args).await;
+        assert!(error, "{result}");
+        assert!(result["error"].as_str().unwrap().contains(says), "{result}");
+    }
+    assert!(server.requests().is_empty());
+}

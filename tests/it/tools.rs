@@ -1058,7 +1058,7 @@ fn a_review_job_offers_answer_as_required() {
         tools
             .schema(orkestr8r::tools::Tool::Finish)
             .description
-            .contains("Hand in the answer in `answer`"),
+            .contains("all of it in `answer`"),
         "{}",
         tools.schema(orkestr8r::tools::Tool::Finish).description
     );

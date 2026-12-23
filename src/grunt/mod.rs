@@ -269,18 +269,18 @@ impl<'a> GruntLoop<'a> {
                     }
                 }
                 let unanswered = unanswered_calls(&messages);
-                if unanswered.is_empty() {
+                let asked =
+                    !resume.carry && unanswered.iter().any(|(_, name)| *name == Tool::Ask.name());
+                for (id, name) in unanswered {
+                    let content = if asked && name == Tool::Ask.name() {
+                        format!("The answer: {}", resume.text)
+                    } else {
+                        "Not run. Call it again if you still need it.".to_string()
+                    };
+                    self.push(&mut messages, resume.turn, WireMessage::tool(&id, content));
+                }
+                if !asked {
                     self.push(&mut messages, resume.turn, WireMessage::user(resume.text));
-                } else {
-                    for (id, name) in unanswered {
-                        let content = if name == Tool::Ask.name() {
-                            format!("The answer: {}", resume.text)
-                        } else {
-                            "Not run: you asked a question first. Call it again if you still need it."
-                                .to_string()
-                        };
-                        self.push(&mut messages, resume.turn, WireMessage::tool(&id, content));
-                    }
                 }
                 tally = Tally {
                     turns: resume.turn,

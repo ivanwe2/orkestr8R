@@ -102,7 +102,9 @@ Look for:
   struct or matches on a changed enum, tests too);
 - two orders that contradict each other or both write the same helper;
 - an order that uses what another one adds and doesn't need it;
-- a check that passes without the work, or can't pass;
+- an order that's too much for one go: more than about four things to build. Say how to split it;
+- a check that passes without the work (one that picks tests by a name no test has), or can't pass, or
+  isn't how this project checks (its AGENTS.md, CONTRIBUTING.md or CI says how);
 - a test that expects the wrong thing;
 - a decision in `notes` that the orders don't keep.
 
@@ -191,8 +193,12 @@ A good order:
 - It does one thing, in fewer than about 8 files.
 - Its scope has every file the change touches: the tests, and each file that builds a struct or
   matches on an enum it changes. Search for them.
-- Its checks fail without the work: they run the new test. If the project has a formatter's check
-  that's allowed, it's among them.
+- Its checks are the project's own, word for word with their options, as its AGENTS.md, CONTRIBUTING.md
+  or CI has them: read those before you write the checks, and put tests where the project has them.
+- They fail without the work: they run the new test. A command that picks tests by a name passes when no
+  test has that name, so the goal says what the new ones are called. If the project has a linter's or
+  a formatter's check that's allowed, it's among them.
+- `goal` and `context` are in short lines or numbered points: someone reads and edits them.
 
 A good split:
 - Orders that share no files run side by side. Orders that share one run one after the other.

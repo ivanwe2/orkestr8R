@@ -4,11 +4,12 @@
 
 use orkestr8r::cli::exit;
 use orkestr8r::jobs::JobStore;
-use orkestr8r::orders::{Form, OrderMode};
+use orkestr8r::orders::{Form, JobStatus, OrderMode};
 use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
 /// A `finish` with `summary` and `answer` as a field, as the tool now offers it.
@@ -385,6 +386,13 @@ async fn no_findings_accepts_at_once() {
     assert_eq!(checked["model"], "big");
     assert!(checked.get("findings").is_none(), "{checked:#}");
     assert!(checked.get("unchecked").is_none(), "{checked:#}");
+    // Its job has nothing to keep.
+    let critic = JobStore::new(&ws.repo)
+        .load(checked["job"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(critic.status, JobStatus::Discarded);
+    let branches = git(&ws.repo, &["branch", "--list", "ork/*"]);
+    assert!(!branches.contains(&critic.id), "{branches}");
     let check = events
         .iter()
         .find(|e| e["event"] == "draft_check")
@@ -403,12 +411,21 @@ async fn run_starts_a_clean_checked_draft_and_gives_the_plan_id() {
     )
     .await;
 
-    let (code, events, stderr) = draft(&ws, &["--run"]).await;
+    // From a folder below the root, where the draft's path isn't.
+    let out = run_cli(
+        &["plan", "draft", "Add one and two", "--run", "--json"],
+        &ws.repo.join("src"),
+        ws.env.clone(),
+    )
+    .await;
+    let (code, events, stderr) = (out.code, json_lines(&out.stdout), out.stderr);
 
     let result = events.last().unwrap();
     assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
-    assert_eq!(result["status"], "running", "{result:#}");
-    let id = result["data"]["plan"]["id"].as_str().unwrap().to_string();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    // The draft's own result, and the plan that runs now.
+    assert_eq!(result["data"]["plan"]["orders"][0]["id"], "two");
+    let id = result["data"]["started"].as_str().unwrap().to_string();
     assert!(id.starts_with("p-"), "{id}");
     assert_eq!(result["data"]["job"].as_str().unwrap().len(), 4);
     // The plan runs in its own process: wait for its orders to reach the server, then for it to finish.
@@ -549,6 +566,26 @@ async fn three_invalid_revisions_keep_the_first_draft() {
     let kept = std::fs::read_to_string(ws.repo.join(data["file"].as_str().unwrap())).unwrap();
     assert!(!kept.contains("third"), "{kept}");
     assert_eq!(data["checked"]["findings"], json!([finding("two")]));
+}
+
+/// The findings go back, and the drafter never hands in again: the valid draft isn't lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drafter_that_stops_after_the_findings_keeps_its_draft() {
+    let silent = Script::new().text("Hm.").text("Hm.").text("Hm.");
+    let (ws, _servers) = drafting_with_critic(
+        drafts_in(&draft_plan()).then(silent),
+        criticises(&criticism(json!([finding("two")]))),
+    )
+    .await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(result["data"]["plan"]["orders"][0]["needs"], json!(["one"]));
+    let questions = result["report"]["open_questions"].to_string();
+    assert!(questions.contains("wasn't changed after"), "{questions}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

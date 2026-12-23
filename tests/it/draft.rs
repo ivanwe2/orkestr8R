@@ -1,8 +1,10 @@
 //! `ork plan draft` (v0.7 T01): a read-only job whose `finish` is accepted when it hands in a plan
 //! that validates.
 
-use orkestr8r::draft::split;
+use orkestr8r::draft::{context_of, notes_in, split};
+use orkestr8r::jobs::JobStore;
 use orkestr8r::orders::{Order, OrderMode, validate};
+use orkestr8r::plan_file::{Format, PlanFile};
 use orkestr8r::plans::unknown_fields;
 use orkestr8r::process::CommandPolicy;
 use serde_json::{Value, json};
@@ -185,7 +187,13 @@ async fn from_notes_tell_the_model_what_stands_and_the_file_keeps_them() {
     assert_eq!(result["status"], "passed");
     let file = result["data"]["file"].as_str().unwrap();
     let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
-    assert!(written.contains("notes ="), "{written}");
+    // For people only: no order's agent is told them twice.
+    let plan = PlanFile::parse(&written, Format::Toml).unwrap();
+    assert!(plan.notes().unwrap().ends_with(NOTES), "{written}");
+    let resolved = plan.resolved();
+    for order in resolved["orders"].as_array().unwrap() {
+        assert!(!order.to_string().contains("Decided:"), "{order:#}");
+    }
     assert!(
         written.contains("Write the plan for what's decided in the context."),
         "{written}"
@@ -249,14 +257,14 @@ async fn from_stdin_and_a_goal_together() {
     assert!(told.contains(NOTES), "{told}");
 }
 
-#[tokio::test]
-async fn neither_a_goal_nor_from_is_an_error() {
-    let (ws, server) = drafting(hands_in(&good_plan())).await;
-
-    let out = run_cli(&["plan", "draft", "--json"], &ws.repo, ws.env.clone()).await;
-
-    assert_ne!(out.code, 0, "{}{}", out.stdout, out.stderr);
-    assert!(server.requests().is_empty());
+/// Someone's own context may have the same words in it: only what `--from` wrote is taken for notes.
+#[test]
+fn notes_are_found_only_where_from_put_them() {
+    let context = context_of("- one\n- two\n", Some("Plain text only"));
+    assert!(context.starts_with("Plain text only\n\nWhat's decided:\n- one"));
+    assert_eq!(notes_in(&context), Some("- one\n- two"));
+    let own = "What's decided:\nkeep the ids\n\nThis stands. For now.";
+    assert_eq!(notes_in(own), None);
 }
 
 #[tokio::test]
@@ -689,11 +697,7 @@ async fn revise_goes_on_in_the_old_conversation_with_the_plan_as_it_is_now() {
         "{last}"
     );
     assert!(last.contains("two files, hand-edited"), "{last}");
-    assert!(last.contains("```toml"), "{last}");
-    assert!(
-        last.contains("call finish again with the whole plan as JSON"),
-        "{last}"
-    );
+    assert!(last.contains("with the whole plan as `answer`"), "{last}");
     // The new job's transcript starts with the messages it took over.
     let transcript = std::fs::read_to_string(
         ws.repo
@@ -841,4 +845,36 @@ async fn revise_with_from_is_refused() {
         out.stderr
     );
     assert_eq!(server.requests().len(), 1, "no second run was started");
+}
+
+/// A draft that never had a file is refused before a job is made for it.
+#[tokio::test]
+async fn revise_of_a_draft_without_a_file_is_an_error() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    let (job, file) = first_draft(&ws, &server).await;
+    std::fs::remove_file(ws.repo.join(file)).unwrap();
+    let jobs = JobStore::new(&ws.repo).list().unwrap().len();
+
+    let (code, events, _) = revise(&ws, &job, "Rename it", &[]).await;
+
+    assert_eq!(code, 1, "{events:#?}");
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains("no plan to change"), "{error}");
+    assert_eq!(JobStore::new(&ws.repo).list().unwrap().len(), jobs);
+    assert_eq!(server.requests().len(), 1);
+}
+
+/// It becomes a path under `.ork/jobs`.
+#[test]
+fn continues_has_to_be_a_job_id() {
+    let order: Order = serde_json::from_value(json!({
+        "goal": "g", "mode": "readonly", "answer": "plan", "continues": "../../elsewhere",
+    }))
+    .unwrap();
+    let policy = CommandPolicy::new(&[]);
+    let problems = validate(&order, &std::env::temp_dir(), &policy);
+    assert!(
+        problems.iter().any(|p| p.contains("is not a job id")),
+        "{problems:?}"
+    );
 }

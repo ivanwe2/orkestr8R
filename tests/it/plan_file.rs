@@ -435,3 +435,17 @@ fn to_toml_leaves_out_nulls() {
         serde_json::to_value(file.plan().unwrap()).unwrap()
     );
 }
+
+/// A long text goes in a block, where an apostrophe someone types later doesn't end it.
+#[test]
+fn a_long_text_is_written_as_a_block() {
+    let long = "It doesn't end here, and \"quotes\" are fine. ".repeat(4);
+    let tricky = format!("{long}'''");
+    let given = json!({ "context": long, "orders": [{
+        "id": "a", "goal": long, "context": tricky, "write_scope": ["src/**"], "checks": ["cargo test"],
+    }] });
+    let text = parse_json(&given.to_string()).to_toml();
+    assert!(text.contains("goal = '''\nIt doesn't end here"), "{text}");
+    // What a block can't hold is written as before, and all of it reads back as it was.
+    assert_eq!(parse_toml(&text).to_json(), given);
+}

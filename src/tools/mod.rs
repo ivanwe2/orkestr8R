@@ -212,10 +212,9 @@ fn finish_parameters() -> Value {
 /// The `finish` of a job whose answer is in a set form: the answer goes in `answer`, an object in
 /// the form's shape. Models fill in the fields a tool shows them, so the form is a field here and
 /// not a block asked for in prose (v0.9 T06).
-const ANSWER_FINISH_DESCRIPTION: &str = "Call when the goal is met, with a short summary of what you did. Hand in \
-     the answer in `answer`, as an object in the form below. orkestr8R then runs the checks; if they \
-     fail you get the output and can fix it. Also call it when something blocks you, with the \
-     question in open_questions.";
+const ANSWER_FINISH_DESCRIPTION: &str = "Call when you have the answer: a sentence or two in `summary`, and all of it in `answer`. \
+     orkestr8R checks it against the repository; what's wrong comes back, and you call finish again. \
+     What you couldn't settle goes in open_questions.";
 
 fn answer_finish_parameters(form: Form) -> Value {
     json!({
@@ -242,23 +241,6 @@ pub fn answer_schema(form: Form) -> Value {
         Form::Places => crate::places::schema(),
         Form::Plan => crate::draft::schema(),
     }
-}
-
-/// The smallest valid answer for a form, on one line: what the model is shown when it called
-/// `finish` without one.
-pub fn answer_example(form: Form) -> &'static str {
-    match form {
-        Form::Findings => crate::review::EXAMPLE,
-        Form::Criticism => crate::critic::EXAMPLE,
-        Form::Places => crate::places::EXAMPLE,
-        Form::Plan => crate::draft::EXAMPLE,
-    }
-}
-
-/// What the model is told when its `finish` had no `answer`.
-pub fn missing_answer(form: Form) -> String {
-    let empty_is_fine = matches!(form, Form::Findings | Form::Criticism);
-    crate::answer::missing_answer(answer_example(form), empty_is_fine)
 }
 
 const ASK_DESCRIPTION: &str = "Ask whoever gave the order a question, and wait for the answer. \
@@ -319,11 +301,6 @@ impl ToolRegistry {
     pub fn with_answer(mut self, form: Form) -> Self {
         self.answer = Some(form);
         self
-    }
-
-    /// The form the job's answer is in, when it has one.
-    pub fn answer(&self) -> Option<Form> {
-        self.answer
     }
 
     pub fn tools(&self) -> &[Tool] {

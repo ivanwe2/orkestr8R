@@ -223,12 +223,16 @@ pub fn validate_but(
              readonly, no checks)"
         ));
     }
-    if let Some(continues) = &order.continues
-        && order.answer != Some(Form::Plan)
-    {
-        problems.push(format!(
-            "continues: {continues}: only a draft order goes on in another draft's conversation"
-        ));
+    if let Some(continues) = &order.continues {
+        if order.answer != Some(Form::Plan) {
+            problems.push(format!(
+                "continues: {continues}: only a draft order goes on in another draft's conversation"
+            ));
+        }
+        // It becomes a path under `.ork/jobs`.
+        if !crate::jobs::is_job_id(continues) {
+            problems.push(format!("continues: {continues:?} is not a job id"));
+        }
     }
     if order.max_tokens == Some(0) {
         problems.push("max_tokens: must be more than 0".to_string());
