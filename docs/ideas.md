@@ -35,8 +35,11 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **Less friction for the agent that drives ork, better drafts**: "what would you like this project to do and have that it currently doesn't do?" | Measured on the chief's own session, and the ideas tried on old work first: a review by a second model, code found and quoted, drafts from decisions, a plan format without repetition, progress you can see. | v0.9, docs/plan-v0.9.md |
+| **"Be even more ambitious": the chief's share from 50% to 20% or lower** | Written tokens were only a fifth of the chief's cost, so the mark also counts what it reads: fewer steps, a fresh session per plan, and findings that prove themselves and get fixed. | v0.9, marks 1 and 2, T06, T07, T09 |
+| **ork on a project that isn't ork, for someone who isn't Ivan** | 167 of the laptop's 238 jobs were on ork itself, the rest in repos made to try it. Before v1.0 is announced. | v0.9 T02, T10, T12 |
 | **The war room is "a bit confusing", "not too user friendly"** (after his first look on the phone) | One sentence on what's going on, plain words, finished work folded, details last. | v0.8 T06, #215 |
-| **Hand back a fix**: finish a stuck order's work yourself and let the plan take it (the scope plan: a two-minute fix went back as 500 pasted lines) | Two steps do it today, by the code: commit in the job's worktree and `ork recheck JOB`, then `ork plan retry … --same-job`. Make it one step that `ork plan status` and the guide offer, and that can't lose uncommitted work. | #218 |
+| **Hand back a fix**: finish a stuck order's work yourself and let the plan take it (the scope plan: a two-minute fix went back as 500 pasted lines) | Two steps do it today, by the code: commit in the job's worktree and `ork recheck JOB`, then `ork plan retry … --same-job`. Make it one step that `ork plan status` and the guide offer, and that can't lose uncommitted work. | v0.9 T08, #218 |
 | **Announce v1.0** | Open: what v1.0 has to have, where to announce it and to whom. | with v1.0; not filed |
 
 ### 2026-12-21
@@ -118,12 +121,12 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 |---|---|---|
 | **More for the war room** (2026-12-23) | Start work from the page (a goal, a draft): it would let whoever has the link run programs, so it needs more than a link. Several repos on one page. The full transcript. A light theme. | after v0.8 |
 | **A picture as a check** (2026-12-23) | The page's 191 tests passed while its header was unreadable on a phone: jsdom has no layout. A headless browser in the sandbox, and a model that can see, could catch it. | open |
-| **Apply lands the work, then fails on Windows** when a program sits in a job's folder (2026-12-23, found reading the code) | A `worktree_left` warning instead of an error, once the work has landed. | #216 |
-| **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Built, as one plan landed from the phone: the report's `refused_writes`, and `ork plan retry --scope --keep`. Left: a draft that names every file matching on an enum it adds to. | #203 |
+| **Apply lands the work, then fails on Windows** when a program sits in a job's folder (2026-12-23, found reading the code) | A `worktree_left` warning instead of an error, once the work has landed. | v0.9 T01, #216 |
+| **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Built, as one plan landed from the phone: the report's `refused_writes`, and `ork plan retry --scope --keep`. Left: a draft that names every file matching on an enum it adds to. | shipped in v0.8 (#203); the rest v0.9 T06 |
 | **`ork ask` isn't routed**: with the box off it fails, and it's the tool the rules point agents to (the v0.4 dogfood) | Route it like an order of kind `investigate`, without a claim. | v0.5 T06 |
 | **Updating ork on Windows**: the installed `ork.exe` is locked while an agent's `ork mcp` runs (the v0.4 release) | `ork update`: download the release, rename the running file aside, move the new one in. | v0.5 T07 |
 | **A job's worktree `.git` file could redirect ork's own git calls** (found planning the sandbox) | Without a sandbox it's no escalation (the model's commands already run as you); with one, it's the way out. Take the paths from the job, run no hooks. | v0.5 T01 |
-| **Orders must name every file that builds a changed struct**, tests included, or the checks fail outside the scope (the v0.3 and v0.4 dogfoods) | ork could suggest them: grep the scope's types for struct literals and list the files outside `write_scope`. A hint, not a rule. | not filed |
+| **Orders must name every file that builds a changed struct**, tests included, or the checks fail outside the scope (the v0.3 and v0.4 dogfoods) | ork could suggest them: grep the scope's types for struct literals and list the files outside `write_scope`. A hint, not a rule. Tried on all 145 old orders (2026-12-23): it flagged 45 of them to catch 3 of the 5 that had missed a file. A second model that checks the draft does better. | rejected; v0.9 T06 instead |
 | **A network allow-list for the sandbox** (a proxy that lets some hosts through, as Claude Code does) | Later: v0.5 has the network on or off. | not filed |
 | **A `SHA256SUMS` asset in each release**, for `ork update` to check | Small, in the release workflow (Ivan's file). | not filed |
 | Set up the server from the dashboard (an `ork init` screen in the TUI: url, model, key variable, then a doctor run) | Fits "setup inside the tool" like the skill picker. After the release. | not filed |
