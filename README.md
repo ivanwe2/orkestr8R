@@ -64,39 +64,23 @@ it, with no GPU.
 **1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux and
 Windows) and put it on your PATH. Or build it: `cargo install --path . --locked` in a clone.
 
-**2. Tell it which model does the work.**
+**2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
 
-<table>
-<tr><th align="left">You have an API key</th><th align="left">You have a local model</th></tr>
-<tr valign="top"><td>
+- **You have an API key.** Put it in a variable (`export OPENROUTER_API_KEY=…`; on Windows
+  `setx OPENROUTER_API_KEY "…"` and a new terminal), then name the variable, never the key itself:
 
-Put the key in a variable, then name the variable, never the key itself:
+  ```
+  ork init --user --url https://openrouter.ai/api/v1 --model deepseek/deepseek-v4.1-flash-1214 --key-env OPENROUTER_API_KEY
+  ```
 
-```
-export OPENROUTER_API_KEY=...     # Windows: setx OPENROUTER_API_KEY "..." and a new terminal
-ork init --user \
-  --url https://openrouter.ai/api/v1 \
-  --model deepseek/deepseek-v4.1-flash-1214 \
-  --key-env OPENROUTER_API_KEY
-```
+  Any OpenAI-compatible service works, with any model that can call tools. This one does most of ork's own work.
 
-Any OpenAI-compatible service works, with any model that can call tools. `--user` puts it in your own config,
-for every repo.
+- **You have a local model** in llama.cpp, llama-swap, Ollama, vLLM or LM Studio. It has to be good at calling
+  tools, with a context of 32k tokens or more:
 
-</td><td>
-
-llama.cpp, llama-swap, Ollama, vLLM and LM Studio all speak the same protocol:
-
-```
-ork init --user \
-  --url http://localhost:8080/v1 \
-  --model <the model's name>
-```
-
-The model has to be good at calling tools, and needs a context of 32k tokens or more.
-
-</td></tr>
-</table>
+  ```
+  ork init --user --url http://localhost:8080/v1 --model <the model's name>
+  ```
 
 **3. Check it**, in the repo you want to work on: `ork doctor`. All ✓ means the model answers and calls tools, and
 the commands your project needs are there. ork guesses those from `Cargo.toml`, `package.json`, `go.mod`,
@@ -105,8 +89,7 @@ the commands your project needs are there. ork guesses those from `Cargo.toml`, 
 **4. Try an order.** Pick a file that has no tests yet:
 
 ```
-ork run --goal "Add tests for the helpers in src/format.ts that have none yet" \
-  --path src/format.ts --scope "src/format.test.ts" --check "npm test"
+ork run --goal "Add tests for the helpers in src/format.ts that have none yet" --path src/format.ts --scope src/format.test.ts --check "npm test"
 ```
 
 It works in a folder of its own and prints what it does. Then look at the change and take it, or don't:
