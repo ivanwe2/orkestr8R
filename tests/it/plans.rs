@@ -3071,8 +3071,15 @@ async fn a_secret_file_is_refused_before_anything_is_committed() {
     assert_eq!(git(&ws.repo, &["rev-parse", &format!("ork/{job}")]), tip);
 
     // And it goes with nothing that starts a new job.
-    for more in [["--role", "b"], ["--context", "x"], ["--scope", "x"]] {
-        let args = [&["plan", "retry", &id, "a", "--fixed"][..], &more].concat();
+    let others: [&[&str]; 5] = [
+        &["--role", "b"],
+        &["--context", "x"],
+        &["--scope", "x"],
+        &["--same-job"],
+        &["--keep"],
+    ];
+    for more in others {
+        let args = [&["plan", "retry", &id, "a", "--fixed"][..], more].concat();
         let (code, result, _) = ork(&ws, &args).await;
         assert_eq!(code, 1, "{result:#}");
         assert!(result["error"].as_str().unwrap().contains("--fixed merges"));

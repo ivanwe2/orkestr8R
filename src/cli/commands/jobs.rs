@@ -275,6 +275,12 @@ fn say_failed(
     let moves = match (&state.plan, &state.plan_order) {
         // Nothing of a read-only job's is left to check or apply.
         _ if !writes => vec![format!("ork logs {id}")],
+        (Some(plan), Some(order)) if state.status == JobStatus::Error => {
+            vec![
+                format!("ork logs {id}"),
+                format!("ork plan retry {plan} {order}"),
+            ]
+        }
         (Some(plan), Some(order)) => vec![
             format!("ork plan retry {plan} {order}"),
             format!(

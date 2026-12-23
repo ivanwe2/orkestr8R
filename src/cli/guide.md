@@ -303,7 +303,9 @@ says why and what to do:
 - **held: `failed_checks` or `gave_up`**: its job's report says why (`ork status JOB`). `ork plan
   retry ID ORDER --context "what to do differently"` (`--role` for another model). When the report
   names `refused_writes` that the order really needs, allow them and go on from its work instead:
-  `ork plan retry ID ORDER --scope FILE --keep`. A file it had no business changing is a reason to
+  `ork plan retry ID ORDER --scope FILE --keep`. Often the shortest way is to finish it yourself in its
+  worktree (`ork plan status ID` says where), then `ork plan retry ID ORDER --fixed`: ork runs its
+  checks and merges it. A file it had no business changing is a reason to
   say so in `--context`, not to allow it.
 - **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
   context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
@@ -379,7 +381,7 @@ start it in a new session: `ork status` lists everything that's open, each with 
 - Plans (above): `ork plan draft --from notes.md` (`--run` starts a clean draft at once), `ork plan check PLAN.json`, `ork plan show FILE|ID`,
   `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,
   `ork plan retry ID ORDER --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with
-  `--keep`), `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`,
+  `--keep`, `--fixed`), `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`,
   `ork plan apply ID` (`--squash`, `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the
   file reads stdin.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by

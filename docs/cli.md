@@ -43,7 +43,7 @@ ork plan run PLAN.json|- [--detach] [--recover N] · ork plan run --resume ID [-
                                            run a plan: its branch, its orders as what they need merges, the merge queue
 ork plan status ID [--findings] · ork plan wait ID [--timeout S] [--change [--since CURSOR]]
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
-ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--same-job] [--plan-check "CMD"]…
+ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--fixed] [--same-job] [--plan-check "CMD"]…
         [--scope GLOB]… [--keep] · ork plan drop ID ORDER
 ork plan add ID ORDER.json · ork plan cancel ID
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
@@ -1105,7 +1105,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal` (optional with `from` or `revise`), `from` (the decisions, as text, not a file name), `revise` (a draft's job id; `goal` says what to change), `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
-| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
+| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep`, `fixed` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
   the same as `structuredContent`.
