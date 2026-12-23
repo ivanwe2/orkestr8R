@@ -35,18 +35,19 @@ Measured on the chief's own session and ork's logs, 2026-12-21 to 23.
 
 ## Tried before planning
 
-Each idea was tried by hand on old work, where the right answer was known. $0.34 in all.
+Each idea was tried by hand on old work, where the right answer was known. $0.34 in all; the lists are in
+docs/dogfood/v0.9.md.
 
 | Idea | What was tried | Result |
 |---|---|---|
-| **A cheap model reviews the change** | seven merged changes, with 18 things the chief had found in them by hand | DeepSeek V4.1 Flash found 10 of the 18, for $0.18. That includes two that only pictures had shown the chief, read from the CSS. Muse, free on the local box, found 6 of the 15 in the six changes it finished, one of them new. About two thirds of DeepSeek's findings were right. **And both found bugs nobody had seen, still in v0.8.0** (#222) |
+| **A cheap model reviews the change** | seven merged changes, with 18 things the chief had found in them by hand | DeepSeek V4.1 Flash found 10 of the 18, for $0.18. That includes two that only pictures had shown the chief, read from the CSS. Muse, free on the local box, found 6; together they have 12. About two thirds of DeepSeek's findings were right. **And both found bugs nobody had seen, still in v0.8.0** (#222) |
 | **A cheap model finds the code** | four real questions; the answer is places (file, from, to, why), no prose | 30 to 50 s and under a cent each; 2 to 3 minutes and free on Muse. Every range checked was exact |
 | **A draft from decisions** | 300 words: the pieces, and what's decided about each | four orders with the right functions, lines and test names, and four sensible questions. One mistake |
 | **A second model checks the draft** | that draft | found that mistake in 54 s for $0.01, and a test that couldn't pass. About half of its six findings mattered |
 | A warning when a scope misses a file | all 145 old orders, from the names they mention | **not built:** it flagged 45 orders, to catch 3 of the 5 that did miss one |
 
-Two things to know from the trials: DeepSeek read until it was told to stop (at 80% of its turns), and most of
-the wrong claims were about code that another order hadn't merged yet.
+Two things to know from the trials: DeepSeek read until it was told to stop (at 80% of its turns), and the one
+review that was mostly wrong was about code that came with another order, not merged yet.
 
 ## How to work from this file (agents: read this first)
 
@@ -229,8 +230,9 @@ of the trial again.
 - **Where it shows:** the report's `review: { job, findings }`, a `review` event, and `ork plan status` and
   `ork_result`, numbered through the whole plan. No findings and no answer are two different things, and it
   says which.
-- **To settle by measuring:** turns (the trial's 40 were all used; start with 25), and whether one review per
-  order or one for the whole plan finds more.
+- **To settle by measuring:** turns (the trial's 40 were all used; start with 25), whether one review per
+  order or one for the whole plan finds more, and whether a second reviewer is worth it (in the trial, 12 of
+  the 18 instead of 10).
 - **Explain:** an opinion and a proof, side by side with verifiers; why a fresh context finds what the
   author's can't.
 
@@ -239,7 +241,7 @@ when there's another; a review that gives up says so; a plan waits for its revie
 limit; a cancelled plan stops them.
 
 **Acceptance:** `cargo test --all-features --test it -- review:: plans:: scheduler:: mcp::`, and the trial's
-seven changes again: at least 9 of the 18.
+seven changes again (docs/dogfood/v0.9.md): at least 9 of the 18.
 
 ### T06 · A draft from your decisions, checked by a second model
 
