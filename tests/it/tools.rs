@@ -399,6 +399,74 @@ async fn writes_outside_the_scope_are_refused() {
     );
 }
 
+#[tokio::test]
+async fn refused_writes_are_remembered_once_in_order() {
+    let s = Setup::new(
+        &[("src/calc.rs", "x\n"), ("Cargo.toml", "[package]\n")],
+        &["src/*.rs"],
+    );
+
+    // A refusal outside the scope is remembered, once, in the order first tried.
+    for path in ["docs/stats.md", "Cargo.toml", "docs/stats.md"] {
+        let result = s
+            .call("write_file", json!({ "path": path, "content": "x" }))
+            .await;
+        assert_refused(
+            &result,
+            &format!("refused: {path} is outside the files you may change (src/*.rs)"),
+        );
+        assert!(
+            result.output.contains("call ask, or finish"),
+            "{}",
+            result.output
+        );
+    }
+    // Other refusals aren't: a secret, .git, outside the repo, a read.
+    for (tool, args) in [
+        (
+            "write_file",
+            json!({ "path": ".git/config", "content": "x" }),
+        ),
+        ("write_file", json!({ "path": "../out.rs", "content": "x" })),
+        ("read_file", json!({ "path": "nope.rs" })),
+    ] {
+        assert!(!s.call(tool, args).await.ok);
+    }
+    assert_eq!(
+        s.ctx.guard.refused_writes(),
+        vec!["docs/stats.md".to_string(), "Cargo.toml".to_string()]
+    );
+
+    // A read-only order (an empty scope) remembers nothing.
+    let none = Setup::new(&[("a.txt", "a\n")], &[]);
+    assert!(
+        !none
+            .call("write_file", json!({ "path": "b.txt", "content": "x" }))
+            .await
+            .ok
+    );
+    assert!(none.ctx.guard.refused_writes().is_empty());
+}
+
+#[tokio::test]
+async fn refused_writes_stop_at_ten() {
+    let s = Setup::new(&[("src/calc.rs", "x\n")], &["src/*.rs"]);
+
+    for i in 0..12 {
+        let path = format!("docs/{i}.md");
+        assert!(
+            !s.call("write_file", json!({ "path": path, "content": "x" }))
+                .await
+                .ok
+        );
+    }
+
+    let refused = s.ctx.guard.refused_writes();
+    assert_eq!(refused.len(), 10);
+    assert_eq!(refused[0], "docs/0.md");
+    assert_eq!(refused[9], "docs/9.md");
+}
+
 // edit_file
 
 #[tokio::test]
