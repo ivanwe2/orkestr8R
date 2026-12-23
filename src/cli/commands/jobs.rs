@@ -300,7 +300,7 @@ fn say_failed(
     };
     let worktree = store.worktree_path(id);
     if writes && worktree.exists() {
-        ctx.say(&format!("worktree: {}", worktree.display()));
+        ctx.say(&format!("worktree: {}", state.worktree));
     }
     ctx.say(&format!("next: {}", moves.join(" · ")));
 }

@@ -1098,11 +1098,14 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                     .map(|j| format!(" · ork diff {j}"))
                     .unwrap_or_default()
             ));
-            let worktree = last.as_ref().map(|job| jobs.worktree_path(job));
-            if let Some(worktree) = worktree.filter(|w| w.exists() && same_job(&jobs, o).is_err()) {
+            let worktree = last.as_ref().and_then(|job| jobs.load(job).ok());
+            let worktree = worktree.map(|job| job.worktree);
+            if let Some(worktree) =
+                worktree.filter(|w| root.join(w).exists() && same_job(&jobs, o).is_err())
+            {
                 let first = match report.is_some_and(|r| r.checks_pass) {
                     true => "it ran out, but its checks pass: read the diff, then".to_string(),
-                    false => format!("or finish it in {}, then", worktree.display()),
+                    false => format!("or finish it in {worktree}, then"),
                 };
                 ctx.say(&format!(
                     "      {first} ork plan retry {} {} --fixed",

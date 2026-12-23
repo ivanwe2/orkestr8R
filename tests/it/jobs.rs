@@ -147,11 +147,10 @@ async fn status_of_a_job_that_failed_says_what_failed_and_the_moves() {
     let out = run_cli(&["status", &job], &ws.repo, ws.env.clone()).await;
 
     assert_eq!(out.code, exit::CHECKS_FAILED, "{}", out.stderr);
-    let worktree = ws.repo.join(".ork/worktrees").join(&job);
     for part in [
         "git grep --untracked -q Sum -- src/calc.rs exited 1".to_string(),
         "last: ".into(),
-        format!("worktree: {}", worktree.display()),
+        format!("worktree: .ork/worktrees/{job}"),
         format!("next: ork recheck {job} · ork apply {job} --force · ork diff {job}"),
     ] {
         assert!(out.stdout.contains(&part), "{part}:\n{}", out.stdout);

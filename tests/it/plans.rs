@@ -3005,7 +3005,7 @@ async fn an_order_finished_by_hand_is_checked_and_merged() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "wrong\n")]).await;
     let (id, job, worktree) = held_by_hand(&ws, json!({})).await;
     let status = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
-    let offer = format!("or finish it in {}, then", worktree.display());
+    let offer = format!("or finish it in .ork/worktrees/{job}, then");
     assert!(status.stdout.contains(&offer), "{}", status.stdout);
 
     // Not right yet: it stays held, and the work is kept.
