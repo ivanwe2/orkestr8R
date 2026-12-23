@@ -46,12 +46,14 @@ one JSON block:
 {
   "name": "a short name",
   "checks": ["a command to run after each merge"],
+  "context": "What every order needs to know: names, signatures, conventions",
+  "defaults": { "kind": "feature", "paths": ["a file every order reads"] },
   "orders": [
     {
       "id": "parser",
       "needs": [],
       "goal": "What to do, and what done looks like",
-      "context": "What the agent has to know: names, signatures, conventions",
+      "context": "What only this order needs to know",
       "paths": ["src/parser.rs"],
       "write_scope": ["src/parser.rs", "tests/parser.rs"],
       "checks": ["a command that proves it"]
@@ -61,6 +63,9 @@ one JSON block:
 ```
 
 - `id`: lower-case letters, digits and `-`. `needs`: ids of orders that must be merged first.
+- The plan's `context` is put before every order's own: say there, once, what they all need to know.
+- `defaults`: fields that are the same for the orders (`kind`, `paths`, `checks`), once. An order's
+  own value replaces it, a list too. Leave it and `context` out when the orders share nothing.
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
 - `checks`: each is one command, run without a shell, and starts with one of: {commands}.

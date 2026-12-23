@@ -22,6 +22,7 @@ pub mod model;
 pub mod notify;
 pub mod openrouter;
 pub mod orders;
+pub mod plan_file;
 pub mod plans;
 pub mod process;
 pub mod queue;

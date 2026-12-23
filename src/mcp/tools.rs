@@ -145,11 +145,12 @@ pub struct DelegateArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlanArgs {
-    /// The plan: { "name", "checks" (run after each merge), "base", "orders": [ an order's fields
+    /// The plan: { "name", "checks" (run after each merge), "base", "context" (put before each
+    /// order's own), "defaults" (for the fields an order leaves out), "orders": [ an order's fields
     /// plus "id" and "needs" (ids that must be merged first) ] }. `ork guide` says how. Or `file`.
     pub plan: Option<Value>,
-    /// Instead of `plan`: a file in the repo that has it, relative to its root (a draft's, once
-    /// you've read and edited it)
+    /// Instead of `plan`: a file in the repo that has it, JSON or TOML, relative to its root (a
+    /// draft's, once you've read and edited it)
     pub file: Option<String>,
 }
 

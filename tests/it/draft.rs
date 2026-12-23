@@ -80,7 +80,7 @@ async fn a_valid_draft_is_a_file_that_plan_check_takes() {
     let data = &result["data"];
     let job = data["job"].as_str().unwrap();
     let file = data["file"].as_str().unwrap();
-    assert_eq!(file, format!(".ork/drafts/{job}.json"));
+    assert_eq!(file, format!(".ork/drafts/{job}.toml"));
     assert_eq!(data["plan"], good_plan());
     assert_eq!(data["problems"], json!([]));
     assert_eq!(drafts(&events), [(true, "null".to_string())]);
@@ -226,6 +226,57 @@ async fn out_puts_the_plan_where_you_say() {
     assert_eq!(written, good_plan());
 }
 
+#[tokio::test]
+async fn a_draft_with_a_shared_context_and_defaults_is_written_as_toml() {
+    let plan = json!({
+        "name": "shared",
+        "context": "Plain text only.\nNo new dependencies.",
+        "defaults": { "role": "grunt", "checks": ["git grep -q x"] },
+        "orders": [
+            { "id": "one", "goal": "Write src/one.txt", "write_scope": ["src/one.txt"] },
+            { "id": "two", "needs": ["one"], "goal": "Write src/two.txt",
+              "write_scope": ["src/two.txt"], "checks": ["git grep -q y"] },
+        ],
+    });
+    let (ws, _server) = drafting(hands_in(&plan)).await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["problems"], json!([]));
+    // The plan as it was written, shared parts and all.
+    assert_eq!(result["data"]["plan"], plan);
+    let file = result["data"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("\"\"\""), "{written}");
+    assert!(written.contains("[defaults]"), "{written}");
+    assert!(written.contains("[[orders]]"), "{written}");
+
+    let check = run_cli(&["plan", "check", file], &ws.repo, ws.env.clone()).await;
+    assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
+}
+
+#[tokio::test]
+async fn a_draft_that_isnt_json_is_kept_as_it_came() {
+    let (ws, _server) = drafting(Script::new().tool_call(
+        "finish",
+        json!({ "summary": "Here it is.\n\n```json\n{ not json at all\n```" }),
+    ))
+    .await;
+
+    let (code, events, _) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 1, "{result:#}");
+    let data = &result["data"];
+    let file = data["file"].as_str().unwrap();
+    assert!(file.ends_with(".json"), "{file}");
+    assert!(data["plan"].is_null(), "{data:#}");
+    let kept = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(kept.contains("not json at all"), "{kept}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn in_the_background_the_job_says_where_the_plan_is() {
     let (ws, _server) = drafting(hands_in(&good_plan())).await;
@@ -240,7 +291,7 @@ async fn in_the_background_the_job_says_where_the_plan_is() {
     let waited = run_cli(&args, &ws.repo, ws.env.clone()).await;
     assert_eq!(waited.code, 0, "{}{}", waited.stdout, waited.stderr);
     let status = run_cli(&["status", job], &ws.repo, ws.env.clone()).await;
-    let file = format!(".ork/drafts/{job}.json");
+    let file = format!(".ork/drafts/{job}.toml");
     assert!(
         status.stdout.contains(&format!("draft: {file}")),
         "{}",
