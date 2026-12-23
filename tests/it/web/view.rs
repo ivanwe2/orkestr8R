@@ -131,6 +131,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     }
 }
 
@@ -356,6 +357,7 @@ fn plan_order(id: &str, goal: &str, needs: &[&str]) -> PlanOrder {
         needs: needs.iter().map(|n| n.to_string()).collect(),
         verify: None,
         review: None,
+        fixes: Vec::new(),
         order: Order {
             goal: goal.into(),
             ..Default::default()

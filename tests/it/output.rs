@@ -64,6 +64,7 @@ fn report() -> Report {
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     }
 }
 

@@ -1,11 +1,13 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::cli::commands::plan::next_command;
+use orkestr8r::cli::commands::plan::{build_fix_order, next_command};
 use orkestr8r::plans::{
-    PlanChange, PlanState, PlanStore, Request, changes_in, detail_excerpt, in_order, is_plan_id,
-    scopes_may_overlap, width as plan_width,
+    Plan, PlanChange, PlanFinding, PlanOrder, PlanState, PlanStore, ProofStatus, Request,
+    changes_in, detail_excerpt, in_order, is_plan_id, next_fix_id, notes, scopes_may_overlap,
+    wants_prove, width as plan_width,
 };
+use orkestr8r::verify::VerifySetting;
 use serde_json::{Value, json};
 
 use crate::support::cli::{run_cli, run_cli_stdin};
@@ -1871,7 +1873,7 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
     let (code, events, stderr) = run_plan(
         &ws,
         json!({
-            "review": { "role": "c" },
+            "review": { "role": "c", "prove": false },
             "defaults": { "max_cost": 0.2 },
             "orders": [
                 order("a", "grunt", "src/a.txt", "AAA", &[]),
@@ -2952,6 +2954,258 @@ async fn plan_status_suggests_scope_when_the_last_report_refused_writes() {
     );
 }
 
+fn prove_order(id: &str, review: Option<VerifySetting>, fixes: Vec<usize>) -> PlanOrder {
+    PlanOrder {
+        id: id.into(),
+        review,
+        fixes,
+        ..PlanOrder::default()
+    }
+}
+
+fn prove_plan(review: Option<VerifySetting>, orders: Vec<PlanOrder>) -> Plan {
+    Plan {
+        review,
+        orders,
+        ..Plan::default()
+    }
+}
+
+#[test]
+fn wants_prove_follows_the_review_and_never_a_fix() {
+    let role = |prove: Option<bool>| Some(VerifySetting::Role { role: None, prove });
+    // No review anywhere: off.
+    assert!(!wants_prove(
+        &prove_plan(None, vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    // The plan's review: `true` on, `false` off, a role on, `prove` as given.
+    assert!(wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("a", None, vec![])]
+        ),
+        "a"
+    ));
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(false)),
+            vec![prove_order("a", None, vec![])]
+        ),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(role(None), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    assert!(!wants_prove(
+        &prove_plan(role(Some(false)), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(role(Some(true)), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    // The order's own review wins over the plan's.
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("a", Some(VerifySetting::Flag(false)), vec![])],
+        ),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(false)),
+            vec![prove_order("a", role(None), vec![])],
+        ),
+        "a"
+    ));
+    // An order with `fixes` is never proved again, whatever its review says.
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("fix-1", None, vec![1])],
+        ),
+        "fix-1"
+    ));
+    // An order that isn't in the plan.
+    assert!(!wants_prove(
+        &prove_plan(Some(VerifySetting::Flag(true)), vec![]),
+        "a"
+    ));
+}
+
+#[test]
+fn the_three_review_settings_parse_and_wanted_gives_some_none_without_a_role() {
+    let parse = |text: &str| serde_json::from_str::<VerifySetting>(text).unwrap();
+    // A typo is refused, not taken for "a review by anyone".
+    assert!(serde_json::from_str::<VerifySetting>(r#"{"rol": "x"}"#).is_err());
+    assert_eq!(
+        parse(r#"{"prove": false}"#).wanted(),
+        Some(None),
+        "no role: picked"
+    );
+    assert_eq!(parse(r#"{"role": "x"}"#).wanted(), Some(Some("x".into())));
+    assert_eq!(
+        parse(r#"{"role": "x", "prove": false}"#).wanted(),
+        Some(Some("x".into()))
+    );
+    // As before, without `prove`.
+    assert_eq!(parse("true").wanted(), Some(None));
+    assert_eq!(parse("false").wanted(), None);
+    assert_eq!(parse(r#"{"role": "x"}"#).wanted(), Some(Some("x".into())));
+    // `prove` round-trips, and a role without one stays without one.
+    assert_eq!(
+        serde_json::to_value(parse(r#"{"prove": false}"#)).unwrap(),
+        json!({ "prove": false })
+    );
+    assert_eq!(
+        serde_json::to_value(parse(r#"{"role": "x"}"#)).unwrap(),
+        json!({ "role": "x" })
+    );
+}
+
+#[test]
+fn next_fix_id_takes_the_smallest_free_number() {
+    let plan = |ids: &[&str]| Plan {
+        orders: ids.iter().map(|id| prove_order(id, None, vec![])).collect(),
+        ..Plan::default()
+    };
+    assert_eq!(next_fix_id(&plan(&[])), "fix-1");
+    assert_eq!(next_fix_id(&plan(&["fix-1"])), "fix-2");
+    assert_eq!(next_fix_id(&plan(&["fix-1", "fix-3"])), "fix-2");
+    // Anyone may call an order `fix-login`: it takes no number.
+    assert_eq!(next_fix_id(&plan(&["fix-login"])), "fix-1");
+}
+
+#[test]
+fn an_old_state_without_proof_loads() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    state["findings"] = json!([{
+        "order": "one",
+        "job": "abcd",
+        "path": "src/a.rs",
+        "line": 1,
+        "what": "worth a look",
+        "case": "it shows",
+    }]);
+    std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    let loaded = PlanStore::new(&ws.repo).load("p-abcd").unwrap();
+    assert_eq!(loaded.findings.len(), 1);
+    assert_eq!(loaded.findings[0].proof, None);
+    assert!(loaded.orders[0].proofs.is_empty());
+    // A proof written out reads back, and `None` stays out of the JSON.
+    let mut proof = loaded.findings[0].clone();
+    proof.proof = Some(orkestr8r::plans::FindingProof {
+        status: ProofStatus::Proved,
+        job: Some("abcd".into()),
+        test: Some("test_x".into()),
+        fix: Some("fix-1".into()),
+        commit: Some("abc1234".into()),
+        sentence: Some("x must be 1".into()),
+        source: Some("docs/x.md:3".into()),
+        reason: None,
+    });
+    let value = serde_json::to_value(&proof).unwrap();
+    assert_eq!(value["proof"]["status"], "proved");
+    assert!(value["proof"].get("reason").is_none());
+    assert!(
+        serde_json::to_value(&loaded.findings[0])
+            .unwrap()
+            .get("proof")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_plan_that_proves_counts_a_proof_and_a_fix_for_up_to_three_findings() {
+    let mut order = prove_order("a", None, vec![]);
+    order.order.max_cost = Some(0.1);
+    let plan = prove_plan(Some(VerifySetting::Flag(true)), vec![order]);
+    let note = notes(&plan)
+        .into_iter()
+        .find(|note| note.starts_with("at most"))
+        .unwrap();
+    // The order and its review, plus a proof and a fix for each of three findings.
+    assert!(note.contains("at most $0.80"), "{note}");
+    let mut order = prove_order("a", None, vec![]);
+    order.order.max_cost = Some(0.1);
+    let plan = prove_plan(Some(VerifySetting::Flag(false)), vec![order]);
+    let note = notes(&plan)
+        .into_iter()
+        .find(|note| note.starts_with("at most"))
+        .unwrap();
+    assert!(note.contains("at most $0.10"), "{note}");
+}
+
+#[tokio::test]
+async fn plan_status_shows_a_findings_proof_under_it() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    state["findings"] = json!([
+        {
+            "order": "one", "job": "abcd", "path": "src/a.rs", "line": 1,
+            "what": "worth a look", "case": "it shows",
+            "proof": { "status": "proving", "job": "ef01" },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/b.rs", "line": 2,
+            "what": "also worth a look", "case": "it shows too",
+            "proof": {
+                "status": "proved", "job": "ef02", "test": "test_x",
+                "fix": "fix-1", "commit": "abc1234def",
+                "sentence": "x must be 1", "source": "docs/x.md:3",
+            },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/c.rs", "line": 3,
+            "what": "not this one", "case": "it shows",
+            "proof": { "status": "unproved", "job": "ef03", "reason": "no sentence asks for it" },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/d.rs", "line": 4,
+            "what": "not tried", "case": "it shows",
+        },
+    ]);
+    std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("      being proved (ef01)\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(
+            "      proved by test_x: \"x must be 1\" (docs/x.md:3) · fixed by fix-1 (abc1234)\n"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("      not proved: no sentence asks for it\n"),
+        "{}",
+        out.stdout
+    );
+    // Nothing under a finding that wasn't tried.
+    let after = out
+        .stdout
+        .split("  4  one  src/d.rs:4  not tried\n")
+        .nth(1)
+        .unwrap();
+    assert!(!after.starts_with("      proving"), "{after}");
+    assert!(!after.starts_with("      proved"), "{after}");
+    assert!(!after.starts_with("      not proved"), "{after}");
+}
+
 /// What's in a plan's state ends up in commands that an agent runs: an id that isn't one is refused.
 #[test]
 fn a_plan_state_with_an_id_that_isnt_one_is_refused() {
@@ -3122,4 +3376,466 @@ async fn work_finished_by_hand_is_verified_again_before_it_merges() {
     assert_eq!(state.orders[0].verifiers.len(), 2, "looked at twice");
     let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
     assert_eq!(landed.trim(), "AAA better");
+}
+
+// --- Findings that are proved get fixed (v0.9 T09) --------------------------------------------------
+
+/// Its check runs every `tests/*.sh`, as a project's test command does.
+const CHECK_SH: &str =
+    "for t in tests/*.sh; do [ -e \"$t\" ] || continue; sh \"$t\" || exit 1; done\n";
+
+/// A workspace whose one order, `one`, writes src/a.txt, with a check that runs the tests there are.
+/// Role `b` reviews, and so it proves too.
+async fn proving_workspace(grunt: Script, other: Script) -> (Workspace, Vec<FakeModelServer>) {
+    let (ws, servers) = plan_workspace(vec![grunt, other]).await;
+    let path = ws.config_path.clone();
+    let mut config: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    config["allow_commands"] = json!(["git grep", "sh check.sh"]);
+    std::fs::write(&path, config.to_string()).unwrap();
+    ws.write("check.sh", CHECK_SH);
+    ws.commit("a check that runs the tests");
+    (ws, servers)
+}
+
+fn proving_plan(more: Value) -> Value {
+    let mut one = order("one", "grunt", "src/a.txt", "x", &[]);
+    one["checks"] = json!(["sh check.sh"]);
+    one["goal"] = json!("Write src/a.txt. It has no bad words.");
+    let mut plan = json!({ "review": { "role": "b" }, "orders": [one] });
+    for (key, value) in more.as_object().unwrap() {
+        plan[key] = value.clone();
+    }
+    plan
+}
+
+/// A prover that writes a test for one bad word, and hands it in.
+fn proves(word: &str) -> Script {
+    let test = format!(
+        "echo test_no_{word}\nif grep -q {word} src/a.txt; then echo '{word} is in it'; exit 1; fi\n"
+    );
+    Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": format!("tests/{word}.sh"), "content": test }),
+        )
+        .tool_call(
+            "finish",
+            json!({ "summary": "Wrote a test.", "answer": {
+                "proved": true,
+                "test": format!("test_no_{word}"),
+                "message": format!("{word} is in it"),
+                "sentence": "It has no bad words.",
+                "source": "order",
+            }}),
+        )
+}
+
+fn bad_words(words: &[&str]) -> Script {
+    let findings: Vec<Value> = words
+        .iter()
+        .map(|word| json!({ "path": "src/a.txt", "line": 1, "what": word, "case": "it's read" }))
+        .collect();
+    hands_in(&json!({ "findings": findings, "checked": "Read the change." }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proved_finding_is_fixed_once_and_its_test_lands_with_it() {
+    let (ws, _servers) = proving_workspace(
+        writes("src/a.txt", "darn it\n").then(
+            Script::new()
+                .tool_call(
+                    "edit_file",
+                    json!({ "path": "src/a.txt", "old": "darn it", "new": "good" }),
+                )
+                .tool_call("finish", json!({ "summary": "fixed" })),
+        ),
+        // The fix is reviewed too: what that finds isn't tried again, or it might never end.
+        bad_words(&["darn"])
+            .then(proves("darn"))
+            .then(bad_words(&["good"])),
+    )
+    .await;
+
+    let mut plan = proving_plan(json!({}));
+    plan["orders"][0]["write_scope"] = json!(["src/a.txt", "tests/**"]);
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    assert_eq!(state["orders"].as_array().unwrap().len(), 2, "{state:#}");
+    let fix = &state["orders"][1];
+    assert_eq!(fix["id"], "fix-1");
+    assert_eq!(fix["status"], "merged", "{state:#}");
+    let proof = &state["findings"][0]["proof"];
+    assert_eq!(proof["status"], "proved", "{state:#}");
+    assert_eq!(proof["test"], "test_no_darn");
+    assert_eq!(proof["commit"], fix["commit"]);
+    assert_eq!(state["findings"][1]["order"], "fix-1");
+    assert!(state["findings"][1].get("proof").is_none(), "{state:#}");
+    // The test and the fix are both on the plan's branch.
+    let id = state["id"].as_str().unwrap();
+    let on_branch = |path: &str| git(&ws.repo, &["show", &format!("ork/{id}:{path}")]);
+    assert!(on_branch("tests/darn.sh").contains("test_no_darn"));
+    assert_eq!(on_branch("src/a.txt").trim(), "good");
+    // What the fixer was told: the finding, and that the test stays.
+    let told = job_order(&ws, &fix["jobs"][0]);
+    assert!(told.goal.contains("test_no_darn") && told.goal.contains("Don't weaken"));
+
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    let says = "proved by test_no_darn: \"It has no bad words.\" (order) · fixed by fix-1 (";
+    assert!(out.stdout.contains(says), "{}", out.stdout);
+}
+
+/// What no test shows stays an opinion, and so does everything when proving is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finding_that_isnt_proved_changes_nothing() {
+    let no = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "No.", "answer": { "proved": false, "reason": "only a matter of taste" } }),
+    );
+    for (more, says) in [
+        (json!({}), Some("not proved: only a matter of taste")),
+        (json!({ "review": { "role": "b", "prove": false } }), None),
+    ] {
+        let (ws, servers) = proving_workspace(
+            writes("src/a.txt", "darn it\n"),
+            bad_words(&["darn"]).then(no.clone()),
+        )
+        .await;
+
+        let (code, events, stderr) = run_plan(&ws, proving_plan(more), &[]).await;
+
+        let result = events.last().unwrap();
+        assert_eq!(code, 0, "{result:#}\n{stderr}");
+        let state = &result["data"]["plan"];
+        assert_eq!(state["orders"].as_array().unwrap().len(), 1, "{state:#}");
+        let id = state["id"].as_str().unwrap();
+        let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+        match says {
+            Some(says) => assert!(out.stdout.contains(says), "{}", out.stdout),
+            None => assert_eq!(servers[1].requests().len(), 1, "a review and no proof"),
+        }
+    }
+}
+
+/// Three at most, and a fix that fails doesn't make the plan wait: nobody asked for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_three_are_fixed_and_a_fix_that_fails_is_let_go() {
+    let nothing = || Script::new().tool_call("finish", json!({ "summary": "can't" }));
+    let mut grunt = writes("src/a.txt", "darn heck blast drat\n");
+    for _ in 0..3 {
+        grunt = grunt.then(nothing());
+    }
+    let words = ["darn", "heck", "blast", "drat"];
+    let mut other = bad_words(&words);
+    for word in &words[..3] {
+        other = other.then(proves(word));
+    }
+    let (ws, _servers) = proving_workspace(grunt, other).await;
+    let mut plan = proving_plan(json!({}));
+    plan["orders"][0]["write_scope"] = json!(["src/a.txt", "tests/**"]);
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let state = &result["data"]["plan"];
+    let orders = state["orders"].as_array().unwrap();
+    let statuses: Vec<&str> = orders
+        .iter()
+        .map(|o| o["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["merged", "dropped", "dropped", "dropped"]);
+    assert!(state["findings"][3].get("proof").is_none(), "{state:#}");
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("fix-1 couldn't fix it: failed_checks"),
+        "{}",
+        out.stdout
+    );
+}
+
+fn fix_source(
+    id: &str,
+    goal: &str,
+    context: Option<&str>,
+    paths: &[&str],
+    scope: &[&str],
+    checks: &[&str],
+) -> PlanOrder {
+    PlanOrder {
+        id: id.into(),
+        order: orkestr8r::orders::Order {
+            goal: goal.into(),
+            context: context.map(str::to_string),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            write_scope: scope.iter().map(|s| s.to_string()).collect(),
+            checks: checks.iter().map(|c| c.to_string()).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn fix_finding(order: &str, path: &str, line: usize, what: &str, case: &str) -> PlanFinding {
+    PlanFinding {
+        order: order.into(),
+        job: "abcd".into(),
+        finding: orkestr8r::review::Finding {
+            path: path.into(),
+            line,
+            what: what.into(),
+            case: case.into(),
+        },
+        proof: None,
+    }
+}
+
+fn fix_state(findings: Vec<PlanFinding>) -> PlanState {
+    PlanState {
+        id: "p-abcd".into(),
+        name: None,
+        status: orkestr8r::plans::PlanStatus::Done,
+        branch: "ork/p-abcd".into(),
+        base: "head".into(),
+        base_sha: "a".repeat(64),
+        orders: vec![
+            orkestr8r::plans::OrderState {
+                id: "a".into(),
+                status: orkestr8r::plans::OrderStatus::Merged,
+                ..orkestr8r::plans::OrderState::pending("a")
+            },
+            orkestr8r::plans::OrderState {
+                id: "b".into(),
+                status: orkestr8r::plans::OrderStatus::Merged,
+                ..orkestr8r::plans::OrderState::pending("b")
+            },
+        ],
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        finished_at: None,
+        reason: None,
+        start_checks: None,
+        width: None,
+        findings,
+        unreviewed: Vec::new(),
+    }
+}
+
+#[test]
+fn build_fix_order_unions_scopes_checks_and_paths_and_dedups_needs() {
+    let plan = Plan {
+        checks: vec!["plan check".into()],
+        orders: vec![
+            fix_source(
+                "a",
+                "Do A\nsecond line",
+                Some("A context"),
+                &["src/a.rs"],
+                &["src/a/**", "src/shared/**"],
+                &["check a", "check shared"],
+            ),
+            fix_source(
+                "b",
+                "Do B",
+                None,
+                &["src/b.rs"],
+                &["src/b/**", "src/shared/**"],
+                &["check b", "check shared"],
+            ),
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![
+        fix_finding("a", "src/a.rs", 3, "a is wrong", "a shows"),
+        fix_finding("b", "src/b.rs", 5, "b is wrong", "b shows"),
+        fix_finding("a", "src/a.rs", 9, "a is wrong again", "a shows again"),
+    ]);
+    let order = build_fix_order(&plan, &state, &[1, 2, 3], Some("also this")).unwrap();
+    assert_eq!(order.id, "fix-1");
+    assert_eq!(order.needs, ["a", "b"]);
+    assert_eq!(order.fixes, [1, 2, 3]);
+    assert_eq!(order.order.kind.as_deref(), Some("fix"));
+    assert_eq!(
+        order.order.write_scope,
+        ["src/a/**", "src/shared/**", "src/b/**"]
+    );
+    assert_eq!(order.order.checks, ["check a", "check shared", "check b"]);
+    assert_eq!(order.order.paths, ["src/a.rs", "src/b.rs"]);
+    for part in [
+        "1. src/a.rs:3: a is wrong\n   Case: a shows",
+        "2. src/b.rs:5: b is wrong\n   Case: b shows",
+        "3. src/a.rs:9: a is wrong again\n   Case: a shows again",
+    ] {
+        assert!(order.order.goal.contains(part), "{}", order.order.goal);
+    }
+    assert!(order.order.goal.ends_with("also this"));
+    let context = order.order.context.unwrap();
+    assert!(context.contains("Do A\nsecond line"), "{context}");
+    assert!(context.contains("A context"), "{context}");
+    assert!(context.contains("Do B"), "{context}");
+}
+
+#[test]
+fn build_fix_order_note_only_uses_the_plan_checks_and_every_scope() {
+    let plan = Plan {
+        checks: vec!["plan check".into()],
+        orders: vec![
+            fix_source(
+                "a",
+                "Do A\nsecond line",
+                None,
+                &["src/a.rs"],
+                &["src/a/**"],
+                &["check a"],
+            ),
+            fix_source(
+                "b",
+                "Do B",
+                None,
+                &["src/b.rs"],
+                &["src/b/**"],
+                &["check b"],
+            ),
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![]);
+    let order = build_fix_order(&plan, &state, &[], Some("tidy the docs")).unwrap();
+    assert_eq!(order.id, "fix-1");
+    assert_eq!(order.order.goal, "tidy the docs");
+    assert_eq!(order.order.checks, ["plan check"]);
+    assert_eq!(order.order.write_scope, ["src/a/**", "src/b/**"]);
+    assert!(order.order.paths.is_empty());
+    assert!(order.needs.is_empty());
+    assert!(order.fixes.is_empty());
+    assert_eq!(
+        order.order.context.as_deref(),
+        Some("What the code was made for:\n- Do A\n- Do B")
+    );
+}
+
+#[test]
+fn build_fix_order_bad_number_and_already_fixed_are_refused() {
+    let plan = Plan {
+        orders: vec![fix_source(
+            "a",
+            "Do A",
+            None,
+            &[],
+            &["src/a/**"],
+            &["check a"],
+        )],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![fix_finding("a", "src/a.rs", 1, "wrong", "shows")]);
+    for wrong in [0, 2] {
+        let err = build_fix_order(&plan, &state, &[wrong], None).unwrap_err();
+        let says = format!("no finding {wrong}: the plan has 1");
+        assert!(err.to_string().contains(&says), "{err}");
+    }
+    // Named twice, fixed once; and nothing to do is no order.
+    let once = build_fix_order(&plan, &state, &[1, 1], None).unwrap();
+    assert_eq!(once.fixes, [1]);
+    assert!(build_fix_order(&plan, &state, &[], Some("  ")).is_err());
+    let mut plan = plan;
+    plan.orders.push(PlanOrder {
+        id: "fix-2".into(),
+        fixes: vec![1],
+        ..PlanOrder::default()
+    });
+    let err = build_fix_order(&plan, &state, &[1], None).unwrap_err();
+    assert!(err.to_string().contains("1"), "{err}");
+    assert!(err.to_string().contains("fix-2"), "{err}");
+    // One that was dropped fixed nothing: it can be tried again.
+    let mut state = state;
+    state.orders.push(orkestr8r::plans::OrderState {
+        status: orkestr8r::plans::OrderStatus::Dropped,
+        ..orkestr8r::plans::OrderState::pending("fix-2")
+    });
+    let again = build_fix_order(&plan, &state, &[1], None).unwrap();
+    assert_eq!(again.fixes, [1]);
+}
+
+#[test]
+fn build_fix_order_id_after_an_existing_fix_2() {
+    let plan = Plan {
+        orders: vec![
+            fix_source("a", "Do A", None, &[], &["src/a/**"], &["check a"]),
+            PlanOrder {
+                id: "fix-2".into(),
+                ..PlanOrder::default()
+            },
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![fix_finding("a", "src/a.rs", 1, "wrong", "shows")]);
+    assert_eq!(
+        build_fix_order(&plan, &state, &[1], None).unwrap().id,
+        "fix-1"
+    );
+    let plan = Plan {
+        orders: vec![
+            fix_source("a", "Do A", None, &[], &["src/a/**"], &["check a"]),
+            PlanOrder {
+                id: "fix-1".into(),
+                ..PlanOrder::default()
+            },
+            PlanOrder {
+                id: "fix-2".into(),
+                ..PlanOrder::default()
+            },
+        ],
+        ..Plan::default()
+    };
+    assert_eq!(
+        build_fix_order(&plan, &state, &[1], None).unwrap().id,
+        "fix-3"
+    );
+}
+
+/// The findings you pick are fixed on a plan that was done: it goes on, and says what fixed them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_done_plan_fixes_the_findings_you_pick() {
+    let fixes_it = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/a.txt", "old": "darn it", "new": "good" }),
+        )
+        .tool_call("finish", json!({ "summary": "fixed" }));
+    let (ws, _servers) = proving_workspace(
+        writes("src/a.txt", "darn it\n").then(fixes_it),
+        bad_words(&["darn"]).then(bad_words(&[])),
+    )
+    .await;
+    // Nothing is proved here: what's fixed is yours to say.
+    let plan = proving_plan(json!({ "review": { "role": "b", "prove": false } }));
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let id = result["data"]["plan"]["id"].as_str().unwrap().to_string();
+
+    let (code, result, stderr) = ork(&ws, &["plan", "fix", &id, "1", "--note", "Be kind."]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let (code, result, stderr) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+
+    let state = PlanStore::new(&ws.repo).load(&id).unwrap();
+    assert_eq!(state.orders.len(), 2);
+    assert!(state.orders[1].commit.is_some(), "{:?}", state.orders[1]);
+    let told = job_order(&ws, &json!(state.orders[1].jobs[0]));
+    assert!(told.goal.contains("1. src/a.txt:1: darn") && told.goal.ends_with("Be kind."));
+    let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
+    assert_eq!(landed.trim(), "good");
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("      fixed by fix-1 ("),
+        "{}",
+        out.stdout
+    );
+    // It's fixed: asking again is refused.
+    let (code, result, _) = ork(&ws, &["plan", "fix", &id, "1"]).await;
+    assert_eq!(code, 1, "{result:#}");
 }

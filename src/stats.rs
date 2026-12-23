@@ -342,6 +342,7 @@ impl JobStats {
             | OrkEvent::DraftCheck { .. }
             | OrkEvent::Verify { .. }
             | OrkEvent::Review { .. }
+            | OrkEvent::Proof { .. }
             | OrkEvent::Plan { .. }
             | OrkEvent::Order { .. }
             | OrkEvent::Merge { .. }

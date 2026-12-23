@@ -406,6 +406,7 @@ fn the_job_store_keeps_state_order_and_report() {
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     };
     store.write_report(&first.id, &report).unwrap();
     assert_eq!(store.load_report(&first.id).unwrap(), Some(report));

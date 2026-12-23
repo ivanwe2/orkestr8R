@@ -36,6 +36,10 @@ pub struct PlanOrder {
     /// plan's `review`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::verify::VerifySetting>,
+    /// The numbers of the findings this order fixes (v0.9 T09): ork's own field, set when it
+    /// adds a fix order; refused in a plan file someone writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<usize>,
     #[serde(flatten)]
     pub order: Order,
 }
@@ -188,6 +192,43 @@ pub fn validate(
             problems.push(format!("review: role \"{role}\" isn't in roles"));
         }
     }
+    // Every field of the setting may be left out, so nothing at all parses as well.
+    let empty = |setting: &crate::verify::VerifySetting| {
+        let nothing = crate::verify::VerifySetting::Role {
+            role: None,
+            prove: None,
+        };
+        *setting == nothing
+    };
+    for (what, setting) in std::iter::once(("the plan", [&plan.verify, &plan.review])).chain(
+        plan.orders
+            .iter()
+            .map(|o| (o.id.as_str(), [&o.verify, &o.review])),
+    ) {
+        if setting.into_iter().flatten().any(empty) {
+            problems.push(format!(
+                "{what}: an empty verify or review: true, false, or its fields (role; prove)"
+            ));
+        }
+    }
+    // `prove` belongs to a review, not a verifier.
+    let prove_in_verify = |verify: &crate::verify::VerifySetting| {
+        matches!(
+            verify,
+            crate::verify::VerifySetting::Role { prove: Some(_), .. }
+        )
+    };
+    if plan.verify.as_ref().is_some_and(prove_in_verify) {
+        problems.push("verify: prove: only a review proves findings".to_string());
+    }
+    for o in &plan.orders {
+        if o.verify.as_ref().is_some_and(prove_in_verify) {
+            problems.push(format!(
+                "{}: verify: prove: only a review proves findings",
+                o.id
+            ));
+        }
+    }
     if let Some(base) = &plan.base
         && base != "head"
         && base != "worktree"
@@ -215,6 +256,7 @@ pub fn unknown_fields(plan: &Value) -> Vec<String> {
         };
         let id = fields.remove("id");
         let id = id.as_ref().and_then(Value::as_str).map(str::to_string);
+        // `fixes` is ork's own field: left in, so a plan file that writes it is refused.
         for own in ["needs", "verify", "review"] {
             fields.remove(own);
         }
@@ -428,7 +470,9 @@ pub fn notes(plan: &Plan) -> Vec<String> {
 }
 
 /// The most the orders with a `max_cost` can spend: it's a budget per job, so each recovery may
-/// spend it again, and so may each job's verifier and its review. None when no order has one.
+/// spend it again, and so may each job's verifier and its review. A plan that proves may run a
+/// proof and a fix for up to three findings, counted once, not per order. None when no order has
+/// one.
 fn most_it_costs(plan: &Plan) -> Option<String> {
     let budgets: Vec<f64> = plan
         .orders
@@ -445,6 +489,18 @@ fn most_it_costs(plan: &Plan) -> Option<String> {
             o.order.max_cost.map(|cost| cost * jobs * each)
         })
         .collect();
+    // A proof and its fix are jobs of their own, at the most expensive order's `max_cost`.
+    let proving = plan.orders.iter().any(|o| wants_prove(plan, &o.id));
+    let extra = if proving {
+        plan.orders
+            .iter()
+            .filter_map(|o| o.order.max_cost)
+            .fold(0.0_f64, f64::max)
+            * 2.0
+            * MAX_AUTO_FIXES as f64
+    } else {
+        0.0
+    };
     if budgets.is_empty() {
         return None;
     }
@@ -459,15 +515,46 @@ fn most_it_costs(plan: &Plan) -> Option<String> {
     } else {
         ""
     };
+    let fixes = if proving {
+        ", and proving and fixing up to three findings,"
+    } else {
+        ""
+    };
     Some(format!(
-        "at most {} for {} (max_cost per job, recoveries, verifiers and reviews included{climbs}){rest}",
-        crate::stats::money(budgets.iter().sum()),
+        "at most {} for {} (max_cost per job, recoveries, verifiers, reviews{fixes} included{climbs}){rest}",
+        crate::stats::money(budgets.iter().copied().sum::<f64>() + extra),
         if budgets.len() == 1 {
             "1 order".to_string()
         } else {
             format!("{} orders", budgets.len())
         }
     ))
+}
+
+/// At most this many auto fixes per plan, counted by findings with `proof.status == Proved`;
+/// manual fixes do not consume the cap.
+pub const MAX_AUTO_FIXES: usize = 3;
+
+/// Whether a finding of `order`'s review is proved: the order's `review`, else the plan's; no
+/// review is off, `true` is on, else `prove.unwrap_or(true)`. Off for an order with `fixes`.
+pub fn wants_prove(plan: &Plan, order: &str) -> bool {
+    let Some(found) = plan.orders.iter().find(|o| o.id == order) else {
+        return false;
+    };
+    if !found.fixes.is_empty() {
+        return false;
+    }
+    let setting = found.review.as_ref().or(plan.review.as_ref());
+    setting.is_some_and(|setting| setting.prove())
+}
+
+/// `fix-N` with the smallest N that's free: the next id for an auto fix order.
+pub fn next_fix_id(plan: &Plan) -> String {
+    let mut n = 1;
+    while plan.orders.iter().any(|o| o.id == format!("fix-{n}")) {
+        n += 1;
+    }
+    format!("fix-{n}")
 }
 
 /// The verifier's role an order wants (`Some(None)`: picked), or `None` for no verifier: the
@@ -822,6 +909,9 @@ pub struct OrderState {
     /// Every review started for it, for whoever cleans up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviews: Vec<String>,
+    /// Every proof job started for its findings (v0.9 T09), mirroring `reviews`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proofs: Vec<String>,
     /// The branch's tip before its merge, while it merges: a resumed plan goes back to it, since
     /// a merge nobody saw through may not have been checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -867,6 +957,7 @@ impl OrderState {
             verifiers: Vec::new(),
             review: None,
             reviews: Vec::new(),
+            proofs: Vec::new(),
             tip_before: None,
             reason: None,
             detail: None,
@@ -939,6 +1030,109 @@ pub fn width(intervals: &[(DateTime<Utc>, DateTime<Utc>)]) -> PlanWidth {
     }
 }
 
+/// Where a finding's proof stands (v0.9 T09).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProofStatus {
+    Proving,
+    Proved,
+    Unproved,
+}
+
+impl FindingProof {
+    /// One line under a finding for its proof: `being proved (job)`, `proved by TEST: "SENTENCE" (SOURCE)
+    /// · fixed by fix-1 (abc1234)`, or `not proved: REASON`. The parts a proof didn't keep are left out.
+    pub fn line(&self) -> String {
+        let proof = self;
+        match proof.status {
+            ProofStatus::Proving => match &proof.job {
+                Some(job) => format!("being proved ({job})"),
+                None => "being proved".to_string(),
+            },
+            ProofStatus::Proved => {
+                let mut line = match (&proof.test, &proof.sentence) {
+                    (Some(test), Some(sentence)) => {
+                        format!("proved by {test}: \"{sentence}\"")
+                    }
+                    (Some(test), None) => format!("proved by {test}"),
+                    (None, Some(sentence)) => format!("proved: \"{sentence}\""),
+                    (None, None) => "proved".to_string(),
+                };
+                if let Some(source) = &proof.source {
+                    line.push_str(&format!(" ({source})"));
+                }
+                if let Some(fix) = &proof.fix {
+                    line += &match (&proof.commit, &proof.reason) {
+                        (Some(commit), _) => {
+                            format!(" · fixed by {fix} ({})", &commit[..commit.len().min(7)])
+                        }
+                        (None, Some(why)) => format!(" · {fix} couldn't fix it: {why}"),
+                        (None, None) => format!(" · {fix} is to fix it"),
+                    };
+                }
+                line
+            }
+            // An opinion you had fixed.
+            ProofStatus::Unproved if proof.commit.is_some() => {
+                let commit = proof.commit.as_deref().unwrap_or_default();
+                let fix = proof.fix.as_deref().unwrap_or("a fix");
+                format!("fixed by {fix} ({})", &commit[..commit.len().min(7)])
+            }
+            ProofStatus::Unproved => match &proof.reason {
+                Some(reason) => format!("not proved: {reason}"),
+                None => "not proved".to_string(),
+            },
+        }
+    }
+
+    /// A job is at it.
+    pub fn proving(job: &str) -> Self {
+        Self::of(ProofStatus::Proving, Some(job))
+    }
+
+    /// No test showed it, or none was tried: it stays an opinion.
+    pub fn unproved(job: Option<&str>, reason: String) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::of(ProofStatus::Unproved, job)
+        }
+    }
+
+    pub fn of(status: ProofStatus, job: Option<&str>) -> Self {
+        Self {
+            status,
+            job: job.map(str::to_string),
+            test: None,
+            fix: None,
+            commit: None,
+            sentence: None,
+            source: None,
+            reason: None,
+        }
+    }
+}
+
+/// What a plan keeps about a finding's proof (v0.9 T09): `None` on the finding means not tried.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindingProof {
+    pub status: ProofStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Why it wasn't proved, or why its fix didn't make it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// One finding of a plan's reviews, numbered by its place in [`PlanState::findings`] plus one: the
 /// number never changes when more come in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -949,6 +1143,24 @@ pub struct PlanFinding {
     pub job: String,
     #[serde(flatten)]
     pub finding: crate::review::Finding,
+    /// What a proof of it found, once tried (v0.9 T09); `None` means not tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<FindingProof>,
+}
+
+impl PlanFinding {
+    /// What came of it, in one word: `proving`, `fixing`, `fixed`, `not_fixed` or `unproved`. `None`:
+    /// nobody has tried it.
+    pub fn outcome(&self) -> Option<&'static str> {
+        let proof = self.proof.as_ref()?;
+        Some(match proof.status {
+            _ if proof.commit.is_some() => "fixed",
+            ProofStatus::Proving => "proving",
+            ProofStatus::Proved if proof.reason.is_some() => "not_fixed",
+            ProofStatus::Proved => "fixing",
+            ProofStatus::Unproved => "unproved",
+        })
+    }
 }
 
 /// `.ork/plans/<id>/state.json`: written after every step, so a restarted plan process carries on
@@ -1150,7 +1362,11 @@ impl PlanStore {
         // The ids inside end up in the commands ork suggests, and an agent runs those.
         let ids = state.orders.iter().all(|o| {
             let jobs = [&o.job, &o.review, &o.verifier].into_iter().flatten();
-            let jobs = jobs.chain(&o.jobs).chain(&o.reviews).chain(&o.verifiers);
+            let jobs = jobs
+                .chain(&o.jobs)
+                .chain(&o.reviews)
+                .chain(&o.verifiers)
+                .chain(&o.proofs);
             valid_id(&o.id) && jobs.into_iter().all(|job| crate::jobs::is_job_id(job))
         });
         let own = state.id == id && state.branch == format!("ork/{id}") && hex(&state.base_sha);

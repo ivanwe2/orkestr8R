@@ -28,7 +28,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use tokio_util::sync::CancellationToken;
 
 use crate::checks::{CheckRunner, alike};
@@ -41,9 +41,9 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    ENVIRONMENT, OrderState, OrderStatus, Plan, PlanFinding, PlanOrder, PlanState, PlanStatus,
-    PlanStore, PlanWidth, Request, scopes_may_overlap, wants_reviewer, wants_verifier,
-    with_dependents,
+    ENVIRONMENT, FindingProof, MAX_AUTO_FIXES, OrderState, OrderStatus, Plan, PlanFinding,
+    PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, ProofStatus, Request,
+    scopes_may_overlap, wants_prove, wants_reviewer, wants_verifier, with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::secrets::Secrets;
@@ -257,6 +257,9 @@ pub async fn run(
                     let _ = jobs.request_cancel(review);
                 }
             }
+            for job in state.findings.iter().filter_map(proving) {
+                let _ = jobs.request_cancel(job);
+            }
             break (PlanStatus::Error, Some("cancelled".to_string()));
         }
         // 0. The chief's moves since the last look.
@@ -309,6 +312,7 @@ pub async fn run(
                     order: order_id.clone(),
                     job: review_job.clone(),
                     finding: finding.clone(),
+                    proof: None,
                 });
             }
             if review.no_answer.is_some() && !state.unreviewed.contains(&order_id) {
@@ -317,6 +321,17 @@ pub async fn run(
             if let Some(o) = state.order_mut(&order_id) {
                 o.review = None;
             }
+            plans.save(&mut state)?;
+            moved = true;
+        }
+
+        // 1b. Findings: a proof that ended, then the next ones to try (v0.9 T09).
+        let ended = collect_proofs(&mut plan, &mut state, &jobs, events);
+        let started = start_proofs(root, &git, &jobs, config, env, &plan, &mut state, events).await;
+        if ended {
+            plans.save_plan(id, &plan)?;
+        }
+        if ended || started {
             plans.save(&mut state)?;
             moved = true;
         }
@@ -572,6 +587,21 @@ pub async fn run(
                 ok,
             });
             emit_order(events, &state, &order_id);
+            if ok && commit.is_some() {
+                let made = plan.orders.iter().find(|o| o.id == order_id);
+                for number in made.map(|o| o.fixes.clone()).unwrap_or_default() {
+                    let found = state.findings.get_mut(number.wrapping_sub(1));
+                    if let Some(found) = found {
+                        // One you had fixed may never have been tried.
+                        let proof = found
+                            .proof
+                            .get_or_insert_with(|| FindingProof::of(ProofStatus::Unproved, None));
+                        proof.fix = Some(order_id.clone());
+                        proof.commit = commit.clone();
+                    }
+                }
+                plans.save(&mut state)?;
+            }
             // A review right after the merge (v0.9 T05): beside the next orders, holding none.
             if ok
                 && let Some(commit) = &commit
@@ -729,6 +759,9 @@ pub async fn run(
         }
 
         // 4. The end: everything merged (or dropped), or nothing left that can move.
+        if let_failed_fixes_go(&mut state, events) {
+            plans.save(&mut state)?;
+        }
         if state
             .orders
             .iter()
@@ -741,8 +774,11 @@ pub async fn run(
                 break (PlanStatus::Waiting, Some(reason));
             }
             // A review still running holds the plan open: each has its own `max_minutes`, so this
-            // ends. A plan that waits doesn't wait for reviews; they're collected when it goes on.
-            if state.orders.iter().any(|o| o.review.is_some()) {
+            // ends. A plan that waits doesn't wait for reviews; they're collected when it goes on. The
+            // same goes for a proof.
+            if state.orders.iter().any(|o| o.review.is_some())
+                || state.findings.iter().any(|found| proving(found).is_some())
+            {
                 if !moved {
                     tokio::select! {
                         _ = stop.cancelled() => {}
@@ -1399,4 +1435,213 @@ async fn start_order(
         events.emit(&warning);
     }
     Ok(job.id)
+}
+
+/// The job that's proving this finding now.
+fn proving(found: &PlanFinding) -> Option<&str> {
+    let proof = found.proof.as_ref()?;
+    match proof.status {
+        ProofStatus::Proving => proof.job.as_deref(),
+        _ => None,
+    }
+}
+
+/// Proofs whose jobs ended (v0.9 T09). A proved finding gets a fix, an order of its own that starts
+/// from the proof's work; any other stays an opinion, with why. Whether anything changed.
+fn collect_proofs(
+    plan: &mut Plan,
+    state: &mut PlanState,
+    jobs: &JobStore,
+    events: &dyn EventSink,
+) -> bool {
+    let mut changed = false;
+    for index in 0..state.findings.len() {
+        let Some(job) = proving(&state.findings[index]).map(str::to_string) else {
+            continue;
+        };
+        // One that can't be read any more gave no answer: a proof never stops a plan.
+        if jobs.load(&job).is_ok_and(|j| j.status.is_live()) {
+            continue;
+        }
+        let report = jobs.load_report(&job).ok().flatten();
+        let reason = report.as_ref().and_then(|r| r.reason.clone());
+        let files = report.as_ref().map(|r| r.files_changed.as_slice());
+        let files: Vec<String> = files
+            .unwrap_or_default()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        let answer = report.as_ref().and_then(|r| r.proof.clone());
+        let mut fix_id = None;
+        let taken = crate::cli::commands::plan::fix_of(plan, state, index + 1).map(str::to_string);
+        let found = &mut state.findings[index];
+        found.proof = Some(match &answer {
+            Some(proof) if proof.proved => {
+                // Unless you had it fixed in the meantime.
+                if taken.is_none() {
+                    let fix = crate::prove::fix_order(plan, found, index + 1, proof, &files);
+                    fix_id = Some(fix.id.clone());
+                    plan.orders.push(fix);
+                }
+                FindingProof {
+                    test: proof.test.clone(),
+                    fix: fix_id.clone().or(taken),
+                    sentence: proof.sentence.clone(),
+                    source: proof.source.clone(),
+                    ..FindingProof::of(ProofStatus::Proved, Some(&job))
+                }
+            }
+            other => {
+                let said = other.as_ref().and_then(|proof| proof.reason.clone());
+                let why = said.or(reason).unwrap_or_else(|| "no answer".to_string());
+                FindingProof::unproved(Some(&job), why)
+            }
+        });
+        let order = found.order.clone();
+        events.emit(&OrkEvent::Proof {
+            job: state
+                .order(&order)
+                .and_then(|o| o.job.clone())
+                .unwrap_or_default(),
+            proof_job: job.clone(),
+            proved: answer.as_ref().is_some_and(|a| a.proved),
+            test: answer.filter(|a| a.proved).and_then(|a| a.test),
+        });
+        if let Some(fix) = fix_id {
+            state.orders.push(OrderState {
+                keep_from: Some(job),
+                ..OrderState::pending(&fix)
+            });
+            emit_order(events, state, &fix);
+        }
+        changed = true;
+    }
+    changed
+}
+
+/// Starts the proof of the next finding that hasn't been tried, until [`MAX_AUTO_FIXES`] are proved.
+/// One at a time: each is a build more beside the plan's orders, and a later one sees what the fixes
+/// before it changed. Whether anything changed.
+#[allow(clippy::too_many_arguments)]
+async fn start_proofs(
+    root: &Path,
+    git: &Git,
+    jobs: &JobStore,
+    config: &OrkConfig,
+    env: &Env,
+    plan: &Plan,
+    state: &mut PlanState,
+    events: &dyn EventSink,
+) -> bool {
+    let mut changed = false;
+    for index in 0..state.findings.len() {
+        let proved = |found: &&PlanFinding| {
+            let status = found.proof.as_ref().map(|proof| proof.status);
+            status == Some(ProofStatus::Proved)
+        };
+        if state.findings.iter().any(|found| proving(found).is_some())
+            || state.findings.iter().filter(proved).count() >= MAX_AUTO_FIXES
+        {
+            break;
+        }
+        let found = state.findings[index].clone();
+        // One you're having fixed yourself needs no proof.
+        let taken = crate::cli::commands::plan::fix_of(plan, state, index + 1).is_some();
+        if found.proof.is_some() || taken || !wants_prove(plan, &found.order) {
+            continue;
+        }
+        let started = start_proof(root, git, jobs, config, env, plan, state, &found, events).await;
+        // One that couldn't start isn't tried again on every look.
+        state.findings[index].proof = Some(match started {
+            Ok(job) => {
+                if let Some(o) = state.order_mut(&found.order) {
+                    o.proofs.push(job.clone());
+                }
+                FindingProof::proving(&job)
+            }
+            Err(err) => {
+                events.emit(&OrkEvent::Warning {
+                    code: "proof_skipped".into(),
+                    message: format!("finding {} of {}: {err:#}", index + 1, found.order),
+                });
+                FindingProof::unproved(None, format!("couldn't be tried: {err:#}"))
+            }
+        });
+        changed = true;
+    }
+    changed
+}
+
+/// Starts the proof of one finding: a job on the plan's branch as it is now, told only that finding,
+/// by the reviewer's model, or another one than the one that wrote the code.
+#[allow(clippy::too_many_arguments)]
+async fn start_proof(
+    root: &Path,
+    git: &Git,
+    jobs: &JobStore,
+    config: &OrkConfig,
+    env: &Env,
+    plan: &Plan,
+    state: &PlanState,
+    found: &PlanFinding,
+    events: &dyn EventSink,
+) -> anyhow::Result<String> {
+    let planned = plan.orders.iter().find(|o| o.id == found.order);
+    let planned = planned.with_context(|| format!("no order {}", found.order))?;
+    let first = state.order(&found.order).and_then(|o| o.job.as_deref());
+    let (last, _) = jobs.last_rung(first.context("its order has no job")?)?;
+    let branch = format!("refs/heads/{}", state.branch);
+    let tip = git
+        .run(
+            root,
+            &["rev-parse", "--verify", "--end-of-options", &branch],
+        )
+        .await?;
+    // The model you named for reviews does this too: what it costs is yours to choose.
+    let named = wants_reviewer(plan, &found.order).flatten();
+    let author = jobs.load(&last)?;
+    let role = crate::verify::pick_role(config, env, named.as_deref(), &author, root).await;
+    let start = Start {
+        order_id: &found.order,
+        order: crate::orders::Order {
+            max_cost: planned.order.max_cost,
+            ..crate::prove::prove_order(&found.finding, &planned.order, &role)
+        },
+        tip: tip.trim(),
+        base: Base::Head,
+        base_job: None,
+        keep: None,
+    };
+    start_order(root, git, jobs, config, env, &state.id, start, events).await
+}
+
+/// A fix nobody asked for doesn't make the plan wait when it fails: it's dropped, and its finding says
+/// so. The finding is still proved, and it's yours again. Whether one was.
+fn let_failed_fixes_go(state: &mut PlanState, events: &dyn EventSink) -> bool {
+    let mut gone = Vec::new();
+    for found in &mut state.findings {
+        let Some(proof) = &mut found.proof else {
+            continue;
+        };
+        let fix = proof.fix.as_deref();
+        let held = state
+            .orders
+            .iter_mut()
+            .find(|o| Some(o.id.as_str()) == fix && o.status == OrderStatus::Held);
+        if let Some(order) = held {
+            let why = order.reason.clone().unwrap_or_default();
+            proof.reason = Some(
+                match order.detail.as_deref().and_then(|d| d.lines().next()) {
+                    Some(detail) => format!("{why}: {detail}"),
+                    None => why,
+                },
+            );
+            order.status = OrderStatus::Dropped;
+            gone.push(order.id.clone());
+        }
+    }
+    for order in &gone {
+        emit_order(events, state, order);
+    }
+    !gone.is_empty()
 }

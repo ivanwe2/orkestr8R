@@ -50,6 +50,7 @@ pub async fn seed(order: &Order, ctx: &ToolContext) -> Seed {
             Form::Places => prompts::PLACES_BRIEF.to_string(),
             Form::Findings => prompts::FINDINGS_BRIEF.to_string(),
             Form::Criticism => prompts::CRITICISM_BRIEF.to_string(),
+            Form::Proof => prompts::PROOF_BRIEF.to_string(),
         }),
     }
 }

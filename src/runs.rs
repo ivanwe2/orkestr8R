@@ -10,7 +10,7 @@ use anyhow::Context;
 use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
-use crate::answer::FormJudge;
+use crate::answer::{AnswerForm, FormJudge};
 use crate::checks::{CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
 use crate::critic::Critic;
@@ -203,6 +203,16 @@ impl RunService<'_> {
                 findings: Vec::new(),
                 checked: String::new(),
             }))),
+            Some(Form::Proof) => {
+                // The order the code was made for is in the context. The goal has the finding: a
+                // reviewer's own words quoted back would prove anything.
+                let order_text = order.context.clone().unwrap_or_default();
+                Handler::Proof(Box::new(ProofJudge {
+                    judge,
+                    prover: crate::prove::Prover::new(ctx.guard.clone(), order_text),
+                    words: String::new(),
+                }))
+            }
             None => Handler::Checks(Box::new(judge)),
         };
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
@@ -233,6 +243,7 @@ impl RunService<'_> {
             findings,
             criticism,
             words,
+            proof,
         } = handler.handed();
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
@@ -271,6 +282,8 @@ impl RunService<'_> {
             && at_limit_reason(outcome.reason.as_deref())
             && !files_changed.is_empty()
             && !order.checks.is_empty()
+            // A proof's checks are to fail: passing, they'd say nothing about it.
+            && order.answer.is_none()
             && let Ok(run) = at_limit_runner
                 .run(&order.checks, &ctx.root, events, &cancel)
                 .await
@@ -278,8 +291,11 @@ impl RunService<'_> {
             at_limit = Some(run);
         }
 
+        // A proof job that answered has done its work, whichever way: its failing check is what it
+        // was asked for, and no fault of the model's.
         let failure = judge
             .as_ref()
+            .filter(|_| proof.is_none())
             .and_then(|judge| judge.last.as_ref())
             .and_then(|run| run.failure.as_ref());
         let (status, reason) = match outcome.end {
@@ -355,7 +371,7 @@ impl RunService<'_> {
                 Some(_)
                     if matches!(
                         order.answer,
-                        Some(Form::Places | Form::Findings | Form::Criticism)
+                        Some(Form::Places | Form::Findings | Form::Criticism | Form::Proof)
                     ) =>
                 {
                     words
@@ -422,6 +438,7 @@ impl RunService<'_> {
             findings,
             criticism,
             review: None,
+            proof,
         };
         store.write_report(&job.id, &report)?;
         // The escalation ladder: the next rung exists and is linked before this job's status is
@@ -671,6 +688,7 @@ enum Handler<'a> {
     Places(Box<FormJudge<Finder<'a>>>),
     Findings(Box<FormJudge<Reviewer>>),
     Criticism(Box<FormJudge<Critic>>),
+    Proof(Box<ProofJudge<'a>>),
 }
 
 /// What a handler leaves behind for the report.
@@ -683,6 +701,7 @@ struct Handed<'a> {
     criticism: Vec<crate::critic::DraftFinding>,
     /// The words that came with places, findings or criticism: the answer, or what was checked.
     words: String,
+    proof: Option<crate::prove::Proof>,
 }
 
 impl<'a> Handler<'a> {
@@ -711,6 +730,12 @@ impl<'a> Handler<'a> {
                 words: judge.form.checked,
                 ..Default::default()
             },
+            Handler::Proof(judge) => Handed {
+                judge: Some(judge.judge),
+                proof: judge.prover.proof(),
+                words: judge.words,
+                ..Default::default()
+            },
         }
     }
 
@@ -722,6 +747,7 @@ impl<'a> Handler<'a> {
             Handler::Places(judge) => judge.failure(),
             Handler::Findings(judge) => judge.failure(),
             Handler::Criticism(judge) => judge.failure(),
+            Handler::Proof(judge) => judge.failure(),
         }
     }
 }
@@ -734,6 +760,7 @@ impl FinishHandler for Handler<'_> {
             Handler::Places(judge) => judge.on_finish(call).await,
             Handler::Findings(judge) => judge.on_finish(call).await,
             Handler::Criticism(judge) => judge.on_finish(call).await,
+            Handler::Proof(judge) => judge.on_finish(call).await,
         }
     }
 }
@@ -930,11 +957,13 @@ struct Judge<'a> {
     base_run: BaseRun<'a>,
 }
 
-impl FinishHandler for Judge<'_> {
-    async fn on_finish(&mut self, _call: FinishCall) -> FinishVerdict {
+impl Judge<'_> {
+    /// Runs the checks, remembering the latest round and what the base commit does. `None` when
+    /// the run was cancelled: the loop sees the token and ends the run itself.
+    async fn run_checks(&mut self) -> Option<CheckRun> {
         // A readonly investigation without checks: its answer is the summary.
         if self.checks.is_empty() {
-            return FinishVerdict::Accept;
+            return None;
         }
         let run = match self
             .runner
@@ -943,42 +972,51 @@ impl FinishHandler for Judge<'_> {
         {
             Ok(run) => run,
             // Cancelled: the loop sees the token and ends the run itself.
-            Err(_) => return FinishVerdict::Accept,
+            Err(_) => return None,
         };
         // The first time a command fails: run it on the base commit, right then, so a broken check
         // shows at once. It's run at most once per job, and the result is remembered for the
         // report.
-        let fails_on_base = if let Some(failure) = run.failure.as_ref() {
-            if let Some(found) = self.base.get(&failure.cmd) {
-                Some(found.is_some())
-            } else {
-                let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
-                    Ok(found) => found,
-                    Err(err) => {
-                        self.events.emit(&OrkEvent::Warning {
-                            code: "baseline_failed".into(),
-                            message: format!("couldn't run the check on the base commit: {err:#}"),
-                        });
-                        None
-                    }
-                };
-                let fails = found.is_some();
-                self.base.insert(failure.cmd.clone(), found);
-                if fails {
+        if let Some(failure) = run.failure.as_ref()
+            && !self.base.contains_key(&failure.cmd)
+        {
+            let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
+                Ok(found) => found,
+                Err(err) => {
                     self.events.emit(&OrkEvent::Warning {
-                        code: "already_failing".into(),
-                        message: format!(
-                            "`{}` fails on the base commit too: the grunt didn't break it",
-                            failure.cmd
-                        ),
+                        code: "baseline_failed".into(),
+                        message: format!("couldn't run the check on the base commit: {err:#}"),
                     });
+                    None
                 }
-                Some(fails)
+            };
+            if found.is_some() {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "already_failing".into(),
+                    message: format!(
+                        "`{}` fails on the base commit too: the grunt didn't break it",
+                        failure.cmd
+                    ),
+                });
             }
-        } else {
-            None
+            self.base.insert(failure.cmd.clone(), found);
+        }
+        self.last = Some(run.clone());
+        Some(run)
+    }
+}
+
+impl FinishHandler for Judge<'_> {
+    async fn on_finish(&mut self, _call: FinishCall) -> FinishVerdict {
+        let Some(run) = self.run_checks().await else {
+            return FinishVerdict::Accept;
         };
-        let verdict = match &run.failure {
+        let fails_on_base = run
+            .failure
+            .as_ref()
+            .and_then(|failure| self.base.get(&failure.cmd))
+            .is_some_and(Option::is_some);
+        match &run.failure {
             None => FinishVerdict::Accept,
             Some(failure) if self.repairs_used < self.max_repairs => {
                 self.repairs_used += 1;
@@ -989,15 +1027,142 @@ impl FinishHandler for Judge<'_> {
                     "Checks failed. {} exited {}:\n{}\nFix the problem, then call finish again.",
                     failure.cmd, failure.exit, failure.output
                 );
-                if fails_on_base == Some(true) {
+                if fails_on_base {
                     message.push_str(&format!("\n\n{FAILS_ON_BASE}"));
                 }
                 FinishVerdict::Reject(message)
             }
             Some(_) => FinishVerdict::Accept,
+        }
+    }
+}
+
+/// The `on_finish` of a proof job (v0.9 T09): the form first, then the checks. `proved: false`
+/// with a valid form accepts without running checks. Otherwise the checks must fail, with the
+/// test's name and its message in the failure's output, and no compile error: a test that
+/// doesn't compile proves nothing. Any other outcome rejects while repairs are left, else
+/// accepts with `proved: false` and the problems as the reason.
+struct ProofJudge<'a> {
+    judge: Judge<'a>,
+    prover: crate::prove::Prover,
+    /// The words that came with the last `finish`: the report's summary.
+    words: String,
+}
+
+impl ProofJudge<'_> {
+    /// Why the job gave up, when its last answer still had problems.
+    fn failure(&self) -> Option<String> {
+        self.prover
+            .proof()
+            .is_none()
+            .then(|| "no valid proof".to_string())
+    }
+
+    /// The problem with a quote from a file that didn't have it when the job started: the prover
+    /// may write files, and a sentence it wrote itself asks for nothing.
+    async fn written_by_itself(&self) -> Option<String> {
+        let proof = self.prover.proof()?;
+        let (sentence, source) = (proof.sentence.as_deref()?, proof.source.as_deref()?);
+        if source == "order" {
+            return None;
+        }
+        let path = source.replace('\\', "/");
+        let at_start = format!(
+            "{}:{}",
+            self.judge.base_run.base_sha,
+            path.trim_start_matches("./")
+        );
+        let base = &self.judge.base_run;
+        let before = base
+            .git
+            .run(&base.root, &["show", "--end-of-options", &at_start])
+            .await
+            .unwrap_or_default();
+        (!crate::prove::contains_word_for_word(&before, sentence)).then(|| {
+            format!("source: {source} didn't have that sentence when you started: quote one that was there")
+        })
+    }
+}
+
+impl FinishHandler for ProofJudge<'_> {
+    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
+        let (words, given) = crate::answer::split(&call.summary);
+        self.words = words;
+        let problems = self.prover.problems(given.as_deref());
+        if problems.is_empty()
+            && let Some(proof) = self.prover.proof()
+            && !proof.proved
+        {
+            return FinishVerdict::Accept;
+        }
+        let Some(run) = self.judge.run_checks().await else {
+            return FinishVerdict::Accept;
         };
-        self.last = Some(run);
-        verdict
+        let mut problems = problems;
+        let proved = self.prover.proof().is_some_and(|proof| proof.proved);
+        if proved {
+            problems.extend(self.written_by_itself().await);
+            match &run.failure {
+                None => problems.push(
+                    "the checks passed: a test that passes proves nothing; the test must fail \
+                     because of the finding"
+                        .into(),
+                ),
+                Some(failure) => {
+                    let proof = self.prover.proof().unwrap();
+                    let output = &failure.output;
+                    if let Some(test) = &proof.test
+                        && !output.contains(test.as_str())
+                    {
+                        problems.push(format!("the check's output doesn't name the test: {test}"));
+                    }
+                    if let Some(message) = &proof.message
+                        && !output.contains(message.as_str())
+                    {
+                        problems.push(format!(
+                            "the check's output doesn't have the message: {message}"
+                        ));
+                    }
+                    // It failed before the job wrote anything: that's no proof of this finding.
+                    let before = self.judge.base.get(&failure.cmd).and_then(Option::as_ref);
+                    if let Some(test) = &proof.test
+                        && before.is_some_and(|run| run.tail.contains(test.as_str()))
+                    {
+                        problems.push(format!("{test} failed before your change too"));
+                    }
+                    if output.contains("could not compile") || output.contains("error[") {
+                        problems.push(
+                            "the check's output has a compile error: a test that doesn't compile \
+                             proves nothing"
+                                .into(),
+                        );
+                    }
+                }
+            }
+        }
+        if problems.is_empty() {
+            return FinishVerdict::Accept;
+        }
+        if self.judge.repairs_used < self.judge.max_repairs {
+            self.judge.repairs_used += 1;
+            self.judge.events.emit(&OrkEvent::Repair {
+                attempt: self.judge.repairs_used,
+            });
+            self.prover.withdraw();
+            return FinishVerdict::Reject(format!(
+                "The proof isn't proved yet:\n- {}\nFix all of them, then call finish again.",
+                problems.join("\n- ")
+            ));
+        }
+        self.prover.set_proof(crate::prove::Proof {
+            proved: false,
+            test: None,
+            message: None,
+            sentence: None,
+            source: None,
+            reason: Some(problems.join("; ")),
+        });
+        FinishVerdict::Accept
     }
 }
 

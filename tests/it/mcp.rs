@@ -786,6 +786,54 @@ async fn ork_plan_act_schema_has_scope_and_keep_for_a_retry() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ork_plan_act_schema_has_findings_and_note_for_a_fix() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    let act = tools
+        .iter()
+        .find(|tool| tool.name == "ork_plan_act")
+        .unwrap();
+    let properties = &act.input_schema["properties"];
+    for field in ["findings", "note"] {
+        let property = &properties[field];
+        assert_ne!(property, &Value::Null, "ork_plan_act has no {field}");
+        assert!(
+            property["description"]
+                .as_str()
+                .is_some_and(|d| !d.is_empty()),
+            "{field} has no description: {property}"
+        );
+    }
+    assert_eq!(properties["findings"]["type"], json!("array"));
+    assert!(
+        properties["note"]["type"].is_array()
+            && properties["note"]["type"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("string")),
+        "note is not a string: {:?}",
+        properties["note"]
+    );
+    assert!(
+        !act.input_schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&json!("findings"))),
+        "findings is required: {:?}",
+        act.input_schema
+    );
+    assert!(
+        !act.input_schema["required"]
+            .as_array()
+            .is_some_and(|required| required.contains(&json!("note"))),
+        "note is required: {:?}",
+        act.input_schema
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn with_tasks_a_plan_is_a_task_that_completes_when_it_is_done() {
     use rmcp::model::{CallToolResponse, CallToolResult, TaskPayload};
     let server = FakeModelServer::start(adds_sum().then(writes_b())).await;
@@ -1111,6 +1159,30 @@ async fn ork_wait_until_change_on_a_job_is_an_error() {
             .contains("is for a plan: j1 is a job"),
         "{result}"
     );
+}
+
+#[tokio::test]
+async fn ork_result_report_on_a_plan_returns_the_report() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let id = "p-abcd1234";
+    hand_plan(&ws, id);
+    // A plan.json the report loads, with the one order.
+    let plan = json!({ "orders": [{ "id": "one", "goal": "do it", "write_scope": ["src/**"], "checks": ["true"] }] });
+    let dir = ws.repo.join(".ork").join("plans").join(id);
+    std::fs::write(
+        dir.join("plan.json"),
+        serde_json::to_string_pretty(&plan).unwrap(),
+    )
+    .unwrap();
+
+    let (error, result) = call(&client, "ork_result", json!({ "job": id, "report": true })).await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["plan"], id, "{result}");
+    assert_eq!(result["data"]["branch"], format!("ork/{id}"), "{result}");
+    assert_eq!(result["data"]["orders"][0]["id"], "one", "{result}");
 }
 
 #[tokio::test]

@@ -109,6 +109,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     }
 }
 

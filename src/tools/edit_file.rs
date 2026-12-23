@@ -135,7 +135,7 @@ fn closest(content: &str, old: &str) -> Vec<(usize, String, bool)> {
         return Vec::new();
     }
     let n = old.lines().count().max(1);
-    let wanted = norm(old);
+    let wanted = crate::text::squash(old);
     let wanted_words: Vec<&str> = wanted.split(' ').filter(|w| !w.is_empty()).collect();
     if wanted_words.is_empty() {
         return Vec::new();
@@ -145,7 +145,7 @@ fn closest(content: &str, old: &str) -> Vec<(usize, String, bool)> {
     for start in 0..lines.len() {
         let end = (start + n).min(lines.len());
         let place = lines[start..end].join("\n");
-        let words = norm(&place);
+        let words = crate::text::squash(&place);
         let mut have: HashMap<&str, usize> = HashMap::new();
         for word in words.split(' ').filter(|w| !w.is_empty()) {
             *have.entry(word).or_insert(0) += 1;
@@ -183,9 +183,4 @@ fn closest(content: &str, old: &str) -> Vec<(usize, String, bool)> {
         }
     }
     kept
-}
-
-/// `s` with its runs of whitespace cut to one space, so line endings and indentation don't matter.
-fn norm(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

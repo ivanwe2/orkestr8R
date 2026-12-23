@@ -22,12 +22,18 @@ use crate::orders::{JobStatus, Order, OrderMode, Report};
 /// How much of the diff the verifier is shown; it reads the rest itself.
 const MAX_DIFF_LINES: usize = 400;
 
-/// `verify` in a plan or one of its orders: `true`, `false`, or `{ "role": NAME }`.
+/// `verify` in a plan or one of its orders: `true`, `false`, or `{ "role": NAME }`. A `review`
+/// may also carry `prove`: `{ "prove": false }` leaves proving its findings out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum VerifySetting {
     Flag(bool),
-    Role { role: String },
+    Role {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prove: Option<bool>,
+    },
 }
 
 impl VerifySetting {
@@ -36,7 +42,16 @@ impl VerifySetting {
         match self {
             VerifySetting::Flag(true) => Some(None),
             VerifySetting::Flag(false) => None,
-            VerifySetting::Role { role } => Some(Some(role.clone())),
+            VerifySetting::Role { role, .. } => Some(role.clone()),
+        }
+    }
+
+    /// Whether proving is wanted, when this is a `review`: `prove` as given, else on.
+    pub fn prove(&self) -> bool {
+        match self {
+            VerifySetting::Flag(true) => true,
+            VerifySetting::Flag(false) => false,
+            VerifySetting::Role { prove, .. } => prove.unwrap_or(true),
         }
     }
 }

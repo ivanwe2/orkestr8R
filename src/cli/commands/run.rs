@@ -210,7 +210,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     }
     // A form's answer is checked by ork, not by checks: a check would only run on a finish that
     // already passed, and a write order has no form to hand in.
-    if order.answer.is_some() && !order.checks.is_empty() {
+    if order.answer.is_some_and(|form| !form.has_checks()) && !order.checks.is_empty() {
         problems.push(
             "checks: an order whose answer is in a set form has no checks (its form is its check)"
                 .to_string(),

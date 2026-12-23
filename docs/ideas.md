@@ -31,6 +31,20 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-24
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **Antigravity as a chief**: someone who uses it wants to try ork | It reads AGENTS.md and takes MCP servers, only its settings are in other places than Gemini CLI's. Small. | #234, before v0.9's outside test |
+| **All your subscriptions in ork** (Antigravity, Claude, ChatGPT) | Not by taking their logins: Google suspends accounts for that. But ork can start the vendor's own program in a worktree and check what it did; Google's FAQ allows that by name, the others say less. ork's guards inside the loop don't reach there. | #235, after v0.9 |
+| **Re-assign jobs in the middle of their work**: the local model has to go off, now | Nearly there: a job stopped and given to another model with `--keep` went on from its work, the same night. But it took three commands a job, and new jobs kept starting on the same server. So: a switch for the server first, a move for one job second. | #236 |
+
+From the work, the same night:
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
+
 ### 2026-12-23
 
 | Idea | Assessment | Where |

@@ -149,6 +149,15 @@ pub enum OrkEvent {
         findings: usize,
         no_answer: bool,
     },
+    /// A proof of one finding (v0.9 T09): `job` is the finding's order's job, `proof_job` the
+    /// prover's, `proved` whether a test showed it, `test` the test's name when one did.
+    Proof {
+        job: String,
+        proof_job: String,
+        proved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        test: Option<String>,
+    },
     /// The grunt asked a question (`ask`, v0.6): the job waits for `ork answer`.
     Asked {
         question: String,
@@ -589,6 +598,21 @@ impl EventSink for HumanSink {
                     if *findings == 1 { "" } else { "s" }
                 )
             }),
+            OrkEvent::Proof {
+                job,
+                proof_job,
+                proved,
+                test,
+            } => Some(if *proved {
+                format!(
+                    "  prover {proof_job} on {job}: proved{}",
+                    test.as_ref()
+                        .map(|t| format!(" by {t}"))
+                        .unwrap_or_default()
+                )
+            } else {
+                format!("  prover {proof_job} on {job}: not proved")
+            }),
             OrkEvent::Plan {
                 plan,
                 name,
@@ -689,7 +713,7 @@ impl EventSink for HumanSink {
 }
 
 /// 212 → "212", 6120 → "6.1k", 1_250_000 → "1.2M".
-pub fn short_count(n: u64) -> String {
+pub(crate) fn short_count(n: u64) -> String {
     match n {
         0..=999 => n.to_string(),
         1_000..=999_999 => format!("{:.1}k", n as f64 / 1_000.0),

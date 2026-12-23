@@ -29,6 +29,16 @@ pub enum Form {
     Findings,
     /// What's wrong with a plan: an order (or `plan`), what's wrong, and what to change.
     Criticism,
+    /// A test that proves one finding: the test, its message, and the sentence it asks for.
+    Proof,
+}
+
+impl Form {
+    /// Whether an order in this form runs checks: only a proof, whose failing check is the
+    /// proof. The other forms are checked by their form alone.
+    pub fn has_checks(self) -> bool {
+        matches!(self, Form::Proof)
+    }
 }
 
 /// Reads `answer` from an order: a form's name, or `true`/`false`/`null` from before forms had
@@ -219,6 +229,7 @@ pub fn validate_but(
         }
     }
     if let Some(form) = order.answer
+        && !form.has_checks()
         && (order.mode != OrderMode::Readonly || !order.checks.is_empty())
     {
         let name = match form {
@@ -226,11 +237,18 @@ pub fn validate_but(
             Form::Places => "places",
             Form::Findings => "findings",
             Form::Criticism => "criticism",
+            Form::Proof => "proof",
         };
         problems.push(format!(
             "answer: {name}: an answer in a set form only reads, and its form is its check (mode: \
              readonly, no checks)"
         ));
+    }
+    if order.answer == Some(Form::Proof) && order.mode != OrderMode::Write {
+        problems.push(
+            "answer: proof: it writes a test, and a failing check is the proof (mode: write)"
+                .into(),
+        );
     }
     if let Some(continues) = &order.continues {
         if order.answer != Some(Form::Plan) {
@@ -392,4 +410,7 @@ pub struct Report {
     /// What a reviewer made of it (`ork review`, v0.9): its findings, or why it gave no answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::review::Review>,
+    /// A proof job (`ork prove`, v0.9 T09): the test that proves one finding, or why not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<crate::prove::Proof>,
 }

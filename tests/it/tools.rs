@@ -1098,9 +1098,19 @@ fn each_form_offers_its_own_answer_shape() {
             Form::Criticism => &answer["properties"]["findings"]["items"],
             Form::Places => &answer["properties"]["places"]["items"],
             Form::Plan => &answer["properties"]["orders"]["items"],
-            Form::Findings => unreachable!(),
+            Form::Findings | Form::Proof => unreachable!(),
         };
         assert_eq!(items["required"], item_required, "{form:?}");
+    }
+
+    // Proof is a flat object, not a list: its own shape, no items.
+    let tools = ToolRegistry::for_mode(OrderMode::Write).with_answer(Form::Proof);
+    let schema = finish_schema(&tools);
+    assert_eq!(schema["required"], json!(["summary", "answer"]));
+    let answer = &schema["properties"]["answer"];
+    assert_eq!(answer["required"], json!(["proved"]));
+    for field in ["proved", "test", "message", "sentence", "source", "reason"] {
+        assert!(answer["properties"].get(field).is_some(), "{field}");
     }
 }
 
