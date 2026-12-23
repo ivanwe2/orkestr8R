@@ -14,7 +14,7 @@ use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::jobs::{Base, JobState, JobStore};
 use crate::model::ModelClient;
-use crate::orders::{self, JobStatus, Order, OrderMode, Report};
+use crate::orders::{self, Form, JobStatus, Order, OrderMode, Report};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::work;
 
@@ -82,9 +82,10 @@ pub struct RunArgs {
     /// changes, else head
     #[arg(long)]
     pub base: Option<String>,
-    /// `ork plan draft`: the answer is a plan, which that command shows (no summary here).
+    /// `ork plan draft` or `ork ask`: the answer is in a set form, which that command shows (no
+    /// summary here).
     #[arg(skip)]
-    pub draft: bool,
+    pub answer: Option<Form>,
 }
 
 pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
@@ -191,6 +192,14 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     if args.wait && args.roles.len() <= 1 {
         problems.push(
             "--wait is for several roles (--role A --role B): with one role, ork run already waits unless --detach"
+                .to_string(),
+        );
+    }
+    // A form's answer is checked by ork, not by checks: a check would only run on a finish that
+    // already passed, and a write order has no form to hand in.
+    if order.answer.is_some() && !order.checks.is_empty() {
+        problems.push(
+            "checks: an order whose answer is in a set form has no checks (its form is its check)"
                 .to_string(),
         );
     }
@@ -350,7 +359,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         result
     };
     if let Some(report) = &result.report
-        && !args.draft
+        && args.answer.is_none()
     {
         print_summary(ctx, report, order.mode == OrderMode::Readonly);
     }
@@ -459,7 +468,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     if args.readonly {
         order.mode = OrderMode::Readonly;
     }
-    order.draft |= args.draft;
+    order.answer = args.answer.or(order.answer);
     if let [role] = args.roles.as_slice() {
         order.role = Some(role.clone());
     }

@@ -267,7 +267,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         readonly: true,
         // Where a plan starts too, unless it says otherwise: the model reads what its orders get.
         base: Some("head".into()),
-        draft: true,
+        answer: Some(crate::orders::Form::Plan),
         detach: args.detach,
         ..Default::default()
     };

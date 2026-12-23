@@ -20,8 +20,8 @@ ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
                                            next start); --check only says whether a newer one exists. Linux and Windows x86_64.
                                            result.data: current, latest, newer (--check) or updated, path
-ork ask "QUESTION" --path FILE [--path …] [--role NAME]
-                                           a one-shot, read-only answer from the local model
+ork ask "QUESTION" [--path FILE]… [--role NAME] [--lines N]
+                                           a one-shot, read-only answer from the local model; without --path, ork finds the code itself
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
@@ -617,6 +617,16 @@ plan is `done` (0), waits for you (3) or failed (1); with `--timeout`, the plan 
 `timed_out` (exit 0). A plan whose process is gone (its heartbeat stopped) is an error that says
 `ork plan run --resume ID`; `ork plan status` says so too.
 
+**Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
+that looks for the answer and hands in places: a file, first and last line, and why. ork checks
+each one: the file is there and isn't a secret one, the lines exist, at most 12 places of at most
+80 lines. What's wrong goes back to the model, and it hands in again. ork then prints the lines
+itself from the disk, numbered, up to `--lines N` (400) in all, so a model can point to the wrong
+place but can't misquote. With `--path` it stays a one-shot answer about those files. `--json`
+without paths has `data.answer` and `data.places[]` (`path`, `from`, `to`, `why`, `text`: the
+exact lines, numbered, or `null` when a place doesn't fit in `--lines`), plus `job`, `model`,
+`role`, `tokens_in`, `tokens_out`, `cost` and `seconds`.
+
 **Drafts (v0.7).** `ork plan draft "GOAL"` has a model write the plan. It's a read-only job (kind
 `investigate`, routed like any other) that starts from HEAD, as a plan does, reads the code and hands
 in a plan with `finish`. ork checks it as `ork plan check` does, and refuses a field nothing reads
@@ -982,7 +992,7 @@ the plan ids (`p-…`) go through the job tools.
 | `ork_result` | `job` (or a plan id), `include_diff` (default false), `max_diff_lines` (default 300) | `ork status` + `ork diff` (`ork plan status`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`) |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
-| `ork_ask` | `question`, `paths[]`, `role` | `ork ask` | the answer |
+| `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
 | `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |

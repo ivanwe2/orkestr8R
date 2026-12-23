@@ -26,15 +26,22 @@ const FLOOR_CHARS: usize = 48_000;
 pub struct AskArgs {
     /// The question
     pub question: String,
-    /// A file to ask about, relative to where you are or to the repo root (repeat for more)
-    #[arg(long = "path", required = true)]
+    /// A file to ask about, relative to where you are or to the repo root (repeat for more).
+    /// Left out: ork finds the code itself.
+    #[arg(long = "path")]
     pub paths: Vec<PathBuf>,
     /// The role that answers, a name in the config's roles (default: picked from routing.pool, else grunt)
     #[arg(long)]
     pub role: Option<String>,
+    /// Without --path: the most lines of code to print
+    #[arg(long, value_name = "N", default_value_t = 400)]
+    pub lines: usize,
 }
 
 pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResult> {
+    if args.paths.is_empty() {
+        return find(ctx, args).await;
+    }
     // Like `ork run --path`: relative to where you are, else to the repo root.
     let root = config::repo_root(&ctx.cwd);
     let mut files = Vec::new();
@@ -156,6 +163,68 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         "tokens_out": reply.tokens_out,
         "seconds": reply.seconds,
     })))
+}
+
+/// `ork ask` with no `--path`: a read-only job finds the places, and ork prints the lines itself
+/// from the disk (the job's worktree is gone by now, so the lines were read while it was there).
+async fn find(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResult> {
+    let run_args = super::run::RunArgs {
+        goal: Some(args.question),
+        roles: args.role.into_iter().collect(),
+        kind: Some("investigate".into()),
+        readonly: true,
+        max_turns: Some(30),
+        max_minutes: Some(10),
+        answer: Some(crate::orders::Form::Places),
+        ..Default::default()
+    };
+    let mut result = super::run::run(ctx, run_args).await?;
+    let Some(report) = &result.report else {
+        return Ok(result);
+    };
+    if result.exit_code != crate::cli::exit::OK {
+        ctx.say(&format!("{} · {}", report.status.as_str(), report.job));
+        if let Some(reason) = &report.reason {
+            ctx.say(&format!("reason: {reason}"));
+        }
+        return Ok(result);
+    }
+    let data = {
+        let answer = report.summary.clone();
+        let places = report.places.clone();
+        let shown = crate::places::within(&places, args.lines);
+        ctx.say(&answer);
+        for (place, text) in places.iter().zip(&shown) {
+            ctx.say("");
+            ctx.say(&format!(
+                "{}:{}-{} · {}",
+                place.path, place.from, place.to, place.why
+            ));
+            match text {
+                Some(text) => ctx.say(text.trim_end()),
+                None => ctx.say(&format!("(left out: --lines {} shows more)", args.lines)),
+            }
+        }
+        json!({
+            "answer": answer,
+            "places": places.iter().zip(&shown).map(|(place, text)| json!({
+                "path": place.path,
+                "from": place.from,
+                "to": place.to,
+                "why": place.why,
+                "text": text.map(|text| text.to_string()),
+            })).collect::<Vec<_>>(),
+            "job": report.job,
+            "model": report.model,
+            "role": report.role,
+            "tokens_in": report.tokens.input,
+            "tokens_out": report.tokens.output,
+            "cost": report.cost,
+            "seconds": report.duration_s,
+        })
+    };
+    result.data = Some(data);
+    Ok(result)
 }
 
 /// Adds the ask to the repo's `.ork/asks.jsonl` (the main repo's, from a job's worktree), and the

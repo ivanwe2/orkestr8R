@@ -15,7 +15,7 @@ use crate::config::OrkConfig;
 use crate::events::{EventLine, EventSink, HumanSink};
 use crate::io::SharedWriter;
 use crate::jobs::{Base, JobState, JobStore};
-use crate::orders::{JobStatus, OrderMode};
+use crate::orders::{Form, JobStatus, OrderMode};
 use crate::plans::{OrderStatus, PlanState, PlanStore};
 use crate::skill::{Agent, Installed, Target};
 use crate::stats::{JobStats, Ledger, Place};
@@ -713,7 +713,7 @@ impl App {
             let readonly = order
                 .as_ref()
                 .is_some_and(|order| order.mode == OrderMode::Readonly);
-            let draft = order.is_some_and(|order| order.draft);
+            let draft = order.is_some_and(|order| order.answer == Some(Form::Plan));
             let cached = Cached {
                 events_len,
                 stats: JobStats::from_log(&text),

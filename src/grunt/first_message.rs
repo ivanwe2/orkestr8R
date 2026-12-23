@@ -2,7 +2,7 @@
 //! its first turns finding its way (the tree, and the files the chief pointed at).
 
 use crate::grunt::prompts;
-use crate::orders::{Order, OrderMode};
+use crate::orders::{Form, Order, OrderMode};
 use crate::text;
 use crate::tools::{ToolContext, list_dir};
 
@@ -20,8 +20,9 @@ pub struct Seed {
     pub contents: Vec<(String, Option<String>)>,
     /// Where its commands can write, when the job has a sandbox (v0.5).
     pub sandbox: Option<String>,
-    /// What a draft order is told instead of its scope and checks: it has none (v0.7).
-    pub draft_brief: Option<String>,
+    /// What an order whose answer is in a set form is told instead of its scope and checks: it has
+    /// none (v0.7, v0.9).
+    pub brief: Option<String>,
 }
 
 /// Gathers the seed from the worktree. Paths go through the guard like any tool call.
@@ -44,9 +45,10 @@ pub async fn seed(order: &Order, ctx: &ToolContext) -> Seed {
         files,
         contents,
         sandbox: ctx.sandbox_note.clone(),
-        draft_brief: order
-            .draft
-            .then(|| prompts::draft_brief(&ctx.policy.allowed())),
+        brief: order.answer.map(|form| match form {
+            Form::Plan => prompts::draft_brief(&ctx.policy.allowed()),
+            Form::Places => prompts::PLACES_BRIEF.to_string(),
+        }),
     }
 }
 
@@ -59,7 +61,7 @@ pub fn render(order: &Order, seed: &Seed, context_tokens: u32) -> String {
         out += &format!("\n## Context\n{}\n", context.trim());
     }
 
-    match &seed.draft_brief {
+    match &seed.brief {
         Some(brief) => out += brief,
         None => out += &rules(order, seed),
     }

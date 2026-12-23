@@ -9,6 +9,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
+use crate::answer::FormJudge;
 use crate::checks::{CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
 use crate::draft::Drafter;
@@ -20,7 +21,8 @@ use crate::grunt::{
 };
 use crate::jobs::{JobState, JobStore};
 use crate::model::ModelClient;
-use crate::orders::{CheckResult, JobStatus, Order, OrderMode, Report, TokenCount};
+use crate::orders::{CheckResult, Form, JobStatus, Order, OrderMode, Report, TokenCount};
+use crate::places::Finder;
 use crate::process::CommandPolicy;
 use crate::stats::JobStats;
 use crate::text;
@@ -108,7 +110,7 @@ impl RunService<'_> {
             ctx.runner.clone(),
             Duration::from_secs(self.config.defaults.check_timeout_seconds),
         );
-        let mut judge = Judge {
+        let judge = Judge {
             checks: &order.checks,
             runner: checks,
             root: ctx.root.clone(),
@@ -141,18 +143,27 @@ impl RunService<'_> {
         if order.mode == OrderMode::Write && order.ask != Some(false) {
             tools = tools.with_ask();
         }
-        // A draft (v0.7): the same loop, but its `finish` hands in a plan, judged by its form.
-        let mut drafter = order.draft.then(|| Drafter {
-            job: &job.id,
-            repo: store.root(),
-            worktree: &ctx.root,
-            policy: ctx.policy.clone(),
-            config: self.config,
-            env: ctx.runner.env(),
-            events,
-            tries: 0,
-            last: None,
-        });
+        // A draft (v0.7) or places (v0.9): the same loop, but its `finish` hands in an answer in a
+        // set form, judged by its form.
+        let mut handler = match order.answer {
+            Some(Form::Plan) => Handler::Plan(Box::new(FormJudge::new(Drafter {
+                job: &job.id,
+                repo: store.root(),
+                worktree: &ctx.root,
+                policy: ctx.policy.clone(),
+                config: self.config,
+                env: ctx.runner.env(),
+                events,
+                last: None,
+            }))),
+            Some(Form::Places) => Handler::Places(Box::new(FormJudge::new(Finder {
+                worktree: &ctx.root,
+                guard: ctx.guard.clone(),
+                places: Vec::new(),
+                answer: String::new(),
+            }))),
+            None => Handler::Checks(Box::new(judge)),
+        };
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
         // Answered (`ork answer`): the conversation goes on from its transcript.
         let earlier = answered(store, &job.id)?;
@@ -160,9 +171,12 @@ impl RunService<'_> {
             grunt = grunt.with_resume(resume.clone());
         }
         let earlier = earlier.and_then(|(_, report)| report);
-        let outcome = match &mut drafter {
-            Some(drafter) => grunt.run(order, &ctx, drafter).await,
-            None => grunt.run(order, &ctx, &mut judge).await,
+        let outcome = grunt.run(order, &ctx, &mut handler).await;
+        let bad_answer = handler.failure();
+        let (judge, places, places_answer, draft) = match handler {
+            Handler::Checks(judge) => (Some(*judge), Vec::new(), String::new(), None),
+            Handler::Plan(judge) => (None, Vec::new(), String::new(), judge.form.last),
+            Handler::Places(judge) => (None, judge.form.places, judge.form.answer, None),
         };
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
@@ -193,10 +207,12 @@ impl RunService<'_> {
             .await
             .unwrap_or_default();
 
-        let failure = judge.last.as_ref().and_then(|run| run.failure.as_ref());
-        let bad_draft = drafter.as_ref().and_then(Drafter::failure);
+        let failure = judge
+            .as_ref()
+            .and_then(|judge| judge.last.as_ref())
+            .and_then(|run| run.failure.as_ref());
         let (status, reason) = match outcome.end {
-            LoopEnd::Finished => match (failure, bad_draft) {
+            LoopEnd::Finished => match (failure, bad_answer) {
                 (Some(failure), _) => (
                     JobStatus::FailedChecks,
                     Some(format!("{} exited {}", failure.cmd, failure.exit)),
@@ -215,7 +231,9 @@ impl RunService<'_> {
         let mut failing_alike = false;
         if status == JobStatus::FailedChecks
             && let Some(failure) = failure
-            && let Some(Some(on_base)) = judge.base.get(&failure.cmd)
+            && let Some(Some(on_base)) = judge
+                .as_ref()
+                .and_then(|judge| judge.base.get(&failure.cmd))
         {
             failing_before.push(failure.cmd.clone());
             // Failing as it did on the base though the job changed files: the change made no
@@ -223,8 +241,8 @@ impl RunService<'_> {
             // either. A job that changed nothing may just not have tried: it still climbs.
             failing_alike = !files_changed.is_empty()
                 && judge
-                    .last
                     .as_ref()
+                    .and_then(|judge| judge.last.as_ref())
                     .and_then(|run| {
                         run.results
                             .iter()
@@ -245,12 +263,20 @@ impl RunService<'_> {
             status,
             summary: match outcome.summary {
                 // The plan is in its file: the report keeps the words around it.
-                Some(summary) if order.draft => crate::draft::split(&summary).0,
+                Some(summary) if order.answer == Some(Form::Plan) => {
+                    crate::answer::split(&summary).0
+                }
+                // The places are in the report: its summary is the answer they came with.
+                Some(_) if order.answer == Some(Form::Places) => places_answer.clone(),
                 summary => summary.unwrap_or_default(),
             },
             files_changed,
-            checks: judge.last.map(|run| run.results).unwrap_or_default(),
-            repairs_used: judge.repairs_used,
+            checks: judge
+                .as_ref()
+                .and_then(|judge| judge.last.as_ref())
+                .map(|run| run.results.clone())
+                .unwrap_or_default(),
+            repairs_used: judge.as_ref().map_or(0, |judge| judge.repairs_used),
             turns: outcome.turns,
             // An answered job's report covers both runs: the turns and tokens go on in the loop,
             // the rest is added here.
@@ -293,7 +319,8 @@ impl RunService<'_> {
             reason: reason.clone(),
             rechecked: false,
             verification: None,
-            draft: drafter.and_then(|drafter| drafter.last),
+            draft,
+            places,
         };
         store.write_report(&job.id, &report)?;
         // The escalation ladder: the next rung exists and is linked before this job's status is
@@ -465,6 +492,35 @@ fn answered(
         cost: report.as_ref().and_then(|r| r.cost).unwrap_or(0.0),
     };
     Ok(Some((resume, report)))
+}
+
+/// The `on_finish` a job runs with: the checks' [`Judge`], or a form's [`FormJudge`] (a plan's
+/// [`Drafter`], places' [`Finder`]), chosen by `order.answer`.
+enum Handler<'a> {
+    Checks(Box<Judge<'a>>),
+    Plan(Box<FormJudge<Drafter<'a>>>),
+    Places(Box<FormJudge<Finder<'a>>>),
+}
+
+impl Handler<'_> {
+    /// Why the job gave up, when its last answer still had problems.
+    fn failure(&self) -> Option<String> {
+        match self {
+            Handler::Checks(_) => None,
+            Handler::Plan(judge) => judge.failure(),
+            Handler::Places(judge) => judge.failure(),
+        }
+    }
+}
+
+impl FinishHandler for Handler<'_> {
+    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
+        match self {
+            Handler::Checks(judge) => judge.on_finish(call).await,
+            Handler::Plan(judge) => judge.on_finish(call).await,
+            Handler::Places(judge) => judge.on_finish(call).await,
+        }
+    }
 }
 
 /// The `on_finish` that runs the checks. Passing checks accept; failing ones reject with their

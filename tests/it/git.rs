@@ -382,6 +382,7 @@ fn the_job_store_keeps_state_order_and_report() {
         rechecked: false,
         verification: None,
         draft: None,
+        places: vec![],
     };
     store.write_report(&first.id, &report).unwrap();
     assert_eq!(store.load_report(&first.id).unwrap(), Some(report));

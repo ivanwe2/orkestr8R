@@ -280,10 +280,13 @@ pub struct VerifyArgs {
 pub struct AskArgs {
     /// The question
     pub question: String,
-    /// The files it's about
+    /// The files it's about; leave it out and ork finds the code itself
+    #[serde(default)]
     pub paths: Vec<String>,
     /// The role that answers: a role from the config, or leave it out (ork picks from routing.pool, else grunt)
     pub role: Option<String>,
+    /// Without paths: the most lines of code to return (400)
+    pub lines: Option<usize>,
 }
 
 #[tool_router]
@@ -524,16 +527,11 @@ impl OrkServer {
         tool_result(self.verify(args).await)
     }
 
-    /// Ask the local model about files, read-only, instead of reading them yourself (`ork ask`).
+    /// Ask about files, read-only (`ork ask`). With paths: an answer about those files. Without
+    /// paths, ork finds the code itself and returns the exact lines, numbered (a minute or so).
     #[tool]
     async fn ork_ask(&self, Parameters(args): Parameters<AskArgs>) -> CallToolResult {
-        let ask_args = ask::AskArgs {
-            question: args.question,
-            paths: args.paths.into_iter().map(PathBuf::from).collect(),
-            role: args.role,
-        };
-        let ctx = self.context(None);
-        tool_result(settle(&ctx, ask::run(&ctx, ask_args)).await)
+        tool_result(self.ask(args).await)
     }
 }
 
@@ -697,6 +695,36 @@ impl OrkServer {
 }
 
 impl OrkServer {
+    async fn ask(&self, args: AskArgs) -> CommandResult {
+        let ask_args = ask::AskArgs {
+            question: args.question,
+            paths: args.paths.into_iter().map(PathBuf::from).collect(),
+            role: args.role,
+            lines: args.lines.unwrap_or(400),
+        };
+        let ctx = self.context(None);
+        settle(&ctx, ask::run(&ctx, ask_args)).await
+    }
+
+    /// With MCP Tasks, as `ork_verify`: the find runs in a task, which completes with its places.
+    fn ask_as_task(&self, args: AskArgs) -> CallToolResponse {
+        let server = self.clone();
+        let options = TaskOptions::new()
+            .with_ttl_ms(None)
+            .with_poll_interval_ms(TASK_POLL_MS);
+        let task = self.tasks.spawn(options, move |task| {
+            Box::pin(async move {
+                tokio::select! {
+                    _ = task.cancelled() => Err(TaskExit::Cancelled),
+                    result = server.ask(args) => Ok(tool_result(result)),
+                }
+            })
+        });
+        CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+}
+
+impl OrkServer {
     async fn verify(&self, args: VerifyArgs) -> CommandResult {
         let verify_args = verify::VerifyArgs {
             job: args.job,
@@ -800,6 +828,19 @@ impl ServerHandler for OrkServer {
             let args: VerifyArgs = serde_json::from_value(arguments)
                 .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
             return Ok(self.verify_as_task(args));
+        }
+        if request.name == "ork_ask"
+            && tasks
+            && request.arguments.as_ref().is_none_or(|args| {
+                args.get("paths")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+            })
+        {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: AskArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.ask_as_task(args));
         }
         if request.name == "ork_plan" && tasks {
             let arguments = Value::Object(request.arguments.clone().unwrap_or_default());

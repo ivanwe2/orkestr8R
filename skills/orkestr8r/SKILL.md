@@ -1,6 +1,6 @@
 ---
 name: orkestr8r
-description: Delegate mechanical, checkable coding work to a local or cheaper model with orkestr8R (the `ork_*` MCP tools, or the `ork` CLI): tests for existing code, boilerplate, refactors that follow a pattern, docs; and ask it about big files instead of reading them. Use when such a task comes up and `ork` is installed.
+description: Delegate mechanical, checkable coding work to a local or cheaper model with orkestr8R (the `ork_*` MCP tools, or the `ork` CLI): tests for existing code, boilerplate, refactors that follow a pattern, docs; and ask where something is in the code instead of reading whole files. Use when such a task comes up and `ork` is installed.
 ---
 
 # orkestr8r
@@ -20,7 +20,7 @@ Delegate:
 - DTOs and mapping code
 - docs
 
-Use `ork ask` (`ork_ask`) instead of reading a file over ~300 lines just to understand it.
+Ask where something is with `ork ask` (`ork_ask`, no paths): you get the exact lines. Read what comes back instead of whole files.
 
 Don't delegate: architecture decisions, unclear requirements, security-sensitive code, or anything
 without a check command.

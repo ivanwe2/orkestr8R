@@ -104,6 +104,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         rechecked: false,
         verification: None,
         draft: None,
+        places: vec![],
     }
 }
 
@@ -1504,7 +1505,7 @@ fn a_draft_job_reads_draft_in_place_of_its_status() {
             &Order {
                 goal: "Draft a plan for pagination".into(),
                 mode: OrderMode::Readonly,
-                draft: true,
+                answer: Some(orkestr8r::orders::Form::Plan),
                 ..Default::default()
             },
             "abc123",

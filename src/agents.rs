@@ -199,7 +199,7 @@ pub const RULES: &str = "\
   check yourself first.
 - Leave the role out to let ork pick the cheapest model that is free (the local one when it's
   idle), or name one; `ork route` shows where an order would go.
-- Ask about big files with `ork_ask` instead of reading them.
+- Ask where something is (`ork_ask` with no paths): you get the exact lines. Read what comes back instead of whole files.
 - Several orders that land together, or one that needs another: one plan (`ork_plan`), merged
   into one branch with checks after each merge. A `waiting` job asked you: `ork_answer` it.
 - Start a plan from a draft (`ork_plan_draft`): read it against the code, edit the file, then run
