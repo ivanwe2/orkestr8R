@@ -24,6 +24,7 @@ use crate::model::ModelClient;
 use crate::orders::{CheckResult, Form, JobStatus, Order, OrderMode, Report, TokenCount};
 use crate::places::Finder;
 use crate::process::CommandPolicy;
+use crate::review::Reviewer;
 use crate::stats::JobStats;
 use crate::text;
 use crate::tools::{ToolContext, ToolRegistry};
@@ -143,8 +144,8 @@ impl RunService<'_> {
         if order.mode == OrderMode::Write && order.ask != Some(false) {
             tools = tools.with_ask();
         }
-        // A draft (v0.7) or places (v0.9): the same loop, but its `finish` hands in an answer in a
-        // set form, judged by its form.
+        // A draft (v0.7), places or findings (v0.9): the same loop, but its `finish` hands in an
+        // answer in a set form, judged by its form.
         let mut handler = match order.answer {
             Some(Form::Plan) => Handler::Plan(Box::new(FormJudge::new(Drafter {
                 job: &job.id,
@@ -162,6 +163,11 @@ impl RunService<'_> {
                 places: Vec::new(),
                 answer: String::new(),
             }))),
+            Some(Form::Findings) => Handler::Findings(Box::new(FormJudge::new(Reviewer {
+                guard: ctx.guard.clone(),
+                findings: Vec::new(),
+                checked: String::new(),
+            }))),
             None => Handler::Checks(Box::new(judge)),
         };
         let mut grunt = GruntLoop::new(self.model, tools, events, transcript, settings);
@@ -173,11 +179,13 @@ impl RunService<'_> {
         let earlier = earlier.and_then(|(_, report)| report);
         let outcome = grunt.run(order, &ctx, &mut handler).await;
         let bad_answer = handler.failure();
-        let (judge, places, places_answer, draft) = match handler {
-            Handler::Checks(judge) => (Some(*judge), Vec::new(), String::new(), None),
-            Handler::Plan(judge) => (None, Vec::new(), String::new(), judge.form.last),
-            Handler::Places(judge) => (None, judge.form.places, judge.form.answer, None),
-        };
+        let Handed {
+            judge,
+            draft,
+            places,
+            findings,
+            words,
+        } = handler.handed();
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
@@ -266,8 +274,8 @@ impl RunService<'_> {
                 Some(summary) if order.answer == Some(Form::Plan) => {
                     crate::answer::split(&summary).0
                 }
-                // The places are in the report: its summary is the answer they came with.
-                Some(_) if order.answer == Some(Form::Places) => places_answer.clone(),
+                // Places and findings are in the report: its summary is the words they came with.
+                Some(_) if matches!(order.answer, Some(Form::Places | Form::Findings)) => words,
                 summary => summary.unwrap_or_default(),
             },
             files_changed,
@@ -321,6 +329,8 @@ impl RunService<'_> {
             verification: None,
             draft,
             places,
+            findings,
+            review: None,
         };
         store.write_report(&job.id, &report)?;
         // The escalation ladder: the next rung exists and is linked before this job's status is
@@ -495,20 +505,56 @@ fn answered(
 }
 
 /// The `on_finish` a job runs with: the checks' [`Judge`], or a form's [`FormJudge`] (a plan's
-/// [`Drafter`], places' [`Finder`]), chosen by `order.answer`.
+/// [`Drafter`], places' [`Finder`], findings' [`Reviewer`]), chosen by `order.answer`.
 enum Handler<'a> {
     Checks(Box<Judge<'a>>),
     Plan(Box<FormJudge<Drafter<'a>>>),
     Places(Box<FormJudge<Finder<'a>>>),
+    Findings(Box<FormJudge<Reviewer>>),
 }
 
-impl Handler<'_> {
+/// What a handler leaves behind for the report.
+#[derive(Default)]
+struct Handed<'a> {
+    judge: Option<Judge<'a>>,
+    draft: Option<crate::draft::Draft>,
+    places: Vec<crate::places::Place>,
+    findings: Vec<crate::review::Finding>,
+    /// The words that came with places or findings: the answer, or what was checked.
+    words: String,
+}
+
+impl<'a> Handler<'a> {
+    fn handed(self) -> Handed<'a> {
+        match self {
+            Handler::Checks(judge) => Handed {
+                judge: Some(*judge),
+                ..Default::default()
+            },
+            Handler::Plan(judge) => Handed {
+                draft: judge.form.last,
+                ..Default::default()
+            },
+            Handler::Places(judge) => Handed {
+                places: judge.form.places,
+                words: judge.form.answer,
+                ..Default::default()
+            },
+            Handler::Findings(judge) => Handed {
+                findings: judge.form.findings,
+                words: judge.form.checked,
+                ..Default::default()
+            },
+        }
+    }
+
     /// Why the job gave up, when its last answer still had problems.
     fn failure(&self) -> Option<String> {
         match self {
             Handler::Checks(_) => None,
             Handler::Plan(judge) => judge.failure(),
             Handler::Places(judge) => judge.failure(),
+            Handler::Findings(judge) => judge.failure(),
         }
     }
 }
@@ -519,6 +565,7 @@ impl FinishHandler for Handler<'_> {
             Handler::Checks(judge) => judge.on_finish(call).await,
             Handler::Plan(judge) => judge.on_finish(call).await,
             Handler::Places(judge) => judge.on_finish(call).await,
+            Handler::Findings(judge) => judge.on_finish(call).await,
         }
     }
 }

@@ -41,8 +41,9 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    ENVIRONMENT, OrderState, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore,
-    PlanWidth, Request, scopes_may_overlap, wants_verifier, with_dependents,
+    ENVIRONMENT, OrderState, OrderStatus, Plan, PlanFinding, PlanOrder, PlanState, PlanStatus,
+    PlanStore, PlanWidth, Request, scopes_may_overlap, wants_reviewer, wants_verifier,
+    with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::secrets::Secrets;
@@ -159,7 +160,7 @@ fn nobody_fixes(plan: &Plan, state: &PlanState, check: &str) -> bool {
 
 /// How wide the plan ran: an interval for every job it started, each retry, each rung of an
 /// escalation and each verifier (v0.7 T03). A job that never started, or can't be read, has none;
-/// one still running ends now.
+/// one still running ends now. Reviews aren't counted: they hold nothing up.
 pub fn measured_width(jobs: &JobStore, state: &PlanState) -> PlanWidth {
     let now = chrono::Utc::now();
     let intervals: Vec<_> = state
@@ -251,6 +252,10 @@ pub async fn run(
                 {
                     let _ = jobs.request_cancel(&last);
                 }
+                // Its running reviews stop too: a review is a job like any other.
+                if let Some(review) = &o.review {
+                    let _ = jobs.request_cancel(review);
+                }
             }
             break (PlanStatus::Error, Some("cancelled".to_string()));
         }
@@ -260,7 +265,63 @@ pub async fn run(
             branch_checked = false;
         }
 
-        // 1. Orders whose jobs ended: merged, or held.
+        // 1. Reviews whose jobs ended: their findings go in the plan's state, once.
+        for i in 0..state.orders.len() {
+            let Some(review_job) = state.orders[i].review.clone() else {
+                continue;
+            };
+            let order_id = state.orders[i].id.clone();
+            // The job that was merged: the last rung, when it climbed.
+            let merged = state.orders[i]
+                .job
+                .as_deref()
+                .map(|first| match jobs.last_rung(first) {
+                    Ok((last, _)) => last,
+                    Err(_) => first.to_string(),
+                });
+            // An opinion never stops a plan: a review that can't be read is one with no answer.
+            let review = match jobs.load(&review_job) {
+                Ok(reviewer) if reviewer.status.is_live() => continue,
+                Ok(reviewer) => crate::review::outcome(&jobs, &reviewer).0,
+                Err(err) => crate::review::Review {
+                    job: review_job.clone(),
+                    findings: Vec::new(),
+                    no_answer: Some(format!("{err:#}")),
+                },
+            };
+            if let Some(merged) = &merged {
+                let _ = crate::review::record(&jobs, merged, &review);
+            }
+            events.emit(&OrkEvent::Review {
+                job: merged.unwrap_or_default(),
+                review_job: review_job.clone(),
+                findings: review.findings.len(),
+                no_answer: review.no_answer.is_some(),
+            });
+            if let Some(reason) = &review.no_answer {
+                events.emit(&OrkEvent::Warning {
+                    code: "review_no_answer".into(),
+                    message: format!("{order_id}: {reason}"),
+                });
+            }
+            for finding in &review.findings {
+                state.findings.push(PlanFinding {
+                    order: order_id.clone(),
+                    job: review_job.clone(),
+                    finding: finding.clone(),
+                });
+            }
+            if review.no_answer.is_some() && !state.unreviewed.contains(&order_id) {
+                state.unreviewed.push(order_id.clone());
+            }
+            if let Some(o) = state.order_mut(&order_id) {
+                o.review = None;
+            }
+            plans.save(&mut state)?;
+            moved = true;
+        }
+
+        // 2. Orders whose jobs ended: merged, or held.
         for i in 0..state.orders.len() {
             if !matches!(
                 state.orders[i].status,
@@ -506,11 +567,52 @@ pub async fn run(
                 plan: id.to_string(),
                 order: order_id.clone(),
                 job: job.id.clone(),
-                commit,
+                commit: commit.clone(),
                 checks,
                 ok,
             });
             emit_order(events, &state, &order_id);
+            // A review right after the merge (v0.9 T05): beside the next orders, holding none.
+            if ok
+                && let Some(commit) = &commit
+                && let Some(role) = wants_reviewer(&plan, &order_id)
+            {
+                let started = start_review(
+                    root,
+                    &git,
+                    &jobs,
+                    config,
+                    env,
+                    id,
+                    &plan,
+                    &state,
+                    &order_id,
+                    &job,
+                    &before,
+                    commit,
+                    role.as_deref(),
+                    events,
+                )
+                .await;
+                match started {
+                    Ok(review) => {
+                        if let Some(o) = state.order_mut(&order_id) {
+                            o.review = Some(review.clone());
+                            o.reviews.push(review);
+                        }
+                        plans.save(&mut state)?;
+                        moved = true;
+                    }
+                    Err(err) => {
+                        events.emit(&OrkEvent::Warning {
+                            code: "review_skipped".into(),
+                            message: format!("no review for {order_id}: {err:#}"),
+                        });
+                        state.unreviewed.push(order_id.clone());
+                        plans.save(&mut state)?;
+                    }
+                }
+            }
         }
 
         // 2. Orders that can start now, from the branch as it is.
@@ -637,6 +739,17 @@ pub async fn run(
             if let Some(failing) = state.failing_check() {
                 let reason = failing_before(&failing.cmd);
                 break (PlanStatus::Waiting, Some(reason));
+            }
+            // A review still running holds the plan open: each has its own `max_minutes`, so this
+            // ends. A plan that waits doesn't wait for reviews; they're collected when it goes on.
+            if state.orders.iter().any(|o| o.review.is_some()) {
+                if !moved {
+                    tokio::select! {
+                        _ = stop.cancelled() => {}
+                        _ = tokio::time::sleep(TICK) => {}
+                    }
+                }
+                continue 'plan;
             }
             break (PlanStatus::Done, None);
         }
@@ -1042,6 +1155,70 @@ fn emit_order(events: &dyn EventSink, state: &PlanState, order: &str) {
             reason: o.reason.clone(),
         });
     }
+}
+
+/// Starts a review of the order's merged `job` (v0.9 T05): a read-only job on the merge's commit,
+/// told the order, the change and what the plan's other orders will add. It holds nothing up.
+#[allow(clippy::too_many_arguments)]
+async fn start_review(
+    root: &Path,
+    git: &Git,
+    jobs: &JobStore,
+    config: &OrkConfig,
+    env: &Env,
+    plan_id: &str,
+    plan: &Plan,
+    state: &PlanState,
+    order_id: &str,
+    job: &crate::jobs::JobState,
+    before: &str,
+    commit: &str,
+    role: Option<&str>,
+    events: &dyn EventSink,
+) -> anyhow::Result<String> {
+    let order = plan
+        .orders
+        .iter()
+        .find(|o| o.id == order_id)
+        .map(|o| o.order.clone())
+        .unwrap_or_default();
+    let order_text = match order.context.as_deref().map(str::trim) {
+        Some(context) if !context.is_empty() => format!("{}\n\n{context}", order.goal),
+        _ => order.goal.clone(),
+    };
+    let secrets = secrets_of(config)?;
+    let diff = git.diff_for_model(root, before, commit, &secrets).await?;
+    let role = crate::verify::pick_role(config, env, role, job, root).await;
+    let not_in_yet: Vec<(String, String)> = plan
+        .orders
+        .iter()
+        .filter(|o| {
+            !matches!(
+                state.order(&o.id).map(|s| s.status),
+                Some(OrderStatus::Merged | OrderStatus::Dropped)
+            )
+        })
+        .map(|o| (o.id.clone(), o.order.goal.clone()))
+        .collect();
+    let start = Start {
+        order_id,
+        // The order's budget is per job, and its review is one (`plans::notes` counts it).
+        order: crate::orders::Order {
+            max_cost: order.max_cost,
+            ..crate::review::review_order(
+                &order_text,
+                &diff,
+                &role,
+                crate::config::window_of(config, &role),
+                &not_in_yet,
+            )
+        },
+        tip: commit,
+        base: Base::Head,
+        base_job: None,
+        keep: None,
+    };
+    start_order(root, git, jobs, config, env, plan_id, start, events).await
 }
 
 /// Starts a verifier on the order's passed `job`: a job built on it, with the verifier's order.

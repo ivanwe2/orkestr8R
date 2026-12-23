@@ -75,6 +75,13 @@ impl<F: AnswerForm + Send> FinishHandler for FormJudge<F> {
     }
 }
 
+/// Whether `text` has a whole answer in it: an object that parses, not one that was cut off.
+pub fn holds_one(text: &str) -> bool {
+    split(text)
+        .1
+        .is_some_and(|given| serde_json::from_str::<serde_json::Value>(&given).is_ok())
+}
+
 /// A `finish` summary taken apart: the words around the answer, and the answer's text. The answer
 /// is the last fenced block that starts with `{`; with no such block, whatever is between the first
 /// `{` and the last `}`, since models forget the fence.

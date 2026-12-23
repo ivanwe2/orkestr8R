@@ -449,6 +449,17 @@ impl App {
                 stuck: false,
             });
         }
+        if let Some(o) = plan
+            .orders
+            .iter()
+            .find(|o| o.reviews.iter().any(|r| r == id))
+        {
+            return Some(InPlan {
+                order: o.id.clone(),
+                note: Some("reviewer".into()),
+                stuck: false,
+            });
+        }
         let o = plan
             .orders
             .iter()
@@ -593,6 +604,7 @@ impl App {
                     p.orders.iter().position(|o| {
                         o.jobs.contains(&job.state.id)
                             || o.verifiers.contains(&job.state.id)
+                            || o.reviews.contains(&job.state.id)
                             || job.state.plan_order.as_deref() == Some(o.id.as_str())
                     })
                 })

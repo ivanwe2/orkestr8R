@@ -680,8 +680,48 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
     if let Some(width) = &state.width {
         ctx.say(&width_line(state, width));
     }
+    say_findings(ctx, state);
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
+}
+
+/// The reviews' findings, after the orders: each numbered by its place in the plan's state, with
+/// the case under it. A review that gave no answer is said by name, not counted as finding nothing;
+/// `reviews: nothing found` only when every one that was asked for has answered clean.
+fn say_findings(ctx: &CliContext, state: &PlanState) {
+    if !state.findings.is_empty() {
+        ctx.say("findings:");
+        for (i, found) in state.findings.iter().enumerate() {
+            ctx.say(&format!(
+                "  {}  {}  {}:{}  {}",
+                i + 1,
+                found.order,
+                found.finding.path,
+                found.finding.line,
+                found.finding.what
+            ));
+            if !found.finding.case.is_empty() {
+                ctx.say(&format!("      {}", found.finding.case));
+            }
+        }
+    }
+    for order in &state.unreviewed {
+        ctx.say(&format!("no review of {order}: it gave no answer"));
+    }
+    let running: Vec<&str> = state
+        .orders
+        .iter()
+        .filter(|o| o.review.is_some())
+        .map(|o| o.id.as_str())
+        .collect();
+    if !running.is_empty() {
+        ctx.say(&format!("being reviewed: {}", running.join(", ")));
+    } else if state.findings.is_empty()
+        && state.unreviewed.is_empty() // one that couldn't start is in there too
+        && state.orders.iter().any(|o| !o.reviews.is_empty())
+    {
+        ctx.say("reviews: nothing found");
+    }
 }
 
 /// The repo and its plans, from wherever in it `ork` runs.
@@ -846,6 +886,7 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
     if let Some(width) = &state.width {
         ctx.say(&width_line(&state, width));
     }
+    say_findings(ctx, &state);
     Ok(
         CommandResult::new(state.status.as_str(), state.status.exit_code())
             .with_data(json!({ "plan": state, "stale": stale })),
@@ -1548,6 +1589,17 @@ async fn retire(
             )
         {
             super::jobs::discard_one(ctx, git, root, &jobs, verifier).await?;
+        }
+    }
+    // The reviews too: they're read-only, and nothing of theirs lands either.
+    for review in state.orders.iter().flat_map(|o| o.reviews.iter()) {
+        if let Ok(r) = jobs.load(review)
+            && !matches!(
+                r.status,
+                crate::orders::JobStatus::Applied | crate::orders::JobStatus::Discarded
+            )
+        {
+            super::jobs::discard_one(ctx, git, root, &jobs, review).await?;
         }
     }
     let paths = plans.paths(&state.id);

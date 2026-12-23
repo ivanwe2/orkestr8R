@@ -707,12 +707,15 @@ fn changes_packages(tokens: &[&str]) -> bool {
             return matches!(*script, "ci" | "install" | "i");
         }
         ["poetry", "run", rest @ ..] | ["npx" | "bunx", rest @ ..] => {
-            return rest.is_empty() || changes_packages(rest);
+            // A flag first (`npx -y npm ci`) hides what's started.
+            let hidden = rest.first().is_none_or(|word| word.starts_with('-'));
+            return hidden || changes_packages(rest);
         }
         ["python" | "python3", "-m", "pip", rest @ ..] | ["pip" | "pip3", rest @ ..] => {
             return !matches!(rest, ["list" | "show" | "freeze" | "check", ..]);
         }
         ["python" | "python3"] | ["python" | "python3", "-m"] => return true,
+        ["python" | "python3", flag, ..] if flag.starts_with('-') && *flag != "-m" => return true,
         ["npm" | "pnpm" | "yarn" | "bun", ..] => &["test", "t", "run", "run-script", "start"],
         ["poetry", ..] => &["check"],
         ["uv", ..] => &["version"],
@@ -967,6 +970,14 @@ pub fn server_name_for_url(url: &str) -> String {
     } else {
         name
     }
+}
+
+/// How big `role`'s context window is, by the config: the default for a role that isn't there.
+pub fn window_of(config: &OrkConfig, role: &str) -> u32 {
+    config.roles.get(role).map_or_else(
+        || RoleConfig::default().context_tokens,
+        |role| role.context_tokens,
+    )
 }
 
 /// The API key for `server`: the value of its `key_env` variable, when both are set.

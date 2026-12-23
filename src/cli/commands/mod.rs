@@ -11,6 +11,7 @@ pub mod jobs;
 pub mod mcp;
 pub mod models;
 pub mod plan;
+pub mod review;
 pub mod route;
 pub mod run;
 pub mod serve;

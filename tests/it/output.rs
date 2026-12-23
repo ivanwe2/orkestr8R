@@ -60,6 +60,8 @@ fn report() -> Report {
         verification: None,
         draft: None,
         places: vec![],
+        findings: vec![],
+        review: None,
     }
 }
 

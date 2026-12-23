@@ -77,6 +77,8 @@ pub enum Commands {
     Answer(commands::jobs::AnswerArgs),
     /// Have another model try to break a passed job: a test that fails because of the change, or none
     Verify(commands::verify::VerifyArgs),
+    /// Have another model read a change and say what's wrong with it
+    Review(commands::review::ReviewArgs),
     /// Bring a stale job up to date (merge your branch into it), then run its checks again
     Refresh(commands::jobs::RefreshArgs),
     /// Run a suite of tasks on several roles in throwaway repos, judged by hidden checks: a table
@@ -236,6 +238,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Recheck(args) => Box::pin(commands::jobs::recheck(ctx, args)),
         Commands::Answer(args) => Box::pin(commands::jobs::answer(ctx, args)),
         Commands::Verify(args) => Box::pin(commands::verify::run(ctx, args)),
+        Commands::Review(args) => Box::pin(commands::review::run(ctx, args)),
         Commands::Refresh(args) => Box::pin(commands::jobs::refresh(ctx, args)),
         Commands::Eval(args) => Box::pin(commands::eval::run(ctx, args)),
         Commands::Route(args) => Box::pin(commands::route::run(ctx, args)),

@@ -1,6 +1,6 @@
-//! `ork mcp` (v0.3 T01): the eleven tools (`ork_plan`, `ork_plan_act`, `ork_answer` and `ork_verify`
-//! since v0.6, `ork_plan_draft` since v0.7), driven by rmcp's own client, in process over a pipe, and once
-//! through the real binary over stdio.
+//! `ork mcp` (v0.3 T01): the twelve tools (`ork_plan`, `ork_plan_act`, `ork_answer` and `ork_verify`
+//! since v0.6, `ork_plan_draft` since v0.7, `ork_review` since v0.9), driven by rmcp's own client, in
+//! process over a pipe, and once through the real binary over stdio.
 
 use std::time::Duration;
 
@@ -90,7 +90,7 @@ async fn wait_for(client: &Client, job: &str) -> Value {
 }
 
 #[tokio::test]
-async fn tools_list_has_the_eleven_tools() {
+async fn tools_list_has_the_twelve_tools() {
     let server = FakeModelServer::start(Script::new()).await;
     let ws = workspace(&server);
     let client = connect(&ws).await;
@@ -111,6 +111,7 @@ async fn tools_list_has_the_eleven_tools() {
             "ork_plan_act",
             "ork_plan_draft",
             "ork_result",
+            "ork_review",
             "ork_verify",
             "ork_wait"
         ]
@@ -324,6 +325,82 @@ async fn ork_ask_schema_makes_paths_and_lines_optional() {
     );
 }
 
+#[tokio::test]
+async fn ork_review_schema_makes_job_and_since_optional() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    let review = tools.iter().find(|tool| tool.name == "ork_review").unwrap();
+
+    assert!(
+        review
+            .input_schema
+            .get("required")
+            .is_none_or(|required| required.as_array().is_some_and(Vec::is_empty)),
+        "job and since are alternatives, neither required: {:?}",
+        review.input_schema
+    );
+    let properties = &review.input_schema["properties"];
+    for field in ["job", "since", "goal", "role"] {
+        assert_ne!(properties[field], Value::Null, "ork_review has no {field}");
+        assert!(
+            properties[field]["description"]
+                .as_str()
+                .is_some_and(|d| !d.is_empty()),
+            "{field} has no description: {properties}"
+        );
+    }
+    let description = review.description.as_deref().unwrap_or_default();
+    assert!(
+        description.contains("Read the diff yourself first"),
+        "{description}"
+    );
+    assert!(description.contains("opinions"), "{description}");
+    assert!(description.lines().count() <= 3, "{description}");
+}
+
+/// A reviewer that hands in one finding on the new line.
+fn finds_one() -> Script {
+    hands_in_places(&json!({
+        "findings": [{ "path": "src/calc.rs", "line": 5, "what": "no overflow check", "case": "a + b overflows" }],
+        "checked": "Read src/calc.rs; the diff is small.",
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ork_review_returns_the_findings() {
+    let server = FakeModelServer::start(adds_sum().then(finds_one())).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let (_, queued) = call(&client, "ork_delegate", order()).await;
+    let job = queued["job"].as_str().unwrap().to_string();
+    wait_for(&client, &job).await;
+
+    let (error, result) = call(&client, "ork_review", json!({ "job": job })).await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(
+        result["data"]["review"]["findings"],
+        json!([{ "path": "src/calc.rs", "line": 5, "what": "no overflow check", "case": "a + b overflows" }])
+    );
+    assert!(
+        result["data"]["review"].get("no_answer").is_none(),
+        "{result}"
+    );
+    assert_eq!(
+        result["data"]["checked"],
+        "Read src/calc.rs; the diff is small."
+    );
+    let (_, status) = call(&client, "ork_result", json!({ "job": job })).await;
+    assert_eq!(
+        status["report"]["review"]["findings"][0]["what"],
+        "no overflow check"
+    );
+}
+
 /// The real `ork mcp` over stdio: the handshake and `tools/list` work, so nothing but the
 /// protocol reached stdout.
 #[tokio::test]
@@ -336,7 +413,7 @@ async fn ork_mcp_speaks_mcp_on_stdio() {
     let client = ().serve(transport).await.expect("the handshake");
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
     let info = client.peer_info().expect("the server's info");
     assert_eq!(
         info.server_info.as_ref().map(|server| server.name.as_str()),

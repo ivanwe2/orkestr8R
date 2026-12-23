@@ -41,6 +41,51 @@ one ```json block in this form:
 - Say in `answer` what you couldn't find.
 "#;
 
+/// What a findings job (`ork review`, v0.9) is told after its goal: what to look for in a change,
+/// and the form its findings are handed in as, checked by ork.
+pub const FINDINGS_BRIEF: &str = r#"
+## Your task
+Find what's wrong with the change, for the person who decides whether to merge it. You only read,
+and you have a limited number of turns: read several files in one reply, and hand in what you have
+before they run out.
+
+Look for:
+- something the order asks for that's missing or done differently;
+- a case the code gets wrong: an error path, a cancel, an empty or odd value, a lock held too long,
+  something that runs twice;
+- text (docs, messages) that says what the code doesn't do;
+- code that repeats a helper the repository has already;
+- a test that would pass without the change;
+- something the order itself got wrong.
+
+Read the code around the change before claiming anything: callers, the types used, how the rest of
+the repository does the same thing.
+
+Then call finish with a sentence or two and one ```json block in this form:
+
+```json
+{
+  "findings": [
+    {
+      "path": "src/a.rs",
+      "line": 40,
+      "what": "what's wrong",
+      "case": "what someone does, what happens, what should happen"
+    }
+  ],
+  "checked": "what you looked at, and what you couldn't check"
+}
+```
+
+- At most six findings, the most serious first. `path` is relative to the repository's root, `line`
+  the number read_file shows.
+- `what` says what's wrong; `case` the exact case in which it shows: what someone does, what
+  happens, what should happen.
+- No style remarks, no praise, nothing you'd only "consider". Leave out what you aren't sure of, or
+  say in `checked` what you couldn't check.
+- An empty list is a good answer when nothing's wrong. `checked` is required either way.
+"#;
+
 /// What a draft job (`ork plan draft`, v0.7) is told after its goal: the plan's format, the commands
 /// a check may start with, and what running real plans taught about orders (docs/dogfood/).
 pub fn draft_brief(allowed: &[&str]) -> String {

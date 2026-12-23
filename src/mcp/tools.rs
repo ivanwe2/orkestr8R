@@ -1,4 +1,4 @@
-//! The eleven tools. Each one builds the arguments of an ork command and calls the command's own
+//! The twelve tools. Each one builds the arguments of an ork command and calls the command's own
 //! function, in a context that captures its output; the command's `result` is the tool's result.
 //! A plan (v0.6) goes in with `ork_plan`; `ork_wait`, `ork_result`, `ork_apply` and `ork_discard`
 //! take its id (`p-…`) as well as a job's, and `ork_plan_act` makes the chief's moves on it.
@@ -34,7 +34,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::cli::commands::{ask, follow, jobs, plan, run, verify};
+use crate::cli::commands::{ask, follow, jobs, plan, review, run, verify};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::env::Env;
 use crate::orders::{Order, OrderMode};
@@ -273,6 +273,21 @@ pub struct VerifyArgs {
     /// The passed job to verify
     pub job: String,
     /// The verifier's role (default: the cheapest free role in the pool with another model)
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReviewArgs {
+    /// The finished job to review, or leave it out with `since` for your own branch
+    pub job: Option<String>,
+    /// Review your own branch: the change from where HEAD left REF to HEAD
+    pub since: Option<String>,
+    /// With `since`: the order's text (default: the commits' messages)
+    pub goal: Option<String>,
+    /// The review's budget in US dollars (default: the reviewed order's)
+    pub max_cost: Option<f64>,
+    /// The reviewer's role (default: the cheapest free one in the pool whose model isn't the
+    /// job's, else the job's own role)
     pub role: Option<String>,
 }
 
@@ -527,6 +542,14 @@ impl OrkServer {
         tool_result(self.verify(args).await)
     }
 
+    /// Another model reads a change and says what's wrong, with the exact case: opinions, about
+    /// two thirds right in our trial. Read the diff yourself first, then compare. `job`, or
+    /// `since` for your own branch. It takes minutes: with MCP Tasks it's a task.
+    #[tool]
+    async fn ork_review(&self, Parameters(args): Parameters<ReviewArgs>) -> CallToolResult {
+        tool_result(self.review(args).await)
+    }
+
     /// Ask about files, read-only (`ork ask`). With paths: an answer about those files. Without
     /// paths, ork finds the code itself and returns the exact lines, numbered (a minute or so).
     #[tool]
@@ -734,6 +757,35 @@ impl OrkServer {
         settle(&ctx, verify::run(&ctx, verify_args)).await
     }
 
+    async fn review(&self, args: ReviewArgs) -> CommandResult {
+        let review_args = review::ReviewArgs {
+            job: args.job,
+            since: args.since,
+            goal: args.goal,
+            max_cost: args.max_cost,
+            role: args.role,
+        };
+        let ctx = self.context(None);
+        settle(&ctx, review::run(&ctx, review_args)).await
+    }
+
+    /// With MCP Tasks: the reviewer runs in a task, which completes with its findings.
+    fn review_as_task(&self, args: ReviewArgs) -> CallToolResponse {
+        let server = self.clone();
+        let options = TaskOptions::new()
+            .with_ttl_ms(None)
+            .with_poll_interval_ms(TASK_POLL_MS);
+        let task = self.tasks.spawn(options, move |task| {
+            Box::pin(async move {
+                tokio::select! {
+                    _ = task.cancelled() => Err(TaskExit::Cancelled),
+                    result = server.review(args) => Ok(tool_result(result)),
+                }
+            })
+        });
+        CallToolResponse::Task(CreateTaskResult::new(task))
+    }
+
     /// With MCP Tasks: the verifier runs in a task, which completes with its verdict.
     fn verify_as_task(&self, args: VerifyArgs) -> CallToolResponse {
         let server = self.clone();
@@ -828,6 +880,12 @@ impl ServerHandler for OrkServer {
             let args: VerifyArgs = serde_json::from_value(arguments)
                 .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
             return Ok(self.verify_as_task(args));
+        }
+        if request.name == "ork_review" && tasks {
+            let arguments = Value::Object(request.arguments.clone().unwrap_or_default());
+            let args: ReviewArgs = serde_json::from_value(arguments)
+                .map_err(|err| ErrorData::invalid_params(err.to_string(), None))?;
+            return Ok(self.review_as_task(args));
         }
         if request.name == "ork_ask"
             && tasks

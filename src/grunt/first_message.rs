@@ -48,6 +48,7 @@ pub async fn seed(order: &Order, ctx: &ToolContext) -> Seed {
         brief: order.answer.map(|form| match form {
             Form::Plan => prompts::draft_brief(&ctx.policy.allowed()),
             Form::Places => prompts::PLACES_BRIEF.to_string(),
+            Form::Findings => prompts::FINDINGS_BRIEF.to_string(),
         }),
     }
 }

@@ -141,6 +141,14 @@ pub enum OrkEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         test: Option<String>,
     },
+    /// A reviewer's findings on a job (v0.9): `findings` is how many, `no_answer` when it gave no
+    /// answer at all (which is not the same as finding nothing).
+    Review {
+        job: String,
+        review_job: String,
+        findings: usize,
+        no_answer: bool,
+    },
     /// The grunt asked a question (`ask`, v0.6): the job waits for `ork answer`.
     Asked {
         question: String,
@@ -523,6 +531,21 @@ impl EventSink for HumanSink {
                 "  verifier {verifier} on {job}: {verdict}{}",
                 test.as_ref().map(|t| format!(" ({t})")).unwrap_or_default()
             )),
+            OrkEvent::Review {
+                job,
+                review_job,
+                findings,
+                no_answer,
+            } => Some(if *no_answer {
+                format!("  reviewer {review_job} on {job}: no answer")
+            } else if *findings == 0 {
+                format!("  reviewer {review_job} on {job}: nothing found")
+            } else {
+                format!(
+                    "  reviewer {review_job} on {job}: {findings} finding{}",
+                    if *findings == 1 { "" } else { "s" }
+                )
+            }),
             OrkEvent::Plan {
                 plan,
                 name,

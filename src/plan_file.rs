@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::plans::{Plan, PlanOrder};
 
 /// The keys an order may take from `defaults`.
-pub const DEFAULTS: [&str; 12] = [
+pub const DEFAULTS: [&str; 13] = [
     "role",
     "kind",
     "paths",
@@ -23,11 +23,12 @@ pub const DEFAULTS: [&str; 12] = [
     "escalate",
     "ask",
     "verify",
+    "review",
 ];
 
 /// The keys of a plan file, in the order [`PlanFile::to_toml`] writes them.
-const ROOT_KEYS: [&str; 7] = [
-    "name", "base", "verify", "recover", "checks", "context", "defaults",
+const ROOT_KEYS: [&str; 8] = [
+    "name", "base", "verify", "review", "recover", "checks", "context", "defaults",
 ];
 
 /// The keys of an order, in the order [`PlanFile::to_toml`] writes them.

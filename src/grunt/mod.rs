@@ -50,6 +50,8 @@ pub const NUDGE_REREAD: &str = "You have read these files before; their old outp
 pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
 /// The user message once a read-only job has used 80% of its turns. A write order that runs out leaves
 /// its changes behind; a read-only one that never calls `finish` leaves nothing at all.
+pub const FINISH_ONLY: &str =
+    "finish is the only tool left now: your turns are nearly gone. Call it with what you have.";
 pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
 /// Turns without a write before NUDGE_WRITE, in an order that can write.
 pub const WRITE_NUDGE_AFTER: u32 = 12;
@@ -148,6 +150,10 @@ pub struct LoopSettings {
     pub write_nudge_after: Option<u32>,
     /// Turns before the one NUDGE_TURNS, in a read-only order; `None`: never.
     pub turn_nudge_after: Option<u32>,
+    /// Turns after which `finish` is the only tool, in a read-only order; `None`: never. Told to
+    /// finish, some models read on until their turns were gone, and everything they had found out
+    /// with them (2 of 7 reviews, v0.9). A tool that isn't there can't be called.
+    pub finish_only_after: Option<u32>,
 }
 
 impl LoopSettings {
@@ -166,6 +172,8 @@ impl LoopSettings {
             cost_budget: order.max_cost.or(role.max_cost),
             write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
             turn_nudge_after: (!writes).then_some(max_turns * 4 / 5),
+            // Three turns: a first try, and two to put right what ork sends back.
+            finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
         }
     }
 }
@@ -264,6 +272,7 @@ impl<'a> GruntLoop<'a> {
         let (mut reread_nudged, mut reread_now) = (false, false);
         // The write nudge works the same way: once per job, after too many turns without a write.
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
+        let mut told_finish_only = false;
 
         for turn in first_turn..=self.settings.max_turns {
             tally.turns = turn;
@@ -289,6 +298,11 @@ impl<'a> GruntLoop<'a> {
                     ),
                 });
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
+            }
+            let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
+            if finish_only && !told_finish_only {
+                told_finish_only = true;
+                self.push(&mut messages, turn, WireMessage::user(FINISH_ONLY));
             }
             if turn > first_turn {
                 if wrote {
@@ -325,7 +339,11 @@ impl<'a> GruntLoop<'a> {
             }
             let request = ChatRequest {
                 messages: messages.clone(),
-                tools: self.tools.schemas(),
+                tools: if finish_only {
+                    vec![Tool::Finish.schema()]
+                } else {
+                    self.tools.schemas()
+                },
                 temperature: self.settings.temperature,
                 max_tokens: self.settings.max_tokens,
             };
@@ -421,6 +439,35 @@ impl<'a> GruntLoop<'a> {
             self.push(&mut messages, turn, reply.to_message());
 
             if reply.tool_calls.is_empty() {
+                // An answer in a set form, written out instead of handed in: it's the answer all
+                // the same. A reviewer did that twice, was told to use a tool, and then called
+                // finish without it (v0.9 T05).
+                if order.answer.is_some()
+                    && let Some(text) = reply.content.as_deref()
+                    && crate::answer::holds_one(text)
+                {
+                    let finish = FinishCall {
+                        turn,
+                        summary: text.to_string(),
+                        open_questions: Vec::new(),
+                    };
+                    self.events.emit(&OrkEvent::Finish {
+                        turn,
+                        summary: finish.summary.clone(),
+                    });
+                    let verdict = tokio::select! {
+                        biased;
+                        _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
+                        verdict = on_finish.on_finish(finish.clone()) => verdict,
+                    };
+                    match verdict {
+                        FinishVerdict::Accept => return tally.finished(finish),
+                        FinishVerdict::Reject(feedback) => {
+                            self.push(&mut messages, turn, WireMessage::user(feedback));
+                        }
+                    }
+                    continue;
+                }
                 if cut_off {
                     // Not the model's fault in the same way: tell it why, don't count it.
                     self.push(&mut messages, turn, WireMessage::user(NUDGE_CUT_OFF));
@@ -436,6 +483,15 @@ impl<'a> GruntLoop<'a> {
 
             // Every call gets its own tool message, tied by id, before the next request.
             for call in &reply.tool_calls {
+                if finish_only && call.name != Tool::Finish.name() {
+                    self.emit_tool(turn, &call.name, &call.arguments, false, 0, FINISH_ONLY);
+                    self.push(
+                        &mut messages,
+                        turn,
+                        WireMessage::tool(&call.id, FINISH_ONLY),
+                    );
+                    continue;
+                }
                 if call.name == Tool::Finish.name() {
                     let finish =
                         match args::validate(&call.arguments, &Tool::Finish.schema().parameters) {

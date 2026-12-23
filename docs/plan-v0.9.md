@@ -77,7 +77,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T02 A first look at another project
 - [x] T03 A plan that's quick to write, and to read
 - [x] T04 `ork ask` finds the code by itself · explain
-- [ ] T05 `ork review`: a second model reads the change before you do · explain
+- [x] T05 `ork review`: a second model reads the change before you do · explain
 - [ ] T06 A draft from your decisions, checked by a second model
 - [ ] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
@@ -250,9 +250,11 @@ of the trial again.
 - **Where it shows:** the report's `review: { job, findings }`, a `review` event, and `ork plan status` and
   `ork_result`, numbered through the whole plan. No findings and no answer are two different things, and it
   says which.
-- **To settle by measuring:** turns (the trial's 40 were all used; start with 25), whether one review per
-  order or one for the whole plan finds more, and whether a second reviewer is worth it (in the trial, 12 of
-  the 18 instead of 10).
+- **Settled by measuring:** 40 turns (with 25, two of seven gave no answer), and in its last three a read-only
+  job is offered only `finish`. Still open: whether a second reviewer is worth it. Two runs of the same model
+  found 9 of the 18, one found 6 or 7.
+- **`ork review --since REF`** reviews your own branch: what the chief writes by hand needs a second pair of
+  eyes as much.
 - **Explain:** an opinion and a proof, side by side with verifiers; why a fresh context finds what the
   author's can't.
 
