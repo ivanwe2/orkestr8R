@@ -26,6 +26,7 @@
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#the-dashboard">The dashboard</a> ·
+  <a href="#the-war-room">The war room</a> ·
   <a href="docs/cli.md">CLI contract</a> ·
   <a href="docs/ideas.md">Ideas and roadmap</a>
 </p>
@@ -306,9 +307,10 @@ instead: `ork skill install claude`.
 | `ork update [--check]` | replace ork with the latest release |
 | `ork skill install AGENT` | teach your agent to delegate: Claude Code, OpenCode, Codex, Gemini CLI, or any that reads `.agents/skills` |
 | `ork` · `ork tui` | the dashboard: jobs, tokens, speed and cost per model (local or cloud); diff and apply on keys; `/` commands |
+| `ork serve` | the war room: the same in a browser, and on your phone |
 
-Every command but `ork tui` takes `--json`: one event per line on stdout, the last one always `result`; exit codes
-0 done, 1 error, 3 waiting for you, 4 checks failed or gave up. The contract is [docs/cli.md](docs/cli.md).
+Every command but `ork tui` and `ork serve` takes `--json`: one event per line on stdout, the last one
+always `result`; exit codes 0 done, 1 error, 3 waiting for you, 4 checks failed or gave up. The contract is [docs/cli.md](docs/cli.md).
 
 ## The dashboard
 
@@ -327,6 +329,27 @@ Run `ork` in a repo and leave it open while your agent works in another terminal
 
 The first time, it asks which coding agents you use and installs its skill for them. Dark and light
 themes in the brand's colours; `NO_COLOR` is respected.
+
+## The war room
+
+New on `main`, in the next release (v0.8). `ork serve` prints a link; open it in a browser:
+
+<p align="center">
+  <img src="assets/screenshots/war-room.png" width="100%" alt="The war room: a plan's nine orders as a graph, three merged and three running on a local model, the jobs with their turns and speed, and the total speed of all models">
+</p>
+
+- **What needs you**, on top: a job that asks, an order that's held, work that's ready to apply.
+- **A plan as a graph**, each job's turns, checks, context and diff, and every model's live speed, tokens
+  and cost.
+- **The buttons are the commands**: answer, apply, discard, cancel; and a plan's retry and drop. It starts
+  no new work and runs no command of its own.
+
+**On your phone**, at home or away: install [Tailscale](https://tailscale.com) on both, run
+`tailscale serve 6757` on the machine that runs ork, and open the link with the address Tailscale gives you
+instead of `http://127.0.0.1:6757`. ork listens on your own machine only.
+
+**The link is a key.** Whoever has it can put a job's work on your branch, so don't share it. It's new each
+time `ork serve` starts. [SECURITY.md](SECURITY.md) has the details.
 
 ## Safety, briefly
 
@@ -355,8 +378,8 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 ## Stack
 
 Rust: one binary, `ork`, with tokio, reqwest and serde, and no LLM SDK or agent framework (the loop
-is ours, and the wire JSON stays visible). Next: MCP with the official Rust SDK (`rmcp`, v0.3) and a
-web UI in React + TypeScript, later.
+is ours, and the wire JSON stays visible). MCP is the official Rust SDK (`rmcp`), the war room's server
+axum, its page React and TypeScript, built into the binary: `ork` needs no Node.
 
 ## Contributing
 

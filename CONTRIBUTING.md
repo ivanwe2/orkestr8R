@@ -25,6 +25,10 @@ a network: the grunt loop runs against a fake OpenAI-compatible server that repl
 with the same arguments: `scripts/dcargo.sh test --all-features`. To get a native `ork.exe` anyway,
 `scripts/build-windows.sh` cross-compiles one into `target-win/`.
 
+**The war room's page** is in `web/` (Node 24): `npm ci`, then `npm run check` (types and tests) and
+`npm run build`, which writes `assets/web/`. Commit that too: `ork` is built from it. The tests have no
+layout, so look at the page as well, at a phone's width too.
+
 ## Changes
 
 - One branch per change (`feat/…`, `fix/…`, `docs/…`, `chore/…`), conventional commits, a PR into
