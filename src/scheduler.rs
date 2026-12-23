@@ -1519,8 +1519,9 @@ fn collect_proofs(
     changed
 }
 
-/// Starts a proof for each finding that hasn't been tried, while there's room: at most
-/// [`MAX_AUTO_FIXES`] proved or being proved in a plan. Whether anything changed.
+/// Starts the proof of the next finding that hasn't been tried, until [`MAX_AUTO_FIXES`] are proved.
+/// One at a time: each is a build more beside the plan's orders, and a later one sees what the fixes
+/// before it changed. Whether anything changed.
 #[allow(clippy::too_many_arguments)]
 async fn start_proofs(
     root: &Path,
@@ -1534,11 +1535,13 @@ async fn start_proofs(
 ) -> bool {
     let mut changed = false;
     for index in 0..state.findings.len() {
-        let counts = |found: &&PlanFinding| {
+        let proved = |found: &&PlanFinding| {
             let status = found.proof.as_ref().map(|proof| proof.status);
-            matches!(status, Some(ProofStatus::Proving | ProofStatus::Proved))
+            status == Some(ProofStatus::Proved)
         };
-        if state.findings.iter().filter(counts).count() >= MAX_AUTO_FIXES {
+        if state.findings.iter().any(|found| proving(found).is_some())
+            || state.findings.iter().filter(proved).count() >= MAX_AUTO_FIXES
+        {
             break;
         }
         let found = state.findings[index].clone();
