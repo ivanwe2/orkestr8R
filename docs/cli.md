@@ -626,7 +626,7 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   `ork plan status`, `wait` and `run` say it in a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at
   once · 3 or more for 52%`.
 - **The report.** `ork plan report ID` prints Markdown for a pull request or a log: `## What it does` (the
-  first two lines of what each order that landed says it did, and which ones aren't in it), `## What the
+  first line of each order that landed, and which ones aren't in it), `## What the
   reviews found` (each finding, with its test and its fix, or why there's none), `## Still open` (what the
   jobs that landed asked) and `## What it took` (a table by model: jobs, work, orders at the first try,
   tokens, cost; reviews, proofs and jobs that didn't land count too). `--json` has the same as `data`; over

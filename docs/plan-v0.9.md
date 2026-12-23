@@ -81,7 +81,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T06 A draft from your decisions, checked by a second model
 - [x] T07 See what's going on: a running job, the next change, everything open
 - [x] T08 A stuck order: its checks run, and you can finish it yourself (#218)
-- [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
+- [x] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [x] T10 Setup and README for someone new
 - [ ] T11 Guide, skill, MCP, dashboard, war room
 - [ ] T12 The test in another project, and v0.9.0
@@ -360,14 +360,21 @@ doesn't go with `--same-job`, `--keep`, `--role` or `--context`.
   order with the finding, the test, and the scope and checks of the order it's about. It merges like any other,
   with the test, so what was found stays found.
   - What no test can show (a style, a text, a wrong idea) stays an opinion, and the chief picks.
-  - Limits: three such fixes in a plan, one round (a fix's own review only reports), and the plan's
-    `max_cost`. `"review": { "prove": false }` leaves it out.
+  - Limits: three such fixes in a plan, one round (a fix's own review only reports), and each job's
+    `max_cost`. `"review": { "prove": false }` leaves it out. One proof at a time: each is a build more beside
+    the orders, and a later one sees what the fixes before it changed.
+  - The prover is the review's model when you named one, else picked as a verifier is.
+  - A fix nobody asked for never makes the plan wait: one that fails is dropped, and its finding says so.
   - The report and `ork plan status` name each one: the finding, the test, the fix. The chief still reads them,
     since a test can also "prove" a wrong finding by asking for the wrong thing.
   - **Tried first** (docs/dogfood/v0.9.md): 6 of 7 right findings proved, none of 3 false ones, for a cent each.
     Two that were true but not wanted were proved as well, each from a loose sentence in a doc or an order. So
     the test quotes what asks for it, ork checks that the quote is there, and the report shows it beside the
     fix: that's what the chief has to judge.
+  - **The quote is from before the proof:** the order the code was made for, or a file as it was when the prover
+    started. Never the finding, and never a file the prover wrote. (The first version looked in the prover's own
+    order, which has the finding in it; the first plan that used it "proved" two findings with the reviewer's
+    own words.)
   - **A failing check alone is no proof**, a test that doesn't compile fails too. The verifier hands in the test's
     name and the message it fails with (a form, T04's mechanism); ork finds both in the check's output.
 - **`ork plan fix ID 1 3 4`** adds an order that fixes those findings: their text, the goals of the orders

@@ -5,9 +5,9 @@
 use serde::Serialize;
 
 use crate::orders::{JobStatus, Report, TokenCount};
-use crate::plans::{FindingProof, OrderState, OrderStatus, PlanState, PlanWidth};
+use crate::plans::{FindingProof, OrderState, OrderStatus, Plan, PlanState, PlanWidth};
 use crate::review::Finding;
-use crate::text::squash;
+use crate::text::{ellipsize, squash};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlanReport {
@@ -31,7 +31,10 @@ pub struct OrderReport {
     pub status: String,
     /// The job that landed, or its last one.
     pub job: Option<String>,
-    /// The first two lines of what the job said it did.
+    /// The first line of what was asked: it landed, so that's what it does now. A model's own summary
+    /// tends to open with "Implemented it:".
+    pub goal: String,
+    /// What the job said it did.
     pub summary: String,
     pub model: Option<String>,
     /// It landed from its first job, which passed without a repair.
@@ -64,6 +67,7 @@ pub struct ModelReport {
 
 /// `report_of` gives a job's report, when it has one; `ladder` a job and those it climbed to.
 pub fn build(
+    plan: &Plan,
     state: &PlanState,
     report_of: impl Fn(&str) -> Option<Report>,
     ladder: impl Fn(&str) -> Vec<String>,
@@ -88,14 +92,17 @@ pub fn build(
                 }
             }
         }
-        let summary = report.as_ref().map(|r| r.summary.as_str());
-        let lines: Vec<&str> = summary.unwrap_or_default().lines().take(2).collect();
+        let planned = plan.orders.iter().find(|o| o.id == order.id);
+        let goal = planned.map(|o| o.order.goal.as_str()).unwrap_or_default();
+        let goal = goal.lines().find(|line| !line.trim().is_empty());
+        let goal = goal.unwrap_or_default().trim().trim_start_matches("- ");
         orders.push(OrderReport {
             id: order.id.clone(),
             status: order.status.as_str().to_string(),
             job,
-            summary: lines.join("\n"),
-            model: report.map(|r| r.model),
+            goal: ellipsize(goal, 300),
+            model: report.as_ref().map(|r| r.model.clone()),
+            summary: report.map(|r| r.summary).unwrap_or_default(),
             first_try: first_try(order),
         });
     }
@@ -159,7 +166,7 @@ pub fn markdown(report: &PlanReport) -> String {
     let mut out = vec!["## What it does".to_string(), String::new()];
     let landed = |order: &&OrderReport| order.status == OrderStatus::Merged.as_str();
     for order in report.orders.iter().filter(landed) {
-        out.push(format!("- **{}**: {}", order.id, squash(&order.summary)));
+        out.push(format!("- **{}**: {}", order.id, squash(&order.goal)));
     }
     let not = report.orders.iter().filter(|order| !landed(order));
     let not: Vec<String> = not.map(|o| format!("{} ({})", o.id, o.status)).collect();

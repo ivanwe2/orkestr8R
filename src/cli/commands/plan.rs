@@ -2236,8 +2236,10 @@ async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
 pub async fn report(ctx: &CliContext, args: ReportArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let state = plans.load(&args.plan)?;
+    let plan = plans.load_plan(&args.plan)?;
     let jobs = JobStore::new(&root);
     let report = crate::plan_report::build(
+        &plan,
         &state,
         |job| jobs.load_report(job).ok().flatten(),
         |job| jobs.ladder(job),

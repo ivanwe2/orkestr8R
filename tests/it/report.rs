@@ -11,7 +11,7 @@ fn report(job: &str, model: &str, status: JobStatus, minutes: f64) -> Report {
     Report {
         job: job.to_string(),
         status,
-        summary: format!("{job} did\nwhat it\nshould"),
+        summary: format!("{job}: implemented it:"),
         files_changed: Vec::new(),
         duration_s: minutes * 60.0,
         repairs_used: 0,
@@ -122,7 +122,13 @@ fn plan() -> PlanReport {
         report("dddd", "local", JobStatus::GaveUp, 4.0),
         report("rev1", "a|b", JobStatus::Passed, 5.0),
     ];
+    let plan = serde_json::from_value(serde_json::json!({ "orders": [
+        { "id": "once", "goal": "- Add a.\nIn src/a.rs.", "checks": ["x"] },
+        { "id": "twice", "goal": "Add b.", "checks": ["x"] },
+        { "id": "never", "goal": "Add c.", "checks": ["x"] },
+    ]}));
     build(
+        &plan.unwrap(),
         &state,
         |job| reports.iter().find(|r| r.job == job).cloned(),
         |job| vec![job.to_string()],
@@ -135,7 +141,7 @@ fn the_report_counts_every_job_and_lands_only_what_landed() {
 
     let first: Vec<bool> = report.orders.iter().map(|o| o.first_try).collect();
     assert_eq!(first, [true, false, false]);
-    assert_eq!(report.orders[0].summary, "aaaa did\nwhat it");
+    assert_eq!(report.orders[0].goal, "Add a.");
     let outcomes: Vec<Option<&str>> = report
         .findings
         .iter()
@@ -159,7 +165,7 @@ fn the_markdown_says_what_came_of_each_finding() {
     let text = markdown(&plan());
 
     for line in [
-        "- **once**: aaaa did what it",
+        "- **once**: Add a.",
         "Not in it: never (dropped).",
         "1. `src/a.rs:3` (once): a is wrong",
         "   - proved by test_a: \"a must not panic\" (order) · fixed by fix-1 (abcdef1)",
