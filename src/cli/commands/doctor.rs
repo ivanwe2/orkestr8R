@@ -137,6 +137,7 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             ctx,
             &loaded.config.allow_commands,
             &loaded.detected,
+            &loaded.linked,
         ));
         checks.push(check_sandbox(ctx, &loaded.config));
     }
@@ -627,11 +628,32 @@ fn check_agents(ctx: &CliContext) -> Check {
     }
 }
 
-fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Check {
+fn check_commands(
+    ctx: &CliContext,
+    allow: &[String],
+    detected: &[String],
+    linked: &[String],
+) -> Check {
+    // Folders linked by itself: jobs use your installed packages, so say so.
+    let linked_hint = if linked.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "jobs use your {}",
+            linked
+                .iter()
+                .map(|path| path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
     if allow.is_empty() {
-        return Check::pass("commands", "none allowed").with_hint(
-            "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")",
-        );
+        let hint = "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")";
+        let hint = match linked_hint {
+            Some(linked) => format!("{hint}; {linked}"),
+            None => hint.to_string(),
+        };
+        return Check::pass("commands", "none allowed").with_hint(hint);
     }
     let program = |entry: &String| {
         entry
@@ -673,7 +695,7 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
         .iter()
         .map(program)
         .all(|name| missing.contains(&name));
-    if missing.is_empty() {
+    let check = if missing.is_empty() {
         Check::pass("commands", detail)
     } else if needed || nothing_runs {
         Check::fail(
@@ -686,6 +708,12 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
             "not on PATH: {} (only guessed: install it if you want checks that use it)",
             missing.join(", ")
         ))
+    };
+    // After another hint, if there's one.
+    match (check.hint.clone(), linked_hint) {
+        (Some(hint), Some(linked)) => check.with_hint(format!("{hint}; {linked}")),
+        (None, Some(linked)) => check.with_hint(linked),
+        _ => check,
     }
 }
 

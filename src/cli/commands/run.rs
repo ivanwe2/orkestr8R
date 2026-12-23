@@ -230,6 +230,11 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
     warnings.extend(routing_warnings);
+    // A Node folder with no node_modules in your checkout fails in a job, which has only
+    // tracked files: say so before the job starts, not after the check fails.
+    if let Some(message) = not_installed_warning(&root, config, &order.checks) {
+        warnings.push(("not_installed", message));
+    }
     git.claim_ork_dir(&root).await?;
     let head = git
         .head_sha(&root)
@@ -371,6 +376,87 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         print_summary(ctx, report, order.mode == OrderMode::Readonly);
     }
     Ok(result)
+}
+
+/// The `not_installed` warning for a job whose checks need Node packages that aren't installed
+/// in your checkout: the first folder (root, then each folder directly below it) with a
+/// `package.json` that has `dependencies` or `devDependencies` and no `node_modules`, when a
+/// check's program is npm, npx, pnpm, yarn or bun, the sandbox isn't docker, and `worktree.setup`
+/// is empty. `None` when nothing fits.
+pub fn not_installed_warning(
+    root: &Path,
+    config: &config::OrkConfig,
+    checks: &[String],
+) -> Option<String> {
+    if config.sandbox.mode == config::SandboxMode::Docker || !config.worktree.setup.is_empty() {
+        return None;
+    }
+    let node_check = checks.iter().any(|check| {
+        matches!(
+            check.split_whitespace().next().unwrap_or_default(),
+            "npm" | "npx" | "pnpm" | "yarn" | "bun"
+        )
+    });
+    if !node_check {
+        return None;
+    }
+    let mut folders: Vec<(String, PathBuf)> = vec![(".".to_string(), root.to_path_buf())];
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut subfolders: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let skipped = name.starts_with('.')
+                    || matches!(
+                        name.as_str(),
+                        "node_modules" | "target" | "dist" | "build" | "vendor"
+                    );
+                (!skipped && path.is_dir()).then_some((name, path))
+            })
+            .collect();
+        subfolders.sort_by(|a, b| a.0.cmp(&b.0));
+        folders.extend(subfolders);
+    }
+    for (name, path) in folders {
+        let package = path.join("package.json");
+        if !package.is_file() || path.join("node_modules").exists() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&package) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let has_deps = ["dependencies", "devDependencies"].iter().any(|key| {
+            json.get(*key).is_some_and(|deps| {
+                deps.is_object() && !deps.as_object().is_none_or(|deps| deps.is_empty())
+            })
+        });
+        if !has_deps {
+            continue;
+        }
+        let folder = if name == "." {
+            ".".to_string()
+        } else {
+            format!("{name}/")
+        };
+        let program = checks
+            .iter()
+            .find_map(|check| check.split_whitespace().next().map(str::to_string))
+            .unwrap_or_else(|| "npm".to_string());
+        let command = if name == "." {
+            format!("{program} test")
+        } else {
+            format!("{program} test --prefix {name}")
+        };
+        return Some(format!(
+            "{folder} has a package.json and no node_modules, so `{command}` will probably fail \
+             in a job: run npm ci in {folder} first, or have each job do it (worktree.setup in ork.json)"
+        ));
+    }
+    None
 }
 
 /// The order file (if any), with the flags on top.

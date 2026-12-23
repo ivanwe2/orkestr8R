@@ -808,6 +808,12 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     removed before the worktree (by apply, discard and the read-only cleanup), so what they point
     to is never touched; they're recorded in `.ork/jobs/<id>/links.json`. The check on the base
     commit (`failing_before`) gets them too.
+    - When `link` is empty, ork fills it in by itself: `node_modules` beside a `package.json`, and
+      `.venv` or `venv` beside a `pyproject.toml`, `setup.py` or `requirements.txt`, in the root
+      and each folder directly below it, when the folder is there. It is off when `ORK_CONFIG` is
+      set, when `sandbox.mode` is `docker` (a container is another system), or when
+      `allow_commands` or `worktree.setup` can install packages (an install in a job would empty
+      the linked folder, which is yours). `ork doctor` says which folders it linked.
   - `setup`: commands run in the worktree, in order, before the job starts (and before it waits
     for a slot), e.g. `npm ci`. Allowed by `allow_commands` and found on PATH at submit, like
     checks; each gives a `setup` event; one that fails ends the job as `error`

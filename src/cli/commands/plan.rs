@@ -508,7 +508,8 @@ fn own_context<'a>(context: Option<&'a str>, shared: Option<&str>) -> Option<&'a
 pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
     let root = git.repo_root(&ctx.cwd).await?;
-    let config = config::load(&ctx.cwd, &ctx.env)?.config;
+    let loaded = config::load(&ctx.cwd, &ctx.env)?;
+    let config = &loaded.config;
     let problems = config.validate();
     if !problems.is_empty() {
         bail!("the config has problems:\n  {}", problems.join("\n  "));
@@ -530,7 +531,19 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
             id.clone()
         }
         (None, Some(file)) => {
-            let (mut plan, given) = read_checked(ctx, file, &root, &config)?;
+            let (mut plan, given) = read_checked(ctx, file, &root, config)?;
+            // Same warning as `ork run`: a Node folder with no node_modules in your checkout
+            // fails in a job, which has only tracked files.
+            let mut checks: Vec<String> = plan.checks.clone();
+            for order in &plan.orders {
+                checks.extend(order.order.checks.iter().cloned());
+            }
+            if let Some(message) = super::run::not_installed_warning(&root, config, &checks) {
+                ctx.emit(OrkEvent::Warning {
+                    code: "not_installed".into(),
+                    message,
+                });
+            }
             if let Some(recover) = args.recover {
                 plan.recover = recover;
             }
@@ -606,7 +619,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
     let _lock = plans.lock(&id)?;
     let file: Arc<dyn EventSink> = Arc::new(FileSink::new(plans.paths(&id).events));
     let events = CompositeSink(vec![ctx.events.clone(), file]);
-    let state = crate::scheduler::run(&root, &id, &config, &env, &events, &ctx.cancel).await?;
+    let state = crate::scheduler::run(&root, &id, config, &env, &events, &ctx.cancel).await?;
     Ok(finished(ctx, &state))
 }
 

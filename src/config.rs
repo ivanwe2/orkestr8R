@@ -290,6 +290,8 @@ pub struct LoadedConfig {
     /// Commands found in the repo's build files and allowed because the repo's `ork.json` doesn't
     /// list its own (they're in `config.allow_commands` too).
     pub detected: Vec<String>,
+    /// Folders linked by itself (`worktree.link` filled in by [`load`], beside `detected`).
+    pub linked: Vec<String>,
 }
 
 /// Loads the config for a command run in `cwd`.
@@ -379,11 +381,27 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
         }
     }
 
+    // A worktree has only tracked files, so a Node or Python project needs its installed
+    // packages linked in. Fill `worktree.link` by itself when nobody set it and nothing can
+    // install packages in a job (an install would empty the linked folder, which is yours).
+    let mut linked = Vec::new();
+    if config.worktree.link.is_empty()
+        && env.get("ORK_CONFIG").is_none()
+        && config.sandbox.mode != SandboxMode::Docker
+        && !can_install_packages(&config.allow_commands)
+        && !can_install_packages(&config.worktree.setup)
+        && let Some(root) = repo_root(cwd)
+    {
+        linked = detect_links(&root);
+        config.worktree.link = linked.clone();
+    }
+
     Ok(LoadedConfig {
         config,
         sources: files.into_iter().map(|(path, _)| path).collect(),
         warnings,
         detected,
+        linked,
     })
 }
 
@@ -659,6 +677,85 @@ fn node_commands(dir: &Path) -> Vec<String> {
         commands.push(format!("{pm} run {name}"));
     }
     commands
+}
+
+/// Whether any command in `commands` can install packages. A bare program name allows
+/// everything it can do, so it counts too. An install in a job would empty a linked folder,
+/// which is the user's own, so a link is only filled in when none of these can run.
+pub fn can_install_packages(commands: &[String]) -> bool {
+    commands.iter().any(|command| {
+        let tokens: Vec<&str> = command.split_whitespace().collect();
+        let [first, rest @ ..] = tokens.as_slice() else {
+            return false;
+        };
+        match *first {
+            "npm" | "pnpm" | "yarn" | "bun" => {
+                rest.is_empty()
+                    || matches!(rest[0], "ci" | "install" | "i")
+                    || (rest.len() >= 2
+                        && rest[0] == "run"
+                        && matches!(rest[1], "ci" | "install" | "i"))
+            }
+            "pip" | "pip3" => rest.is_empty() || matches!(rest[0], "install"),
+            "python" | "python3" => {
+                rest.len() >= 2
+                    && rest[0] == "-m"
+                    && rest[1] == "pip"
+                    && (rest.len() == 2 || rest[2] == "install")
+            }
+            "uv" => rest.is_empty() || matches!(rest[0], "pip" | "sync" | "add" | "lock"),
+            "poetry" => rest.is_empty() || matches!(rest[0], "install" | "add" | "update" | "lock"),
+            _ => false,
+        }
+    })
+}
+
+/// The installed-package folders to link into a worktree, relative to `dir` with `/`: the root
+/// and each folder directly below it (the same folders [`detected_in`] looks at). `node_modules`
+/// when it has a `package.json` beside it, and `.venv` or `venv` when it has a `pyproject.toml`,
+/// `setup.py` or `requirements.txt` beside it. Only folders that are there.
+pub fn detect_links(dir: &Path) -> Vec<String> {
+    let mut folders: Vec<(String, PathBuf)> = vec![(".".to_string(), dir.to_path_buf())];
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let mut subfolders: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let skipped = name.starts_with('.')
+                    || matches!(
+                        name.as_str(),
+                        "node_modules" | "target" | "dist" | "build" | "vendor"
+                    );
+                (!skipped && path.is_dir()).then_some((name, path))
+            })
+            .collect();
+        subfolders.sort_by(|a, b| a.0.cmp(&b.0));
+        folders.extend(subfolders);
+    }
+    let mut links = Vec::new();
+    for (name, path) in folders {
+        let prefix = if name == "." {
+            String::new()
+        } else {
+            format!("{name}/")
+        };
+        if path.join("package.json").is_file() && path.join("node_modules").is_dir() {
+            links.push(format!("{prefix}node_modules"));
+        }
+        if path.join("pyproject.toml").is_file()
+            || path.join("setup.py").is_file()
+            || path.join("requirements.txt").is_file()
+        {
+            for venv in [".venv", "venv"] {
+                if path.join(venv).is_dir() {
+                    links.push(format!("{prefix}{venv}"));
+                    break;
+                }
+            }
+        }
+    }
+    links
 }
 
 /// The nearest directory, from `cwd` up, with a `.git` entry (a directory, or a file in a

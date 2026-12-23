@@ -1123,6 +1123,118 @@ fn a_repo_may_turn_the_sandbox_on_and_tighten_it() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 }
 
+fn web_with_node_modules(setup: &Setup) {
+    write_json(
+        &setup.repo().join("web/package.json"),
+        json!({ "scripts": { "test": "vitest run" }, "devDependencies": { "vitest": "^1" } }),
+    );
+    fs::create_dir_all(setup.repo().join("web/node_modules/pkg")).unwrap();
+    fs::write(setup.repo().join("web/node_modules/pkg/index.js"), "1\n").unwrap();
+}
+
+#[test]
+fn load_links_installed_packages_by_itself() {
+    let setup = Setup::new();
+    write_json(&setup.user_file(), grunt_config("qwen"));
+    web_with_node_modules(&setup);
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    assert_eq!(loaded.linked, ["web/node_modules"]);
+    assert_eq!(loaded.config.worktree.link, ["web/node_modules"]);
+}
+
+#[test]
+fn load_does_not_link_with_docker_or_an_installer_or_a_link_of_its_own() {
+    // docker: a container is another system.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["sandbox"] = json!({ "mode": "docker", "image": "node:22" });
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert!(loaded.config.worktree.link.is_empty());
+
+    // `npm ci` allowed: an install in a job would empty the linked folder.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["allow_commands"] = json!(["npm ci"]);
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+
+    // A link of its own stands.
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["worktree"] = json!({ "link": ["web/node_modules"] });
+    write_json(&setup.user_file(), user);
+    web_with_node_modules(&setup);
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert_eq!(loaded.config.worktree.link, ["web/node_modules"]);
+
+    // ORK_CONFIG is exact: nothing is added to it.
+    let setup = Setup::new();
+    let exact = setup.dir.path().join("exact.json");
+    write_json(&exact, grunt_config("qwen"));
+    web_with_node_modules(&setup);
+    let env = setup
+        .env
+        .clone()
+        .with("ORK_CONFIG", exact.display().to_string());
+    let loaded = config::load(&setup.repo(), &env).unwrap();
+    assert!(loaded.linked.is_empty(), "{:?}", loaded.linked);
+    assert!(loaded.config.worktree.link.is_empty());
+}
+
+#[test]
+fn can_install_packages_names_the_installers() {
+    let yes = [
+        "npm",
+        "npm ci",
+        "npm install",
+        "npm i",
+        "pnpm ci",
+        "yarn install",
+        "bun i",
+        "pip",
+        "pip install",
+        "python -m pip",
+        "python -m pip install",
+        "uv",
+        "uv sync",
+        "poetry",
+        "poetry install",
+    ];
+    let no = [
+        "npm test",
+        "npm run test",
+        "pnpm run lint",
+        "yarn test",
+        "bun test",
+        "pip list",
+        "python -m pytest",
+        "uv run pytest",
+        "poetry run pytest",
+        "cargo test",
+        "git status",
+    ];
+    for command in yes {
+        assert!(
+            config::can_install_packages(&[command.to_string()]),
+            "{command}"
+        );
+    }
+    for command in no {
+        assert!(
+            !config::can_install_packages(&[command.to_string()]),
+            "{command}"
+        );
+    }
+}
+
 #[test]
 fn docker_mode_needs_an_image() {
     let config: config::OrkConfig = serde_json::from_value(json!({
