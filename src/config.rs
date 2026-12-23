@@ -680,34 +680,44 @@ fn node_commands(dir: &Path) -> Vec<String> {
     commands
 }
 
-/// Whether any command in `commands` can install packages. A bare program name allows
-/// everything it can do, so it counts too. An install in a job would empty a linked folder,
-/// which is the user's own, so a link is only filled in when none of these can run.
+/// Whether any command in `commands` can change what's installed. A job that did would do it through
+/// the link, in the user's own folder, so a link is only filled in when none of these can run. An
+/// entry is a prefix: a bare program name allows everything it can do, and one that starts with a
+/// flag (`npm --prefix web`) says nothing about what follows.
 pub fn can_install_packages(commands: &[String]) -> bool {
+    // What only runs something that's there already; whatever else may change it.
+    let harmless: &[(&str, &[&str])] = &[
+        ("npm", &["test", "t", "run", "run-script", "exec", "start"]),
+        ("pnpm", &["test", "t", "run", "exec", "start"]),
+        ("bun", &["test", "run"]),
+        ("uv", &["version"]),
+        ("poetry", &["run", "check"]),
+        ("pip", &["list", "show", "freeze", "check"]),
+        ("pip3", &["list", "show", "freeze", "check"]),
+    ];
+    // yarn runs a script by its bare name, so there the ones that change something are listed.
+    let yarn = [
+        "add", "install", "remove", "up", "upgrade", "link", "unlink", "dedupe", "import",
+    ];
     commands.iter().any(|command| {
-        let tokens: Vec<&str> = command.split_whitespace().collect();
-        let [first, rest @ ..] = tokens.as_slice() else {
+        let mut tokens: Vec<&str> = command.split_whitespace().collect();
+        if matches!(tokens.first(), Some(&"python" | &"python3"))
+            && tokens.get(1) == Some(&"-m")
+            && tokens.get(2) == Some(&"pip")
+        {
+            tokens.drain(..2);
+        }
+        let [program, rest @ ..] = tokens.as_slice() else {
             return false;
         };
-        match *first {
-            "npm" | "pnpm" | "yarn" | "bun" => {
-                rest.is_empty()
-                    || matches!(rest[0], "ci" | "install" | "i")
-                    || (rest.len() >= 2
-                        && rest[0] == "run"
-                        && matches!(rest[1], "ci" | "install" | "i"))
-            }
-            "pip" | "pip3" => rest.is_empty() || matches!(rest[0], "install"),
-            "python" | "python3" => {
-                rest.len() >= 2
-                    && rest[0] == "-m"
-                    && rest[1] == "pip"
-                    && (rest.len() == 2 || rest[2] == "install")
-            }
-            "uv" => rest.is_empty() || matches!(rest[0], "pip" | "sync" | "add" | "lock"),
-            "poetry" => rest.is_empty() || matches!(rest[0], "install" | "add" | "update" | "lock"),
-            _ => false,
+        let does = rest.first().copied().filter(|word| !word.starts_with('-'));
+        if *program == "yarn" {
+            return does.is_none_or(|word| yarn.contains(&word));
         }
+        harmless
+            .iter()
+            .find(|(name, _)| name == program)
+            .is_some_and(|(_, words)| does.is_none_or(|word| !words.contains(&word)))
     })
 }
 

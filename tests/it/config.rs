@@ -1207,6 +1207,14 @@ fn can_install_packages_names_the_installers() {
         "uv sync",
         "poetry",
         "poetry install",
+        // What the first review of this found (v0.9 T05): `add`, and a flag before the word.
+        "npm add",
+        "pnpm add",
+        "yarn add",
+        "bun add",
+        "npm update",
+        "npm --prefix web",
+        "uv run pytest", // brings .venv in line with the lock file first
     ];
     let no = [
         "npm test",
@@ -1216,7 +1224,6 @@ fn can_install_packages_names_the_installers() {
         "bun test",
         "pip list",
         "python -m pytest",
-        "uv run pytest",
         "poetry run pytest",
         "cargo test",
         "git status",

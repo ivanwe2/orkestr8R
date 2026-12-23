@@ -208,25 +208,25 @@ async fn ask_server_for_window(
         ..Default::default()
     };
     let key = config::api_key(&server, &ctx.env);
-    let mut client =
-        match crate::model::ModelClient::new(&server, &role, key, Duration::from_secs(5)) {
-            Ok(client) => client,
-            Err(_) => return None,
-        };
-    client.retry_delays.clear();
-    let models = match client.list_models_raw().await {
-        Ok(models) => models,
-        Err(_) => {
-            ctx.emit(OrkEvent::Warning {
-                code: "window_unknown".into(),
-                message: format!(
-                    "couldn't ask {url} how big {model}'s context window is, so context_tokens \
-                     isn't written: jobs will use 32,768. To set it, run the same command again \
-                     with --context-tokens N --force"
-                ),
-            });
-            return None;
-        }
+    let unknown = |why: &str| {
+        ctx.emit(OrkEvent::Warning {
+            code: "window_unknown".into(),
+            message: format!(
+                "{why} how big {model}'s context window is, so context_tokens isn't written: jobs \
+                 will use 32,768. To set it, run the same command again with --context-tokens N \
+                 --force"
+            ),
+        });
+    };
+    let asked = async {
+        let mut client =
+            crate::model::ModelClient::new(&server, &role, key, Duration::from_secs(5))?;
+        client.retry_delays.clear();
+        client.list_models_raw().await
+    };
+    let Ok(models) = asked.await else {
+        unknown(&format!("couldn't ask {url}"));
+        return None;
     };
     let listed = models
         .iter()
@@ -251,14 +251,7 @@ async fn ask_server_for_window(
         });
     }
     let Some(limit) = reported_context_limit(&models, model) else {
-        ctx.emit(OrkEvent::Warning {
-            code: "window_unknown".into(),
-            message: format!(
-                "{url} doesn't say how big {model}'s context window is, so context_tokens \
-                 isn't written: jobs will use 32,768. To set it, run the same command again with \
-                 --context-tokens N --force"
-            ),
-        });
+        unknown(&format!("{url} doesn't say"));
         return None;
     };
     let tokens = u32::try_from(limit)

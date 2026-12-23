@@ -79,31 +79,20 @@ impl CommandPolicy {
     }
 }
 
-/// How to allow `cmd`, for a person: the program and its subcommand, as an `ork init --allow`
-/// line. The first token, plus the second when the first is a bare program name and the second
-/// looks like a subcommand (not a flag or a path, and no `.` or `/` in it); `python -m pytest`
-/// and the like take the first three, `-m NAME`. A path like `./run.sh` has no subcommand.
-/// An empty command has nothing to allow.
+/// How to allow `cmd`, for a person: the program and its subcommand, as an `ork init --allow` line.
+/// `python -m pytest` and the like take the first three, and a path (`./run.sh`) stands alone.
+/// When a flag comes first (`npm --prefix web test`), the whole command: the bare program would
+/// allow everything it can do.
 pub fn how_to_allow(cmd: &str) -> String {
     let tokens: Vec<&str> = cmd.split_whitespace().collect();
-    let mut prefix: Vec<&str> = Vec::new();
-    if let Some(first) = tokens.first() {
-        prefix.push(first);
-        let bare = !first.contains('.') && !first.contains('/');
-        if bare && tokens.get(1) == Some(&"-m") {
-            if let Some(name) = tokens.get(2) {
-                prefix.push("-m");
-                prefix.push(name);
-            }
-        } else if bare
-            && let Some(second) = tokens.get(1)
-            && !second.starts_with('-')
-            && !second.starts_with('/')
-            && !second.contains('.')
-            && !second.contains('/')
-        {
-            prefix.push(second);
-        }
-    }
+    let is_path = |token: &str| token.contains('.') || token.contains('/');
+    let prefix = match tokens.as_slice() {
+        [program, ..] if is_path(program) => &tokens[..1],
+        [_, "-m", _, ..] => &tokens[..3],
+        [_, flag, ..] if flag.starts_with('-') => &tokens[..],
+        [_, word, ..] if !is_path(word) => &tokens[..2],
+        [_, ..] => &tokens[..1],
+        [] => &[],
+    };
     format!("to allow it: ork init --allow \"{}\"", prefix.join(" "))
 }

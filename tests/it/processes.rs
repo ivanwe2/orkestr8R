@@ -104,6 +104,11 @@ fn how_to_allow_names_the_program_and_its_subcommand() {
         how_to_allow("python -m pytest -q"),
         r#"to allow it: ork init --allow "python -m pytest""#
     );
+    // A flag first: the bare program would allow everything.
+    assert_eq!(
+        how_to_allow("npm --prefix web test"),
+        r#"to allow it: ork init --allow "npm --prefix web test""#
+    );
     assert_eq!(
         how_to_allow("pytest"),
         r#"to allow it: ork init --allow "pytest""#

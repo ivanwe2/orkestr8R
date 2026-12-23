@@ -378,11 +378,27 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     Ok(result)
 }
 
-/// The `not_installed` warning for a job whose checks need Node packages that aren't installed
-/// in your checkout: the first folder (root, then each folder directly below it) with a
-/// `package.json` that has `dependencies` or `devDependencies` and no `node_modules`, when a
-/// check's program is npm, npx, pnpm, yarn or bun, the sandbox isn't docker, and `worktree.setup`
-/// is empty. `None` when nothing fits.
+/// The folder a Node command runs in, from its own flag for it (`--prefix web`, `-C web`), else the
+/// repo's root.
+fn node_folder<'a>(tokens: &[&'a str]) -> &'a str {
+    let flags = ["--prefix", "-C", "--dir", "--cwd", "--root"];
+    tokens
+        .iter()
+        .enumerate()
+        .find_map(|(i, token)| match token.split_once('=') {
+            Some((flag, folder)) if flags.contains(&flag) => Some(folder),
+            None if flags.contains(token) => tokens.get(i + 1).copied(),
+            _ => None,
+        })
+        .map(|folder| folder.trim_start_matches("./").trim_end_matches('/'))
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or(".")
+}
+
+/// The `not_installed` warning for a check that needs Node packages which aren't in your checkout: its
+/// program is npm, npx, pnpm, yarn or bun, and the folder it runs in has a `package.json` with
+/// dependencies and no `node_modules`. `None` in a container (it has its own) and with a
+/// `worktree.setup`.
 pub fn not_installed_warning(
     root: &Path,
     config: &config::OrkConfig,
@@ -391,14 +407,16 @@ pub fn not_installed_warning(
     if config.sandbox.mode == config::SandboxMode::Docker || !config.worktree.setup.is_empty() {
         return None;
     }
-    let node_check = checks.iter().find(|check| {
-        matches!(
-            check.split_whitespace().next().unwrap_or_default(),
-            "npm" | "npx" | "pnpm" | "yarn" | "bun"
-        )
-    });
-    let node_check = node_check?;
-    for (name, path) in config::project_folders(root) {
+    for check in checks {
+        let tokens: Vec<&str> = check.split_whitespace().collect();
+        if !matches!(
+            tokens.first(),
+            Some(&"npm" | &"npx" | &"pnpm" | &"yarn" | &"bun")
+        ) {
+            continue;
+        }
+        let name = node_folder(&tokens);
+        let path = root.join(name);
         let package = path.join("package.json");
         if !package.is_file() || path.join("node_modules").exists() {
             continue;
@@ -417,12 +435,12 @@ pub fn not_installed_warning(
         if !has_deps {
             continue;
         }
-        let folder = match name.as_str() {
+        let folder = match name {
             "." => "this repo".to_string(),
             name => format!("{name}/"),
         };
         return Some(format!(
-            "{folder} has a package.json and no node_modules, so `{node_check}` will probably fail in \
+            "{folder} has a package.json and no node_modules, so `{check}` will probably fail in \
              a job: install its packages first (npm ci), or have each job do it (worktree.setup in \
              ork.json)"
         ));

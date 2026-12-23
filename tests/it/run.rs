@@ -406,6 +406,12 @@ fn a_node_folder_without_node_modules_is_a_warning() {
         "{warning}"
     );
 
+    // The root's packages are its own: web/ says nothing about a check that runs in the root.
+    let root_check = ["npm test".to_string()];
+    assert!(not_installed_warning(dir.path(), &config, &root_check).is_none());
+    let other_way = ["npm --prefix=./web/ test".to_string()];
+    assert!(not_installed_warning(dir.path(), &config, &other_way).is_some());
+
     // Nothing to say: no check that needs it, a container of its own, a setup command.
     assert!(not_installed_warning(dir.path(), &config, &checks[..1]).is_none());
     let mut docker = config.clone();
