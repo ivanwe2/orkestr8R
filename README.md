@@ -345,8 +345,8 @@ New on `main`, in the next release (v0.8). `ork serve` prints a link; open it in
   no new work and runs no command of its own.
 
 **On your phone**, at home or away: install [Tailscale](https://tailscale.com) on both, run
-`tailscale serve 6757` on the machine that runs ork, and open the link with the address Tailscale gives you
-instead of `http://127.0.0.1:6757`. ork listens on your own machine only.
+`ork serve --phone`, run the `tailscale serve` command it names, and scan the code it prints. ork listens
+on your own machine only.
 
 **The link is a key.** Whoever has it can put a job's work on your branch, so don't share it. It's new each
 time `ork serve` starts. [SECURITY.md](SECURITY.md) has the details.
