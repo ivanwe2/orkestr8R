@@ -50,6 +50,8 @@ pub const NUDGE_REREAD: &str = "You have read these files before; their old outp
 pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
 /// The user message once a read-only job has used 80% of its turns. A write order that runs out leaves
 /// its changes behind; a read-only one that never calls `finish` leaves nothing at all.
+pub const FINISH_ONLY: &str =
+    "finish is the only tool left now: your turns are nearly gone. Call it with what you have.";
 pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
 /// Turns without a write before NUDGE_WRITE, in an order that can write.
 pub const WRITE_NUDGE_AFTER: u32 = 12;
@@ -148,6 +150,10 @@ pub struct LoopSettings {
     pub write_nudge_after: Option<u32>,
     /// Turns before the one NUDGE_TURNS, in a read-only order; `None`: never.
     pub turn_nudge_after: Option<u32>,
+    /// Turns after which `finish` is the only tool, in a read-only order; `None`: never. Told to
+    /// finish, some models read on until their turns were gone, and everything they had found out
+    /// with them (2 of 7 reviews, v0.9). A tool that isn't there can't be called.
+    pub finish_only_after: Option<u32>,
 }
 
 impl LoopSettings {
@@ -166,6 +172,8 @@ impl LoopSettings {
             cost_budget: order.max_cost.or(role.max_cost),
             write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
             turn_nudge_after: (!writes).then_some(max_turns * 4 / 5),
+            // Three turns: a first try, and two to put right what ork sends back.
+            finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
         }
     }
 }
@@ -290,6 +298,10 @@ impl<'a> GruntLoop<'a> {
                 });
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
             }
+            let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
+            if finish_only && self.settings.finish_only_after == Some(turn - 1) {
+                self.push(&mut messages, turn, WireMessage::user(FINISH_ONLY));
+            }
             if turn > first_turn {
                 if wrote {
                     since_write = 0;
@@ -325,7 +337,11 @@ impl<'a> GruntLoop<'a> {
             }
             let request = ChatRequest {
                 messages: messages.clone(),
-                tools: self.tools.schemas(),
+                tools: if finish_only {
+                    vec![Tool::Finish.schema()]
+                } else {
+                    self.tools.schemas()
+                },
                 temperature: self.settings.temperature,
                 max_tokens: self.settings.max_tokens,
             };
@@ -436,6 +452,15 @@ impl<'a> GruntLoop<'a> {
 
             // Every call gets its own tool message, tied by id, before the next request.
             for call in &reply.tool_calls {
+                if finish_only && call.name != Tool::Finish.name() {
+                    self.emit_tool(turn, &call.name, &call.arguments, false, 0, FINISH_ONLY);
+                    self.push(
+                        &mut messages,
+                        turn,
+                        WireMessage::tool(&call.id, FINISH_ONLY),
+                    );
+                    continue;
+                }
                 if call.name == Tool::Finish.name() {
                     let finish =
                         match args::validate(&call.arguments, &Tool::Finish.schema().parameters) {

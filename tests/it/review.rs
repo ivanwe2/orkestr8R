@@ -158,8 +158,8 @@ fn review_order_has_the_order_the_diff_the_orders_not_in_yet_and_says_when_it_cu
     assert_eq!(order.answer, Some(Form::Findings));
     assert_eq!(order.kind.as_deref(), Some("investigate"));
     assert_eq!(order.ask, Some(false));
-    assert_eq!(order.max_turns, Some(25));
-    assert_eq!(order.max_minutes, Some(15));
+    assert_eq!(order.max_turns, Some(40));
+    assert_eq!(order.max_minutes, Some(20));
     assert_eq!(order.role.as_deref(), Some("max"));
     assert_eq!(
         order.goal,

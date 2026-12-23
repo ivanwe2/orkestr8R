@@ -3,7 +3,8 @@
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
 use orkestr8r::grunt::{
-    AcceptAll, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE, REPEAT_NOTE,
+    AcceptAll, FINISH_ONLY, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE,
+    REPEAT_NOTE,
 };
 use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
@@ -600,6 +601,46 @@ mod context_keeper {
             "26 characters of broken JSON before the 500"
         );
     }
+}
+
+#[tokio::test]
+async fn in_its_last_turns_a_readonly_job_has_only_finish() {
+    let read = |path: &str| Script::new().tool_call("read_file", json!({ "path": path }));
+    // It reads on, whatever it's told: the call is refused, and then it hands in.
+    let script = read("src/calc.rs")
+        .then(read("README.md"))
+        .then(read("src/calc.rs"))
+        .then(Script::new().tool_call("finish", finish("what I know")));
+    let options = Options {
+        finish_only_after: Some(2),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let offered = |request: usize| {
+        let tools = run.server.requests()[request]["tools"].clone();
+        tools.as_array().unwrap().len()
+    };
+    assert!(offered(1) > 1);
+    assert_eq!((offered(2), offered(3)), (1, 1));
+    let last = run.messages(3).last().unwrap().clone();
+    assert_eq!(last["role"], "tool");
+    assert_eq!(last["content"], FINISH_ONLY);
+
+    // The last three turns of an order that leaves nothing behind; a short one has none to spare.
+    let after = |mode, max_turns| {
+        let order = Order {
+            mode,
+            max_turns: Some(max_turns),
+            ..order()
+        };
+        LoopSettings::new(&order, &OrkConfig::default(), &RoleConfig::default()).finish_only_after
+    };
+    assert_eq!(after(OrderMode::Readonly, 40), Some(37));
+    assert_eq!(after(OrderMode::Readonly, 5), None);
+    assert_eq!(after(OrderMode::Write, 40), None);
 }
 
 #[tokio::test]

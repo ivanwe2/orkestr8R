@@ -304,8 +304,9 @@ pub fn review_order(
         kind: Some("investigate".into()),
         role: Some(role.to_string()),
         ask: Some(false),
-        max_turns: Some(25),
-        max_minutes: Some(15),
+        // Reviewers that found the most had handed in at turn 33 or 34 (docs/dogfood/v0.9.md).
+        max_turns: Some(40),
+        max_minutes: Some(20),
         ..Order::default()
     }
 }
