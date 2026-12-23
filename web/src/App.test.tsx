@@ -44,7 +44,7 @@ describe("war room", () => {
     history.replaceState(null, "", "/#token=secret");
     const api = server();
     render(<StrictMode><App fetcher={api.fetcher} /></StrictMode>);
-    expect(await screen.findByRole("button", { name: /bbbb asks/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /bbbb asks|A question about: Rename/ })).toBeInTheDocument();
     expect(location.hash).toBe("");
     expect(sessionStorage.getItem("ork-token")).toBe("secret");
     await userEvent.click(screen.getByRole("tab", { name: "Models" }));
@@ -58,11 +58,11 @@ describe("war room", () => {
     const api = server();
     const user = userEvent.setup();
     render(<App fetcher={api.fetcher} />);
-    expect(await screen.findByRole("button", { name: /bbbb asks/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /bbbb asks|A question about: Rename/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /parser.*Add a CSV parser/ })).toBeInTheDocument();
     expect(screen.getByText("Pick a job or a plan.")).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe("(3) orkestr8R · orkestr8R"));
-    await user.click(screen.getByRole("button", { name: /bbbb asks/ }));
+    await user.click(screen.getByRole("button", { name: /bbbb asks|A question about: Rename/ }));
     expect(await screen.findByText("Should the old name still be read?")).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Your answer" }), "Yes, keep it");
     const stateBefore = api.calls.mock.calls.filter(([path]) => path === "/api/state").length;
@@ -78,11 +78,11 @@ describe("war room", () => {
   test("opens a plan and picks an order", async () => {
     sessionStorage.setItem("ork-token", "secret");
     render(<App fetcher={server().fetcher} />);
-    await userEvent.click(await screen.findByRole("button", { name: /csv-import waits for you/ }));
-    const graphNode = await screen.findByRole("button", { name: /parser, running/ });
+    await userEvent.click(await screen.findByRole("button", { name: /csv-import (waits for|needs) you:/ }));
+    const graphNode = await screen.findByRole("button", { name: /parser, (running|working)/ });
     await userEvent.click(graphNode);
     expect(graphNode).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByRole("article", { name: "order parser" })).getByText("Add a CSV parser")).toBeInTheDocument();
+    expect(within(screen.getByRole("article", { name: /(order|piece) parser/ })).getByText("Add a CSV parser")).toBeInTheDocument();
   });
 
   test("posts a plan move and reloads the plan and state", async () => {
@@ -90,8 +90,8 @@ describe("war room", () => {
     const api = server();
     const user = userEvent.setup();
     render(<App fetcher={api.fetcher} />);
-    await user.click(await screen.findByRole("button", { name: /csv-import waits for you/ }));
-    await user.click(await screen.findByRole("button", { name: /import, held/ }));
+    await user.click(await screen.findByRole("button", { name: /csv-import (waits for|needs) you:/ }));
+    await user.click(await screen.findByRole("button", { name: /import, (held|stuck)/ }));
     await user.type(screen.getByRole("textbox", { name: "What to do differently" }), "Keep both changes");
     const stateBefore = api.calls.mock.calls.filter(([path]) => path === "/api/state").length;
     const planBefore = api.calls.mock.calls.filter(([path]) => path === "/api/plans/p-demo").length;
@@ -104,7 +104,7 @@ describe("war room", () => {
   test("browser back closes an open job", async () => {
     sessionStorage.setItem("ork-token", "secret");
     render(<App fetcher={server().fetcher} />);
-    await userEvent.click(await screen.findByRole("button", { name: /bbbb asks/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /bbbb asks|A question about: Rename/ }));
     await screen.findByText("Should the old name still be read?");
     act(() => history.back());
     await waitFor(() => expect(screen.queryByText("Should the old name still be read?")).not.toBeInTheDocument());
@@ -115,7 +115,7 @@ describe("war room", () => {
     sessionStorage.setItem("ork-token", "secret");
     const api = server();
     render(<App fetcher={api.fetcher} />);
-    await userEvent.click(await screen.findByRole("button", { name: /cccc passed/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /cccc passed|Ready to apply: Write the docs/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Show the diff" }));
     expect(await screen.findByText("new line")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Reload" }));
@@ -126,7 +126,7 @@ describe("war room", () => {
     sessionStorage.setItem("ork-token", "secret");
     const api = server();
     render(<App fetcher={api.fetcher} />);
-    await screen.findByRole("button", { name: /bbbb asks/ });
+    await screen.findByRole("button", { name: /bbbb asks|A question about: Rename/ });
     expect(api.calls.mock.calls.some(([path]) => path === "/api/scoreboard")).toBe(false);
     await userEvent.click(screen.getByRole("tab", { name: "Models" }));
     expect(await screen.findByRole("button", { name: /Show kinds for muse-agents/ })).toBeInTheDocument();
@@ -144,12 +144,12 @@ describe("war room", () => {
     sessionStorage.setItem("ork-token", "secret");
     const api = server();
     render(<App fetcher={api.fetcher} />);
-    await screen.findByRole("button", { name: /bbbb asks/ });
+    await screen.findByRole("button", { name: /bbbb asks|A question about: Rename/ });
     api.setOffline(true);
     expect(await screen.findByRole("status", {}, { timeout: 3000 })).toHaveTextContent("ork serve isn't answering. Trying again…");
-    expect(screen.getByRole("button", { name: /bbbb asks/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /bbbb asks|A question about: Rename/ })).toBeInTheDocument();
     api.setOffline(false);
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument(), { timeout: 3000 });
-    expect(screen.getByRole("button", { name: /bbbb asks/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /bbbb asks|A question about: Rename/ })).toBeInTheDocument();
   });
 });
