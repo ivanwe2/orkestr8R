@@ -76,7 +76,7 @@ ork skill install AGENT… [--repo]          install the skill for the agents yo
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
-ork serve [--port N]                       the war room, for people: a web page on this repo's jobs and plans, on this machine
+ork serve [--port N] [--phone]             the war room, for people: a web page on this repo's jobs and plans, on this machine
                                            only (port 6757); it prints the link, with a new key in it at each start
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
@@ -257,8 +257,8 @@ as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a
 
 - It serves the repo you start it in, until Ctrl+C. Jobs and plans don't need it: it can stop and start
   while they run.
-- It listens on 127.0.0.1 only. **From your phone:** `tailscale serve 6757` on this machine, then open the
-  printed link with the address Tailscale gives you in place of `http://127.0.0.1:6757`.
+- It listens on 127.0.0.1 only. **From your phone:** run `ork serve --phone`, run the `tailscale serve`
+  command it names, and scan the code it prints. It needs Tailscale on both, with MagicDNS on.
 - **The link is a key**: whoever has it can put a job's work on your branch. It's new at every start, so
   an old link says so and shows nothing. The page keeps it for its tab only and takes it out of the
   address bar.

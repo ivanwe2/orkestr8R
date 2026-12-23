@@ -6,5 +6,6 @@
 //! - [`api`]: the routes: the views, and your moves, which are the commands' own functions.
 
 pub mod api;
+pub mod phone;
 pub mod server;
 pub mod view;

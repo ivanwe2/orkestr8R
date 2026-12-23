@@ -10,7 +10,8 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 
 - [x] T01 `ork serve` and the page, as one plan of ork's · explain
 - [x] T02 The web checks in CI (Ivan's: `.github/workflows/`)
-- [ ] T03 README, the guide's section, a screenshot
+- [x] T03 README, the guide's section, a screenshot
+- [x] T05 `ork serve --phone`: the phone's link as a code to scan
 - [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
 
 ## What it is
@@ -63,7 +64,9 @@ route, 400 for a body that doesn't fit, 409 when the command itself refused (its
 The page can put code on your branch, so:
 
 - **It listens on 127.0.0.1 only**, port 6757 or `--port N`. There's no option for another address. The
-  phone comes in through Tailscale (`tailscale serve 6757`), at home or away.
+  phone comes in through Tailscale (`tailscale serve 6757`), at home or away. `ork serve --phone` asks
+  Tailscale for this machine's name and prints that link as a QR code (nobody types a key of 64
+  characters on a phone). It doesn't run `tailscale serve` for you: that changes the machine's Tailscale.
 - **A token**, 32 random bytes from the operating system, new at each start, in the link it prints. Every
   `/api` route wants it in `Authorization: Bearer`, and compares it in constant time. The check is a
   layer of the API's own router, so no way of writing a path goes around it.

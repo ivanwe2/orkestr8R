@@ -68,11 +68,12 @@ impl Server {
 
     /// `http://127.0.0.1:PORT/#token=TOKEN`: the token after `#` never leaves the browser.
     pub fn link(&self) -> String {
-        format!(
-            "http://127.0.0.1:{}/#token={}",
-            self.addr.port(),
-            self.token
-        )
+        self.link_at(&format!("http://127.0.0.1:{}", self.addr.port()))
+    }
+
+    /// The link with `address` in place of `http://127.0.0.1:PORT`: for the phone.
+    pub fn link_at(&self, address: &str) -> String {
+        format!("{address}/#token={}", self.token)
     }
 
     /// Serves until `cancel` is cancelled.
