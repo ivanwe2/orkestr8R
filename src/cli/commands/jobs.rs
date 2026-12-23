@@ -544,7 +544,7 @@ async fn apply_one(ctx: &CliContext, args: ApplyArgs, job: &str) -> anyhow::Resu
     }
 
     // Landed: the worktree and the branch have done their job. The job's files stay, for the logs.
-    landed(&git, &root, &store, &state).await?;
+    landed(&git, &root, &store, &state, &*ctx.events).await?;
 
     match mode {
         "patch" => ctx.say(&format!(
@@ -733,21 +733,31 @@ async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<Comman
         Ok(())
     } else {
         land_queue(
-            &git, &root, &store, &args, &queue, &start, &branch, &states, &merged,
+            &git,
+            &root,
+            &store,
+            &args,
+            &queue,
+            &start,
+            &branch,
+            &states,
+            &merged,
+            &*ctx.events,
         )
         .await
     };
     drop(finish);
     crate::worktree::unlink(&worktree, &links);
-    let closed = queue.close().await;
-    let deleted = git.branch_delete(&root, &branch, true).await;
+    // What landed stays landed, whatever can't be tidied up.
+    if let Err(err) = queue.close().await {
+        crate::worktree::left(&worktree, &err, &*ctx.events);
+    }
+    crate::worktree::delete_branch_or_warn(&git, &root, &branch, &*ctx.events).await;
     let _ = std::fs::remove_dir_all(&sandbox_dir);
     if let Some(err) = failed {
         return Err(err.context("nothing landed; the jobs are as they were"));
     }
     landing?;
-    closed?;
-    deleted?;
 
     let all = stopped.is_none();
     let not_tried: Vec<String> = ids
@@ -784,6 +794,7 @@ async fn land_queue(
     branch: &str,
     states: &[JobState],
     merged: &[usize],
+    events: &dyn EventSink,
 ) -> anyhow::Result<()> {
     let changed = git.changed_paths(root, start, &queue.tip().await?).await?;
     let dirty = git.dirty_paths(root).await?;
@@ -802,22 +813,28 @@ async fn land_queue(
     let message = format!("ork apply: {}", ids.join(", "));
     git.merge(root, branch, args.squash, &message).await?;
     for i in merged {
-        landed(git, root, store, &states[*i]).await?;
+        landed(git, root, store, &states[*i], events).await?;
     }
     Ok(())
 }
 
 /// A job that landed: its worktree and branch go, its status is `applied`; its files stay, for the
 /// logs.
-async fn landed(git: &Git, root: &Path, store: &JobStore, state: &JobState) -> anyhow::Result<()> {
+async fn landed(
+    git: &Git,
+    root: &Path,
+    store: &JobStore,
+    state: &JobState,
+    events: &dyn EventSink,
+) -> anyhow::Result<()> {
     let worktree = store.worktree_path(&state.id);
     if worktree.exists() {
         // Its links first: removing the worktree must not walk into what they point to.
         let links = crate::worktree::load(&store.paths(&state.id).links);
         let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
-        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
+        crate::worktree::remove_or_warn(git, root, &worktree, &links, cache, events).await;
     }
-    git.branch_delete(root, &state.branch, true).await?;
+    crate::worktree::delete_branch_or_warn(git, root, &state.branch, events).await;
     store.set_status(&state.id, JobStatus::Applied, None)?;
     Ok(())
 }
@@ -925,7 +942,7 @@ pub(crate) async fn discard_one(
         // Its links first: removing the worktree must not walk into what they point to.
         let links = crate::worktree::load(&store.paths(&state.id).links);
         let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
-        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
+        crate::worktree::remove_or_warn(git, root, &worktree, &links, cache, &*ctx.events).await;
     }
     // Gone already is fine: discard is idempotent.
     let _ = git.branch_delete(root, &state.branch, true).await;

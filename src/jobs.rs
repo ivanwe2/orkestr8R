@@ -395,6 +395,19 @@ impl JobStore {
         Ok((current, climbed))
     }
 
+    /// The job `id` was started as: the first rung of its escalation ladder (`id` itself when it
+    /// isn't a rung of one).
+    pub fn first_rung(&self, id: &str) -> anyhow::Result<String> {
+        let mut current = id.to_string();
+        for _ in 0..100 {
+            match self.load_raw(&current)?.escalated_from {
+                Some(from) => current = from,
+                None => break,
+            }
+        }
+        Ok(current)
+    }
+
     /// `id` and every job it climbed through, first to last: each rung of its escalation ladder. Empty
     /// when there's no such job, or `id` isn't a job's id at all (it becomes part of a path).
     pub fn ladder(&self, id: &str) -> Vec<String> {

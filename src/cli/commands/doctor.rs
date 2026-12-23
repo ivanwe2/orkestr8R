@@ -68,7 +68,18 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
     let loaded = load_config(ctx);
     let usable = check_config(&loaded, &mut checks);
     if let Some(parallel) = args.parallel {
-        return probe_parallel(ctx, usable, &args.role, parallel).await;
+        let Some(config) = usable else {
+            let why: Vec<&str> = checks.iter().map(|check| check.detail.as_str()).collect();
+            return Ok(CommandResult::error(format!(
+                "fix the config first: {}",
+                why.join("; ")
+            )));
+        };
+        // A level can take minutes on a slow server. Dropping the probe drops its requests.
+        return tokio::select! {
+            () = ctx.cancel.cancelled() => Ok(CommandResult::error("cancelled")),
+            result = probe_parallel(ctx, config, &args.role, parallel) => result,
+        };
     }
     checks.push(check_git(ctx).await);
 
@@ -324,13 +335,10 @@ fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
 /// ~4,000-token prompt and one `probe` tool to call.
 async fn probe_parallel(
     ctx: &CliContext,
-    usable: Option<&config::OrkConfig>,
+    config: &config::OrkConfig,
     role_name: &str,
     parallel: u32,
 ) -> anyhow::Result<CommandResult> {
-    let Some(config) = usable else {
-        return Ok(CommandResult::error("fix the config first"));
-    };
     let (mut client, role) = match ModelClient::for_role(config, role_name, &ctx.env) {
         Ok(pair) => pair,
         Err(err) => return Ok(CommandResult::error(format!("{err:#}"))),

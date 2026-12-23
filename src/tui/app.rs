@@ -407,6 +407,19 @@ impl App {
         None
     }
 
+    /// The job that `first` climbed to in the end (itself when it never did).
+    fn last_rung(&self, first: &str) -> Option<&JobView> {
+        let find = |id: &str| self.jobs.iter().find(|j| j.state.id == id);
+        let mut last = find(first)?;
+        for _ in 0..16 {
+            match last.state.escalated_to.as_deref().and_then(find) {
+                Some(next) => last = next,
+                None => break,
+            }
+        }
+        Some(last)
+    }
+
     /// The order a plan's job runs, and how it stands.
     pub fn in_plan(&self, job: &JobView) -> Option<InPlan> {
         let plan = self
@@ -453,13 +466,12 @@ impl App {
             OrderStatus::Merged => Some("merged".into()),
             _ => None,
         };
-        // A held order whose current job tried files outside its scope: name the first one.
+        // A held order whose current job tried files outside its scope: name the first one. When
+        // the job climbed, its last rung says what's missing.
         if current
             && o.status == OrderStatus::Held
             && let Some(refused) = self
-                .jobs
-                .iter()
-                .find(|j| j.state.id == first)
+                .last_rung(first)
                 .and_then(|j| j.report.as_ref())
                 .map(|r| &r.refused_writes)
                 .filter(|w| !w.is_empty())

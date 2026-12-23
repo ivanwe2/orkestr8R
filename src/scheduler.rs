@@ -695,10 +695,7 @@ pub async fn run(
     if state.status == PlanStatus::Done {
         crate::worktree::unlink(&paths.merge, &links);
         if let Err(err) = queue.close().await {
-            events.emit(&OrkEvent::Warning {
-                code: "worktree_left".into(),
-                message: format!("the plan's merge worktree couldn't be removed: {err:#}"),
-            });
+            crate::worktree::left(&paths.merge, &err, events);
         }
     }
     Ok(state)

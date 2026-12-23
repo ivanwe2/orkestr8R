@@ -190,6 +190,10 @@ pub async fn climb(
         return Err(err);
     }
     store.link_escalation(&job.id, &new.id)?;
+    // A plan's order stays the plan's: it speaks for its jobs, and its rungs land with it.
+    if let (Some(plan), Some(order)) = (&job.plan, &job.plan_order) {
+        store.set_plan(&new.id, plan, order)?;
+    }
 
     let new_events = FileSink::new(store.paths(&new.id).events);
     new_events.emit(&OrkEvent::Start {

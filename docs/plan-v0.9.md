@@ -73,7 +73,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 
 ## Progress
 
-- [ ] T01 The bugs the trial reviews found (#222), and Apply on Windows (#216)
+- [x] T01 The bugs the trial reviews found (#222), and Apply on Windows (#216)
 - [ ] T02 A first look at another project
 - [ ] T03 A plan that's quick to write, and to read
 - [ ] T04 `ork ask` finds the code by itself · explain
@@ -139,11 +139,11 @@ flowchart LR
 **Branch** `fix/trial-reviews` · **Depends on** nothing · **Who** any, the escalation one frontier
 
 - #222 lists five, each with its place. A test for each that can have one.
-- An empty reply (no text, no call) goes into the conversation with a few words in place of nothing ("(cut off
-  while thinking)"): no server gets an empty message, and the roles still alternate, which some chat templates
+- An empty reply (no text, no call) goes into the conversation with a few words in place of nothing ("(empty
+  reply)"): no server gets an empty message, and the roles still alternate, which some chat templates
   insist on. Tested on the fake server, and once against Mistral.
 - An escalated job: the new rung carries the plan's id, and the message goes out once, from the last rung,
-  under the id the job was started as.
+  under the id the job was started as. None when you're watching, as for any job in the foreground.
 - **#216:** once the work has landed, a folder that can't be removed is a `worktree_left` warning that names
   it, in `ork plan apply` and `ork apply`, and the plan or job is `applied`.
 

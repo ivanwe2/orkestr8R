@@ -14,12 +14,22 @@ pub struct CliOutput {
 
 /// `ork ARGS…` in `cwd` with `env`.
 pub async fn run_cli(args: &[&str], cwd: &Path, env: Env) -> CliOutput {
+    run_cli_until(args, cwd, env, CancellationToken::new()).await
+}
+
+/// The same, until `cancel` (what Ctrl+C does).
+pub async fn run_cli_until(
+    args: &[&str],
+    cwd: &Path,
+    env: Env,
+    cancel: CancellationToken,
+) -> CliOutput {
     let (io, stdout, stderr) = CliIo::capture();
     let argv = std::iter::once("ork")
         .chain(args.iter().copied())
         .map(String::from)
         .collect();
-    let code = cli::run(argv, io, cwd.to_path_buf(), env, CancellationToken::new()).await;
+    let code = cli::run(argv, io, cwd.to_path_buf(), env, cancel).await;
     CliOutput {
         code,
         stdout: stdout.text(),

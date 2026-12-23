@@ -1510,6 +1510,46 @@ async fn a_done_plan_applies_like_a_job() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_plan_that_landed_is_applied_when_a_folder_cant_go() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let (code, events, _) = run_plan(
+        &ws,
+        json!({ "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ]}),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0);
+    let state = events.last().unwrap()["data"]["plan"].clone();
+    let id = state["id"].as_str().unwrap();
+    let job = |n: usize| state["orders"][n]["job"].as_str().unwrap();
+    // Git won't remove a locked worktree, as Windows won't remove a folder a program is in (#216).
+    let held = ws.repo.join(format!(".ork/worktrees/{}", job(0)));
+    git(&ws.repo, &["worktree", "lock", held.to_str().unwrap()]);
+
+    let out = run_cli(&["plan", "apply", id, "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    let warning = json_lines(&out.stdout)
+        .into_iter()
+        .find(|e| e["code"] == "worktree_left")
+        .unwrap_or_else(|| panic!("no warning:\n{}", out.stdout));
+    assert!(warning["message"].as_str().unwrap().contains(job(0)));
+    let (_, listed, _) = ork(&ws, &["plan", "list"]).await;
+    assert_eq!(listed["data"]["plans"][0]["status"], "applied");
+    // The rest is tidied up all the same.
+    assert!(!ws.repo.join(format!(".ork/worktrees/{}", job(1))).exists());
+    let branches = git(&ws.repo, &["branch", "--list", &format!("ork/{id}")]);
+    assert_eq!(branches.trim(), "", "{branches}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_plan_that_conflicts_with_your_branch_says_how_to_land_it() {
     let (ws, _servers) = plan_workspace(vec![rewrites_base("plan")]).await;
     let (code, events, _) = run_plan(

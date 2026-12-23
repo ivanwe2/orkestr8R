@@ -118,6 +118,10 @@ pub struct ModelReply {
 impl ModelReply {
     /// The assistant message to append to the history: the cleaned text plus the tool calls as
     /// received (fallback calls with their generated ids), unless one isn't JSON ([`sendable`]).
+    ///
+    /// A reply with neither (cut off while the model was still thinking, say) says so in words:
+    /// some servers refuse an empty assistant message, and with it every request after (#222).
+    /// Leaving it out would put two user messages in a row, which some chat templates refuse.
     pub fn to_message(&self) -> WireMessage {
         let tool_calls = (!self.tool_calls.is_empty()).then(|| {
             self.tool_calls
@@ -132,14 +136,21 @@ impl ModelReply {
                 })
                 .collect()
         });
+        let mut content = self.content.clone();
+        if tool_calls.is_none() && content.as_deref().is_none_or(|text| text.trim().is_empty()) {
+            content = Some(EMPTY_REPLY.into());
+        }
         WireMessage {
             role: "assistant".into(),
-            content: self.content.clone(),
+            content,
             tool_calls,
             tool_call_id: None,
         }
     }
 }
+
+/// What stands in the history for a reply that had no text and no call.
+const EMPTY_REPLY: &str = "(empty reply)";
 
 /// A call's arguments as they go back to the server: always JSON. A reply that hits its token limit
 /// inside a call leaves half a JSON text, and llama-server reads the calls in the history as JSON:
