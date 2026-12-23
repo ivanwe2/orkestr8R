@@ -15,6 +15,7 @@ function order(id: string, needs: string[] = [], status: OrderStatus = "pending"
     reason: null,
     detail: null,
     recovered: 0,
+    refused_writes: [],
   };
 }
 
@@ -123,18 +124,20 @@ describe("layout", () => {
 describe("PlanGraph", () => {
   test("buttons are named by id, status and needs", () => {
     render(<PlanGraph orders={planDetail.orders} selected={null} onSelect={() => {}} />);
-    expect(screen.getByRole("button", { name: "types, merged" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "parser, running, needs types" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "types, done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "parser, working, needs types" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "import, held, needs types, parser" }),
+      screen.getByRole("button", { name: "import, stuck, needs types, parser" }),
     ).toBeInTheDocument();
   });
 
-  test("shows the job and recovered count when it has them", () => {
+  test("shows tried again when it has been recovered, and no job ids", () => {
     render(<PlanGraph orders={planDetail.orders} selected={null} onSelect={() => {}} />);
-    expect(screen.getByText("job aaaa")).toBeInTheDocument();
-    expect(screen.getByText("recovered 1x")).toBeInTheDocument();
-    expect(screen.queryByText("job null")).not.toBeInTheDocument();
+    expect(screen.getByText("tried again")).toBeInTheDocument();
+    expect(screen.queryByText("recovered 1x")).not.toBeInTheDocument();
+    expect(screen.queryByText("job aaaa")).not.toBeInTheDocument();
+    expect(screen.queryByText("job dddd")).not.toBeInTheDocument();
+    expect(screen.queryByText("job eeee")).not.toBeInTheDocument();
   });
 
   test("aria-pressed follows selected and a click reports the id", async () => {
@@ -143,18 +146,18 @@ describe("PlanGraph", () => {
     const { rerender } = render(
       <PlanGraph orders={planDetail.orders} selected={null} onSelect={onSelect} />,
     );
-    const parser = screen.getByRole("button", { name: "parser, running, needs types" });
+    const parser = screen.getByRole("button", { name: "parser, working, needs types" });
     expect(parser).toHaveAttribute("aria-pressed", "false");
     await user.click(parser);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("parser");
 
     rerender(<PlanGraph orders={planDetail.orders} selected="parser" onSelect={onSelect} />);
-    expect(screen.getByRole("button", { name: "parser, running, needs types" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "parser, working, needs types" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.getByRole("button", { name: "types, merged" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "types, done" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
@@ -165,15 +168,19 @@ describe("PlanGraph", () => {
       order("m", [], "merged"),
       order("r", [], "running"),
       order("h", [], "held"),
+      order("w", [], "waiting"),
       order("d", [], "dropped"),
       order("p", [], "pending"),
     ];
     render(<PlanGraph orders={orders} selected={null} onSelect={() => {}} />);
-    expect(screen.getByRole("button", { name: "m, merged" })).toHaveClass("plan-graph-node--merged");
-    expect(screen.getByRole("button", { name: "r, running" })).toHaveClass("plan-graph-node--active");
-    expect(screen.getByRole("button", { name: "h, held" })).toHaveClass("plan-graph-node--accent");
+    expect(screen.getByRole("button", { name: "m, done" })).toHaveClass("plan-graph-node--merged");
+    expect(screen.getByRole("button", { name: "r, working" })).toHaveClass("plan-graph-node--active");
+    expect(screen.getByRole("button", { name: "h, stuck" })).toHaveClass("plan-graph-node--bad");
+    expect(screen.getByRole("button", { name: "w, needs you" })).toHaveClass(
+      "plan-graph-node--accent",
+    );
     expect(screen.getByRole("button", { name: "d, dropped" })).toHaveClass("plan-graph-node--dropped");
-    expect(screen.getByRole("button", { name: "p, pending" })).toHaveClass("plan-graph-node--default");
+    expect(screen.getByRole("button", { name: "p, waiting" })).toHaveClass("plan-graph-node--default");
   });
 
   test("the arrows are one hidden SVG behind the buttons", () => {

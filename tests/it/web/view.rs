@@ -112,6 +112,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 6000,
             output: 200,
@@ -370,6 +371,9 @@ fn a_plan_detail_shows_a_held_order_and_needs() {
     store
         .set_status(&held_last, JobStatus::Passed, None)
         .unwrap();
+    let mut held_report = report(&held_last, JobStatus::Passed, "Done", &[]);
+    held_report.refused_writes = vec!["src/stats.rs".into()];
+    store.write_report(&held_last, &held_report).unwrap();
 
     let plans = PlanStore::new(&repo.path);
     let plan = Plan {
@@ -418,6 +422,7 @@ fn a_plan_detail_shows_a_held_order_and_needs() {
     assert_eq!(held.reason.as_deref(), Some("conflict"));
     assert_eq!(held.detail.as_deref(), Some("src/import.rs conflicts"));
     assert_eq!(held.recovered, 1);
+    assert_eq!(held.refused_writes, vec!["src/stats.rs".to_string()]);
 
     let pending = &detail.orders[2];
     assert_eq!(
@@ -596,9 +601,11 @@ fn the_json_keys_match_types_ts() {
             "reason",
             "detail",
             "recovered",
+            "refused_writes",
         ])
     );
     assert!(plan_json["orders"][0]["job"].is_null());
+    assert_eq!(plan_json["orders"][0]["refused_writes"], json!([]));
 
     let model_json = serde_json::to_value(&state.models[0]).unwrap();
     assert_eq!(

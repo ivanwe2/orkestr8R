@@ -1,5 +1,6 @@
 import "./PlanGraph.css";
 import { Pill } from "./kit";
+import { word } from "./words";
 import type { OrderNode, OrderStatus } from "./types";
 
 export const NODE_W = 168;
@@ -146,6 +147,7 @@ function nodeClass(status: OrderStatus): string {
     case "verifying":
       return "plan-graph-node--active";
     case "held":
+      return "plan-graph-node--bad";
     case "waiting":
       return "plan-graph-node--accent";
     case "dropped":
@@ -156,7 +158,7 @@ function nodeClass(status: OrderStatus): string {
 }
 
 function accessibleName(order: OrderNode): string {
-  const parts = [order.id, order.status];
+  const parts = [order.id, word(order.status)];
   if (order.needs.length > 0) parts.push(`needs ${order.needs.join(", ")}`);
   return parts.join(", ");
 }
@@ -217,12 +219,11 @@ export function PlanGraph({
               <span className="plan-graph-node-top">
                 <span className="plan-graph-node-id">{order.id}</span>
                 {order.recovered > 0 && (
-                  <span className="plan-graph-node-recovered">recovered {order.recovered}x</span>
+                  <span className="plan-graph-node-recovered">tried again</span>
                 )}
               </span>
               <span className="plan-graph-node-meta">
                 <Pill status={order.status} />
-                {order.job !== null && <span className="plan-graph-node-job">job {order.job}</span>}
               </span>
             </button>
           );

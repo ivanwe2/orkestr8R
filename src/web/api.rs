@@ -359,6 +359,10 @@ struct RetryBody {
     role: Option<String>,
     #[serde(default)]
     same_job: bool,
+    #[serde(default)]
+    scope: Vec<String>,
+    #[serde(default)]
+    keep: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -436,6 +440,10 @@ async fn plan_retry(
         context: body.context,
         needs: Vec::new(),
         same_job: body.same_job,
+        // A scope only widens what files a job may change: it's no command, so the page may bring
+        // one. The command checks it.
+        scope: body.scope,
+        keep: body.keep,
         // A check is a command: the page can't bring one.
         plan_checks: Vec::new(),
     };

@@ -868,6 +868,18 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
                 Span::styled(crate::text::clean(question), t.fg(t.amber)),
             ]));
         }
+        if !report.refused_writes.is_empty() {
+            head.push(Line::from(vec![
+                Span::styled("WANTED   ", t.kicker()),
+                Span::styled(
+                    format!(
+                        "wanted to change, outside its scope: {}",
+                        crate::text::clean(&report.refused_writes.join(", "))
+                    ),
+                    t.fg(t.amber),
+                ),
+            ]));
+        }
     }
 
     let head_height = (head.len() as u16).min(inner.height);

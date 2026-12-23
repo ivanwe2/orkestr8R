@@ -1,32 +1,34 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ActButton, Meter, Pill } from "./kit";
+import { ActButton, Meter, Pill, Progress } from "./kit";
 
 describe("Pill", () => {
-  test("shows the status, with the two long ones spelled out", () => {
+  test("says a state in the page's words", () => {
     const { rerender } = render(<Pill status="failed_checks" />);
-    expect(screen.getByText("checks failed")).toBeInTheDocument();
-    rerender(<Pill status="gave_up" />);
-    expect(screen.getByText("gave up")).toBeInTheDocument();
+    expect(screen.getByText("stuck")).toBeInTheDocument();
     rerender(<Pill status="running" />);
-    expect(screen.getByText("running")).toBeInTheDocument();
+    expect(screen.getByText("working")).toBeInTheDocument();
+    rerender(<Pill status="merged" />);
+    expect(screen.getByText("done")).toBeInTheDocument();
   });
 
-  test("tones: green, accent, bad, muted", () => {
-    const { rerender } = render(<Pill status="passed" />);
-    expect(screen.getByText("passed")).toHaveClass("pill-green");
-    rerender(<Pill status="merged" />);
-    expect(screen.getByText("merged")).toHaveClass("pill-green");
+  test("one look per word: stuck is red, needs you is amber, done is quiet", () => {
+    const { rerender } = render(<Pill status="held" />);
+    for (const status of ["held", "failed_checks", "gave_up", "error"] as const) {
+      rerender(<Pill status={status} />);
+      expect(screen.getByText("stuck")).toHaveClass("pill-bad");
+    }
+    for (const status of ["passed", "merged"] as const) {
+      rerender(<Pill status={status} />);
+      expect(screen.getByText("done")).toHaveClass("pill-green", "pill-quiet");
+    }
     rerender(<Pill status="waiting" />);
-    expect(screen.getByText("waiting")).toHaveClass("pill-accent");
-    rerender(<Pill status="held" />);
-    expect(screen.getByText("held")).toHaveClass("pill-accent");
-    rerender(<Pill status="error" />);
-    expect(screen.getByText("error")).toHaveClass("pill-bad");
-    rerender(<Pill status="stopped" />);
-    expect(screen.getByText("stopped")).toHaveClass("pill-bad");
+    expect(screen.getByText("needs you")).toHaveClass("pill-accent");
+    rerender(<Pill status="done" />);
+    expect(screen.getByText("ready")).toHaveClass("pill-green");
+    expect(screen.getByText("ready")).not.toHaveClass("pill-quiet");
     rerender(<Pill status="queued" />);
-    expect(screen.getByText("queued")).toHaveClass("pill-muted");
+    expect(screen.getByText("waiting")).toHaveClass("pill-muted");
   });
 
   test("a running status has a pulsing dot", () => {
@@ -34,6 +36,19 @@ describe("Pill", () => {
     expect(container.querySelector(".pill-dot")).not.toBeNull();
     rerender(<Pill status="passed" />);
     expect(container.querySelector(".pill-dot")).toBeNull();
+  });
+});
+
+describe("Progress", () => {
+  test("a sentence, and a bar that's as full as the work is", () => {
+    const { container, rerender } = render(<Progress done={3} total={4} text="3 of 4 pieces done." />);
+    expect(screen.getByText("3 of 4 pieces done.")).toBeInTheDocument();
+    const bar = screen.getByRole("progressbar", { name: "Pieces done" });
+    expect(bar).toHaveAttribute("aria-valuenow", "3");
+    expect(bar).toHaveAttribute("aria-valuemax", "4");
+    expect(container.querySelector(".progress-fill")).toHaveStyle({ width: "75%" });
+    rerender(<Progress done={0} total={0} text="Nothing." />);
+    expect(container.querySelector(".progress-fill")).toHaveStyle({ width: "0%" });
   });
 });
 

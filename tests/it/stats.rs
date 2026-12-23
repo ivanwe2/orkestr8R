@@ -296,6 +296,7 @@ pub(crate) fn job(
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 100,
             output: 50,

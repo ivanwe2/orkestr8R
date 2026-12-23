@@ -31,6 +31,14 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-23
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **The war room is "a bit confusing", "not too user friendly"** (after his first look on the phone) | One sentence on what's going on, plain words, finished work folded, details last. | v0.8 T06, #215 |
+| **Hand back a fix**: finish a stuck order's work yourself and let the plan take it (the scope plan: a two-minute fix went back as 500 pasted lines) | Two steps do it today, by the code: commit in the job's worktree and `ork recheck JOB`, then `ork plan retry … --same-job`. Make it one step that `ork plan status` and the guide offer, and that can't lose uncommitted work. | #218 |
+| **Announce v1.0** | Open: what v1.0 has to have, where to announce it and to whom. | with v1.0; not filed |
+
 ### 2026-12-21
 
 | Idea | Assessment | Where |
@@ -110,7 +118,8 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 |---|---|---|
 | **More for the war room** (2026-12-23) | Start work from the page (a goal, a draft): it would let whoever has the link run programs, so it needs more than a link. Several repos on one page. The full transcript. A light theme. | after v0.8 |
 | **A picture as a check** (2026-12-23) | The page's 191 tests passed while its header was unreadable on a phone: jsdom has no layout. A headless browser in the sandbox, and a model that can see, could catch it. | open |
-| **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Let the job name the file, and let `ork plan retry` widen the scope and start from the last job's commit. | #203 |
+| **Apply lands the work, then fails on Windows** when a program sits in a job's folder (2026-12-23, found reading the code) | A `worktree_left` warning instead of an error, once the work has landed. | #216 |
+| **A held order whose scope was too small** (the v0.7 dogfood): it can't say which file it needs, and a retry starts from nothing | Built, as one plan landed from the phone: the report's `refused_writes`, and `ork plan retry --scope --keep`. Left: a draft that names every file matching on an enum it adds to. | #203 |
 | **`ork ask` isn't routed**: with the box off it fails, and it's the tool the rules point agents to (the v0.4 dogfood) | Route it like an order of kind `investigate`, without a claim. | v0.5 T06 |
 | **Updating ork on Windows**: the installed `ork.exe` is locked while an agent's `ork mcp` runs (the v0.4 release) | `ork update`: download the release, rename the running file aside, move the new one in. | v0.5 T07 |
 | **A job's worktree `.git` file could redirect ork's own git calls** (found planning the sandbox) | Without a sandbox it's no escalation (the model's commands already run as you); with one, it's the way out. Take the paths from the job, run no hooks. | v0.5 T01 |

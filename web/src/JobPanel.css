@@ -64,10 +64,13 @@
   overflow-wrap: anywhere;
 }
 
-.job-panel-reason {
-  margin-top: 10px;
-  color: var(--accent);
+.job-panel-sentence {
+  margin-bottom: 10px;
   overflow-wrap: anywhere;
+}
+
+.job-panel-numbers .job-panel-meta {
+  margin-top: 10px;
 }
 
 .job-panel-plan {
@@ -143,7 +146,9 @@
 }
 
 .job-panel-lands {
+  margin-top: 8px;
   color: var(--muted);
+  font-size: 13px;
 }
 
 .job-panel-track,
@@ -219,14 +224,6 @@
   flex-basis: 100%;
 }
 
-.job-panel-check-output summary {
-  cursor: pointer;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  color: var(--muted);
-}
-
 .job-panel-file {
   display: flex;
   flex-wrap: wrap;
@@ -249,14 +246,6 @@
 
 .job-panel-file-removed {
   color: var(--bad);
-}
-
-.job-panel-goal summary {
-  cursor: pointer;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  color: var(--muted);
 }
 
 .job-panel-lines {

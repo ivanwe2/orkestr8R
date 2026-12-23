@@ -150,6 +150,8 @@ export interface OrderNode {
   /** Why it's held, or what it asks. */
   detail: string | null;
   recovered: number;
+  /** Files its latest job tried to change outside its scope: what the order may have needed. */
+  refused_writes: string[];
 }
 
 export interface PlanWidth {
@@ -210,7 +212,17 @@ export type JobAction =
 /** POST /api/plans/{id}/{do}, with the other fields as the body. */
 export type PlanAction =
   /** Without an order: the plan itself, when it waits because its own checks fail. */
-  | { do: "retry"; order?: string; context?: string; role?: string; same_job?: boolean }
+  | {
+      do: "retry";
+      order?: string;
+      context?: string;
+      role?: string;
+      same_job?: boolean;
+      /** More files (globs) its next job may change. */
+      scope?: string[];
+      /** Start from the last job's work instead of the plan's branch. */
+      keep?: boolean;
+    }
   | { do: "drop"; order: string }
   | { do: "apply"; mode: ApplyMode; force: boolean }
   | { do: "discard" }

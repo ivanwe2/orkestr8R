@@ -11,28 +11,30 @@ export function itemsFor(jobs: JobRow[], plans: PlanRow[]): Item[] {
 
   for (const job of jobs) {
     if (job.status === "waiting") {
-      items.push({ kind: "job", id: job.id, label: `${job.id} asks: ${job.goal}` });
+      items.push({ kind: "job", id: job.id, label: `A question about: ${job.goal}` });
     }
   }
 
   for (const plan of plans) {
     const name = plan.name ?? plan.id;
     if (plan.status === "waiting") {
-      items.push({
-        kind: "plan",
-        id: plan.id,
-        label: `${name} waits for you: ${plan.merged} of ${plan.total} merged`,
-      });
+      const its = jobs.filter((job) => job.plan === plan.id);
+      const stuck = its.filter((job) => job.note?.startsWith("held")).map((job) => job.order ?? job.id);
+      if (stuck.length > 0) {
+        items.push({ kind: "plan", id: plan.id, label: `Stuck in ${name}: ${stuck.join(", ")}` });
+      } else if (!its.some((job) => job.status === "waiting")) {
+        items.push({ kind: "plan", id: plan.id, label: `${name} needs you: open it to see why` });
+      } // else: only a question holds it up, and that's in the list already
     } else if (plan.status === "stopped") {
-      items.push({ kind: "plan", id: plan.id, label: `${name} stopped` });
+      items.push({ kind: "plan", id: plan.id, label: `${name} stopped: open it to see why` });
     } else if (plan.status === "done") {
-      items.push({ kind: "plan", id: plan.id, label: `${name} is done: ready to apply` });
+      items.push({ kind: "plan", id: plan.id, label: `${name} is ready to apply` });
     }
   }
 
   for (const job of jobs) {
     if (job.status === "passed" && !job.readonly && job.plan === null) {
-      items.push({ kind: "job", id: job.id, label: `${job.id} passed: ${job.goal}` });
+      items.push({ kind: "job", id: job.id, label: `Ready to apply: ${job.goal}` });
     }
   }
 

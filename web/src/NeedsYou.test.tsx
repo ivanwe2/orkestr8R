@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { NeedsYou } from "./NeedsYou";
+import { itemsFor, NeedsYou } from "./NeedsYou";
 import { asking, held, running, state } from "./sample";
 import type { JobRow, PlanRow } from "./types";
 
@@ -71,20 +71,35 @@ describe("NeedsYou", () => {
     expect(screen.getByRole("heading", { name: "Needs you" })).toBeInTheDocument();
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(3);
-    expect(buttons[0]).toHaveTextContent("bbbb asks: Rename the settings file");
-    expect(buttons[1]).toHaveTextContent("csv-import waits for you: 1 of 3 merged");
-    expect(buttons[2]).toHaveTextContent("cccc passed: Write the docs for ork serve");
+    expect(buttons[0]).toHaveTextContent("A question about: Rename the settings file");
+    expect(buttons[1]).toHaveTextContent("Stuck in csv-import: import");
+    expect(buttons[2]).toHaveTextContent("Ready to apply: Write the docs for ork serve");
   });
 
   test("clicking opens the right job or plan", async () => {
     const user = userEvent.setup();
     const { onOpenJob, onOpenPlan } = renderNeeds();
-    await user.click(screen.getByRole("button", { name: "bbbb asks: Rename the settings file" }));
+    await user.click(screen.getByRole("button", { name: "A question about: Rename the settings file" }));
     expect(onOpenJob).toHaveBeenCalledWith("bbbb");
-    await user.click(screen.getByRole("button", { name: "csv-import waits for you: 1 of 3 merged" }));
+    await user.click(screen.getByRole("button", { name: "Stuck in csv-import: import" }));
     expect(onOpenPlan).toHaveBeenCalledWith("p-demo");
-    await user.click(screen.getByRole("button", { name: "cccc passed: Write the docs for ork serve" }));
+    await user.click(screen.getByRole("button", { name: "Ready to apply: Write the docs for ork serve" }));
     expect(onOpenJob).toHaveBeenCalledWith("cccc");
+  });
+
+  test("a plan that only a question holds up isn't listed a second time", () => {
+    const waiting = makePlan("p-ask", { status: "waiting" });
+    const asks = makeJob("j1", { status: "waiting", plan: "p-ask", order: "docs", note: "asks" });
+    expect(itemsFor([asks], [waiting])).toEqual([
+      { kind: "job", id: "j1", label: "A question about: Goal j1" },
+    ]);
+  });
+
+  test("a plan that waits as a whole says to open it", () => {
+    const waiting = makePlan("p-env", { status: "waiting", name: "csv-import" });
+    expect(itemsFor([], [waiting])).toEqual([
+      { kind: "plan", id: "p-env", label: "csv-import needs you: open it to see why" },
+    ]);
   });
 
   test("stopped and done plans are shown, running plans are not", () => {
@@ -96,14 +111,14 @@ describe("NeedsYou", () => {
         makePlan("p-run", { status: "running", name: "running-plan" }),
       ],
     });
-    expect(screen.getByRole("button", { name: "stopped-plan stopped" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "done-plan is done: ready to apply" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "stopped-plan stopped: open it to see why" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "done-plan is ready to apply" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /running-plan/ })).not.toBeInTheDocument();
   });
 
   test("plan without a name falls back to its id", () => {
     renderNeeds({ jobs: [], plans: [makePlan("p-noname", { name: null, status: "done" })] });
-    expect(screen.getByRole("button", { name: "p-noname is done: ready to apply" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "p-noname is ready to apply" })).toBeInTheDocument();
   });
 
   test("passed jobs with a plan or readonly are not shown", () => {
@@ -117,7 +132,7 @@ describe("NeedsYou", () => {
     });
     expect(screen.queryByRole("button", { name: /with-plan/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /readonly-job/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "plain passed: Goal plain" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ready to apply: Goal plain" })).toBeInTheDocument();
   });
 
   test("held job in a plan is not a passed-job item", () => {
@@ -150,11 +165,11 @@ describe("NeedsYou", () => {
       <NeedsYou jobs={[job]} plans={[]} onOpenJob={vi.fn()} onOpenPlan={vi.fn()} />,
     );
     expect(container.querySelector("b")).toBeNull();
-    expect(screen.getByRole("button", { name: "html1 asks: <b>bold</b>" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A question about: <b>bold</b>" })).toBeInTheDocument();
   });
 
   test("sample asking job appears", () => {
     renderNeeds({ jobs: [asking], plans: [] });
-    expect(screen.getByRole("button", { name: "bbbb asks: Rename the settings file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "A question about: Rename the settings file" })).toBeInTheDocument();
   });
 });

@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { JobPanel } from "./JobPanel";
+import { JobPanel, jobSentence } from "./JobPanel";
 import { askingDetail, held, jobDetail, passed, running } from "./sample";
-import type { JobDetail } from "./types";
+import type { JobDetail, JobRow } from "./types";
 
 function renderPanel(detail: JobDetail = jobDetail, onAct = vi.fn(async () => {})) {
   const onOpenPlan = vi.fn();
@@ -22,55 +22,114 @@ function withJob(detail: JobDetail, patch: Partial<JobDetail["job"]>): JobDetail
   return { ...detail, job: { ...detail.job, ...patch } };
 }
 
+describe("jobSentence", () => {
+  test("a passed job whose piece is stuck says why, not that it's done", () => {
+    expect(jobSentence({ ...held, seconds: 268 })).toBe(
+      "It changed the same lines as another piece. It ran for 4m 28s.",
+    );
+  });
+
+  function job(patch: Partial<JobRow>): JobRow {
+    return { ...passed, ...patch };
+  }
+
+  test("running: duration and turn", () => {
+    expect(jobSentence(job({ status: "running", seconds: 200, turns: 12, max_turns: 60 }))).toBe(
+      "Working for 3m 20s, turn 12 of 60.",
+    );
+  });
+
+  test("queued and waiting", () => {
+    expect(jobSentence(job({ status: "queued" }))).toBe("Waiting for its turn.");
+    expect(jobSentence(job({ status: "waiting" }))).toBe("It asks you something.");
+  });
+
+  test("passed and applied: duration, and cost when there is one", () => {
+    expect(jobSentence(job({ status: "passed", seconds: 268, cost: null }))).toBe(
+      "Done in 4m 28s.",
+    );
+    expect(jobSentence(job({ status: "passed", seconds: 268, cost: 0.0123 }))).toBe(
+      "Done in 4m 28s for $0.01.",
+    );
+    expect(jobSentence(job({ status: "applied", seconds: 268, cost: null }))).toBe(
+      "Done in 4m 28s.",
+    );
+  });
+
+  test("discarded", () => {
+    expect(jobSentence(job({ status: "discarded" }))).toBe("Discarded.");
+  });
+
+  test("failed_checks, gave_up and error: reason, then how long it ran", () => {
+    expect(
+      jobSentence(job({ status: "failed_checks", seconds: 645, reason: "failed_checks" })),
+    ).toBe("Its checks fail. It ran for 10m 45s.");
+    expect(jobSentence(job({ status: "gave_up", seconds: 645, reason: null }))).toBe(
+      "It stopped before it was finished. It ran for 10m 45s.",
+    );
+    expect(jobSentence(job({ status: "error", seconds: 645, reason: "max_turns" }))).toBe(
+      "It used up its turns before it was finished. It ran for 10m 45s.",
+    );
+    expect(jobSentence(job({ status: "error", seconds: 645, reason: null }))).toBe(
+      "It couldn't run. It ran for 10m 45s.",
+    );
+  });
+});
+
 describe("JobPanel header", () => {
-  test("shows id, pill, first line as heading, and the meta", () => {
-    renderPanel();
-    expect(screen.getByText("cccc")).toBeInTheDocument();
-    expect(screen.getAllByText("passed").length).toBeGreaterThan(0);
+  test("shows pill, first line as heading, and the sentence; id and meta in Numbers", () => {
+    const { container } = renderPanel();
+    expect(screen.getByText("ready")).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Write the docs for ork serve" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("merc-deepseek")).toBeInTheDocument();
-    expect(screen.getByText("deepseek-v4.1-flash-1214")).toBeInTheDocument();
-    expect(screen.getByText("openrouter")).toBeInTheDocument();
-    expect(screen.getByText("cloud")).toBeInTheDocument();
-    expect(screen.getByText("1m 35s")).toBeInTheDocument();
-    expect(screen.getByText("120k")).toBeInTheDocument();
-    expect(screen.getByText("4k")).toBeInTheDocument();
-    expect(screen.getByText("$0.01")).toBeInTheDocument();
-    expect(screen.getByText("ork/cccc")).toBeInTheDocument();
+    expect(screen.getByText("Done in 1m 35s for $0.01.")).toBeInTheDocument();
+    const numbers = container.querySelector(".job-panel-numbers");
+    expect(numbers).not.toBeNull();
+    expect(numbers).toHaveTextContent("cccc");
+    expect(numbers).toHaveTextContent("merc-deepseek");
+    expect(numbers).toHaveTextContent("deepseek-v4.1-flash-1214");
+    expect(numbers).toHaveTextContent("openrouter");
+    expect(numbers).toHaveTextContent("cloud");
+    expect(numbers).toHaveTextContent("1m 35s");
+    expect(numbers).toHaveTextContent("120k");
+    expect(numbers).toHaveTextContent("4k");
+    expect(numbers).toHaveTextContent("$0.01");
+    expect(numbers).toHaveTextContent("ork/cccc");
+    expect(numbers?.hasAttribute("open")).toBe(false);
   });
 
-  test("shows the reason when there is one, and the plan button", () => {
+  test("shows the plan button, and the piece in Numbers", () => {
     const detail = withJob(jobDetail, {
       reason: "conflict",
       plan: "p-demo",
       order: "import",
     });
-    const { onOpenPlan } = renderPanel(detail);
-    expect(screen.getByText("conflict")).toBeInTheDocument();
-    const btn = screen.getByRole("button", { name: "part of p-demo, order import" });
+    const { container, onOpenPlan } = renderPanel(detail);
+    expect(screen.getByText("Done in 1m 35s for $0.01.")).toBeInTheDocument();
+    expect(container.querySelector(".job-panel-numbers")).toHaveTextContent("import");
+    const btn = screen.getByRole("button", { name: "Part of a plan: see it all" });
     expect(btn).toBeInTheDocument();
     btn.click();
     expect(onOpenPlan).toHaveBeenCalledWith("p-demo");
   });
 
-  test("no reason and no plan button when absent", () => {
+  test("no plan button when absent", () => {
     renderPanel();
-    expect(screen.queryByRole("button", { name: /part of/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Part of a plan/ })).toBeNull();
   });
 
-  test("track under the moves and diff after the files", () => {
+  test("summary before the numbers, track after the diff", () => {
     const { container } = renderPanel();
-    const moves = container.querySelector(".job-panel-moves");
-    const track = screen.getByText("TRACK");
-    const files = screen.getByRole("heading", { name: "Files" });
+    const summary = screen.getByRole("heading", { name: "What it did" });
+    const numbers = container.querySelector(".job-panel-numbers");
     const diff = screen.getByText("DIFF");
-    expect(moves).not.toBeNull();
+    const track = screen.getByText("TRACK");
+    expect(numbers).not.toBeNull();
     expect(
-      moves!.compareDocumentPosition(track) & Node.DOCUMENT_POSITION_FOLLOWING,
+      summary.compareDocumentPosition(numbers!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(files.compareDocumentPosition(diff) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(diff.compareDocumentPosition(track) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -185,7 +244,7 @@ describe("JobPanel moves", () => {
 
   test("plan job that is not applied or discarded lands with its plan, no apply", () => {
     renderPanel(withJob(jobDetail, { plan: "p-demo", order: "import" }));
-    expect(screen.getByText("It lands with its plan")).toBeInTheDocument();
+    expect(screen.getByText("Its work goes in together with the rest of the plan.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Apply anyway" })).toBeNull();
   });
@@ -193,7 +252,7 @@ describe("JobPanel moves", () => {
   test("applied and discarded plan jobs have no moves", () => {
     for (const status of ["applied", "discarded"] as const) {
       const { unmount } = renderPanel(withJob(jobDetail, { status, plan: "p-demo" }));
-      expect(screen.queryByText("It lands with its plan")).toBeNull();
+      expect(screen.queryByText("Its work goes in together with the rest of the plan.")).toBeNull();
       expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
       unmount();
@@ -237,8 +296,10 @@ describe("JobPanel moves", () => {
 
   test("held sample job: plan button and lands-with-plan text", () => {
     renderPanel({ ...jobDetail, job: held });
-    expect(screen.getByRole("button", { name: "part of p-demo, order import" })).toBeInTheDocument();
-    expect(screen.getByText("It lands with its plan")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Part of a plan: see it all" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Its work goes in together with the rest of the plan.")).toBeInTheDocument();
   });
 
   test("running sample job has Cancel", () => {
@@ -272,7 +333,7 @@ describe("JobPanel body", () => {
   test("failed check tail is open, passed check with no tail has no details", () => {
     const { container } = renderPanel();
     const details = container.querySelectorAll("details");
-    expect(details).toHaveLength(1); // only the rest of the goal
+    expect(details).toHaveLength(4); // track, numbers, goal, events
     expect(screen.getByText("test guide::sync ... FAILED")).toBeInTheDocument();
   });
 
@@ -283,9 +344,46 @@ describe("JobPanel body", () => {
     };
     const { container } = renderPanel(detail);
     const details = container.querySelectorAll("details");
-    expect(details).toHaveLength(2);
+    expect(details).toHaveLength(5);
     expect(details[0]?.hasAttribute("open")).toBe(false);
     expect(screen.getByText("all green")).toBeInTheDocument();
+  });
+
+  test("track is open while running and closed after", () => {
+    const { container, rerender } = renderPanel({ ...jobDetail, job: running });
+    const track = container.querySelector(".job-panel-track-details");
+    expect(track?.hasAttribute("open")).toBe(true);
+    rerender(
+      <JobPanel
+        detail={{ ...jobDetail, job: passed }}
+        track={<div>TRACK</div>}
+        diff={<div>DIFF</div>}
+        onAct={vi.fn(async () => {})}
+        onOpenPlan={vi.fn()}
+      />,
+    );
+    expect(
+      container.querySelector(".job-panel-track-details")?.hasAttribute("open"),
+    ).toBe(false);
+  });
+
+  test("a details the person opened stays open when new detail props come", async () => {
+    const user = userEvent.setup();
+    const { container, rerender } = renderPanel();
+    const numbers = container.querySelector(".job-panel-numbers") as HTMLDetailsElement;
+    expect(numbers.open).toBe(false);
+    await user.click(screen.getByText("Numbers"));
+    expect(numbers.open).toBe(true);
+    rerender(
+      <JobPanel
+        detail={{ ...jobDetail, lines: [...jobDetail.lines, "more"] }}
+        track={<div>TRACK</div>}
+        diff={<div>DIFF</div>}
+        onAct={vi.fn(async () => {})}
+        onOpenPlan={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".job-panel-numbers")?.hasAttribute("open")).toBe(true);
   });
 
   test("the whole goal is behind details when the title can't show it", () => {
@@ -327,6 +425,7 @@ describe("JobPanel body", () => {
     const pre = container.querySelector(".job-panel-lines") as HTMLPreElement;
     expect(pre).not.toBeNull();
     expect(pre.textContent).toContain("check cargo fmt --check passed");
+    expect(container.querySelector(".job-panel-events")?.hasAttribute("open")).toBe(false);
   });
 
   test("model-written text is rendered as text, not HTML", () => {

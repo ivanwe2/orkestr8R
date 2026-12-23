@@ -90,6 +90,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 1,
             output: 1,
@@ -1680,5 +1681,114 @@ fn an_ended_plan_row_appends_its_width() {
             .unwrap()
             .contains("10.0 min · 15.0 min of work · 1.5 at once · 3 or more for 25%"),
         "\n{s}"
+    );
+}
+
+/// A held order whose job tried files outside its scope: the note names the first one
+/// (and `+N` for the rest), and the selected job's panel lists them all.
+fn held_with_refused(refused: &[&str]) -> (TempRepo, JobStore, String, String) {
+    use orkestr8r::plans::{OrderStatus, Plan, PlanStatus, PlanStore};
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let plans = PlanStore::new(&repo.path);
+    let plan: Plan = serde_json::from_value(json!({
+        "name": "pagination",
+        "orders": [
+            { "id": "stats", "goal": "Add the stats", "write_scope": ["src/stats.rs"], "checks": ["x"] },
+        ],
+    }))
+    .unwrap();
+    let mut state = plans.create(&plan, "head", "abc123").unwrap();
+    let id = store
+        .create(
+            &Order {
+                goal: "Add the stats".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.set_plan(&id, &state.id, "stats").unwrap();
+    store
+        .set_status(&id, JobStatus::GaveUp, Some("gave up".into()))
+        .unwrap();
+    let mut done = report(&id, JobStatus::GaveUp, 1);
+    done.refused_writes = refused.iter().map(ToString::to_string).collect();
+    store.write_report(&id, &done).unwrap();
+    let order = state.order_mut("stats").unwrap();
+    order.job = Some(id.clone());
+    order.jobs.push(id.clone());
+    order.status = OrderStatus::Held;
+    order.reason = Some("gave_up".into());
+    state.status = PlanStatus::Running;
+    plans.save(&mut state).unwrap();
+    (repo, store, state.id, id)
+}
+
+#[test]
+fn a_held_order_names_the_first_file_it_wanted() {
+    let (_repo, store, _plan, _job) = held_with_refused(&["src/stats.rs"]);
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let row = line("stats: ");
+    assert!(
+        s.lines()
+            .nth(row)
+            .unwrap()
+            .contains("held: gave_up · wanted src/stats.rs"),
+        "\n{s}"
+    );
+}
+
+#[test]
+fn a_held_order_counts_the_rest_of_the_files_it_wanted() {
+    let (_repo, store, _plan, _job) =
+        held_with_refused(&["src/stats.rs", "src/events.rs", "src/lib.rs"]);
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let row = line("stats: ");
+    assert!(
+        s.lines()
+            .nth(row)
+            .unwrap()
+            .contains("held: gave_up · wanted src/stats.rs +2"),
+        "\n{s}"
+    );
+}
+
+#[test]
+fn a_file_name_it_wanted_cant_drive_the_terminal() {
+    let (_repo, store, _plan, _job) = held_with_refused(&["src/\u{1b}[2Jx.rs"]);
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+    assert!(!s.contains('\u{1b}'), "{s}");
+    assert!(s.contains(r"wanted src/\u{1b}[2Jx.rs"), "{s}");
+    assert!(s.contains(r"outside its scope: src/\u{1b}[2Jx.rs"), "{s}");
+}
+
+#[test]
+fn the_selected_job_panel_lists_the_files_it_wanted() {
+    let (_repo, store, _plan, job) = held_with_refused(&["src/stats.rs", "src/events.rs"]);
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    assert_eq!(app.selected_job().unwrap().state.id, job);
+    let s = screen(&app, 200, 30);
+    assert!(
+        s.contains("wanted to change, outside its scope: src/stats.rs, src/events.rs"),
+        "{s}"
     );
 }

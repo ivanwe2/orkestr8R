@@ -157,6 +157,7 @@ export const planDetail: PlanDetail = {
       reason: null,
       detail: null,
       recovered: 0,
+      refused_writes: [],
     },
     {
       id: "parser",
@@ -168,6 +169,7 @@ export const planDetail: PlanDetail = {
       reason: null,
       detail: null,
       recovered: 0,
+      refused_writes: [],
     },
     {
       id: "import",
@@ -179,6 +181,7 @@ export const planDetail: PlanDetail = {
       reason: "conflict",
       detail: "src/import.rs conflicts with what parser merged",
       recovered: 1,
+      refused_writes: [],
     },
   ],
   width: null,

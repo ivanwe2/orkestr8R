@@ -89,6 +89,8 @@ pub struct ReportView {
     pub files: usize,
     pub summary: String,
     pub open_questions: Vec<String>,
+    /// Files the job tried to change outside its scope (#203).
+    pub refused_writes: Vec<String>,
     /// The job's tokens of work, in + out: what an applied job did instead of the chief (#81).
     pub work_tokens: u64,
 }
@@ -440,7 +442,7 @@ impl App {
             .find(|o| o.jobs.iter().any(|j| j == first))?;
         // Only its current attempt speaks for the order.
         let current = o.job.as_deref() == Some(first);
-        let note = match o.status {
+        let mut note = match o.status {
             _ if !current => None,
             OrderStatus::Held => Some(format!(
                 "held: {}",
@@ -451,6 +453,28 @@ impl App {
             OrderStatus::Merged => Some("merged".into()),
             _ => None,
         };
+        // A held order whose current job tried files outside its scope: name the first one.
+        if current
+            && o.status == OrderStatus::Held
+            && let Some(refused) = self
+                .jobs
+                .iter()
+                .find(|j| j.state.id == first)
+                .and_then(|j| j.report.as_ref())
+                .map(|r| &r.refused_writes)
+                .filter(|w| !w.is_empty())
+        {
+            // A path the model wrote: safe for the terminal, as all its text.
+            let first = crate::text::clean(&refused[0]);
+            let wanted = match refused.len() {
+                1 => format!("wanted {first}"),
+                n => format!("wanted {first} +{}", n - 1),
+            };
+            note = Some(match note {
+                Some(note) => format!("{note} · {wanted}"),
+                None => wanted,
+            });
+        }
         let recovered = (current && o.recovered > 0).then(|| format!("recovered {}x", o.recovered));
         let note = match (note, recovered) {
             (Some(note), Some(recovered)) => Some(format!("{note} · {recovered}")),
@@ -702,6 +726,7 @@ impl App {
                     files: report.files_changed.len(),
                     summary: report.summary,
                     open_questions: report.open_questions,
+                    refused_writes: report.refused_writes,
                 });
         }
         cached
