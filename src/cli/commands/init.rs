@@ -221,8 +221,8 @@ async fn ask_server_for_window(
                 code: "window_unknown".into(),
                 message: format!(
                     "couldn't ask {url} how big {model}'s context window is, so context_tokens \
-                     isn't written: jobs will use 32,768. Set it with \
-                     ork init --url {url} --model {model} --context-tokens N --force"
+                     isn't written: jobs will use 32,768. To set it, run the same command again \
+                     with --context-tokens N --force"
                 ),
             });
             return None;
@@ -255,8 +255,8 @@ async fn ask_server_for_window(
             code: "window_unknown".into(),
             message: format!(
                 "{url} doesn't say how big {model}'s context window is, so context_tokens \
-                 isn't written: jobs will use 32,768. Set it with \
-                 ork init --url {url} --model {model} --context-tokens N --force"
+                 isn't written: jobs will use 32,768. To set it, run the same command again with \
+                 --context-tokens N --force"
             ),
         });
         return None;

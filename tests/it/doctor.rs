@@ -227,6 +227,43 @@ async fn a_missing_command_fails_its_check() {
 }
 
 #[tokio::test]
+async fn a_guessed_command_that_isnt_installed_is_no_failure() {
+    let server = FakeModelServer::start(Script::new().tool_call("ping", json!({}))).await;
+    // Nothing listed: the commands are guessed. PATH has cargo and git, and no pytest.
+    let mut ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+    }));
+    ws.write("Cargo.toml", "[package]\nname = \"x\"\n");
+    ws.write("tools/pyproject.toml", "[project]\n");
+    let config = ws.repo.join("ork.json");
+    std::fs::rename(ws.env.get("ORK_CONFIG").unwrap_or_default(), &config).ok();
+    let process = Env::from_process();
+    let empty = ws.dir().join("empty-config-home").display().to_string();
+    ws.env = Env::from_pairs(process.iter().filter(|(name, _)| *name != "ORK_CONFIG"))
+        .with("APPDATA", &empty)
+        .with("XDG_CONFIG_HOME", &empty);
+    if orkestr8r::process::find("pytest", &ws.env, &ws.repo).is_some() {
+        return; // a machine that has it can't show this
+    }
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    let checks = checks(&out.stdout);
+    let commands = check(&checks, "commands");
+    assert_eq!(commands["ok"], true, "{commands:#}");
+    let detail = commands["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("guessed from build files: cargo build"),
+        "{detail}"
+    );
+    assert!(
+        commands["hint"].as_str().unwrap().contains("pytest"),
+        "{commands:#}"
+    );
+}
+
+#[tokio::test]
 async fn no_config_at_all_says_run_init() {
     let ws = Workspace::new("http://unused/v1", &[]);
     let empty = ws.dir().join("empty-config-home").display().to_string();

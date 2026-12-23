@@ -633,29 +633,59 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
             "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")",
         );
     }
-    let mut missing: Vec<&str> = Vec::new();
-    for program in allow
-        .iter()
-        .filter_map(|entry| entry.split_whitespace().next())
-    {
-        if !missing.contains(&program) && process::find(program, &ctx.env, &ctx.cwd).is_none() {
-            missing.push(program);
+    let program = |entry: &String| {
+        entry
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let here = |name: &String| process::find(name, &ctx.env, &ctx.cwd).is_some();
+    let mut missing: Vec<String> = Vec::new();
+    for name in allow.iter().map(program) {
+        if !missing.contains(&name) && !here(&name) {
+            missing.push(name);
         }
     }
+    // Guessed commands are in the detail, so a newcomer sees where they came from.
+    let own: Vec<&str> = allow
+        .iter()
+        .filter(|entry| !detected.contains(entry))
+        .map(String::as_str)
+        .collect();
+    let mut detail = own.join(", ");
+    if !detected.is_empty() {
+        if !detail.is_empty() {
+            detail.push_str("; ");
+        }
+        detail.push_str(&format!(
+            "guessed from build files: {}",
+            detected.join(", ")
+        ));
+    }
+    // A program only a guess needs may never be used here (a Python folder in a Rust project):
+    // it isn't a failure, as long as something can run.
+    let needed = own.iter().any(|entry| {
+        let name = entry.split_whitespace().next().unwrap_or_default();
+        missing.iter().any(|missing| missing == name)
+    });
+    let nothing_runs = allow
+        .iter()
+        .map(program)
+        .all(|name| missing.contains(&name));
     if missing.is_empty() {
-        // Guessed commands are in the detail, so a newcomer sees where they came from.
-        let detail = if detected.is_empty() {
-            allow.join(", ")
-        } else {
-            format!("guessed from build files: {}", detected.join(", "))
-        };
         Check::pass("commands", detail)
-    } else {
+    } else if needed || nothing_runs {
         Check::fail(
             "commands",
             format!("not on PATH: {}", missing.join(", ")),
             "install it, or say yourself which commands jobs may run: ork init --allow \"…\"",
         )
+    } else {
+        Check::pass("commands", detail).with_hint(format!(
+            "not on PATH: {} (only guessed: install it if you want checks that use it)",
+            missing.join(", ")
+        ))
     }
 }
 
