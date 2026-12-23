@@ -1,0 +1,173 @@
+# Changelog
+
+What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
+happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
+
+## v0.8.0 (2026-12-23): the war room
+
+- **`ork serve`: a web page on the repo's agents.** One line says whether anything needs you; each plan as a
+  graph; the buttons to answer, retry and apply.
+- **On your phone:** `ork serve --phone` prints a code to scan. Tailscale carries it; ork listens on your own
+  machine only.
+- **A piece that was stuck on a file it wasn't allowed to change** says so, and `ork plan retry --scope --keep`
+  goes on from its own work.
+- How it went: [docs/dogfood/v0.8.md](docs/dogfood/v0.8.md).
+
+## v0.7.0 (2026-12-23): one goal in, one checked branch out
+
+- **A draft from one sentence.** `ork plan draft "GOAL"` (`ork_plan_draft`) has a model read the
+  code and write the plan to `.ork/drafts/<job>.toml`. Read it against the code, edit the file,
+  then `ork plan check` and `ork plan run` it. Never run a draft unread.
+- **Warm starts.** `worktree.warm` (docker only) builds the repo's HEAD once, so every job starts
+  on that build cache instead of building cold.
+- **Several at once.** `ork doctor --role R --parallel N` measures what a local server can take
+  and advises a `max_concurrent`; `ork plan check` says how wide a plan is, and `ork plan status`
+  reports how wide it ran.
+- **Recovery.** `"recover": N` (0 to 2) retries an order that breaks the merge by itself, once or
+  twice, and tells it what broke. When the problem was the environment and not the change,
+  `ork plan retry --same-job` merges the job it already has.
+- **Notifications, if you want them** (off by default). Your agent already tells you when a plan waits or
+  ends. For plans that outlive its session, `notify` in your user config sends a message to an
+  ntfy-style address; `ork doctor --notify` sends a test one.
+
+## v0.6.0 (2026-12-21): plans and the merge queue
+
+Your agent sends one plan instead of orders one by one: orders with ids and `needs`, and checks
+for the whole plan. ork runs each order as a job once what it needs has merged, side by side where
+their write scopes don't overlap, then merges each passed job into the plan's own branch one at a
+time, with the plan's checks after each merge. Two changes that pass alone and break together are
+caught before they land; at the end you apply one branch.
+
+- **It stops and asks you** instead of guessing: a failed order, a conflict or broken plan checks
+  hold that order (the rest go on) until you retry it with more context, drop it, or add a fix
+  (`ork plan status`, `retry`, `drop`, `add`). A plan survives its process dying
+  (`--resume`).
+- **`ork apply A B C`** lands loose jobs through the same queue, each checked after its merge.
+- **A grunt can ask a question** (`waiting`, exit 3); `ork answer JOB "…"` resumes the same
+  conversation.
+- **Verifiers**: `ork verify JOB`, or `"verify": true` in a plan: another model tries to break a
+  passed change with a failing test.
+- Over MCP: `ork_plan`, `ork_plan_act`, `ork_answer`, `ork_verify`; the dashboard shows plans.
+
+```json
+{ "checks": ["cargo test -- orders::"],
+  "orders": [
+    { "id": "query", "goal": "Add page and page_size to OrderQuery", "write_scope": ["src/orders/query.rs"], "checks": ["cargo test -- orders::query"] },
+    { "id": "api", "needs": ["query"], "goal": "Expose them on GET /orders", "write_scope": ["src/orders/api.rs"], "checks": ["cargo test -- orders::api"] }
+  ] }
+```
+
+## v0.5.0 (2026-12-10): sandboxed jobs
+
+Off by default: `ork init --sandbox native` (or `--sandbox docker --image rust:1.99.1`) turns it on
+for a repo, and `ork doctor` says what this machine enforces. The grunt's commands and the checks
+run in it:
+
+| | Writes | Reads | Network off |
+|---|---|---|---|
+| `native` on Linux (Landlock + seccomp) | the worktree, its temp dir and build cache | system and toolchain folders, the repo's `.git`; not your home | yes, localhost included |
+| `native` on Windows (the low integrity level) | the worktree, its temp dir and build cache | open | no (`network: false` is refused) |
+| `native` on macOS | not yet (#143) | | |
+| `docker`, any OS (a container per job) | the worktree and its build cache | only what's mounted; `.git` read-only | yes |
+
+- Git in a job's worktree goes by git's own record of it and runs no hooks: the job can't point
+  ork's git elsewhere.
+- **`ork update`** replaces ork with the latest release, checked against GitHub's digest; on
+  Windows it works while an agent's `ork mcp` holds the old binary.
+- **`ork ask` is routed** like an order: with the box off, it goes to the cheapest cloud role.
+
+```json
+{ "sandbox": { "mode": "docker", "image": "rust:1.99.1", "network": false, "cache": ["/usr/local/cargo/registry"] } }
+```
+
+## v0.4.0 (2026-12-08): ork picks the model
+
+- **Routing**: an order with no role (or `auto`) goes to the cheapest role in your `routing.pool`
+  that is up and free. Your local model costs nothing, so it takes the order when it's idle; when
+  it's busy or the box is off, the cheapest cloud role does. The `routed` event says why, and
+  `ork route` shows where an order would go now.
+- **Strength and price from public data**: `ork models` shows each role's Artificial Analysis
+  Intelligence Index and what a typical job costs, from OpenRouter, cached for a day. A local role
+  borrows its cloud twin's scores with `benchmark`.
+- **Your record overrides**: a role that keeps failing a kind of order (10+ jobs, under half
+  passed) is skipped for it.
+- **Climbing by strength**: an escalated order climbs to a stronger model from the pool, past a
+  cloud twin as strong as the local one.
+- **`ork run --role A --role B --wait`**, a 500 about the model's own broken tool call counting as
+  the model's failure, `ork apply` saying what landed, and `ork refresh` naming only the
+  conflicted files.
+- **Tokens through each model**: `ork stats` adds up every job's tokens and every `ork ask`'s,
+  per model, with how many went through your local models and how many through the cloud.
+
+```json
+{
+  "roles": {
+    "grunt": { "server": "box", "model": "qwen4", "benchmark": "qwen/qwen4-35b-a3b" },
+    "twin": { "server": "openrouter", "model": "qwen/qwen4-35b-a3b", "max_cost": 0.5 },
+    "max": { "server": "openrouter", "model": "qwen/qwen4-max", "max_cost": 0.5 }
+  },
+  "routing": { "pool": ["grunt", "twin", "max"] }
+}
+```
+
+## v0.3.0 (2026-12-07): your agent delegates through MCP; models climb a ladder; an eval ranks them
+
+- **`ork mcp`**: ork as an MCP server with eleven tools (`ork_delegate`, `ork_wait`, `ork_result`,
+  `ork_apply`, `ork_discard`, `ork_ask`, and `ork_plan`, `ork_plan_act`, `ork_answer`, `ork_verify` since v0.6, `ork_plan_draft` since v0.7), thin adapters over the same code as the CLI. With MCP
+  Tasks (Claude Code), `ork_delegate` returns a task that completes with the result when the job
+  ends: the agent keeps working, no polling loop.
+- **`ork init --agent claude`** (or `codex`, `gemini`, `opencode`) registers `ork mcp` with your
+  agent, writes short delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, and installs the skill; each
+  file backed up first, a rerun changes nothing, never through a link a repo ships. `ork doctor`
+  shows which agents have it.
+- **The escalation ladder**: an order with `--escalate` that fails starts again, fresh from the same
+  base, on the role's `escalate_to` (the grunt's mercenary, say); `ork wait` follows the climb.
+- **`ork eval`**: a suite of tasks (`eval/`, eight to start) on several roles, each in a throwaway
+  repo, judged by hidden checks the models never see: a table, a column per role.
+- **`ork refresh JOB`** brings a stale job up to date and runs its checks again; a nudge when the
+  grunt rereads files trimmed from its context; `ork doctor` says when a key is set for the Windows
+  user only.
+
+## v0.2.1 (2026-11-29): comparing models, a dollar budget, checks you can trust
+
+- **Compare models on real work.** `ork run … --role grunt --role mercenary` runs the same order on
+  each, side by side, from one base: apply the best, `ork discard` the rest in one go. On the
+  scoreboard, a sibling that lost isn't counted as rejected.
+- **A dollar budget** for paid models (`--max-cost`, or `roles.<name>.max_cost`), and a warning for
+  config keys ork doesn't know, so a typo can't silently drop it.
+- **Checks you can trust with jobs in parallel.** Each worktree builds in its own cargo cache (a
+  shared `CARGO_TARGET_DIR` could run another job's build), and a check that fails on the base
+  commit too is flagged at its first failure, not after the job.
+- **A job's cost** in `ork jobs`, `ork status` and the line `ork run` ends with, and **what
+  delegating saved you**: `ork stats` estimates the applied jobs' tokens of work against your own
+  orders and reports (in dollars with your `chief` prices); the dashboard shows `≈ 4.2M saved`.
+- **`ork recheck JOB [--check CMD]`**: when a job was right but your check wasn't, run the
+  corrected one in its worktree; the scoreboard keeps your verdict apart from the model's.
+- **A limit on builds at once** (`defaults.max_concurrent_commands`, default 2), so parallel jobs
+  can't each start a build and run a laptop out of memory.
+
+## v0.2.0 (2026-11-29): several models, in the background
+
+- **Background jobs.** `ork run … --detach` returns at once; the job runs in its own process and
+  outlives the call. `ork wait JOB` (or `--any`, or `--timeout`) returns the run's result,
+  `ork watch JOB` follows it live, and `ork cancel JOB` stops it. No daemon.
+- **A model per order.** Roles name a model on any server, your GPU box or a cloud API:
+  `--role mercenary` for the hard ones. Each server has a queue (`max_concurrent`, one at a time for
+  a local GPU by default), shared by every repo on the machine.
+- **A scoreboard.** `ork stats` ranks each model per kind of order: how often it passes first try,
+  passes at all, gets applied; time, tokens, cost. It's how you learn which model to trust with what.
+  Below it, **the tokens through each model** in all (every job and every `ork ask`), and how many
+  went through your local models and how many through the cloud.
+- **Your uncommitted work.** A job started from a dirty checkout sees your work in progress (a
+  snapshot; your index and files untouched) and lands as uncommitted changes beside yours.
+- **Stacked orders** (`--base JOB`) build on a job before it's applied; overlapping jobs are
+  flagged when you apply.
+- **Worktrees that build.** `worktree.link` links `node_modules` or a venv into the job's worktree,
+  and `worktree.setup` runs `npm ci` first. The grunt's tools never read secret files (`.env`,
+  keys), and a token budget caps paid models.
+
+## v0.1.0 (2026-11-28): one order at a time
+
+- `ork run`: one order for a local model, in a git worktree of its own, judged by real checks, with a couple of
+  tries to repair what fails. `ork diff`, `ork apply`, `ork discard`.
+- `ork ask`, `ork doctor`, `ork models`, the dashboard, the agent skill.
