@@ -197,6 +197,12 @@ pub struct PlanActArgs {
     /// retry: merge the job it has, which passed, with no new one (what stopped the merge is fixed)
     #[serde(default)]
     pub same_job: bool,
+    /// retry: more files (globs) its next job may change
+    #[serde(default)]
+    pub scope: Vec<String>,
+    /// retry: start from the work of its last job, not from the plan's branch
+    #[serde(default)]
+    pub keep: bool,
     /// retry: the plan's checks from now on, instead of the ones it has
     #[serde(default)]
     pub plan_checks: Vec<String>,
@@ -429,6 +435,8 @@ impl OrkServer {
 
     /// Your moves on a plan that waits: retry a held order (with context, a role, needs; or merge the
     /// same job again), drop an order and what needs it, add an order (a fix), or cancel the plan.
+    /// A held order's report says which files it wanted (refused_writes): retry with those as scope,
+    /// and keep.
     #[tool]
     async fn ork_plan_act(&self, Parameters(args): Parameters<PlanActArgs>) -> CallToolResult {
         let order = args.order.clone().unwrap_or_default();
@@ -447,8 +455,8 @@ impl OrkServer {
                             context: args.context.clone(),
                             needs: args.needs.clone(),
                             same_job: args.same_job,
-                            scope: Vec::new(),
-                            keep: false,
+                            scope: args.scope.clone(),
+                            keep: args.keep,
                             plan_checks: args.plan_checks.clone(),
                         },
                     )
