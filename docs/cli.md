@@ -351,6 +351,7 @@ examples below leave `ts` out after the first two.
 | `draft_check` | a second model read a draft (v0.9): `job` (the draft's), `critic` (its job), `findings` (how many) |
 | `verify` | a verifier's verdict (v0.6): `job` (the verified one), `verifier` (its job), `verdict` (`held_up`, `found`, `none`), `test` (the files it wrote) |
 | `review` | a reviewer's findings (v0.9): `job` (the reviewed one, or `head` for `--since`), `review_job` (the reviewer's job), `findings` (how many), `no_answer` (it gave no answer, which is not the same as finding nothing) |
+| `proof` | a proof of one finding (v0.9): `job` (the finding's order's job), `proof_job` (the prover's), `proved`, `test` (the test's name, when one showed it) |
 | `plan` | a plan started (v0.6): `plan`, `name`, `orders` (ids), `branch`, `base` |
 | `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
 | `merge` | an order's job was merged into the plan's branch: `plan`, `order`, `job`, `commit`, `checks` (the plan's, `[{cmd, exit, seconds, tail}]`), `ok` (false: a conflict or a failed check undid it) |
@@ -528,7 +529,8 @@ A plan is an order file's shape plus `id` and `needs` per order, and checks for 
 - `verify`: `true`, or `{ "role": NAME }`: a verifier after every order passes. An order's own
   `verify` (the same values, or `false`) wins.
 - `review`: `true`, or `{ "role": NAME }`: a review after every order merges. An order's own
-  `review` (the same values, or `false`) wins.
+  `review` (the same values, or `false`) wins. A review may also carry `prove`: `{ "prove": false }`
+  leaves proving its findings out (on by default); `prove` in a `verify` is a problem.
 - `recover`: 0 (the default) to 2: how many times each order may run again by itself after its merge
   broke something ("Recovery", below). `ork plan run --recover N` sets it for one run.
 - `orders`: at least one. Each is an order (docs/cli.md) plus:

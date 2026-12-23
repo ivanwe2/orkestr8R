@@ -357,6 +357,7 @@ fn plan_order(id: &str, goal: &str, needs: &[&str]) -> PlanOrder {
         needs: needs.iter().map(|n| n.to_string()).collect(),
         verify: None,
         review: None,
+        fixes: Vec::new(),
         order: Order {
             goal: goal.into(),
             ..Default::default()

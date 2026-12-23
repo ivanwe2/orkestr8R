@@ -309,6 +309,7 @@ pub async fn run(
                     order: order_id.clone(),
                     job: review_job.clone(),
                     finding: finding.clone(),
+                    proof: None,
                 });
             }
             if review.no_answer.is_some() && !state.unreviewed.contains(&order_id) {

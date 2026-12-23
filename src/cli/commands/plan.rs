@@ -894,6 +894,9 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
             if in_full && !found.finding.case.is_empty() {
                 ctx.say(&format!("      {}", found.finding.case));
             }
+            if let Some(proof) = &found.proof {
+                ctx.say(&format!("      {}", proof_line(proof)));
+            }
         }
         if !in_full {
             ctx.say(&format!(
@@ -918,6 +921,39 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
         && state.orders.iter().any(|o| !o.reviews.is_empty())
     {
         ctx.say("reviews: nothing found");
+    }
+}
+
+/// One line under a finding for its proof: `proving (job)`, `proved by TEST: "SENTENCE" (SOURCE)
+/// · fixed by fix-1 (abc1234)`, or `not proved: REASON`. The parts a proof didn't keep are left out.
+fn proof_line(proof: &crate::plans::FindingProof) -> String {
+    use crate::plans::ProofStatus;
+    match proof.status {
+        ProofStatus::Proving => format!("proving ({})", proof.job.as_deref().unwrap_or_default()),
+        ProofStatus::Proved => {
+            let mut line = match (&proof.test, &proof.sentence) {
+                (Some(test), Some(sentence)) => {
+                    format!("proved by {test}: \"{sentence}\"")
+                }
+                (Some(test), None) => format!("proved by {test}"),
+                (None, Some(sentence)) => format!("proved: \"{sentence}\""),
+                (None, None) => "proved".to_string(),
+            };
+            if let Some(source) = &proof.source {
+                line.push_str(&format!(" ({source})"));
+            }
+            if let Some(fix) = &proof.fix {
+                line.push_str(&format!(" · fixed by {fix}"));
+                if let Some(commit) = &proof.commit {
+                    line.push_str(&format!(" ({})", &commit[..commit.len().min(7)]));
+                }
+            }
+            line
+        }
+        ProofStatus::Unproved => match &proof.reason {
+            Some(reason) => format!("not proved: {reason}"),
+            None => "not proved".to_string(),
+        },
     }
 }
 

@@ -3,9 +3,11 @@
 
 use orkestr8r::cli::commands::plan::next_command;
 use orkestr8r::plans::{
-    PlanChange, PlanState, PlanStore, Request, changes_in, detail_excerpt, in_order, is_plan_id,
-    scopes_may_overlap, width as plan_width,
+    Plan, PlanChange, PlanOrder, PlanState, PlanStore, ProofStatus, Request, changes_in,
+    detail_excerpt, in_order, is_plan_id, next_fix_id, notes, scopes_may_overlap, wants_prove,
+    width as plan_width,
 };
+use orkestr8r::verify::VerifySetting;
 use serde_json::{Value, json};
 
 use crate::support::cli::{run_cli, run_cli_stdin};
@@ -2950,6 +2952,257 @@ async fn plan_status_suggests_scope_when_the_last_report_refused_writes() {
         "{}",
         out.stdout
     );
+}
+
+fn prove_order(id: &str, review: Option<VerifySetting>, fixes: Vec<usize>) -> PlanOrder {
+    PlanOrder {
+        id: id.into(),
+        review,
+        fixes,
+        ..PlanOrder::default()
+    }
+}
+
+fn prove_plan(review: Option<VerifySetting>, orders: Vec<PlanOrder>) -> Plan {
+    Plan {
+        review,
+        orders,
+        ..Plan::default()
+    }
+}
+
+#[test]
+fn wants_prove_follows_the_review_and_never_a_fix() {
+    let role = |prove: Option<bool>| Some(VerifySetting::Role { role: None, prove });
+    // No review anywhere: off.
+    assert!(!wants_prove(
+        &prove_plan(None, vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    // The plan's review: `true` on, `false` off, a role on, `prove` as given.
+    assert!(wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("a", None, vec![])]
+        ),
+        "a"
+    ));
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(false)),
+            vec![prove_order("a", None, vec![])]
+        ),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(role(None), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    assert!(!wants_prove(
+        &prove_plan(role(Some(false)), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(role(Some(true)), vec![prove_order("a", None, vec![])]),
+        "a"
+    ));
+    // The order's own review wins over the plan's.
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("a", Some(VerifySetting::Flag(false)), vec![])],
+        ),
+        "a"
+    ));
+    assert!(wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(false)),
+            vec![prove_order("a", role(None), vec![])],
+        ),
+        "a"
+    ));
+    // An order with `fixes` is never proved again, whatever its review says.
+    assert!(!wants_prove(
+        &prove_plan(
+            Some(VerifySetting::Flag(true)),
+            vec![prove_order("fix-1", None, vec![1])],
+        ),
+        "fix-1"
+    ));
+    // An order that isn't in the plan.
+    assert!(!wants_prove(
+        &prove_plan(Some(VerifySetting::Flag(true)), vec![]),
+        "a"
+    ));
+}
+
+#[test]
+fn the_three_review_settings_parse_and_wanted_gives_some_none_without_a_role() {
+    let parse = |text: &str| serde_json::from_str::<VerifySetting>(text).unwrap();
+    assert_eq!(parse(r#"{"prove": false}"#), parse(r#"{"prove": false}"#));
+    assert_eq!(
+        parse(r#"{"prove": false}"#).wanted(),
+        Some(None),
+        "no role: picked"
+    );
+    assert_eq!(parse(r#"{"role": "x"}"#).wanted(), Some(Some("x".into())));
+    assert_eq!(
+        parse(r#"{"role": "x", "prove": false}"#).wanted(),
+        Some(Some("x".into()))
+    );
+    // As before, without `prove`.
+    assert_eq!(parse("true").wanted(), Some(None));
+    assert_eq!(parse("false").wanted(), None);
+    assert_eq!(parse(r#"{"role": "x"}"#).wanted(), Some(Some("x".into())));
+    // `prove` round-trips, and a role without one stays without one.
+    assert_eq!(
+        serde_json::to_value(parse(r#"{"prove": false}"#)).unwrap(),
+        json!({ "prove": false })
+    );
+    assert_eq!(
+        serde_json::to_value(parse(r#"{"role": "x"}"#)).unwrap(),
+        json!({ "role": "x" })
+    );
+}
+
+#[test]
+fn next_fix_id_takes_the_smallest_free_number() {
+    let plan = |ids: &[&str]| Plan {
+        orders: ids.iter().map(|id| prove_order(id, None, vec![])).collect(),
+        ..Plan::default()
+    };
+    assert_eq!(next_fix_id(&plan(&[])), "fix-1");
+    assert_eq!(next_fix_id(&plan(&["fix-1"])), "fix-2");
+    assert_eq!(next_fix_id(&plan(&["fix-1", "fix-3"])), "fix-2");
+    // Anyone may call an order `fix-login`: it takes no number.
+    assert_eq!(next_fix_id(&plan(&["fix-login"])), "fix-1");
+}
+
+#[test]
+fn an_old_state_without_proof_loads() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    state["findings"] = json!([{
+        "order": "one",
+        "job": "abcd",
+        "path": "src/a.rs",
+        "line": 1,
+        "what": "worth a look",
+        "case": "it shows",
+    }]);
+    std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    let loaded = PlanStore::new(&ws.repo).load("p-abcd").unwrap();
+    assert_eq!(loaded.findings.len(), 1);
+    assert_eq!(loaded.findings[0].proof, None);
+    assert!(loaded.orders[0].proofs.is_empty());
+    // A proof written out reads back, and `None` stays out of the JSON.
+    let mut proof = loaded.findings[0].clone();
+    proof.proof = Some(orkestr8r::plans::FindingProof {
+        status: ProofStatus::Proved,
+        job: Some("abcd".into()),
+        test: Some("test_x".into()),
+        fix: Some("fix-1".into()),
+        commit: Some("abc1234".into()),
+        sentence: Some("x must be 1".into()),
+        source: Some("docs/x.md:3".into()),
+        reason: None,
+    });
+    let value = serde_json::to_value(&proof).unwrap();
+    assert_eq!(value["proof"]["status"], "proved");
+    assert!(value["proof"].get("reason").is_none());
+    assert!(
+        serde_json::to_value(&loaded.findings[0])
+            .unwrap()
+            .get("proof")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_plan_that_proves_counts_a_proof_and_a_fix_for_up_to_three_findings() {
+    let mut order = prove_order("a", None, vec![]);
+    order.order.max_cost = Some(0.1);
+    let plan = prove_plan(Some(VerifySetting::Flag(true)), vec![order]);
+    let note = notes(&plan)
+        .into_iter()
+        .find(|note| note.starts_with("at most"))
+        .unwrap();
+    // The order and its review, plus a proof and a fix for each of three findings.
+    assert!(note.contains("at most $0.80"), "{note}");
+    let mut order = prove_order("a", None, vec![]);
+    order.order.max_cost = Some(0.1);
+    let plan = prove_plan(Some(VerifySetting::Flag(false)), vec![order]);
+    let note = notes(&plan)
+        .into_iter()
+        .find(|note| note.starts_with("at most"))
+        .unwrap();
+    assert!(note.contains("at most $0.10"), "{note}");
+}
+
+#[tokio::test]
+async fn plan_status_shows_a_findings_proof_under_it() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    state["findings"] = json!([
+        {
+            "order": "one", "job": "abcd", "path": "src/a.rs", "line": 1,
+            "what": "worth a look", "case": "it shows",
+            "proof": { "status": "proving", "job": "ef01" },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/b.rs", "line": 2,
+            "what": "also worth a look", "case": "it shows too",
+            "proof": {
+                "status": "proved", "job": "ef02", "test": "test_x",
+                "fix": "fix-1", "commit": "abc1234def",
+                "sentence": "x must be 1", "source": "docs/x.md:3",
+            },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/c.rs", "line": 3,
+            "what": "not this one", "case": "it shows",
+            "proof": { "status": "unproved", "job": "ef03", "reason": "no sentence asks for it" },
+        },
+        {
+            "order": "one", "job": "abcd", "path": "src/d.rs", "line": 4,
+            "what": "not tried", "case": "it shows",
+        },
+    ]);
+    std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("      proving (ef01)\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains(
+            "      proved by test_x: \"x must be 1\" (docs/x.md:3) · fixed by fix-1 (abc1234)\n"
+        ),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("      not proved: no sentence asks for it\n"),
+        "{}",
+        out.stdout
+    );
+    // Nothing under a finding that wasn't tried.
+    let after = out
+        .stdout
+        .split("  4  one  src/d.rs:4  not tried\n")
+        .nth(1)
+        .unwrap();
+    assert!(!after.starts_with("      proving"), "{after}");
+    assert!(!after.starts_with("      proved"), "{after}");
+    assert!(!after.starts_with("      not proved"), "{after}");
 }
 
 /// What's in a plan's state ends up in commands that an agent runs: an id that isn't one is refused.
