@@ -416,6 +416,15 @@ pub fn not_installed_warning(
             continue;
         }
         let name = node_folder(&tokens);
+        // A folder of this repo, by a plain name: on Windows only looking at `\\server\share`
+        // connects to that machine.
+        let plain = Path::new(name).components().all(|part| {
+            use std::path::Component;
+            matches!(part, Component::Normal(_) | Component::CurDir)
+        });
+        if !plain || super::on_another_machine(name) {
+            continue;
+        }
         let path = root.join(name);
         let package = path.join("package.json");
         if !package.is_file() || path.join("node_modules").exists() {

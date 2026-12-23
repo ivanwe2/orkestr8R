@@ -1215,6 +1215,17 @@ fn can_install_packages_names_the_installers() {
         "npm update",
         "npm --prefix web",
         "uv run pytest", // brings .venv in line with the lock file first
+        // A launcher can start any of them, and yarn has more words than anyone lists.
+        "npm exec",
+        "npx",
+        "npx npm ci",
+        "poetry run",
+        "poetry run pip install x",
+        "python",
+        "python -m",
+        "npm run ci",
+        "yarn workspaces focus",
+        "yarn upgrade-interactive",
     ];
     let no = [
         "npm test",
@@ -1225,6 +1236,9 @@ fn can_install_packages_names_the_installers() {
         "pip list",
         "python -m pytest",
         "poetry run pytest",
+        "npm run",
+        "yarn run lint",
+        "npx vitest",
         "cargo test",
         "git status",
     ];

@@ -412,6 +412,15 @@ fn a_node_folder_without_node_modules_is_a_warning() {
     let other_way = ["npm --prefix=./web/ test".to_string()];
     assert!(not_installed_warning(dir.path(), &config, &other_way).is_some());
 
+    // Only folders of this repo are looked at.
+    for elsewhere in [r"\\server\share", "../other", "/etc"] {
+        let check = [format!("npm --prefix {elsewhere} test")];
+        assert!(
+            not_installed_warning(dir.path(), &config, &check).is_none(),
+            "{elsewhere}"
+        );
+    }
+
     // Nothing to say: no check that needs it, a container of its own, a setup command.
     assert!(not_installed_warning(dir.path(), &config, &checks[..1]).is_none());
     let mut docker = config.clone();

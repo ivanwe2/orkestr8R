@@ -681,44 +681,44 @@ fn node_commands(dir: &Path) -> Vec<String> {
 }
 
 /// Whether any command in `commands` can change what's installed. A job that did would do it through
-/// the link, in the user's own folder, so a link is only filled in when none of these can run. An
-/// entry is a prefix: a bare program name allows everything it can do, and one that starts with a
-/// flag (`npm --prefix web`) says nothing about what follows.
+/// the link, in the user's own folder, so a link is only filled in when none of these can run.
+///
+/// Only what's known to leave the packages alone counts as harmless; the rest may change them. It
+/// keeps an ordinary job from emptying your folder by accident. It's no sandbox: a check runs code
+/// the job wrote, whatever its name (SECURITY.md).
 pub fn can_install_packages(commands: &[String]) -> bool {
-    // What only runs something that's there already; whatever else may change it.
-    let harmless: &[(&str, &[&str])] = &[
-        ("npm", &["test", "t", "run", "run-script", "exec", "start"]),
-        ("pnpm", &["test", "t", "run", "exec", "start"]),
-        ("bun", &["test", "run"]),
-        ("uv", &["version"]),
-        ("poetry", &["run", "check"]),
-        ("pip", &["list", "show", "freeze", "check"]),
-        ("pip3", &["list", "show", "freeze", "check"]),
-    ];
-    // yarn runs a script by its bare name, so there the ones that change something are listed.
-    let yarn = [
-        "add", "install", "remove", "up", "upgrade", "link", "unlink", "dedupe", "import",
-    ];
     commands.iter().any(|command| {
-        let mut tokens: Vec<&str> = command.split_whitespace().collect();
-        if matches!(tokens.first(), Some(&"python" | &"python3"))
-            && tokens.get(1) == Some(&"-m")
-            && tokens.get(2) == Some(&"pip")
-        {
-            tokens.drain(..2);
-        }
-        let [program, rest @ ..] = tokens.as_slice() else {
-            return false;
-        };
-        let does = rest.first().copied().filter(|word| !word.starts_with('-'));
-        if *program == "yarn" {
-            return does.is_none_or(|word| yarn.contains(&word));
-        }
-        harmless
-            .iter()
-            .find(|(name, _)| name == program)
-            .is_some_and(|(_, words)| does.is_none_or(|word| !words.contains(&word)))
+        let tokens: Vec<&str> = command.split_whitespace().collect();
+        changes_packages(&tokens)
     })
+}
+
+/// [`can_install_packages`] for one command, or for the one a launcher starts. An allowed command
+/// is a prefix: a bare program name allows everything it can do, and a flag right after it
+/// (`npm --prefix web`) says nothing about what follows.
+fn changes_packages(tokens: &[&str]) -> bool {
+    let harmless: &[&str] = match tokens {
+        [
+            "npm" | "pnpm" | "yarn" | "bun",
+            "run" | "run-script",
+            script,
+            ..,
+        ] => {
+            return matches!(*script, "ci" | "install" | "i");
+        }
+        ["poetry", "run", rest @ ..] | ["npx" | "bunx", rest @ ..] => {
+            return rest.is_empty() || changes_packages(rest);
+        }
+        ["python" | "python3", "-m", "pip", rest @ ..] | ["pip" | "pip3", rest @ ..] => {
+            return !matches!(rest, ["list" | "show" | "freeze" | "check", ..]);
+        }
+        ["python" | "python3"] | ["python" | "python3", "-m"] => return true,
+        ["npm" | "pnpm" | "yarn" | "bun", ..] => &["test", "t", "run", "run-script", "start"],
+        ["poetry", ..] => &["check"],
+        ["uv", ..] => &["version"],
+        _ => return false,
+    };
+    tokens.get(1).is_none_or(|word| !harmless.contains(word))
 }
 
 /// The installed-package folders to link into a worktree, relative to `dir` with `/`: the root
