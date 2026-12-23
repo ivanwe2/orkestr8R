@@ -200,6 +200,33 @@ fn a_retry_with_the_same_job_leaves_it_to_be_merged_and_plan_checks_replace_the_
 }
 
 #[test]
+fn a_retry_adds_its_scope_to_the_orders_write_scope_each_once() {
+    let mut plan = chain_plan();
+    let mut state = state(&[("a", "held"), ("b", "pending"), ("c", "pending")]);
+
+    with_requests(
+        &mut plan,
+        &mut state,
+        vec![Request::Retry {
+            order: "a".into(),
+            role: None,
+            context: None,
+            needs: vec![],
+            same_job: false,
+            scope: vec!["src/a.rs".into(), "src/b.rs".into(), "src/b.rs".into()],
+            keep: false,
+        }],
+    );
+
+    assert_eq!(
+        plan.orders[0].order.write_scope,
+        ["src/a.rs", "src/b.rs"],
+        "its own scope, then the new globs once each"
+    );
+    assert_eq!(state.order("a").unwrap().status, OrderStatus::Pending);
+}
+
+#[test]
 fn drop_marks_the_order_and_everything_that_needs_it_dropped_but_leaves_a_merged_one() {
     let mut plan = chain_plan();
     let mut state = state(&[

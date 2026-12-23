@@ -649,6 +649,37 @@ pub async fn status(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
                     ctx.say(&format!("      {detail_line}"));
                 }
             }
+            let report = last
+                .as_ref()
+                .and_then(|job| jobs.load_report(job).ok().flatten());
+            let refused = report
+                .as_ref()
+                .map(|r| r.refused_writes.clone())
+                .unwrap_or_default();
+            if !refused.is_empty() {
+                ctx.say(&format!(
+                    "      wanted to change, outside its scope: {}",
+                    refused.join(", ")
+                ));
+                let scopes: String = refused
+                    .iter()
+                    .map(|file| format!("--scope {file} "))
+                    .collect();
+                let keep = if last
+                    .as_ref()
+                    .and_then(|job| jobs.load(job).ok())
+                    .is_some_and(|j| j.status != crate::orders::JobStatus::Passed)
+                {
+                    "--keep"
+                } else {
+                    ""
+                };
+                ctx.say(&format!(
+                    "      next: ork plan retry {id} {order} {scopes}{keep}",
+                    id = state.id,
+                    order = o.id,
+                ));
+            }
             let moves = if o.reason.as_deref() == Some(plans::ENVIRONMENT) {
                 "--same-job, once what the check needs is there (or with --plan-check \"CMD\")"
             } else if same_job(&jobs, o).is_ok() {
@@ -814,15 +845,73 @@ fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether a held order's next job can start from its last job's work (`--keep`): that job didn't
+/// pass, so what stopped it isn't on the plan's branch, and its branch is still there.
+async fn keep_job(
+    git: &Git,
+    root: &Path,
+    jobs: &JobStore,
+    order: &plans::OrderState,
+) -> anyhow::Result<()> {
+    let Some(first) = &order.job else {
+        bail!("order {} has no job to keep", order.id);
+    };
+    let (last, _) = jobs.last_rung(first)?;
+    let job = jobs.load(&last)?;
+    if job.status == crate::orders::JobStatus::Passed {
+        bail!(
+            "order {}'s job {last} passed: what stopped it is on the plan's branch, which its work \
+             doesn't have; leave out --keep",
+            order.id
+        );
+    }
+    if !matches!(
+        job.status,
+        crate::orders::JobStatus::FailedChecks
+            | crate::orders::JobStatus::GaveUp
+            | crate::orders::JobStatus::Error
+    ) {
+        bail!(
+            "order {}'s job {last} is {}: only a job that didn't pass can be kept; leave out --keep",
+            order.id,
+            job.status.as_str()
+        );
+    }
+    let branch = format!("refs/heads/{}", job.branch);
+    if git
+        .run(
+            root,
+            &["rev-parse", "--verify", "--end-of-options", &branch],
+        )
+        .await
+        .is_err()
+    {
+        bail!(
+            "order {}'s job {last} has no branch ({}) any more: there's no work to keep; leave out \
+             --keep",
+            order.id,
+            job.branch
+        );
+    }
+    Ok(())
+}
+
 /// `ork plan retry`: a held order runs again, or its job is merged again (`--same-job`). With
 /// `--plan-check` the plan's checks are replaced first. With no order, the plan itself carries on
 /// after its checks failed before any merge.
 pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
-    let changes_job = args.role.is_some() || args.context.is_some() || !args.needs.is_empty();
+    let changes_job = args.role.is_some()
+        || args.context.is_some()
+        || !args.needs.is_empty()
+        || !args.scope.is_empty()
+        || args.keep;
     if args.same_job && changes_job {
-        bail!("--same-job merges the job as it is: it takes no --role, --context or --needs");
+        bail!(
+            "--same-job merges the job as it is: it takes no --role, --context, --needs, --scope or \
+             --keep"
+        );
     }
     if !args.plan_checks.is_empty() {
         plan.checks = args.plan_checks.clone();
@@ -871,6 +960,15 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
     if args.same_job {
         same_job(&JobStore::new(&root), held)?;
     }
+    if args.keep {
+        keep_job(
+            &Git::new(ProcessRunner::new(ctx.env.clone())),
+            &root,
+            &JobStore::new(&root),
+            held,
+        )
+        .await?;
+    }
     for need in &args.needs {
         if state.order(need).map(|o| o.status) == Some(OrderStatus::Dropped) {
             bail!("order {need} was dropped: it can't be needed");
@@ -882,6 +980,11 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             o.order.role = Some(role.clone());
         }
         o.needs.extend(args.needs.iter().cloned());
+        for glob in &args.scope {
+            if !o.order.write_scope.contains(glob) {
+                o.order.write_scope.push(glob.clone());
+            }
+        }
     }
     check_changed(ctx, &root, &plan)?;
     // The checks first: the requests are applied in the order they came.
