@@ -2,13 +2,14 @@
 
 Drafted 2026-12-23, after v0.8.0. Ivan: "reduce any of the left over friction", "improve the plan drafting",
 and "what would you like this project to do and have that it currently doesn't do?", asked of the chief
-itself, since agents like it are who ork is for.
+itself, since agents like it are who ork is for. Then, on the first version of this plan: "be even more ambitious
+[…], reducing the token spend from 50% to 20% or lower".
 
 **v0.9 is meaningful when this works:**
 
 > In a project that isn't ork, the chief writes down what it decided, and nothing else by hand. ork turns that
-> into a plan, runs it, has it reviewed, and fixes what the chief picks from the review. The chief wrote a
-> quarter of what the agents wrote, or less, and Ivan keeps the result.
+> into a plan, runs it, has it reviewed, fixes what a test proves wrong, and asks the chief about the rest. The
+> chief wrote a fifth of what the agents wrote, or less, and Ivan keeps the result.
 
 ## Why: where the chief's work goes
 
@@ -32,6 +33,18 @@ Measured on the chief's own session and ork's logs, 2026-12-21 to 23.
 | Reviewed every change, and found something in most that passed its checks | Tests don't see it. A second model might (T05) |
 | Left four jobs' worktrees open since 2026-12-10 | Nothing says what's still open (T07) |
 | Used ork on ork: 167 of the laptop's 238 jobs. The other 71 ran in small repos made to try it | Nobody knows how it does on a real project, or for someone who starts from the README (T02, T10, T12) |
+
+**What the chief writes is a fifth of what it costs.** The same three plans, at the list prices of Claude Opus
+5.6 (`scripts/chief-cost.mjs`):
+
+| | Tokens | Cost | What makes it smaller |
+|---|---|---|---|
+| Written | 269,000 | $5.38 | About 57% was thinking: what to order, whether a change is right. A draft, a review and a proof do part of it (T05, T06, T09) |
+| Taken in | 931,000 | $7.45 | Exact lines instead of files, findings beside a diff (T04, T05) |
+| Read again, at every step | 64,400,000 | $12.89 | Fewer steps: 159 for 29 orders. A smaller context: it was 400,000 tokens on average, much of it about earlier work (T07) |
+| **29 orders** | | **$25.72** | $0.89 an order |
+
+Writing less alone would leave four fifths of the bill, so the first mark below has two numbers.
 
 ## Tried before planning
 
@@ -68,7 +81,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [ ] T06 A draft from your decisions, checked by a second model
 - [ ] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
-- [ ] T09 From findings to fixes, and a report for the pull request
+- [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [ ] T10 Setup and README for someone new
 - [ ] T11 Guide, skill, MCP, dashboard, war room
 - [ ] T12 The test in another project, and v0.9.0
@@ -87,10 +100,11 @@ flowchart LR
 
 ## Done when
 
-1. **The chief writes at most 0.25 tokens per token of the agents'**, from the first word of the plan to the
-   pull request, on a plan of five or more orders. It was 0.41 to 0.57.
-2. **No detours:** in that plan the chief writes no script around ork, no wait loop, and reads nothing in
-   `.ork/`.
+1. **The chief costs a fifth**, from the first word of the plan to the pull request, on a plan of five or more
+   orders: it writes **at most 0.20 tokens per token of the agents'** (it was 0.41 to 0.57), and all it reads
+   and writes comes to **at most $0.18 an order** at the same list prices (it was $0.89).
+2. **No detours:** that plan takes the chief **at most 20 steps** (it was 43 to 79), with no script around
+   ork, no wait loop, and nothing read in `.ork/`.
 3. **ork's review finds at least half** of what the chief's own review finds, for under $0.30.
 4. **That plan is in a project that isn't ork, and Ivan keeps the result.**
 5. **Someone who isn't Ivan** gets from the README to a first applied change in 15 minutes, with no help.
@@ -98,8 +112,8 @@ flowchart LR
 ## Not in v0.9
 
 - **A scope warning in `ork plan check`.** Tried, too noisy (above). `--scope --keep` handles the rare miss.
-- **Findings that hold a merge, or fix themselves.** About two thirds of a review's were right in the trial,
-  half of a draft check's. The chief picks.
+- **Findings that hold a merge, or that fix themselves unproved.** About two thirds of a review's were right in
+  the trial, half of a draft check's. A test proves one (T09), or the chief picks it.
 - **A review instead of the chief's own.** The merge policy stays as it is.
 - **Agents that start agents** (#186), other agent CLIs as workers, starting work from the war room, the macOS
   sandbox (#143), a picture as a check: nothing measured needs them for the marks above.
@@ -109,8 +123,8 @@ flowchart LR
 
 - **The model points, ork quotes.** `ork ask` answers with places, and ork prints those lines from the disk. A
   model can point to the wrong place; it can't misquote.
-- **A finding is an opinion, so it holds nothing up.** A verifier's failing test is proof and still holds an
-  order.
+- **A finding is an opinion, so it holds nothing up and changes nothing.** A failing test is proof: a
+  verifier's holds an order, and one that shows a finding gets it fixed.
 - **What's checked is what's handed in.** Places, findings and drafts are all a `finish` whose answer ork
   validates and sends back when it's wrong: one mechanism (`FinishHandler`), no new loop.
 - **A job that ran out isn't `passed`, even when its checks pass.** It never said it was done, and the missing
@@ -138,15 +152,17 @@ web checks, and an Apply on Windows with a terminal sitting in a job's folder.
 
 ### T02 · A first look at another project
 
-**Branch** `docs/first-look` · **Depends on** Ivan's choice of project · **Who** frontier
+**Branch** `docs/first-look` · **Depends on** nothing · **Who** frontier
 
-Before building more: a public project of Ivan's in another language, cloned fresh. Set ork up from the README
-alone, as someone new would, with the released binary. Then one small real order, and one `ork ask`.
+Before building more: [localdub](https://github.com/ivanwe2/localdub) (Ivan agreed on 2026-12-23), cloned
+fresh. It's public, it isn't ork, and it has a Python engine, a Rust server and a React page, each with tests
+that need no GPU. Set ork up from the README alone, as someone new would, with the released binary. Then one
+small real order from its issues, and one `ork ask`.
 
 - Write down every stumble in docs/dogfood/v0.9.md as it happens: what the README said, what happened, how
   long.
 - Fix nothing on the way, except what stops the test. What's found goes into T10, or an issue.
-- A private project: local models only, and nothing of it in this repo, its name included.
+- Its server is one job at a time, and its GPU models run on the same box as Muse: nothing here starts a dub.
 
 ### T03 · A plan that's quick to write, and to read
 
@@ -255,13 +271,16 @@ seven changes again (docs/dogfood/v0.9.md): at least 9 of the 18.
   that contradict each other, a check that proves nothing, a test that expects the wrong thing. T05's
   mechanism and form, with the order's id for a place. On by itself when the pool has another model;
   `--no-check`.
+- **`--run`:** the plan starts right away when the draft has no questions and the check found nothing. Else it
+  waits for you, as a draft does now. Nothing lands before `ork plan apply` either way.
 - **`ork plan draft --revise DRAFT "what to change"`:** the drafter goes on in the same conversation (as a job
   goes on after `ork answer`), with the file as it is now, your edits included. `--take 1,3` hands it those
   findings. The version before is kept.
 - MCP: `ork_plan_draft` takes `from`, `revise` and `take`; the result has the findings and the questions.
 
-**Tests:** the outline reaches the model as decisions; findings come back with the draft; `--revise` keeps an
-edit made by hand; the version before is there; a check that gives up doesn't lose the draft.
+**Tests:** the outline reaches the model as decisions; findings come back with the draft; `--run` starts a
+clean draft and holds back one with a question or a finding; `--revise` keeps an edit made by hand; the
+version before is there; a check that gives up doesn't lose the draft.
 
 **Acceptance:** `cargo test --all-features --test it -- draft:: mcp::`; then T07 to T09's own plans start this
 way, and the edits are counted.
@@ -281,6 +300,10 @@ way, and the edits are counted.
 - **`ork status` with no job: everything that's open**, each with its next command: questions, held orders,
   plans and jobs to apply, drafts not run, what's running, and what was left behind (a worktree whose job
   ended over a week ago). It's what an agent asks first in a new session. MCP: `ork_result` with no job.
+- **A fresh session can take a plan over.** Every step reads the chief's whole context again, and after a day's
+  work much of that is about something else. So `ork status` and `ork plan status ID` say enough to go on
+  without the conversation that started the plan: its decisions (the notes it was drafted from), what's
+  proved, what's open, and the next command. The guide says when it's worth starting fresh.
 
 **Tests:** progress from a job's events; `--change` wakes for each kind, and `--since` misses none; nothing
 open says so; an old worktree is named with its `ork discard`.
@@ -309,10 +332,22 @@ doesn't go with `--same-job`, `--keep`, `--role` or `--context`.
 
 **Acceptance:** `cargo test --all-features --test it -- grunt:: checks:: plans:: scheduler:: mcp::`
 
-### T09 · From findings to fixes, and a report for the pull request
+### T09 · A finding that's proved gets fixed; a report for the pull request · explain
 
-**Branch** `feat/plan-fix` · **Depends on** T05 · **Who** any
+**Branch** `feat/plan-fix` · **Depends on** T05 · **Who** frontier
 
+- **Prove it:** each finding of a plan's review goes to a verifier that's told only this one: write the test that
+  fails because of it, or say why there's none. A failing test is proof, and ork adds the fix by itself: an
+  order with the finding, the test, and the scope and checks of the order it's about. It merges like any other,
+  with the test, so what was found stays found.
+  - What no test can show (a style, a text, a wrong idea) stays an opinion, and the chief picks.
+  - Limits: three such fixes in a plan, one round (a fix's own review only reports), and the plan's
+    `max_cost`. `"review": { "prove": false }` leaves it out.
+  - The report and `ork plan status` name each one: the finding, the test, the fix. The chief still reads them,
+    since a test can also "prove" a wrong finding by asking for the wrong thing.
+  - **Try it first**, on the trial's findings, right and wrong ones, before building. Build it if no wrong
+    finding gets "proved" and at least half of the right ones that a test can show do. Else the chief picks
+    them all, and the log says so.
 - **`ork plan fix ID 1 3 4`** adds an order that fixes those findings: their text, the goals of the orders
   they're about, those orders' scopes and checks. `--note "…"` adds your own words, or replaces the numbers.
   It works on a plan that's `done`: the plan goes on, and the fix is merged, checked and reviewed like any
@@ -322,10 +357,14 @@ doesn't go with `--same-job`, `--keep`, `--role` or `--context`.
   cost by model). `--json` has the numbers.
 - MCP: `ork_plan_act` with `fix`; `ork_result` with `report`.
 
-**Tests:** the order `fix` writes validates and has the right scope; a finding that doesn't exist; a done plan
-goes on; the report of a plan with a retry, a drop and a fix.
+- **Explain:** what a proof changes: which steps a harness can take without anyone's judgment, and why that
+  has a limit on rounds.
 
-**Acceptance:** `cargo test --all-features --test it -- plans:: review:: mcp::`
+**Tests:** a proved finding is fixed once and its test is merged with it; an unproved one changes nothing; the
+limits; a verifier that gives up leaves an opinion; the order `fix` writes validates and has the right scope;
+a finding that doesn't exist; a done plan goes on; the report of a plan with a retry, a drop and a fix.
+
+**Acceptance:** `cargo test --all-features --test it -- plans:: review:: verify:: scheduler:: mcp::`
 
 ### T10 · Setup and README for someone new
 
@@ -354,10 +393,21 @@ goes on; the report of a plan with a retry, a drop and a fix.
 
 **Branch** `release/v0.9.0` · **Depends on** T11 · **Who** Ivan and frontier
 
-A feature Ivan wants, in the project T02 looked at: decisions in, a branch out, five orders or more. The five
-marks under "Done when" are measured and written down in docs/dogfood/v0.9.md, the missed ones too. **Ivan's
-part:** the feature, whether he keeps the result, and someone to try the README. Then the release, as v0.8.0
-was.
+**The feature: localdub's queue** ([localdub#46](https://github.com/ivanwe2/localdub/issues/46)). Today it
+dubs one video at a time and refuses a second. A 13-minute video took about 35 minutes, so several are a
+night's work.
+
+- Drop in several videos or links, each with its channel; they run one after another. The list can be reordered,
+  and an entry taken out.
+- A run that needs a review steps aside and the next one starts; in the morning the reviews are waiting. Or, set
+  per entry, it goes through without stopping (the engine can already).
+- It survives a restart: the queue is a file, like everything else there.
+- It's the server (Rust), the page (React), the guides and their tests: five orders or more, two languages,
+  and nothing that needs a GPU to test.
+
+The chief works in a **fresh session** in that project: decisions in, a pull request out. The five marks under
+"Done when" are measured and written down in docs/dogfood/v0.9.md, the missed ones too. **Ivan's part:**
+whether he keeps the queue, and someone to try the README. Then the release, as v0.8.0 was.
 
 ## Risks
 
@@ -366,6 +416,8 @@ was.
 | Reviews cost time at the end of a plan (1 to 12 min each in the trial) | They start as each order merges, on whatever is free, with fewer turns. Measured in T05 |
 | The chief trusts the review and stops looking | It reviews first and compares, for all of v0.9. The merge policy doesn't change |
 | Wrong findings waste the chief's time | At most six, each with a place and a case. Count the wrong ones; if more than half are, change the instructions before adding anything |
-| The chief's 0.25 is reached by leaving work out | Mark 4: Ivan keeps the result |
+| The chief's fifth is reached by leaving work out | Mark 4: Ivan keeps the result |
+| A fifth is a guess: no plan has come near it | T07 to T09's own plans are measured the same way, so there's a number before T12. A mark that's missed is written down as missed |
+| A test "proves" a finding that's wrong, and ork fixes what wasn't broken | The trial decides whether it's built; three fixes at most, each named; the chief reads them |
 | Twelve tasks | T09's report, T07's longer waits and T03's `show` can go to v0.9.1 without hurting a mark |
 | A paid model's bill | Every paid role has a `max_cost`; reviews go to the local box when it's up |

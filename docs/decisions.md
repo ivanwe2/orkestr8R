@@ -7,11 +7,16 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 v0.9, planned (docs/plan-v0.9.md), from what the chief did by hand in the last plans:
 - **The theme is the chief's own work, and a project that isn't ork** (Ivan: "reduce any of the left over
   friction", "features you can actually use"). For each token the agents wrote, the chief still wrote 0.41 to
-  0.57, most of it before and after the run. The mark is 0.25, in a real project.
+  0.57, most of it before and after the run. The mark is 0.20 (Ivan: "20% or lower").
+- **The mark counts what the chief reads too.** What it writes was a fifth of its cost at list prices; half was
+  its own context, read again at each of 159 steps. So: at most $0.18 an order (it was $0.89) and 20 steps.
+- **The outside test is localdub, and the feature its queue** (localdub#46): videos dubbed one after another,
+  overnight. Ivan agreed on the project and left the feature to the chief.
 - **Ideas were tried on old work before they were planned.** A cheap model's review found 10 of the 18 things
   the chief had found in seven changes, and bugs nobody had seen (#222). A warning about files missing from a scope
   flagged 45 of 145 orders to catch 3, so it isn't built.
-- **A review is an opinion and holds nothing up; a verifier's failing test is proof and does.**
+- **A review is an opinion and holds nothing up; a verifier's failing test is proof and does.** So a finding that
+  a test proves may be fixed without asking, if the trial in v0.9 T09 holds.
 - **For "where is it?", the model points and ork quotes:** it hands in places, ork prints those lines from the disk.
 - **A job that ran out of turns isn't `passed` even when its checks pass:** it never said it was done. ork says
   that they pass, and the chief takes it with one command.

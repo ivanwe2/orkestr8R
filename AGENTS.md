@@ -69,7 +69,7 @@ Ivan sets the value above. It decides who merges a PR into `main`:
 | `src/web/`, `web/`, `assets/web/` | `ork serve`, the war room: the server and its API (`src/web/`); the page in React and TypeScript (`web/`: `npm run check` and `npm run build`), built into `assets/web/`, which is committed and compiled into `ork`. Look at the page after a change: its tests see no layout |
 | `tests/it/` | one integration-test binary: unit-level tests, and end-to-end runs of the loop against a fake model server; `ork-testtool` (feature `testtool`) for process tests |
 | `skills/orkestr8r/SKILL.md` | the Agent Skill that points agents to `ork guide`; compiled into `ork`, which installs it (`ork skill install`) |
-| `scripts/` | `dcargo.sh` (cargo in Docker), `build-windows.sh` (a native `ork.exe` without MSVC), `sandbox.Dockerfile` (the image ork's own jobs run in here: Rust and Node) |
+| `scripts/` | `dcargo.sh` (cargo in Docker), `build-windows.sh` (a native `ork.exe` without MSVC), `sandbox.Dockerfile` (the image ork's own jobs run in here: Rust and Node), `chief-cost.mjs` (what a stretch of a Claude Code session cost) |
 | `.github/` | CI, the release workflow (on `v*` tags), Dependabot, issue and PR templates |
 | `docs/` | the plan and the contracts |
 
