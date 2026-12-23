@@ -3795,3 +3795,47 @@ fn build_fix_order_id_after_an_existing_fix_2() {
         "fix-3"
     );
 }
+
+/// The findings you pick are fixed on a plan that was done: it goes on, and says what fixed them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_done_plan_fixes_the_findings_you_pick() {
+    let fixes_it = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/a.txt", "old": "darn it", "new": "good" }),
+        )
+        .tool_call("finish", json!({ "summary": "fixed" }));
+    let (ws, _servers) = proving_workspace(
+        writes("src/a.txt", "darn it\n").then(fixes_it),
+        bad_words(&["darn"]).then(bad_words(&[])),
+    )
+    .await;
+    // Nothing is proved here: what's fixed is yours to say.
+    let plan = proving_plan(json!({ "review": { "role": "b", "prove": false } }));
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let id = result["data"]["plan"]["id"].as_str().unwrap().to_string();
+
+    let (code, result, stderr) = ork(&ws, &["plan", "fix", &id, "1", "--note", "Be kind."]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let (code, result, stderr) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+
+    let state = PlanStore::new(&ws.repo).load(&id).unwrap();
+    assert_eq!(state.orders.len(), 2);
+    assert!(state.orders[1].commit.is_some(), "{:?}", state.orders[1]);
+    let told = job_order(&ws, &json!(state.orders[1].jobs[0]));
+    assert!(told.goal.contains("1. src/a.txt:1: darn") && told.goal.ends_with("Be kind."));
+    let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
+    assert_eq!(landed.trim(), "good");
+    let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("      fixed by fix-1 ("),
+        "{}",
+        out.stdout
+    );
+    // It's fixed: asking again is refused.
+    let (code, result, _) = ork(&ws, &["plan", "fix", &id, "1"]).await;
+    assert_eq!(code, 1, "{result:#}");
+}
