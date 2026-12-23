@@ -179,6 +179,8 @@ The `result` line carries the `report`:
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
   read-only orders
 - `open_questions`: what the grunt needed to know; `reason`: why it stopped, when it didn't pass
+- `refused_writes`: the files it tried to change outside its `write_scope`, each once, in the order
+  first tried. The write was refused; it was told to say so instead of trying again.
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.
 
@@ -278,7 +280,10 @@ you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --timeout 540`
 `waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID` (`ork_result`)
 says why and what to do:
 - **held: `failed_checks` or `gave_up`**: its job's report says why (`ork status JOB`). `ork plan
-  retry ID ORDER --context "what to do differently"` (`--role` for another model).
+  retry ID ORDER --context "what to do differently"` (`--role` for another model). When the report
+  names `refused_writes` that the order really needs, allow them and go on from its work instead:
+  `ork plan retry ID ORDER --scope FILE --keep`. A file it had no business changing is a reason to
+  say so in `--context`, not to allow it.
 - **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
   context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
   ORDER --needs FIX`.
@@ -343,8 +348,8 @@ own. `ork doctor --notify` sends one test message.
 - `ork guide`: this text.
 - Plans (above): `ork plan draft "GOAL"`, `ork plan check PLAN.json`, `ork plan run PLAN.json
   [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`, `ork plan retry ID ORDER
-  --context "…"` (`--same-job`, `--plan-check "CMD"`), `ork plan drop ID ORDER`,
-  `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
+  --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with `--keep`), `ork plan drop
+  ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`, `ork plan apply ID` (`--squash`,
   `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the file reads stdin.
 - `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
   hidden checks, to rank models; you don't need it to delegate.
