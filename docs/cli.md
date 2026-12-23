@@ -45,7 +45,7 @@ ork plan status ID [--findings] · ork plan wait ID [--timeout S] [--change [--s
                                            one plan: each order, what's held and why; wait until it's done (0) or waits for you (3)
 ork plan retry ID [ORDER] [--role R] [--context "…"] [--needs ORDER]… [--fixed] [--same-job] [--plan-check "CMD"]…
         [--scope GLOB]… [--keep] · ork plan drop ID ORDER
-ork plan add ID ORDER.json · ork plan cancel ID
+ork plan add ID ORDER.json · ork plan fix ID [N]… [--note "…"] · ork plan cancel ID
                                            your moves on a plan: run a held order again, drop one (and what needs it), add one, stop it
 ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
                                            land a done plan's branch on yours (as a job lands); drop a plan; every plan
@@ -658,6 +658,12 @@ end, the conflicted files, the plan check that broke and its tail) and what you 
   other orders are merged is then `done`.
 - `ork plan add ID ORDER.json`: a new order (an order with its `id` and `needs`, as in a plan),
   checked with the rest: typically a fix that a retry then `--needs`.
+- `ork plan fix ID 1 3 [--note "…"]`: one order fixing the findings you pick, by their number in
+  `ork plan status` (their text, the goals of the orders they're about, those orders' scopes and
+  checks; the note goes in as its own line). With no numbers, `--note "…"` alone is the whole goal.
+  It works on a plan that's `done`: the plan goes on, and the fix is merged, checked and reviewed
+  like any order. A finding that has a fix already is refused, unless that one was dropped. ork leaves a
+  finding alone that you're having fixed.
 - `ork plan cancel ID`: stops the plan and its running jobs (`error`, reason `cancelled`); their
   work stays, and `ork plan run --resume ID` carries on.
 
@@ -1108,7 +1114,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal` (optional with `from` or `revise`), `from` (the decisions, as text, not a file name), `revise` (a draft's job id; `goal` says what to change), `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
-| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep`, `fixed` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |
+| `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `fix`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep`, `fixed` (retry), `new_order` (add), `findings[]`, `note` (fix) | `ork plan retry/drop/add/fix/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
   the same as `structuredContent`.

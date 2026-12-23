@@ -591,7 +591,12 @@ pub async fn run(
                 let made = plan.orders.iter().find(|o| o.id == order_id);
                 for number in made.map(|o| o.fixes.clone()).unwrap_or_default() {
                     let found = state.findings.get_mut(number.wrapping_sub(1));
-                    if let Some(proof) = found.and_then(|found| found.proof.as_mut()) {
+                    if let Some(found) = found {
+                        // One you had fixed may never have been tried.
+                        let proof = found
+                            .proof
+                            .get_or_insert_with(|| FindingProof::of(ProofStatus::Unproved, None));
+                        proof.fix = Some(order_id.clone());
                         proof.commit = commit.clone();
                     }
                 }
@@ -1468,15 +1473,19 @@ fn collect_proofs(
             .collect();
         let answer = report.as_ref().and_then(|r| r.proof.clone());
         let mut fix_id = None;
+        let taken = crate::cli::commands::plan::fix_of(plan, state, index + 1).map(str::to_string);
         let found = &mut state.findings[index];
         found.proof = Some(match &answer {
             Some(proof) if proof.proved => {
-                let fix = crate::prove::fix_order(plan, found, index + 1, proof, &files);
-                fix_id = Some(fix.id.clone());
-                plan.orders.push(fix);
+                // Unless you had it fixed in the meantime.
+                if taken.is_none() {
+                    let fix = crate::prove::fix_order(plan, found, index + 1, proof, &files);
+                    fix_id = Some(fix.id.clone());
+                    plan.orders.push(fix);
+                }
                 FindingProof {
                     test: proof.test.clone(),
-                    fix: fix_id.clone(),
+                    fix: fix_id.clone().or(taken),
                     sentence: proof.sentence.clone(),
                     source: proof.source.clone(),
                     ..FindingProof::of(ProofStatus::Proved, Some(&job))
@@ -1495,7 +1504,7 @@ fn collect_proofs(
                 .and_then(|o| o.job.clone())
                 .unwrap_or_default(),
             proof_job: job.clone(),
-            proved: fix_id.is_some(),
+            proved: answer.as_ref().is_some_and(|a| a.proved),
             test: answer.filter(|a| a.proved).and_then(|a| a.test),
         });
         if let Some(fix) = fix_id {
@@ -1533,7 +1542,9 @@ async fn start_proofs(
             break;
         }
         let found = state.findings[index].clone();
-        if found.proof.is_some() || !wants_prove(plan, &found.order) {
+        // One you're having fixed yourself needs no proof.
+        let taken = crate::cli::commands::plan::fix_of(plan, state, index + 1).is_some();
+        if found.proof.is_some() || taken || !wants_prove(plan, &found.order) {
             continue;
         }
         let started = start_proof(root, git, jobs, config, env, plan, state, &found, events).await;

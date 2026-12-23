@@ -15,10 +15,12 @@ use crate::git::Git;
 use crate::jobs::JobStore;
 use crate::plan_file::{Format, PlanFile};
 use crate::plans::{
-    self, OrderStatus, Plan, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, Request,
+    self, OrderStatus, Plan, PlanFinding, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth,
+    Request,
 };
 use crate::process::detach::{self, Detached};
 use crate::process::{CommandPolicy, ProcessRunner};
+use crate::review::Finding;
 
 #[derive(Debug, Args)]
 pub struct PlanArgs {
@@ -46,6 +48,8 @@ pub enum PlanCommand {
     Drop(OrderArg),
     /// Add an order to a plan (a fix), with its id and needs
     Add(AddArgs),
+    /// Add one order fixing the findings you pick (by number), or your note alone
+    Fix(FixArgs),
     /// Stop a plan and its running jobs; their work stays
     Cancel(PlanIdArg),
     /// Land a done plan's branch on yours, the way a job lands
@@ -195,6 +199,17 @@ pub struct AddArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct FixArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// The findings to fix, by their number in `ork plan status` (repeat for more)
+    pub findings: Vec<usize>,
+    /// Your own words for the fix, added to the goal (or the whole goal, with no findings)
+    #[arg(long)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct RunArgs {
     /// The plan file (JSON or TOML, see docs/cli.md); `-` reads stdin
     #[arg(required_unless_present = "resume", conflicts_with = "resume")]
@@ -241,6 +256,7 @@ pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResu
         PlanCommand::Retry(args) => retry(ctx, args).await,
         PlanCommand::Drop(args) => drop_order(ctx, args).await,
         PlanCommand::Add(args) => add(ctx, args).await,
+        PlanCommand::Fix(args) => fix(ctx, args).await,
         PlanCommand::Cancel(args) => cancel(ctx, args).await,
         PlanCommand::Apply(args) => apply(ctx, args).await,
         PlanCommand::Discard(args) => discard(ctx, args).await,
@@ -924,7 +940,7 @@ fn say_findings(ctx: &CliContext, state: &PlanState, in_full: bool) {
     }
 }
 
-/// One line under a finding for its proof: `proving (job)`, `proved by TEST: "SENTENCE" (SOURCE)
+/// One line under a finding for its proof: `being proved (job)`, `proved by TEST: "SENTENCE" (SOURCE)
 /// · fixed by fix-1 (abc1234)`, or `not proved: REASON`. The parts a proof didn't keep are left out.
 fn proof_line(proof: &crate::plans::FindingProof) -> String {
     use crate::plans::ProofStatus;
@@ -955,6 +971,12 @@ fn proof_line(proof: &crate::plans::FindingProof) -> String {
                 };
             }
             line
+        }
+        // An opinion you had fixed.
+        ProofStatus::Unproved if proof.commit.is_some() => {
+            let commit = proof.commit.as_deref().unwrap_or_default();
+            let fix = proof.fix.as_deref().unwrap_or("a fix");
+            format!("fixed by {fix} ({})", &commit[..commit.len().min(7)])
         }
         ProofStatus::Unproved => match &proof.reason {
             Some(reason) => format!("not proved: {reason}"),
@@ -1716,6 +1738,143 @@ pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResul
     ));
     Ok(CommandResult::ok_with(
         json!({ "plan": args.plan, "order": id }),
+    ))
+}
+
+/// The order `ork plan fix` adds: it fixes the findings `numbers` (from 1, as the status has them),
+/// with the goals, scopes and checks of the orders they're about; or, without numbers, does what the
+/// note says, anywhere the plan's orders may write.
+pub fn build_fix_order(
+    plan: &Plan,
+    state: &PlanState,
+    numbers: &[usize],
+    note: Option<&str>,
+) -> anyhow::Result<PlanOrder> {
+    let note = note.map(str::trim).filter(|note| !note.is_empty());
+    let mut picked: Vec<usize> = Vec::new();
+    for number in numbers {
+        if !(1..=state.findings.len()).contains(number) {
+            bail!("no finding {number}: the plan has {}", state.findings.len());
+        }
+        if !picked.contains(number) {
+            picked.push(*number);
+        }
+    }
+    for number in &picked {
+        if let Some(fix) = fix_of(plan, state, *number) {
+            bail!("finding {number} has a fix already: {fix}");
+        }
+    }
+    if picked.is_empty() && note.is_none() {
+        bail!("name the findings to fix by their numbers, or say what to do with --note");
+    }
+    let found: Vec<&PlanFinding> = picked.iter().map(|n| &state.findings[n - 1]).collect();
+    // What it's about: the findings' orders, or all of them.
+    let about: Vec<&PlanOrder> = plan
+        .orders
+        .iter()
+        .filter(|o| found.is_empty() || found.iter().any(|f| f.order == o.id))
+        .collect();
+    let union = |of: fn(&crate::orders::Order) -> &Vec<String>| {
+        let mut all: Vec<String> = Vec::new();
+        for item in about.iter().flat_map(|o| of(&o.order)) {
+            if !all.contains(item) {
+                all.push(item.clone());
+            }
+        }
+        all
+    };
+    let mut goal: Vec<String> = Vec::new();
+    for (number, PlanFinding { finding, .. }) in picked.iter().zip(&found) {
+        let Finding {
+            path,
+            line,
+            what,
+            case,
+        } = finding;
+        goal.push(format!("{number}. {path}:{line}: {what}\n   Case: {case}"));
+    }
+    if !goal.is_empty() {
+        goal.insert(0, "Fix what a review found, each at its cause:".to_string());
+    }
+    goal.extend(note.map(str::to_string));
+    // For findings all that their orders were told; for a note only what the plan has done.
+    let told = about.iter().map(|o| match (&o.order.context, found.len()) {
+        (_, 0) => format!("- {}", o.order.goal.lines().next().unwrap_or_default()),
+        (Some(context), _) => format!("{}\n\n{context}", o.order.goal),
+        (None, _) => o.order.goal.clone(),
+    });
+    let told: Vec<String> = told.collect();
+    let mut paths = match found.is_empty() {
+        true => Vec::new(),
+        false => union(|o| &o.paths),
+    };
+    for found in &found {
+        if !paths.contains(&found.finding.path) {
+            paths.push(found.finding.path.clone());
+        }
+    }
+    let checks = match found.is_empty() && !plan.checks.is_empty() {
+        true => plan.checks.clone(),
+        false => union(|o| &o.checks),
+    };
+    Ok(PlanOrder {
+        id: plans::next_fix_id(plan),
+        needs: found.iter().fold(Vec::new(), |mut needs, found| {
+            if !needs.contains(&found.order) {
+                needs.push(found.order.clone());
+            }
+            needs
+        }),
+        fixes: picked,
+        order: crate::orders::Order {
+            goal: goal.join("\n"),
+            context: Some(format!("What the code was made for:\n{}", told.join("\n"))),
+            paths,
+            write_scope: union(|o| &o.write_scope),
+            checks,
+            kind: Some("fix".into()),
+            max_cost: about
+                .iter()
+                .filter_map(|o| o.order.max_cost)
+                .reduce(f64::max),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+/// The order that fixes finding `number`, or is to: not one that was dropped.
+pub fn fix_of<'a>(plan: &'a Plan, state: &PlanState, number: usize) -> Option<&'a str> {
+    let stands = |id: &str| state.order(id).map(|o| o.status) != Some(OrderStatus::Dropped);
+    plan.orders
+        .iter()
+        .find(|o| o.fixes.contains(&number) && stands(&o.id))
+        .map(|o| o.id.as_str())
+}
+
+/// `ork plan fix`: one order for the findings picked, or for the note alone. Works on a done plan:
+/// the request wakes its process, which goes on.
+pub async fn fix(ctx: &CliContext, args: FixArgs) -> anyhow::Result<CommandResult> {
+    let (_, root, plans) = open(ctx).await?;
+    let (mut plan, state) = for_a_move(&plans, &args.plan)?;
+    let order = build_fix_order(&plan, &state, &args.findings, args.note.as_deref())?;
+    plan.orders.push(order.clone());
+    check_changed(ctx, &root, &plan)?;
+    let id = order.id.clone();
+    plans.request(
+        &args.plan,
+        &Request::Add {
+            order: Box::new(order),
+        },
+    )?;
+    wake(ctx, &root, &plans, &args.plan)?;
+    ctx.say(&format!(
+        "{id} added to plan {} · ork plan wait {}",
+        args.plan, args.plan
+    ));
+    Ok(CommandResult::ok_with(
+        json!({ "plan": args.plan, "order": id, "findings": args.findings }),
     ))
 }
 

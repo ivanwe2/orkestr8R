@@ -1,11 +1,11 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
-use orkestr8r::cli::commands::plan::next_command;
+use orkestr8r::cli::commands::plan::{build_fix_order, next_command};
 use orkestr8r::plans::{
-    Plan, PlanChange, PlanOrder, PlanState, PlanStore, ProofStatus, Request, changes_in,
-    detail_excerpt, in_order, is_plan_id, next_fix_id, notes, scopes_may_overlap, wants_prove,
-    width as plan_width,
+    Plan, PlanChange, PlanFinding, PlanOrder, PlanState, PlanStore, ProofStatus, Request,
+    changes_in, detail_excerpt, in_order, is_plan_id, next_fix_id, notes, scopes_may_overlap,
+    wants_prove, width as plan_width,
 };
 use orkestr8r::verify::VerifySetting;
 use serde_json::{Value, json};
@@ -3554,5 +3554,244 @@ async fn at_most_three_are_fixed_and_a_fix_that_fails_is_let_go() {
         out.stdout.contains("fix-1 couldn't fix it: failed_checks"),
         "{}",
         out.stdout
+    );
+}
+
+fn fix_source(
+    id: &str,
+    goal: &str,
+    context: Option<&str>,
+    paths: &[&str],
+    scope: &[&str],
+    checks: &[&str],
+) -> PlanOrder {
+    PlanOrder {
+        id: id.into(),
+        order: orkestr8r::orders::Order {
+            goal: goal.into(),
+            context: context.map(str::to_string),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            write_scope: scope.iter().map(|s| s.to_string()).collect(),
+            checks: checks.iter().map(|c| c.to_string()).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn fix_finding(order: &str, path: &str, line: usize, what: &str, case: &str) -> PlanFinding {
+    PlanFinding {
+        order: order.into(),
+        job: "abcd".into(),
+        finding: orkestr8r::review::Finding {
+            path: path.into(),
+            line,
+            what: what.into(),
+            case: case.into(),
+        },
+        proof: None,
+    }
+}
+
+fn fix_state(findings: Vec<PlanFinding>) -> PlanState {
+    PlanState {
+        id: "p-abcd".into(),
+        name: None,
+        status: orkestr8r::plans::PlanStatus::Done,
+        branch: "ork/p-abcd".into(),
+        base: "head".into(),
+        base_sha: "a".repeat(64),
+        orders: vec![
+            orkestr8r::plans::OrderState {
+                id: "a".into(),
+                status: orkestr8r::plans::OrderStatus::Merged,
+                ..orkestr8r::plans::OrderState::pending("a")
+            },
+            orkestr8r::plans::OrderState {
+                id: "b".into(),
+                status: orkestr8r::plans::OrderStatus::Merged,
+                ..orkestr8r::plans::OrderState::pending("b")
+            },
+        ],
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        finished_at: None,
+        reason: None,
+        start_checks: None,
+        width: None,
+        findings,
+        unreviewed: Vec::new(),
+    }
+}
+
+#[test]
+fn build_fix_order_unions_scopes_checks_and_paths_and_dedups_needs() {
+    let plan = Plan {
+        checks: vec!["plan check".into()],
+        orders: vec![
+            fix_source(
+                "a",
+                "Do A\nsecond line",
+                Some("A context"),
+                &["src/a.rs"],
+                &["src/a/**", "src/shared/**"],
+                &["check a", "check shared"],
+            ),
+            fix_source(
+                "b",
+                "Do B",
+                None,
+                &["src/b.rs"],
+                &["src/b/**", "src/shared/**"],
+                &["check b", "check shared"],
+            ),
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![
+        fix_finding("a", "src/a.rs", 3, "a is wrong", "a shows"),
+        fix_finding("b", "src/b.rs", 5, "b is wrong", "b shows"),
+        fix_finding("a", "src/a.rs", 9, "a is wrong again", "a shows again"),
+    ]);
+    let order = build_fix_order(&plan, &state, &[1, 2, 3], Some("also this")).unwrap();
+    assert_eq!(order.id, "fix-1");
+    assert_eq!(order.needs, ["a", "b"]);
+    assert_eq!(order.fixes, [1, 2, 3]);
+    assert_eq!(order.order.kind.as_deref(), Some("fix"));
+    assert_eq!(
+        order.order.write_scope,
+        ["src/a/**", "src/shared/**", "src/b/**"]
+    );
+    assert_eq!(order.order.checks, ["check a", "check shared", "check b"]);
+    assert_eq!(order.order.paths, ["src/a.rs", "src/b.rs"]);
+    for part in [
+        "1. src/a.rs:3: a is wrong\n   Case: a shows",
+        "2. src/b.rs:5: b is wrong\n   Case: b shows",
+        "3. src/a.rs:9: a is wrong again\n   Case: a shows again",
+    ] {
+        assert!(order.order.goal.contains(part), "{}", order.order.goal);
+    }
+    assert!(order.order.goal.ends_with("also this"));
+    let context = order.order.context.unwrap();
+    assert!(context.contains("Do A\nsecond line"), "{context}");
+    assert!(context.contains("A context"), "{context}");
+    assert!(context.contains("Do B"), "{context}");
+}
+
+#[test]
+fn build_fix_order_note_only_uses_the_plan_checks_and_every_scope() {
+    let plan = Plan {
+        checks: vec!["plan check".into()],
+        orders: vec![
+            fix_source(
+                "a",
+                "Do A\nsecond line",
+                None,
+                &["src/a.rs"],
+                &["src/a/**"],
+                &["check a"],
+            ),
+            fix_source(
+                "b",
+                "Do B",
+                None,
+                &["src/b.rs"],
+                &["src/b/**"],
+                &["check b"],
+            ),
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![]);
+    let order = build_fix_order(&plan, &state, &[], Some("tidy the docs")).unwrap();
+    assert_eq!(order.id, "fix-1");
+    assert_eq!(order.order.goal, "tidy the docs");
+    assert_eq!(order.order.checks, ["plan check"]);
+    assert_eq!(order.order.write_scope, ["src/a/**", "src/b/**"]);
+    assert!(order.order.paths.is_empty());
+    assert!(order.needs.is_empty());
+    assert!(order.fixes.is_empty());
+    assert_eq!(
+        order.order.context.as_deref(),
+        Some("What the code was made for:\n- Do A\n- Do B")
+    );
+}
+
+#[test]
+fn build_fix_order_bad_number_and_already_fixed_are_refused() {
+    let plan = Plan {
+        orders: vec![fix_source(
+            "a",
+            "Do A",
+            None,
+            &[],
+            &["src/a/**"],
+            &["check a"],
+        )],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![fix_finding("a", "src/a.rs", 1, "wrong", "shows")]);
+    for wrong in [0, 2] {
+        let err = build_fix_order(&plan, &state, &[wrong], None).unwrap_err();
+        let says = format!("no finding {wrong}: the plan has 1");
+        assert!(err.to_string().contains(&says), "{err}");
+    }
+    // Named twice, fixed once; and nothing to do is no order.
+    let once = build_fix_order(&plan, &state, &[1, 1], None).unwrap();
+    assert_eq!(once.fixes, [1]);
+    assert!(build_fix_order(&plan, &state, &[], Some("  ")).is_err());
+    let mut plan = plan;
+    plan.orders.push(PlanOrder {
+        id: "fix-2".into(),
+        fixes: vec![1],
+        ..PlanOrder::default()
+    });
+    let err = build_fix_order(&plan, &state, &[1], None).unwrap_err();
+    assert!(err.to_string().contains("1"), "{err}");
+    assert!(err.to_string().contains("fix-2"), "{err}");
+    // One that was dropped fixed nothing: it can be tried again.
+    let mut state = state;
+    state.orders.push(orkestr8r::plans::OrderState {
+        status: orkestr8r::plans::OrderStatus::Dropped,
+        ..orkestr8r::plans::OrderState::pending("fix-2")
+    });
+    let again = build_fix_order(&plan, &state, &[1], None).unwrap();
+    assert_eq!(again.fixes, [1]);
+}
+
+#[test]
+fn build_fix_order_id_after_an_existing_fix_2() {
+    let plan = Plan {
+        orders: vec![
+            fix_source("a", "Do A", None, &[], &["src/a/**"], &["check a"]),
+            PlanOrder {
+                id: "fix-2".into(),
+                ..PlanOrder::default()
+            },
+        ],
+        ..Plan::default()
+    };
+    let state = fix_state(vec![fix_finding("a", "src/a.rs", 1, "wrong", "shows")]);
+    assert_eq!(
+        build_fix_order(&plan, &state, &[1], None).unwrap().id,
+        "fix-1"
+    );
+    let plan = Plan {
+        orders: vec![
+            fix_source("a", "Do A", None, &[], &["src/a/**"], &["check a"]),
+            PlanOrder {
+                id: "fix-1".into(),
+                ..PlanOrder::default()
+            },
+            PlanOrder {
+                id: "fix-2".into(),
+                ..PlanOrder::default()
+            },
+        ],
+        ..Plan::default()
+    };
+    assert_eq!(
+        build_fix_order(&plan, &state, &[1], None).unwrap().id,
+        "fix-3"
     );
 }

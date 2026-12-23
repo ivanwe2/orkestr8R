@@ -192,6 +192,7 @@ pub enum PlanAction {
     Retry,
     Drop,
     Add,
+    Fix,
     Cancel,
 }
 
@@ -200,7 +201,7 @@ pub struct PlanActArgs {
     /// The plan id (p-…)
     pub plan: String,
     /// retry (a held order runs again), drop (an order and what needs it), add (a new order),
-    /// cancel (the plan)
+    /// fix (one order fixing the findings picked, or a note alone), cancel (the plan)
     pub action: PlanAction,
     /// The order's id (retry, drop). A retry without it is for a plan whose own checks fail before
     /// any merge: it carries on
@@ -230,6 +231,11 @@ pub struct PlanActArgs {
     pub plan_checks: Vec<String>,
     /// add: the new order (an order's fields plus "id" and "needs")
     pub new_order: Option<Value>,
+    /// fix: the findings to fix, by their number in `ork plan status` (at least one, or a note)
+    #[serde(default)]
+    pub findings: Vec<usize>,
+    /// fix: your own words for the fix, added to the goal (or the whole goal, with no findings)
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -508,7 +514,8 @@ impl OrkServer {
     }
 
     /// Your moves on a plan that waits: retry a held order (with context, a role, needs; or merge the
-    /// same job again), drop an order and what needs it, add an order (a fix), or cancel the plan.
+    /// same job again), drop an order and what needs it, add an order (a fix), fix the findings you
+    /// pick (or a note alone), or cancel the plan.
     /// A held order's report says which files it wanted (refused_writes): retry with those as scope,
     /// and keep.
     #[tool]
@@ -559,6 +566,17 @@ impl OrkServer {
                         plan::AddArgs {
                             plan: args.plan.clone(),
                             file: PathBuf::from("-"),
+                        },
+                    )
+                    .await
+                }
+                PlanAction::Fix => {
+                    plan::fix(
+                        &ctx,
+                        plan::FixArgs {
+                            plan: args.plan.clone(),
+                            findings: args.findings.clone(),
+                            note: args.note.clone(),
                         },
                     )
                     .await
