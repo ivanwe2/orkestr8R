@@ -131,6 +131,34 @@ Then call finish with `summary` and `answer`, where `answer` is an object in thi
 - An empty list is a good answer when nothing's wrong. `checked` is required either way.
 "#;
 
+/// What a proof job (v0.9 T09) is told after its goal: one finding, one test that fails because
+/// of exactly that, and the form its proof is handed in as, checked by ork.
+pub const PROOF_BRIEF: &str = r#"
+## Your task
+Prove the one finding in the goal with a test, or say why no test can show it. You may write
+tests only: don't change the code under test. Write ONE test that fails because of exactly
+that finding, in the project's usual place for tests, run by the checks. The checks failing
+is the proof: ork looks for the test's name and the message it fails with in their output.
+
+Then call finish with `summary` and `answer`, where `answer` is an object in this form:
+
+```json
+{
+  "proved": true,
+  "test": "the test's name, as it appears in the check's output",
+  "message": "the message the test fails with, as it appears in the check's output",
+  "sentence": "the sentence that asks for what the test expects, word for word",
+  "source": "where the sentence stands: a path in the worktree, or \"order\""
+}
+```
+
+- `sentence` must be there word for word (whitespace runs count as one space) in the file
+  `source` names, or in the order when `source` is `"order"`: the order's goal and context.
+  Quote what asks for it; don't paraphrase.
+- If no test can show the finding, change nothing and call finish with `proved: false` and
+  `reason` saying why, and no `test`, `message` or `sentence`.
+"#;
+
 /// What a draft job (`ork plan draft`, v0.7) is told after its goal: the plan's format, the commands
 /// a check may start with, and what running real plans taught about orders (docs/dogfood/).
 pub fn draft_brief(allowed: &[&str]) -> String {

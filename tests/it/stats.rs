@@ -315,6 +315,7 @@ pub(crate) fn job(
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     });
     JobRecord {
         state,

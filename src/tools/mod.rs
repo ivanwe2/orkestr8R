@@ -240,6 +240,7 @@ pub fn answer_schema(form: Form) -> Value {
         Form::Criticism => crate::critic::schema(),
         Form::Places => crate::places::schema(),
         Form::Plan => crate::draft::schema(),
+        Form::Proof => crate::prove::schema(),
     }
 }
 

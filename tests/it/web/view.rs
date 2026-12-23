@@ -131,6 +131,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         findings: vec![],
         criticism: vec![],
         review: None,
+        proof: None,
     }
 }
 
