@@ -312,6 +312,7 @@ pub(crate) fn job(
         draft: None,
         places: vec![],
         findings: vec![],
+        criticism: vec![],
         review: None,
     });
     JobRecord {

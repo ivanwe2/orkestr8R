@@ -17,8 +17,44 @@ use crate::tools::PathGuard;
 /// At most this many findings in one answer: the most serious ones.
 pub const MAX_FINDINGS: usize = 6;
 
-const NO_ANSWER: &str = "the summary has no answer: put it at its end, as one ```json block with \
-                         `findings` and `checked`";
+/// The smallest valid answer, on one line: what the model is shown when it called `finish`
+/// without one.
+pub const EXAMPLE: &str = r#"{"findings": [], "checked": "what you looked at"}"#;
+
+/// What the model is told when its `finish` had no `answer`.
+fn no_answer() -> String {
+    crate::answer::missing_answer(EXAMPLE, true)
+}
+
+/// The JSON schema of `answer` for a findings job: the shape only, since [`Reviewer`] says what's
+/// missing.
+pub fn schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "What's wrong with the change, and what you looked at",
+        "properties": {
+            "findings": {
+                "type": "array",
+                "description": "At most six, the most serious first; empty when nothing's wrong",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Relative to the repository's root" },
+                        "line": { "type": "integer", "description": "The line it's on, as read_file shows it" },
+                        "what": { "type": "string", "description": "What's wrong" },
+                        "case": { "type": "string", "description": "What someone does, what happens, what should happen" }
+                    },
+                    "required": ["path", "line", "what", "case"]
+                }
+            },
+            "checked": {
+                "type": "string",
+                "description": "What you looked at, and what you couldn't check"
+            }
+        },
+        "required": ["findings", "checked"]
+    })
+}
 
 /// One thing wrong with the change: where it is, what's wrong, and the case in which it shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,7 +204,7 @@ impl AnswerForm for Reviewer {
         self.checked.clear();
         match given {
             Some(text) => self.check(text),
-            None => vec![NO_ANSWER.to_string()],
+            None => vec![no_answer()],
         }
     }
 

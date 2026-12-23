@@ -12,6 +12,14 @@ use crate::support::fake_server::{FakeModelServer, Script};
 use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
+/// A `finish` with `summary` and `answer` as a field, as the tool now offers it.
+fn hands_in_field(answer: &Value) -> Script {
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": "Here it is.", "answer": answer }),
+    )
+}
+
 /// A `finish` whose summary is a sentence and the answer in a JSON block.
 fn hands_in(answer: &Value) -> Script {
     let answer = serde_json::to_string_pretty(answer).unwrap();
@@ -94,6 +102,82 @@ async fn findings_are_in_the_report_with_checked_as_its_summary() {
     let told = request["messages"][1]["content"].as_str().unwrap();
     assert!(told.contains("\"findings\""), "{told}");
     assert!(told.contains("\"checked\""), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finish_with_answer_as_a_field_is_accepted() {
+    let answer = json!({
+        "findings": [finding("src/a.rs", 2)],
+        "checked": "Read src/a.rs; couldn't run the tests.",
+    });
+    let (ws, server) = reviewing(hands_in_field(&answer)).await;
+
+    let (code, result) = findings_order(&ws, &findings_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(server.requests().len(), 1);
+    let report = &result["report"];
+    assert_eq!(report["summary"], "Read src/a.rs; couldn't run the tests.");
+    assert_eq!(
+        report["findings"],
+        json!([{
+            "path": "src/a.rs",
+            "line": 2,
+            "what": "it's wrong",
+            "case": "someone does it",
+        }])
+    );
+    // The first request offered `answer` as required, in the findings shape.
+    let requests = server.requests();
+    let finish = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "finish")
+        .unwrap();
+    assert_eq!(
+        finish["function"]["parameters"]["required"],
+        json!(["summary", "answer"])
+    );
+    assert_eq!(
+        finish["function"]["parameters"]["properties"]["answer"]["required"],
+        json!(["findings", "checked"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finish_without_answer_gets_the_empty_example_back() {
+    let good = hands_in_field(&json!({
+        "findings": [],
+        "checked": "Read the change; it holds.",
+    }));
+    let (ws, server) = reviewing(
+        Script::new()
+            .tool_call("finish", json!({ "summary": "No defects found." }))
+            .then(good),
+    )
+    .await;
+
+    let (code, result) = findings_order(&ws, &findings_order_json()).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let feedback = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        feedback.contains("`answer` is missing: call finish with `answer`"),
+        "{feedback}"
+    );
+    assert!(
+        feedback.contains(
+            r#"{"findings": [], "checked": "what you looked at"} (when nothing's wrong)"#
+        ),
+        "{feedback}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

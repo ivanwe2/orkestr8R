@@ -27,6 +27,8 @@ pub enum Form {
     Places,
     /// What's wrong with a change: a place, what's wrong, and the case in which it shows.
     Findings,
+    /// What's wrong with a plan: an order (or `plan`), what's wrong, and what to change.
+    Criticism,
 }
 
 /// Reads `answer` from an order: a form's name, or `true`/`false`/`null` from before forms had
@@ -95,6 +97,10 @@ pub struct Order {
     /// `false` for an order nobody will be there to answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<bool>,
+    /// A draft (v0.9 T06): whether a second model checks it. `Some(false)`: no check; `None`: check
+    /// when another model is in the pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critic: Option<bool>,
     /// A read-only order whose answer is in a set form (v0.9): `finish` is accepted when the form
     /// checks out. `"draft": true` in an old order.json reads as `plan`.
     #[serde(
@@ -104,6 +110,10 @@ pub struct Order {
         skip_serializing_if = "Option::is_none"
     )]
     pub answer: Option<Form>,
+    /// A draft that goes on in another draft's conversation (`ork plan draft --revise`): the job
+    /// whose transcript it takes over. Only a draft order may set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
 }
 
 /// The kinds of order the chief can name (`--kind`): the scoreboard compares models per kind.
@@ -206,10 +216,18 @@ pub fn validate_but(
             Form::Plan => "plan",
             Form::Places => "places",
             Form::Findings => "findings",
+            Form::Criticism => "criticism",
         };
         problems.push(format!(
             "answer: {name}: an answer in a set form only reads, and its form is its check (mode: \
              readonly, no checks)"
+        ));
+    }
+    if let Some(continues) = &order.continues
+        && order.answer != Some(Form::Plan)
+    {
+        problems.push(format!(
+            "continues: {continues}: only a draft order goes on in another draft's conversation"
         ));
     }
     if order.max_tokens == Some(0) {
@@ -351,6 +369,9 @@ pub struct Report {
     /// A review job (`ork review`, v0.9): what's wrong with the change, checked against the disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<crate::review::Finding>,
+    /// A criticism job (v0.9 T06): what's wrong with a plan, checked against its orders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criticism: Vec<crate::critic::DraftFinding>,
     /// What a reviewer made of it (`ork review`, v0.9): its findings, or why it gave no answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::review::Review>,

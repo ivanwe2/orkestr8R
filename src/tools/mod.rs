@@ -28,7 +28,7 @@ use crate::config::OrkConfig;
 use crate::env::Env;
 use crate::git::Git;
 use crate::model::ToolSchema;
-use crate::orders::{Order, OrderMode};
+use crate::orders::{Form, Order, OrderMode};
 use crate::process::{CommandPolicy, ProcessRunner};
 
 /// What a tool hands back: always text for the model, and whether it worked.
@@ -209,6 +209,58 @@ fn finish_parameters() -> Value {
     })
 }
 
+/// The `finish` of a job whose answer is in a set form: the answer goes in `answer`, an object in
+/// the form's shape. Models fill in the fields a tool shows them, so the form is a field here and
+/// not a block asked for in prose (v0.9 T06).
+const ANSWER_FINISH_DESCRIPTION: &str = "Call when the goal is met, with a short summary of what you did. Hand in \
+     the answer in `answer`, as an object in the form below. orkestr8R then runs the checks; if they \
+     fail you get the output and can fix it. Also call it when something blocks you, with the \
+     question in open_questions.";
+
+fn answer_finish_parameters(form: Form) -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "summary": { "type": "string", "description": "A sentence or two" },
+            "answer": answer_schema(form),
+            "open_questions": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Questions for whoever gave the order, if something blocked you"
+            }
+        },
+        "required": ["summary", "answer"]
+    })
+}
+
+/// The JSON schema of `answer` for each form, next to the form's own judge: the judge says what's
+/// missing, so the schema only says the shape.
+pub fn answer_schema(form: Form) -> Value {
+    match form {
+        Form::Findings => crate::review::schema(),
+        Form::Criticism => crate::critic::schema(),
+        Form::Places => crate::places::schema(),
+        Form::Plan => crate::draft::schema(),
+    }
+}
+
+/// The smallest valid answer for a form, on one line: what the model is shown when it called
+/// `finish` without one.
+pub fn answer_example(form: Form) -> &'static str {
+    match form {
+        Form::Findings => crate::review::EXAMPLE,
+        Form::Criticism => crate::critic::EXAMPLE,
+        Form::Places => crate::places::EXAMPLE,
+        Form::Plan => crate::draft::EXAMPLE,
+    }
+}
+
+/// What the model is told when its `finish` had no `answer`.
+pub fn missing_answer(form: Form) -> String {
+    let empty_is_fine = matches!(form, Form::Findings | Form::Criticism);
+    crate::answer::missing_answer(answer_example(form), empty_is_fine)
+}
+
 const ASK_DESCRIPTION: &str = "Ask whoever gave the order a question, and wait for the answer. \
      Only when you can't go on without something the repository and the order don't tell you: \
      which of two designs, a requirement that's missing, a value you can't know. Not for \
@@ -232,6 +284,8 @@ fn ask_parameters() -> Value {
 #[derive(Debug, Clone)]
 pub struct ToolRegistry {
     tools: Vec<Tool>,
+    /// The form the job's answer is in, when it has one: `finish` then offers `answer`.
+    answer: Option<Form>,
 }
 
 impl ToolRegistry {
@@ -244,7 +298,10 @@ impl ToolRegistry {
                 .filter(|tool| !tool.writes())
                 .collect(),
         };
-        Self { tools }
+        Self {
+            tools,
+            answer: None,
+        }
     }
 
     /// With `ask` too, before `finish` (a write order that doesn't say `"ask": false`).
@@ -258,6 +315,17 @@ impl ToolRegistry {
         self
     }
 
+    /// The job's answer is in `form`: `finish` offers `answer`, an object in that form.
+    pub fn with_answer(mut self, form: Form) -> Self {
+        self.answer = Some(form);
+        self
+    }
+
+    /// The form the job's answer is in, when it has one.
+    pub fn answer(&self) -> Option<Form> {
+        self.answer
+    }
+
     pub fn tools(&self) -> &[Tool] {
         &self.tools
     }
@@ -268,7 +336,36 @@ impl ToolRegistry {
 
     /// What the model is offered.
     pub fn schemas(&self) -> Vec<ToolSchema> {
-        self.tools.iter().map(|tool| tool.schema()).collect()
+        self.tools.iter().map(|tool| self.schema(*tool)).collect()
+    }
+
+    /// One tool's schema, with `finish` in the job's answer form when it has one.
+    pub fn schema(&self, tool: Tool) -> ToolSchema {
+        match (tool, self.answer) {
+            (Tool::Finish, Some(form)) => ToolSchema {
+                name: tool.name().into(),
+                description: ANSWER_FINISH_DESCRIPTION.into(),
+                parameters: answer_finish_parameters(form),
+            },
+            _ => tool.schema(),
+        }
+    }
+
+    /// The `finish` schema the loop validates against: lenient about `answer`, since the form's
+    /// judge says what's missing (a call without one isn't malformed).
+    pub fn finish_schema(&self) -> ToolSchema {
+        match self.answer {
+            Some(form) => {
+                let mut parameters = answer_finish_parameters(form);
+                parameters["required"] = json!(["summary"]);
+                ToolSchema {
+                    name: Tool::Finish.name().into(),
+                    description: ANSWER_FINISH_DESCRIPTION.into(),
+                    parameters,
+                }
+            }
+            None => Tool::Finish.schema(),
+        }
     }
 
     /// Looks the tool up, checks the arguments, runs it. Every failure is a result for the model.
@@ -290,7 +387,11 @@ impl ToolRegistry {
                 names.join(", ")
             ));
         };
-        let args = args::validate(args_json, &tool.schema().parameters)?;
+        let schema = match tool {
+            Tool::Finish => self.finish_schema(),
+            _ => self.schema(tool),
+        };
+        let args = args::validate(args_json, &schema.parameters)?;
         Ok((tool, args))
     }
 }

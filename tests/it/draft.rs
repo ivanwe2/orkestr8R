@@ -7,7 +7,7 @@ use orkestr8r::plans::unknown_fields;
 use orkestr8r::process::CommandPolicy;
 use serde_json::{Value, json};
 
-use crate::support::cli::run_cli;
+use crate::support::cli::{run_cli, run_cli_stdin};
 use crate::support::fake_server::{FakeModelServer, Script};
 use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
@@ -42,6 +42,21 @@ fn good_plan() -> Value {
     })
 }
 
+/// `good_plan` as the draft writes it: with `notes` for what it was asked.
+fn good_plan_asked() -> Value {
+    let mut plan = good_plan();
+    plan["notes"] = json!("Add one and two");
+    plan
+}
+
+/// A `finish` with `summary` and `answer` as a field, as the tool now offers it.
+fn hands_in_field(plan: &Value) -> Script {
+    Script::new().tool_call(
+        "finish",
+        json!({ "summary": "Two small orders.", "answer": plan }),
+    )
+}
+
 /// A `finish` whose summary is a sentence and `plan` in a JSON block.
 fn hands_in(plan: &Value) -> Script {
     let plan = serde_json::to_string_pretty(plan).unwrap();
@@ -57,6 +72,30 @@ async fn draft(ws: &Workspace, more: &[&str]) -> (i32, Vec<Value>, String) {
     args.extend(more);
     let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
     (out.code, json_lines(&out.stdout), out.stderr)
+}
+
+/// `ork plan draft --revise DRAFT "what to change" …` with `--json`.
+async fn revise(
+    ws: &Workspace,
+    draft: &str,
+    change: &str,
+    more: &[&str],
+) -> (i32, Vec<Value>, String) {
+    let mut args = vec!["plan", "draft", "--revise", draft, change, "--json"];
+    args.extend(more);
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    (out.code, json_lines(&out.stdout), out.stderr)
+}
+
+/// The first draft of a revise test: runs `draft`, returns its job id and file.
+async fn first_draft(ws: &Workspace, server: &FakeModelServer) -> (String, String) {
+    let (code, events, stderr) = draft(ws, &[]).await;
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let data = &events.last().unwrap()["data"];
+    let job = data["job"].as_str().unwrap().to_string();
+    let file = data["file"].as_str().unwrap().to_string();
+    assert_eq!(server.requests().len(), 1);
+    (job, file)
 }
 
 /// The `draft` events: whether each was accepted, and its problems.
@@ -81,7 +120,9 @@ async fn a_valid_draft_is_a_file_that_plan_check_takes() {
     let job = data["job"].as_str().unwrap();
     let file = data["file"].as_str().unwrap();
     assert_eq!(file, format!(".ork/drafts/{job}.toml"));
-    assert_eq!(data["plan"], good_plan());
+    let mut asked = good_plan_asked();
+    asked["notes"] = json!("Add one and two\n\nPlain text only");
+    assert_eq!(data["plan"], asked);
     assert_eq!(data["problems"], json!([]));
     assert_eq!(drafts(&events), [(true, "null".to_string())]);
 
@@ -117,6 +158,174 @@ async fn a_valid_draft_is_a_file_that_plan_check_takes() {
     assert!(!told.contains("## Files you may change"), "{told}");
 }
 
+const NOTES: &str = "Pieces:\n- one: src/one.txt, plain text\n- two: src/two.txt, needs one\nDecided: keep the ids one and two.";
+
+#[tokio::test]
+async fn from_notes_tell_the_model_what_stands_and_the_file_keeps_them() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    let notes_file = ws.dir().join("notes.txt");
+    std::fs::write(&notes_file, NOTES).unwrap();
+
+    let out = run_cli(
+        &[
+            "plan",
+            "draft",
+            "--from",
+            notes_file.to_str().unwrap(),
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    assert_eq!(result["status"], "passed");
+    let file = result["data"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("notes ="), "{written}");
+    assert!(
+        written.contains("Write the plan for what's decided in the context."),
+        "{written}"
+    );
+    assert!(
+        written.contains("Decided: keep the ids one and two."),
+        "{written}"
+    );
+    assert!(written.contains("src/one.txt"), "{written}");
+    // The plan as it was written, notes and all.
+    assert!(
+        result["data"]["plan"]["notes"]
+            .as_str()
+            .unwrap()
+            .contains("Decided: keep the ids one and two.")
+    );
+
+    let check = run_cli(&["plan", "check", file], &ws.repo, ws.env.clone()).await;
+    assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
+
+    // The model's first message has the notes and what stands.
+    let request = &server.requests()[0];
+    let told = request["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        told.contains("Write the plan for what's decided in the context."),
+        "{told}"
+    );
+    assert!(told.contains(NOTES), "{told}");
+    assert!(told.contains("This stands."), "{told}");
+    assert!(
+        told.contains("Don't add pieces nobody asked for."),
+        "{told}"
+    );
+}
+
+#[tokio::test]
+async fn from_stdin_and_a_goal_together() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+
+    let out = run_cli_stdin(
+        &["plan", "draft", "Add one and two", "--from", "-", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+        NOTES,
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let result = lines.last().unwrap();
+    let file = result["data"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("Add one and two"), "{written}");
+    assert!(
+        written.contains("Decided: keep the ids one and two."),
+        "{written}"
+    );
+    let requests = server.requests();
+    let told = requests[0]["messages"][1]["content"].as_str().unwrap();
+    assert!(told.contains("Add one and two"), "{told}");
+    assert!(told.contains(NOTES), "{told}");
+}
+
+#[tokio::test]
+async fn neither_a_goal_nor_from_is_an_error() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+
+    let out = run_cli(&["plan", "draft", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_ne!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn empty_notes_are_an_error() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    let notes_file = ws.dir().join("empty.txt");
+    std::fs::write(&notes_file, "  \n").unwrap();
+
+    let out = run_cli(
+        &["plan", "draft", "--from", notes_file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_ne!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_plain_draft_keeps_its_goal_and_context_in_notes() {
+    let (ws, _server) = drafting(hands_in(&good_plan())).await;
+
+    let (code, events, stderr) = draft(&ws, &["--context", "Plain text only"]).await;
+
+    assert_eq!(code, 0, "{stderr}");
+    let result = events.last().unwrap();
+    let file = result["data"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    assert!(written.contains("Add one and two"), "{written}");
+    assert!(written.contains("Plain text only"), "{written}");
+    assert!(!written.contains("What's decided"), "{written}");
+}
+
+#[tokio::test]
+async fn show_prints_the_notes_after_the_name() {
+    let (ws, _server) = drafting(hands_in(&good_plan())).await;
+    let notes_file = ws.dir().join("notes.txt");
+    std::fs::write(&notes_file, NOTES).unwrap();
+    let out = run_cli(
+        &["plan", "draft", "--from", notes_file.to_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let file = out
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("next: read "))
+        .and_then(|rest| rest.split(" against").next())
+        .unwrap()
+        .to_string();
+
+    let shown = run_cli(&["plan", "show", &file], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    let (name, notes) = (
+        shown.stdout.find("two files").expect("name"),
+        shown.stdout.find("notes:").expect("notes"),
+    );
+    assert!(name < notes, "{}", shown.stdout);
+    assert!(
+        shown.stdout.contains("Decided: keep the ids one and two."),
+        "{}",
+        shown.stdout
+    );
+}
+
 #[tokio::test]
 async fn for_people_it_shows_the_orders_in_their_order_and_the_next_command() {
     let (ws, _server) = drafting(hands_in(&good_plan())).await;
@@ -150,7 +359,7 @@ async fn problems_go_back_all_at_once_and_the_fixed_plan_is_accepted() {
 
     let result = events.last().unwrap();
     assert_eq!(code, 0, "{result:#}\n{stderr}");
-    assert_eq!(result["data"]["plan"], good_plan());
+    assert_eq!(result["data"]["plan"], good_plan_asked());
     let drafts = drafts(&events);
     assert_eq!(drafts.len(), 2);
     assert!(!drafts[0].0 && drafts[1].0, "{drafts:?}");
@@ -195,6 +404,35 @@ async fn three_bad_drafts_give_up_and_keep_the_last_one() {
 }
 
 #[tokio::test]
+async fn a_finish_with_answer_as_a_field_is_a_valid_draft() {
+    let (ws, server) = drafting(hands_in_field(&good_plan())).await;
+
+    let (code, events, stderr) = draft(&ws, &["--no-check"]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["status"], "passed");
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(result["data"]["plan"], good_plan_asked());
+    // The first request offered `answer` as required, with `orders` required.
+    let requests = server.requests();
+    let finish = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["function"]["name"] == "finish")
+        .unwrap();
+    assert_eq!(
+        finish["function"]["parameters"]["required"],
+        json!(["summary", "answer"])
+    );
+    assert_eq!(
+        finish["function"]["parameters"]["properties"]["answer"]["required"],
+        json!(["orders"])
+    );
+}
+
+#[tokio::test]
 async fn a_summary_with_no_plan_is_sent_back() {
     let (ws, server) = drafting(
         Script::new()
@@ -206,7 +444,9 @@ async fn a_summary_with_no_plan_is_sent_back() {
     let (code, events, stderr) = draft(&ws, &[]).await;
 
     assert_eq!(code, 0, "{stderr}");
-    assert!(drafts(&events)[0].1.contains("no plan"), "{events:?}");
+    let problem = &drafts(&events)[0].1;
+    assert!(problem.contains("`answer` is missing"), "{events:?}");
+    assert!(problem.contains("orders"), "{events:?}");
     assert_eq!(server.requests().len(), 2);
 }
 
@@ -223,7 +463,7 @@ async fn out_puts_the_plan_where_you_say() {
         out.to_str().unwrap()
     );
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-    assert_eq!(written, good_plan());
+    assert_eq!(written, good_plan_asked());
 }
 
 #[tokio::test]
@@ -245,8 +485,10 @@ async fn a_draft_with_a_shared_context_and_defaults_is_written_as_toml() {
     let result = events.last().unwrap();
     assert_eq!(code, 0, "{result:#}\n{stderr}");
     assert_eq!(result["data"]["problems"], json!([]));
-    // The plan as it was written, shared parts and all.
-    assert_eq!(result["data"]["plan"], plan);
+    // The plan as it was written, shared parts and all, plus `notes` for what it was asked.
+    let mut asked = plan.clone();
+    asked["notes"] = json!("Add one and two");
+    assert_eq!(result["data"]["plan"], asked);
     let file = result["data"]["file"].as_str().unwrap();
     let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
     assert!(written.contains("\"\"\""), "{written}");
@@ -385,4 +627,218 @@ async fn a_path_out_of_the_repository_is_refused_whether_or_not_it_exists() {
         "{error}"
     );
     assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn revise_goes_on_in_the_old_conversation_with_the_plan_as_it_is_now() {
+    let mut revised = good_plan();
+    revised["name"] = json!("two files, renamed");
+    let (ws, server) = drafting(hands_in(&good_plan()).then(hands_in(&revised))).await;
+    let (old_job, old_file) = first_draft(&ws, &server).await;
+    let old_text = std::fs::read_to_string(ws.repo.join(&old_file)).unwrap();
+    // A hand edit since: the model must see the file as it is now, not as it was written.
+    let edited = old_text.replace("two files", "two files, hand-edited");
+    assert_ne!(edited, old_text);
+    std::fs::write(ws.repo.join(&old_file), &edited).unwrap();
+
+    let (code, events, stderr) = revise(&ws, &old_job, "Rename the plan", &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let result = events.last().unwrap();
+    assert_eq!(result["status"], "passed");
+    let data = &result["data"];
+    let new_job = data["job"].as_str().unwrap();
+    assert_ne!(new_job, old_job);
+    assert_eq!(data["file"], format!(".ork/drafts/{new_job}.toml"));
+    let mut asked = revised.clone();
+    asked["notes"] = json!("Add one and two\nThen: Rename the plan");
+    assert_eq!(data["plan"], asked);
+    // The old file is untouched by the revision.
+    assert_eq!(
+        std::fs::read_to_string(ws.repo.join(&old_file)).unwrap(),
+        edited
+    );
+
+    // One request for the revision: the old conversation, then the change and the edited file.
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 5, "{messages:#?}");
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[1]["role"], "user");
+    assert!(
+        messages[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Add one and two")
+    );
+    assert_eq!(messages[2]["role"], "assistant");
+    assert!(
+        messages[2]["tool_calls"].as_array().unwrap()[0]["function"]["name"]
+            .as_str()
+            .unwrap()
+            == "finish"
+    );
+    // The accepted finish's result is already there, so the change goes in as a user message.
+    assert_eq!(messages[3]["role"], "tool");
+    assert_eq!(messages[3]["content"], "accepted");
+    assert_eq!(messages[4]["role"], "user");
+    let last = messages[4]["content"].as_str().unwrap();
+    assert!(
+        last.starts_with("Change the plan. What to change: Rename the plan"),
+        "{last}"
+    );
+    assert!(last.contains("two files, hand-edited"), "{last}");
+    assert!(last.contains("```toml"), "{last}");
+    assert!(
+        last.contains("call finish again with the whole plan as JSON"),
+        "{last}"
+    );
+    // The new job's transcript starts with the messages it took over.
+    let transcript = std::fs::read_to_string(
+        ws.repo
+            .join(format!(".ork/jobs/{new_job}/transcript.jsonl")),
+    )
+    .unwrap();
+    assert!(transcript.contains("Add one and two"), "{transcript}");
+    assert!(transcript.contains("Rename the plan"), "{transcript}");
+}
+
+#[tokio::test]
+async fn a_revised_draft_can_be_revised_again() {
+    let mut second = good_plan();
+    second["name"] = json!("second");
+    let mut third = good_plan();
+    third["name"] = json!("third");
+    let (ws, server) = drafting(
+        hands_in(&good_plan())
+            .then(hands_in(&second))
+            .then(hands_in(&third)),
+    )
+    .await;
+    let (first_job, _) = first_draft(&ws, &server).await;
+    let (code, events, stderr) = revise(&ws, &first_job, "Make it second", &[]).await;
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let second_job = events.last().unwrap()["data"]["job"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (code, events, stderr) = revise(&ws, &second_job, "Make it third", &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let data = &events.last().unwrap()["data"];
+    let mut asked = third.clone();
+    asked["notes"] = json!("Add one and two\nThen: Make it second\nThen: Make it third");
+    assert_eq!(data["plan"], asked);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    let messages = requests[2]["messages"].as_array().unwrap();
+    let last = messages.last().unwrap()["content"].as_str().unwrap();
+    assert!(last.contains("What to change: Make it third"), "{last}");
+    assert!(last.contains("second"), "{last}");
+}
+
+#[tokio::test]
+async fn revise_by_file_name_works_too() {
+    let (ws, server) = drafting(hands_in(&good_plan()).then(hands_in(&good_plan()))).await;
+    let (old_job, old_file) = first_draft(&ws, &server).await;
+
+    let (code, events, stderr) = revise(&ws, &old_file, "Tidy it", &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let data = &events.last().unwrap()["data"];
+    assert_ne!(data["job"].as_str().unwrap(), old_job);
+    assert_eq!(
+        data["plan"]["notes"],
+        json!("Add one and two\nThen: Tidy it")
+    );
+}
+
+#[tokio::test]
+async fn revise_of_a_job_that_isnt_a_draft_is_an_error() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("finish", json!({ "summary": "nothing" })))
+            .await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/a.txt", "a\n");
+    ws.commit("a file");
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Do nothing",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep -q a",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let job = json_lines(&out.stdout).last().unwrap()["job"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (code, events, stderr) = revise(&ws, &job, "Change it", &[]).await;
+
+    assert_eq!(code, 1, "{events:#?}\n{stderr}");
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains("isn't a draft"), "{error}");
+    assert_eq!(server.requests().len(), 1, "no second run was started");
+}
+
+#[tokio::test]
+async fn revise_of_a_draft_whose_transcript_is_gone_is_an_error() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    let (old_job, _) = first_draft(&ws, &server).await;
+    std::fs::remove_file(
+        ws.repo
+            .join(format!(".ork/jobs/{old_job}/transcript.jsonl")),
+    )
+    .unwrap();
+
+    let (code, events, stderr) = revise(&ws, &old_job, "Change it", &[]).await;
+
+    assert_eq!(code, 1, "{events:#?}\n{stderr}");
+    let error = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(error.contains("transcript is gone"), "{error}");
+    assert_eq!(server.requests().len(), 1, "no second run was started");
+}
+
+#[tokio::test]
+async fn revise_with_from_is_refused() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    let (old_job, _) = first_draft(&ws, &server).await;
+    let notes = ws.dir().join("notes.txt");
+    std::fs::write(&notes, "decided").unwrap();
+
+    let out = run_cli(
+        &[
+            "plan",
+            "draft",
+            "--revise",
+            &old_job,
+            "Change it",
+            "--from",
+            notes.to_str().unwrap(),
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("--from") || out.stderr.contains("--from"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    assert_eq!(server.requests().len(), 1, "no second run was started");
 }

@@ -25,8 +25,73 @@ use crate::plan_file::{Format, PlanFile};
 use crate::plans;
 use crate::process::CommandPolicy;
 
-const NO_PLAN: &str =
-    "the summary has no plan: put the whole plan at its end, as one ```json block";
+/// The smallest valid plan, on one line: what the model is shown when it called `finish` without
+/// an `answer`.
+pub const EXAMPLE: &str = r#"{"orders": [{"id": "one", "goal": "what to do, and what done looks like", "write_scope": ["src/a.rs"], "checks": ["a command that proves it"]}]}"#;
+
+/// What the model is told when its `finish` had no `answer`.
+fn no_plan() -> String {
+    crate::answer::missing_answer(EXAMPLE, false)
+}
+
+/// The JSON schema of `answer` for a draft job: `orders` is required, the rest is described in
+/// words since ork checks it.
+pub fn schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "The plan: a set of orders for coding agents. ork checks the rest of it.",
+        "properties": {
+            "name": { "type": "string", "description": "A short name" },
+            "checks": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Commands to run after each merge"
+            },
+            "context": {
+                "type": "string",
+                "description": "What every order needs to know: names, signatures, conventions"
+            },
+            "defaults": {
+                "type": "object",
+                "description": "Fields that are the same for the orders: kind, paths, checks"
+            },
+            "orders": {
+                "type": "array",
+                "description": "The orders, each doing one thing",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "Lower-case letters, digits and `-`" },
+                        "needs": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Ids of orders that must be merged first"
+                        },
+                        "goal": { "type": "string", "description": "What to do, and what done looks like" },
+                        "context": { "type": "string", "description": "What only this order needs to know" },
+                        "paths": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Files to show the agent at the start"
+                        },
+                        "write_scope": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Globs from the repository's root: the only files the agent may change"
+                        },
+                        "checks": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "Commands that prove it"
+                        }
+                    },
+                    "required": ["id", "goal", "write_scope", "checks"]
+                }
+            }
+        },
+        "required": ["orders"]
+    })
+}
 
 /// What a draft job handed in last; in its report.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -37,11 +102,40 @@ pub struct Draft {
     /// What's wrong with it; empty: `ork plan run` takes it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
+    /// The second model's check (v0.9 T06); `None` when it never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Checked>,
+}
+
+/// The second model's check of a draft (v0.9 T06).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Checked {
+    /// The critic's job.
+    pub job: String,
+    /// The model that checked it.
+    pub model: String,
+    /// What it found; empty when it found nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<crate::critic::DraftFinding>,
+    /// Why there was no check (`--no-check`, or no other model in the pool); `None` when it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<String>,
 }
 
 /// Where job `id`'s draft goes, relative to the repo root.
 pub fn file_for(id: &str) -> String {
     format!(".ork/drafts/{id}.toml")
+}
+
+/// The file job `id`'s draft went to, relative to the repo root: its report's, else the default.
+pub fn file_of(store: &crate::jobs::JobStore, id: &str) -> String {
+    store
+        .load_report(id)
+        .ok()
+        .flatten()
+        .and_then(|report| report.draft)
+        .and_then(|draft| draft.file)
+        .unwrap_or_else(|| file_for(id))
 }
 
 /// The `on_finish` of a draft order: a `finish` is accepted when the plan in its summary validates.
@@ -58,8 +152,20 @@ pub struct Drafter<'a> {
     /// The environment the checks will run with.
     pub env: &'a Env,
     pub events: &'a dyn EventSink,
+    /// What the draft was asked for: the order's goal, and after an empty line its notes.
+    pub asked: String,
     /// The last plan it handed in. A later `finish` with no plan at all doesn't replace it.
     pub last: Option<Draft>,
+    /// The critic's check, once it ran: the next draft keeps it, so the report says what was
+    /// checked even when the plan was revised after the findings.
+    pub checked: Option<Checked>,
+    /// The draft's text as it was when the critic ran, kept so a revision that never hands in a
+    /// valid plan again can fall back to it.
+    pub kept: Option<String>,
+    /// The draft's summary as it was when the critic ran, kept with it.
+    pub kept_summary: Option<String>,
+    /// The draft's open questions as they were when the critic ran, kept with it.
+    pub kept_questions: Vec<String>,
 }
 
 impl Drafter<'_> {
@@ -79,7 +185,12 @@ impl Drafter<'_> {
     /// that isn't a plan file is kept as the model gave it, so the work isn't lost.
     fn write(&self, text: &str) -> anyhow::Result<String> {
         let (file, body) = match PlanFile::parse(text, Format::Json) {
-            Ok(file) => (file_for(self.job), file.to_toml()),
+            Ok(mut file) => {
+                if !self.asked.is_empty() {
+                    file.set_notes(&self.asked);
+                }
+                (file_for(self.job), file.to_toml())
+            }
             Err(_) => (
                 format!(".ork/drafts/{}.json", self.job),
                 format!("{}\n", text.trim()),
@@ -112,14 +223,16 @@ impl AnswerForm for Drafter<'_> {
                 self.last = Some(Draft {
                     file,
                     problems: problems.clone(),
+                    checked: self.checked.clone(),
                 });
                 problems
             }
             None => {
-                let problems = vec![NO_PLAN.to_string()];
+                let problems = vec![no_plan()];
                 self.last.get_or_insert_with(|| Draft {
                     file: None,
                     problems: problems.clone(),
+                    checked: self.checked.clone(),
                 });
                 problems
             }
@@ -142,6 +255,22 @@ impl AnswerForm for Drafter<'_> {
 
     fn gave_up(&self, tries: u32) -> String {
         format!("no valid plan in {tries} drafts")
+    }
+}
+
+impl Drafter<'_> {
+    /// The draft that was valid when the critic ran, written back when the revision after its
+    /// findings never hands in a valid plan again: a check never loses a draft.
+    pub fn restore_kept(&mut self) {
+        let Some(text) = self.kept.take() else {
+            return;
+        };
+        let file = self.write(&text).ok();
+        self.last = Some(Draft {
+            file,
+            problems: Vec::new(),
+            checked: self.checked.clone(),
+        });
     }
 }
 

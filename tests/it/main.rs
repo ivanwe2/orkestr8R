@@ -11,6 +11,7 @@ mod cargo_target;
 mod checks;
 mod compare;
 mod config;
+mod critic;
 mod doctor;
 mod draft;
 mod escalation;

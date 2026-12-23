@@ -161,6 +161,13 @@ pub enum OrkEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         problems: Vec<String>,
     },
+    /// A draft's second-model check (v0.9 T06): `job` (the draft's), `critic` (the critic's job),
+    /// `findings` (how many).
+    DraftCheck {
+        job: String,
+        critic: String,
+        findings: usize,
+    },
     /// A plan started (v0.6): its orders, the branch they're merged into, what it starts from.
     Plan {
         plan: String,
@@ -521,6 +528,18 @@ impl EventSink for HumanSink {
                 "  draft ✓ the plan validates".to_string()
             } else {
                 format!("  draft ✗ {}", problems.join("; "))
+            }),
+            OrkEvent::DraftCheck {
+                job,
+                critic,
+                findings,
+            } => Some(if *findings == 0 {
+                format!("  critic {critic} on {job}: nothing found")
+            } else {
+                format!(
+                    "  critic {critic} on {job}: {findings} finding{}",
+                    if *findings == 1 { "" } else { "s" }
+                )
             }),
             OrkEvent::Verify {
                 job,

@@ -330,6 +330,7 @@ impl JobStats {
             // A plan's own events, never in a job's log.
             | OrkEvent::Asked { .. }
             | OrkEvent::Draft { .. }
+            | OrkEvent::DraftCheck { .. }
             | OrkEvent::Verify { .. }
             | OrkEvent::Review { .. }
             | OrkEvent::Plan { .. }

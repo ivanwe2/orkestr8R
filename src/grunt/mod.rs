@@ -72,6 +72,9 @@ pub enum FinishVerdict {
     /// Not yet: the text goes back as the finish call's result, and the loop goes on. This is how
     /// a repair turn happens (T12): the checks failed, here's their output, fix it.
     Reject(String),
+    /// Not yet, and the loop's turn limit grows by `extra` first: a draft whose critic found
+    /// something (v0.9 T06) needs room to fix it.
+    RejectWithExtra(String, u32),
 }
 
 /// Decides whether a `finish` ends the job. Keeps the checks out of the loop: the loop only knows
@@ -102,20 +105,26 @@ pub enum LoopEnd {
     Waiting,
 }
 
-/// Where a conversation that stopped on `ask` goes on from (v0.6 T08): its messages as the
-/// transcript kept them, the answer, and the counts so far.
+/// Where a conversation that stopped goes on from: its messages as the transcript kept them, the
+/// text to say next, and the counts so far.
 ///
 /// - **The same conversation, not a new job.** The model keeps everything it read and did; a new
 ///   job would start over, and pay for the reading again.
-/// - **The answer is the `ask` call's result.** The chat protocol wants a result for every call
-///   before the next request, so the answer goes back as that call's tool message; any other call
-///   of the same reply that didn't run gets a line saying so.
+/// - **The text goes where the conversation stopped.** After `ask` it is the call's result: the
+///   chat protocol wants a result for every call before the next request, so the answer goes back
+///   as that call's tool message, and any other call of the same reply that didn't run gets a line
+///   saying so. After an accepted `finish` the call has its result already, so the text goes in as
+///   a user message (`ork plan draft --revise`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resume {
     pub messages: Vec<WireMessage>,
-    pub answer: String,
+    /// What to say next: the answer to `ask`, or what to change in a draft.
+    pub text: String,
     /// The turn it stopped on: the next one is `turn + 1`, so `max_turns` counts both runs.
     pub turn: u32,
+    /// The messages go into this job's transcript too: a new job going on in another's
+    /// conversation, so that it can be revised again.
+    pub carry: bool,
     pub tokens_in: u64,
     pub tokens_out: u64,
     pub cost: f64,
@@ -154,6 +163,9 @@ pub struct LoopSettings {
     /// finish, some models read on until their turns were gone, and everything they had found out
     /// with them (2 of 7 reviews, v0.9). A tool that isn't there can't be called.
     pub finish_only_after: Option<u32>,
+    /// Extra turns a handler may add once (a draft whose critic found something, v0.9 T06): the
+    /// loop's limit grows by this, and the nudges move with it.
+    pub extra_turns: u32,
 }
 
 impl LoopSettings {
@@ -174,7 +186,13 @@ impl LoopSettings {
             turn_nudge_after: (!writes).then_some(max_turns * 4 / 5),
             // Three turns: a first try, and two to put right what ork sends back.
             finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
+            extra_turns: 0,
         }
+    }
+
+    /// The turn limit as it stands now, with the extra turns a handler added.
+    pub fn limit(&self) -> u32 {
+        self.max_turns + self.extra_turns
     }
 }
 
@@ -211,6 +229,18 @@ impl<'a> GruntLoop<'a> {
         self
     }
 
+    /// Adds `n` turns to the limit, for a handler that sent work back (a draft whose critic found
+    /// something): the nudges move with the limit, so the grunt isn't told to finish early.
+    pub fn add_turns(&mut self, n: u32) {
+        self.settings.extra_turns += n;
+        let limit = self.settings.limit();
+        self.settings.turn_nudge_after = self.settings.turn_nudge_after.map(|_| limit * 4 / 5);
+        self.settings.finish_only_after = self
+            .settings
+            .finish_only_after
+            .map(|_| limit.saturating_sub(3));
+    }
+
     /// Runs the order to the end: finished, gave up, or an error. Never fails: every way it can
     /// end is a [`LoopOutcome`].
     pub async fn run(
@@ -226,17 +256,31 @@ impl<'a> GruntLoop<'a> {
         let mut first_turn = 1;
         match self.resume.take() {
             Some(resume) => {
-                // The conversation as it was, then the answer as the `ask` call's result (and a
-                // line for each call of that reply that never ran).
+                // The conversation as it was, then the text where it stopped: as the `ask` call's
+                // result (and a line for each call of that reply that never ran), or as a user
+                // message when the last call already has its result (an accepted `finish`).
                 messages = resume.messages;
-                for (id, name) in unanswered_calls(&messages) {
-                    let content = if name == Tool::Ask.name() {
-                        format!("The answer: {}", resume.answer)
-                    } else {
-                        "Not run: you asked a question first. Call it again if you still need it."
-                            .to_string()
-                    };
-                    self.push(&mut messages, resume.turn, WireMessage::tool(&id, content));
+                // A new job going on in another's conversation writes the messages it took over
+                // into its own transcript, so that it can be revised again.
+                if resume.carry {
+                    let taken = std::mem::take(&mut messages);
+                    for message in taken {
+                        self.push(&mut messages, resume.turn, message);
+                    }
+                }
+                let unanswered = unanswered_calls(&messages);
+                if unanswered.is_empty() {
+                    self.push(&mut messages, resume.turn, WireMessage::user(resume.text));
+                } else {
+                    for (id, name) in unanswered {
+                        let content = if name == Tool::Ask.name() {
+                            format!("The answer: {}", resume.text)
+                        } else {
+                            "Not run: you asked a question first. Call it again if you still need it."
+                                .to_string()
+                        };
+                        self.push(&mut messages, resume.turn, WireMessage::tool(&id, content));
+                    }
                 }
                 tally = Tally {
                     turns: resume.turn,
@@ -274,7 +318,7 @@ impl<'a> GruntLoop<'a> {
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
         let mut told_finish_only = false;
 
-        for turn in first_turn..=self.settings.max_turns {
+        for turn in first_turn..=self.settings.limit() {
             tally.turns = turn;
             if nudge_now {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_BUDGET));
@@ -294,7 +338,7 @@ impl<'a> GruntLoop<'a> {
                     message: format!(
                         "{} of {} turns used: the grunt is told to finish",
                         turn - 1,
-                        self.settings.max_turns
+                        self.settings.limit()
                     ),
                 });
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
@@ -340,7 +384,7 @@ impl<'a> GruntLoop<'a> {
             let request = ChatRequest {
                 messages: messages.clone(),
                 tools: if finish_only {
-                    vec![Tool::Finish.schema()]
+                    vec![self.tools.schema(Tool::Finish)]
                 } else {
                     self.tools.schemas()
                 },
@@ -465,6 +509,10 @@ impl<'a> GruntLoop<'a> {
                         FinishVerdict::Reject(feedback) => {
                             self.push(&mut messages, turn, WireMessage::user(feedback));
                         }
+                        FinishVerdict::RejectWithExtra(feedback, extra) => {
+                            self.add_turns(extra);
+                            self.push(&mut messages, turn, WireMessage::user(feedback));
+                        }
                     }
                     continue;
                 }
@@ -493,30 +541,23 @@ impl<'a> GruntLoop<'a> {
                     continue;
                 }
                 if call.name == Tool::Finish.name() {
-                    let finish =
-                        match args::validate(&call.arguments, &Tool::Finish.schema().parameters) {
-                            Ok(args) => finish_call(turn, &args),
-                            Err(problem) => {
-                                let problem = explain(problem, cut_off, limit);
-                                self.emit_tool(
-                                    turn,
-                                    &call.name,
-                                    &call.arguments,
-                                    false,
-                                    0,
-                                    &problem,
-                                );
-                                self.push(
-                                    &mut messages,
-                                    turn,
-                                    WireMessage::tool(&call.id, problem),
-                                );
-                                if let Some(reason) = guards.malformed_call() {
-                                    return tally.end(LoopEnd::GaveUp, reason);
-                                }
-                                continue;
+                    let finish = match args::validate(
+                        &call.arguments,
+                        &self.tools.finish_schema().parameters,
+                    ) {
+                        Ok(args) => finish_call(turn, &args),
+                        Err(problem) => {
+                            let problem = explain(problem, cut_off, limit);
+                            self.emit_tool(turn, &call.name, &call.arguments, false, 0, &problem);
+                            self.push(&mut messages, turn, WireMessage::tool(&call.id, problem));
+                            if let Some(reason) = guards.malformed_call() {
+                                return tally.end(LoopEnd::GaveUp, reason);
                             }
-                        };
+                            continue;
+                        }
+                    };
+                    // The form's judge says what's missing from the answer, so a call without one
+                    // isn't malformed here.
                     self.events.emit(&OrkEvent::Finish {
                         turn,
                         summary: finish.summary.clone(),
@@ -532,6 +573,10 @@ impl<'a> GruntLoop<'a> {
                             return tally.finished(finish);
                         }
                         FinishVerdict::Reject(feedback) => {
+                            self.push(&mut messages, turn, WireMessage::tool(&call.id, feedback));
+                        }
+                        FinishVerdict::RejectWithExtra(feedback, extra) => {
+                            self.add_turns(extra);
                             self.push(&mut messages, turn, WireMessage::tool(&call.id, feedback));
                         }
                     }
@@ -694,6 +739,10 @@ fn explain(problem: String, cut_off: bool, limit: u32) -> String {
     }
 }
 
+/// The `finish` call as the judges read it: the `answer` object (or a string that parses as one)
+/// goes into the summary as one ```json block, after the summary's words and an empty line. So
+/// `answer::split`, the transcripts and every judge stay as they were, and an answer written into
+/// `summary` still counts.
 fn finish_call(turn: u32, args: &Value) -> FinishCall {
     let summary = args["summary"]
         .as_str()
@@ -707,6 +756,22 @@ fn finish_call(turn: u32, args: &Value) -> FinishCall {
         .filter_map(Value::as_str)
         .map(String::from)
         .collect();
+    let answer = match &args["answer"] {
+        Value::Object(_) => Some(args["answer"].to_string()),
+        Value::String(text) if serde_json::from_str::<Value>(text).is_ok() => Some(text.clone()),
+        _ => None,
+    };
+    let summary = match &answer {
+        Some(answer) => {
+            let block = format!("```json\n{answer}\n```");
+            if summary.is_empty() {
+                block
+            } else {
+                format!("{summary}\n\n{block}")
+            }
+        }
+        None => summary,
+    };
     FinishCall {
         turn,
         summary,

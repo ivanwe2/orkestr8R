@@ -8,6 +8,7 @@ pub mod answer;
 pub mod checks;
 pub mod cli;
 pub mod config;
+pub mod critic;
 pub mod draft;
 pub mod env;
 pub mod escalation;
