@@ -107,6 +107,7 @@ p-w4sy: six orders in 9.8 minutes for $0.13, nobody stepping in. The chief wrote
 - **What it did first, the numbers last**: folded parts have an arrow, the strip of turns has a legend, and
   what throws work away comes after everything else.
 
-All 255 tests passed on the plan's branch, and pictures still showed: the same plan three times on the first
-screen, a plan's page 360 pixels wide on a computer (the order said "nothing wider than 360 px"), folded
-parts that looked like plain text, and a question counted as two things. Fixed by hand after.
+Every test passed on the plan's branch, and pictures still showed: the same plan three times on the first
+screen, a plan's page 360 pixels wide on a computer (the order said "nothing wider than 360 px"), and folded
+parts that looked like plain text. Reading the code found a question that counted as two things. Fixed by
+hand after.
