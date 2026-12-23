@@ -384,89 +384,38 @@ async fn a_check_whose_program_is_missing_is_refused_before_the_run() {
 
 /// A Node folder with no node_modules in your checkout warns before the job starts, and not
 /// when node_modules is there or `worktree.setup` has a command.
-#[tokio::test]
-async fn a_node_folder_without_node_modules_warns_before_the_job() {
-    let server = FakeModelServer::start(
-        Script::new()
-            .tool_call("edit_file", add_sum())
-            .tool_call("finish", json!({ "summary": "ok" })),
-    )
-    .await;
-    let mut ws = Workspace::with_config(json!({
-        "servers": { "box": { "url": server.base_url() } },
-        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
-        "allow_commands": ["git grep", "npm test"],
-    }));
-    ws.write("src/calc.rs", CALC);
-    ws.write(
-        "web/package.json",
-        "{\"scripts\": {\"test\": \"vitest run\"}, \"devDependencies\": {\"vitest\": \"^1\"}}\n",
-    );
-    ws.commit("initial");
-    // The repo's own file, and no ORK_CONFIG: the warning applies.
-    let config = ws.repo.join("ork.json");
-    std::fs::rename(ws.env.get("ORK_CONFIG").unwrap_or_default(), &config).unwrap();
-    let process = orkestr8r::env::Env::from_process();
-    let empty = ws.dir().join("empty-config-home").display().to_string();
-    ws.env =
-        orkestr8r::env::Env::from_pairs(process.iter().filter(|(name, _)| *name != "ORK_CONFIG"))
-            .with("APPDATA", &empty)
-            .with("XDG_CONFIG_HOME", &empty);
+#[test]
+fn a_node_folder_without_node_modules_is_a_warning() {
+    use orkestr8r::cli::commands::run::not_installed_warning;
+    use orkestr8r::config::{OrkConfig, SandboxMode};
+    let dir = tempfile::tempdir().unwrap();
+    let web = dir.path().join("web");
+    std::fs::create_dir(&web).unwrap();
+    let package = r#"{ "devDependencies": { "vitest": "^1" } }"#;
+    std::fs::write(web.join("package.json"), package).unwrap();
+    let checks = [
+        "cargo test".to_string(),
+        "npm test --prefix web".to_string(),
+    ];
+    let config = OrkConfig::default();
 
-    let out = run_cli(
-        &[
-            "run",
-            "--goal",
-            "Add Sum",
-            "--scope",
-            "src/**",
-            "--check",
-            "npm test --prefix web",
-            "--base",
-            "head",
-            "--json",
-        ],
-        &ws.repo,
-        ws.env.clone(),
-    )
-    .await;
-
-    // The npm check fails (no node_modules), but the warning is what this test is about.
-    let events = json_lines(&out.stdout);
-    let warnings: Vec<&Value> = events
-        .iter()
-        .filter(|e| e["code"] == "not_installed")
-        .collect();
-    assert_eq!(warnings.len(), 1, "{events:?}");
-    assert_eq!(
-        warnings[0]["message"].as_str().unwrap(),
-        "web/ has a package.json and no node_modules, so `npm test --prefix web` will probably fail in a job: run npm ci in web/ first, or have each job do it (worktree.setup in ork.json)"
-    );
-
-    // With node_modules there, no warning.
-    ws.write("web/node_modules/pkg/index.js", "1\n");
-    let out = run_cli(
-        &[
-            "run",
-            "--goal",
-            "Add Sum",
-            "--scope",
-            "src/**",
-            "--check",
-            "npm test --prefix web",
-            "--base",
-            "head",
-            "--json",
-        ],
-        &ws.repo,
-        ws.env.clone(),
-    )
-    .await;
-    let events = json_lines(&out.stdout);
+    let warning = not_installed_warning(dir.path(), &config, &checks).unwrap();
     assert!(
-        !events.iter().any(|e| e["code"] == "not_installed"),
-        "{events:?}"
+        warning
+            .starts_with("web/ has a package.json and no node_modules, so `npm test --prefix web`"),
+        "{warning}"
     );
+
+    // Nothing to say: no check that needs it, a container of its own, a setup command.
+    assert!(not_installed_warning(dir.path(), &config, &checks[..1]).is_none());
+    let mut docker = config.clone();
+    docker.sandbox.mode = SandboxMode::Docker;
+    assert!(not_installed_warning(dir.path(), &docker, &checks).is_none());
+    let mut setup = config.clone();
+    setup.worktree.setup = vec!["npm ci --prefix web".into()];
+    assert!(not_installed_warning(dir.path(), &setup, &checks).is_none());
+    std::fs::create_dir(web.join("node_modules")).unwrap();
+    assert!(not_installed_warning(dir.path(), &config, &checks).is_none());
 }
 
 #[tokio::test]

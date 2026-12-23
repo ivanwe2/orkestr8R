@@ -574,34 +574,35 @@ pub fn detect_commands(dir: &Path) -> Vec<String> {
 /// directly below it (sorted by name) that had build files. Folders with nothing found are
 /// left out.
 pub fn detected_in(dir: &Path) -> Vec<(String, Vec<String>)> {
-    let mut found = Vec::new();
-    let root = detect_one(dir);
-    if !root.is_empty() {
-        found.push((".".to_string(), root));
-    }
-    let mut subfolders: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+    project_folders(dir)
+        .into_iter()
+        .map(|(name, path)| (name, detect_one(&path)))
+        .filter(|(_, commands)| !commands.is_empty())
+        .collect()
+}
+
+/// Where a project's parts may be: the repo's root (`"."`) and each folder directly below it, by
+/// name. Hidden folders and those with installed or built things in them don't count.
+pub fn project_folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut below: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let skipped = name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "node_modules" | "target" | "dist" | "build" | "vendor"
-                );
-            (!skipped && path.is_dir()).then_some((name, path))
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            )
+        })
+        .filter(|(name, path)| {
+            let skipped = ["node_modules", "target", "dist", "build", "vendor"];
+            !name.starts_with('.') && !skipped.contains(&name.as_str()) && path.is_dir()
         })
         .collect();
-    subfolders.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, path) in subfolders {
-        let commands = detect_one(&path);
-        if !commands.is_empty() {
-            found.push((name, commands));
-        }
-    }
-    found
+    below.sort();
+    let mut folders = vec![(".".to_string(), dir.to_path_buf())];
+    folders.extend(below);
+    folders
 }
 
 fn detect_one(dir: &Path) -> Vec<String> {
@@ -711,30 +712,12 @@ pub fn can_install_packages(commands: &[String]) -> bool {
 }
 
 /// The installed-package folders to link into a worktree, relative to `dir` with `/`: the root
-/// and each folder directly below it (the same folders [`detected_in`] looks at). `node_modules`
+/// and each folder directly below it ([`project_folders`]). `node_modules`
 /// when it has a `package.json` beside it, and `.venv` or `venv` when it has a `pyproject.toml`,
 /// `setup.py` or `requirements.txt` beside it. Only folders that are there.
 pub fn detect_links(dir: &Path) -> Vec<String> {
-    let mut folders: Vec<(String, PathBuf)> = vec![(".".to_string(), dir.to_path_buf())];
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let mut subfolders: Vec<(String, PathBuf)> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let skipped = name.starts_with('.')
-                    || matches!(
-                        name.as_str(),
-                        "node_modules" | "target" | "dist" | "build" | "vendor"
-                    );
-                (!skipped && path.is_dir()).then_some((name, path))
-            })
-            .collect();
-        subfolders.sort_by(|a, b| a.0.cmp(&b.0));
-        folders.extend(subfolders);
-    }
     let mut links = Vec::new();
-    for (name, path) in folders {
+    for (name, path) in project_folders(dir) {
         let prefix = if name == "." {
             String::new()
         } else {

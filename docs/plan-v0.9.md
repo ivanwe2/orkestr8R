@@ -82,7 +82,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [ ] T07 See what's going on: a running job, the next change, everything open
 - [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
-- [ ] T10 Setup and README for someone new
+- [x] T10 Setup and README for someone new
 - [ ] T11 Guide, skill, MCP, dashboard, war room
 - [ ] T12 The test in another project, and v0.9.0
 

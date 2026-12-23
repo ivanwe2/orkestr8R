@@ -391,34 +391,14 @@ pub fn not_installed_warning(
     if config.sandbox.mode == config::SandboxMode::Docker || !config.worktree.setup.is_empty() {
         return None;
     }
-    let node_check = checks.iter().any(|check| {
+    let node_check = checks.iter().find(|check| {
         matches!(
             check.split_whitespace().next().unwrap_or_default(),
             "npm" | "npx" | "pnpm" | "yarn" | "bun"
         )
     });
-    if !node_check {
-        return None;
-    }
-    let mut folders: Vec<(String, PathBuf)> = vec![(".".to_string(), root.to_path_buf())];
-    if let Ok(entries) = std::fs::read_dir(root) {
-        let mut subfolders: Vec<(String, PathBuf)> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let skipped = name.starts_with('.')
-                    || matches!(
-                        name.as_str(),
-                        "node_modules" | "target" | "dist" | "build" | "vendor"
-                    );
-                (!skipped && path.is_dir()).then_some((name, path))
-            })
-            .collect();
-        subfolders.sort_by(|a, b| a.0.cmp(&b.0));
-        folders.extend(subfolders);
-    }
-    for (name, path) in folders {
+    let node_check = node_check?;
+    for (name, path) in config::project_folders(root) {
         let package = path.join("package.json");
         if !package.is_file() || path.join("node_modules").exists() {
             continue;
@@ -437,23 +417,14 @@ pub fn not_installed_warning(
         if !has_deps {
             continue;
         }
-        let folder = if name == "." {
-            ".".to_string()
-        } else {
-            format!("{name}/")
-        };
-        let program = checks
-            .iter()
-            .find_map(|check| check.split_whitespace().next().map(str::to_string))
-            .unwrap_or_else(|| "npm".to_string());
-        let command = if name == "." {
-            format!("{program} test")
-        } else {
-            format!("{program} test --prefix {name}")
+        let folder = match name.as_str() {
+            "." => "this repo".to_string(),
+            name => format!("{name}/"),
         };
         return Some(format!(
-            "{folder} has a package.json and no node_modules, so `{command}` will probably fail \
-             in a job: run npm ci in {folder} first, or have each job do it (worktree.setup in ork.json)"
+            "{folder} has a package.json and no node_modules, so `{node_check}` will probably fail in \
+             a job: install its packages first (npm ci), or have each job do it (worktree.setup in \
+             ork.json)"
         ));
     }
     None
