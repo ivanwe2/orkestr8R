@@ -163,6 +163,10 @@ pub struct RetryArgs {
     /// fixed)
     #[arg(long)]
     pub same_job: bool,
+    /// You finished it yourself, in its job's worktree: ork commits what's there, runs its checks,
+    /// and merges it when they pass
+    #[arg(long)]
+    pub fixed: bool,
     /// The plan's checks from now on, instead of the ones it has (repeat for more)
     #[arg(long = "plan-check", value_name = "CMD")]
     pub plan_checks: Vec<String>,
@@ -1028,7 +1032,20 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                 ctx.say(&format!("      asks: {question}"));
             }
             if let Some(job) = &last {
-                ctx.say(&format!("      next: ork answer {job} \"…\""));
+                let refused = jobs
+                    .load_report(job)
+                    .ok()
+                    .flatten()
+                    .map(|report| report.refused_writes)
+                    .unwrap_or_default();
+                if !refused.is_empty() {
+                    ctx.say(&format!(
+                        "      wanted to change, outside its scope: {}",
+                        refused.join(", ")
+                    ));
+                }
+                let scopes = scope_flags(&refused);
+                ctx.say(&format!("      next: ork answer {job} \"…\"{scopes}"));
             }
         }
         if o.status == OrderStatus::Held {
@@ -1049,21 +1066,18 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                     "      wanted to change, outside its scope: {}",
                     refused.join(", ")
                 ));
-                let scopes: String = refused
-                    .iter()
-                    .map(|file| format!("--scope {file} "))
-                    .collect();
+                let scopes = scope_flags(&refused);
                 let keep = if last
                     .as_ref()
                     .and_then(|job| jobs.load(job).ok())
                     .is_some_and(|j| j.status != crate::orders::JobStatus::Passed)
                 {
-                    "--keep"
+                    " --keep"
                 } else {
                     ""
                 };
                 ctx.say(&format!(
-                    "      next: ork plan retry {id} {order} {scopes}{keep}",
+                    "      next: ork plan retry {id} {order}{scopes}{keep}",
                     id = state.id,
                     order = o.id,
                 ));
@@ -1084,6 +1098,20 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                     .map(|j| format!(" · ork diff {j}"))
                     .unwrap_or_default()
             ));
+            let worktree = last.as_ref().and_then(|job| jobs.load(job).ok());
+            let worktree = worktree.map(|job| job.worktree);
+            if let Some(worktree) =
+                worktree.filter(|w| root.join(w).exists() && same_job(&jobs, o).is_err())
+            {
+                let first = match report.is_some_and(|r| r.checks_pass) {
+                    true => "it ran out, but its checks pass: read the diff, then".to_string(),
+                    false => format!("or finish it in {worktree}, then"),
+                };
+                ctx.say(&format!(
+                    "      {first} ork plan retry {} {} --fixed",
+                    state.id, o.id
+                ));
+            }
         }
     }
     if let Some(width) = &state.width {
@@ -1104,17 +1132,43 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     )
 }
 
-/// The waiting job of the first order that asks: the last rung, when it climbed.
+/// `--scope FILE` for each file a job was refused, for the command ork suggests. A model wrote those
+/// paths and an agent runs the command: one with anything but plain characters is left out (the line
+/// above names it).
+pub fn scope_flags(refused: &[String]) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    refused
+        .iter()
+        .filter(|file| file.chars().all(plain) && !file.starts_with('-'))
+        .map(|file| format!(" --scope {file}"))
+        .collect()
+}
+
+/// What someone can do at once, as a command: answer the first order that asks (its last rung, when
+/// it climbed), else take the one that ran out with its checks passing.
 fn asked_by(state: &PlanState, jobs: &JobStore) -> Option<String> {
     let waiting = state
         .orders
         .iter()
-        .find(|o| o.status == OrderStatus::Waiting)?;
-    super::open::asking(jobs, waiting.job.as_deref())
+        .find(|o| o.status == OrderStatus::Waiting);
+    let Some(waiting) = waiting else {
+        // One that ran out with its checks passing has its work done, as far as they can tell.
+        let done = state.orders.iter().find(|o| {
+            let last = super::open::asking(jobs, o.job.as_deref());
+            let report = last.and_then(|job| jobs.load_report(&job).ok().flatten());
+            o.status == OrderStatus::Held && report.is_some_and(|r| r.checks_pass)
+        })?;
+        return Some(format!("ork plan retry {} {} --fixed", state.id, done.id));
+    };
+    let job = super::open::asking(jobs, waiting.job.as_deref())?;
+    // Refused files go along, as under the order itself.
+    let refused = jobs.load_report(&job).ok().flatten();
+    let scopes = scope_flags(&refused.map(|r| r.refused_writes).unwrap_or_default());
+    Some(format!("ork answer {job} \"…\"{scopes}"))
 }
 
-/// The one move to make next: what the plan waits for, or where it goes from here. `asks`: the job
-/// that asked something. A question comes before a held order: its job has its work open.
+/// The one move to make next: what the plan waits for, or where it goes from here. `asks`: what
+/// someone can do at once ([`asked_by`]). A question comes before a held order: its job has its work open.
 pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> String {
     if stale {
         return format!("ork plan run --resume {}", state.id);
@@ -1124,7 +1178,7 @@ pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> Strin
         PlanStatus::Waiting => {
             let held = state.orders.iter().find(|o| o.status == OrderStatus::Held);
             match (asks, held) {
-                (Some(job), _) => format!("ork answer {job} \"…\""),
+                (Some(answer), _) => answer.to_string(),
                 (None, Some(order)) => format!("ork plan retry {} {}", state.id, order.id),
                 // Its checks fail before any merge.
                 (None, None) => format!("ork plan retry {}", state.id),
@@ -1307,7 +1361,7 @@ fn for_a_move(plans: &PlanStore, id: &str) -> anyhow::Result<(Plan, PlanState)> 
 }
 
 /// `plan` with a change, checked as a whole as `ork plan check` would.
-fn check_changed(ctx: &CliContext, root: &Path, plan: &Plan) -> anyhow::Result<()> {
+pub(crate) fn check_changed(ctx: &CliContext, root: &Path, plan: &Plan) -> anyhow::Result<()> {
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let policy = CommandPolicy::new(&config.allow_commands);
     let runner = ProcessRunner::new(ctx.env.clone());
@@ -1417,11 +1471,17 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
              --keep"
         );
     }
+    if args.fixed && (changes_job || args.same_job) {
+        bail!(
+            "--fixed merges what you finished: it takes no --role, --context, --needs, --scope, \
+             --keep or --same-job"
+        );
+    }
     if !args.plan_checks.is_empty() {
         plan.checks = args.plan_checks.clone();
     }
     let Some(order) = args.order.clone() else {
-        if changes_job || args.same_job {
+        if changes_job || args.same_job || args.fixed {
             bail!("name the held order: ork plan retry {} ORDER", args.plan);
         }
         if args.plan_checks.is_empty() && !state.waits_for_environment() {
@@ -1461,7 +1521,23 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             held.status.as_str()
         );
     }
-    if args.same_job {
+    if args.fixed {
+        let first = held.job.as_deref();
+        let first = first.with_context(|| format!("order {order} has no job to finish"))?;
+        let (last, _) = JobStore::new(&root).last_rung(first)?;
+        let planned = plan.orders.iter().find(|o| o.id == order);
+        let planned = planned.with_context(|| format!("no order {order} in the plan"))?;
+        let result = super::jobs::take_fixed(ctx, &last, &planned.order).await?;
+        if result.exit_code != crate::cli::exit::OK {
+            ctx.say(&format!(
+                "{order} stays held; what you did is on ork/{last}"
+            ));
+            return Ok(result);
+        }
+    }
+    // What was finished by hand passed its checks: from here on it's a job to merge.
+    let merge_it = args.same_job || args.fixed;
+    if merge_it {
         same_job(&JobStore::new(&root), held)?;
     }
     if args.keep {
@@ -1484,11 +1560,7 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             o.order.role = Some(role.clone());
         }
         o.needs.extend(args.needs.iter().cloned());
-        for glob in &args.scope {
-            if !o.order.write_scope.contains(glob) {
-                o.order.write_scope.push(glob.clone());
-            }
-        }
+        o.order.widen(&args.scope);
     }
     check_changed(ctx, &root, &plan)?;
     // The checks first: the requests are applied in the order they came.
@@ -1506,12 +1578,13 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             role: args.role,
             context: args.context,
             needs: args.needs,
-            same_job: args.same_job,
+            same_job: merge_it,
+            fixed: args.fixed,
             scope: args.scope,
             keep: args.keep,
         },
     )?;
-    let what = if args.same_job {
+    let what = if merge_it {
         "is merged again, with the job it has,"
     } else {
         "runs again"

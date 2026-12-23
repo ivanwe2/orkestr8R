@@ -141,6 +141,55 @@ async fn failing_job() -> (Workspace, FakeModelServer, String) {
 }
 
 #[tokio::test]
+async fn status_of_a_job_that_failed_says_what_failed_and_the_moves() {
+    let (ws, _server, job) = failing_job().await;
+
+    let out = run_cli(&["status", &job], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::CHECKS_FAILED, "{}", out.stderr);
+    for part in [
+        "git grep --untracked -q Sum -- src/calc.rs exited 1".to_string(),
+        "last: ".into(),
+        format!("worktree: .ork/worktrees/{job}"),
+        format!("next: ork recheck {job} · ork apply {job} --force · ork diff {job}"),
+    ] {
+        assert!(out.stdout.contains(&part), "{part}:\n{}", out.stdout);
+    }
+}
+
+#[tokio::test]
+async fn status_of_a_job_that_ran_out_says_why_once_and_what_it_did_last() {
+    let read = Script::new().tool_call("read_file", json!({ "path": "src/calc.rs" }));
+    let (ws, _server, job) = one_job(read, &["--max-turns", "1"]).await;
+    assert_eq!(store_load(&ws, &job), JobStatus::GaveUp);
+
+    let out = run_cli(&["status", &job], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.stdout.matches("max_turns").count(), 1, "{}", out.stdout);
+    assert!(
+        out.stdout.contains("last: t1  read_file src/calc.rs"),
+        "{}",
+        out.stdout
+    );
+}
+
+/// Only moves that work: a read-only job has nothing to check again, apply or show.
+#[tokio::test]
+async fn the_moves_of_a_read_only_job_that_failed_are_its_logs() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_job(&ws, "read1", "gave_up", None);
+    hand_order(&ws, "read1", json!({ "goal": "g", "mode": "readonly" }));
+
+    let out = run_cli(&["status", "read1"], &ws.repo, ws.env.clone()).await;
+
+    assert!(
+        out.stdout.contains("next: ork logs read1\n"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test]
 async fn recheck_with_a_corrected_check_passes_a_job() {
     let (ws, _server, job) = failing_job().await;
     let store = JobStore::new(&ws.repo);

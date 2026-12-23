@@ -5,6 +5,8 @@
 //! streak ends the run, as `gave_up` with a reason the chief can read, instead of burning every
 //! turn and minute the order allows.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 /// After this many text replies in a row: give up (`no_tool_calls`).
@@ -13,6 +15,13 @@ pub const MAX_NO_TOOL_CALLS: u32 = 3;
 pub const MAX_MALFORMED: u32 = 3;
 /// After this many repeats in a row of the call before: give up (`repeating`).
 pub const MAX_REPEATS: u32 = 5;
+/// Calls made before with the very same arguments, all of them together, since the job last changed a
+/// file: after this many, one nudge (`circling`). Together, since a job that goes round goes from
+/// file to file: in the four that did, no single call came more than 4 times, and all together 8 to
+/// 33. Of some 190 jobs that passed, none got past 3.
+pub const CIRCLE_NUDGE: u32 = 4;
+/// And after this many: give up (`circling: …`).
+pub const CIRCLE_GIVE_UP: u32 = 8;
 
 /// Prefixed to the result of a call that repeats the one before it.
 pub const REPEAT_NOTE: &str =
@@ -24,6 +33,10 @@ pub struct LoopGuards {
     malformed: u32,
     repeats: u32,
     last_call: Option<(String, Value)>,
+    /// Every well-formed call since the last successful write, by `(name, args)`.
+    seen: HashSet<(String, Value)>,
+    /// How many calls since then were in `seen` already.
+    again: u32,
 }
 
 /// What a call did to the repeat guard.
@@ -34,6 +47,17 @@ pub enum Repeat {
     /// The same as the call before: nudge.
     Again,
     /// The same, too many times in a row: give up.
+    GiveUp,
+}
+
+/// What a call did to the circling guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Circle {
+    /// A new call, or one of a few repeats.
+    New,
+    /// It goes round: say so, once.
+    Nudge,
+    /// It went on going round: end the run.
     GiveUp,
 }
 
@@ -75,4 +99,32 @@ impl LoopGuards {
             Repeat::New
         }
     }
+
+    /// A well-formed call, compared with every one since the job last changed a file.
+    pub fn circle(&mut self, name: &str, args: &Value) -> Circle {
+        if self.seen.insert((name.to_string(), args.clone())) {
+            return Circle::New;
+        }
+        self.again += 1;
+        match self.again {
+            CIRCLE_NUDGE => Circle::Nudge,
+            CIRCLE_GIVE_UP.. => Circle::GiveUp,
+            _ => Circle::New,
+        }
+    }
+
+    /// The job changed a file: what it reads now may be new.
+    pub fn reset_circles(&mut self) {
+        self.seen.clear();
+        self.again = 0;
+    }
+}
+
+/// What a circling call was about, for the reason: its path, else its pattern, else the tool.
+pub fn circle_ident(name: &str, args: &Value) -> String {
+    args["path"]
+        .as_str()
+        .or_else(|| args["pattern"].as_str())
+        .unwrap_or(name)
+        .to_string()
 }

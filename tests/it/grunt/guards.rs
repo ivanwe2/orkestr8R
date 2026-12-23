@@ -2,9 +2,10 @@
 
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
+use orkestr8r::grunt::guards::circle_ident;
 use orkestr8r::grunt::{
     AcceptAll, FINISH_ONLY, FinishCall, FinishHandler, FinishVerdict, LoopEnd, LoopSettings,
-    NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE, REPEAT_NOTE,
+    NUDGE_CIRCLING, NUDGE_REREAD, NUDGE_TURNS, NUDGE_TURNS_WRITE, NUDGE_WRITE, REPEAT_NOTE,
 };
 use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
@@ -130,6 +131,78 @@ async fn the_same_call_again_is_nudged_then_stopped() {
         "{first_result}"
     );
     assert!(second_result.starts_with(REPEAT_NOTE), "{second_result}");
+}
+
+/// `n` reads that go from one file to the other and back: all but the first two are repeats.
+fn round_and_round(mut script: Script, n: usize) -> Script {
+    for i in 0..n {
+        let path = ["src/calc.rs", "README.md"][i % 2];
+        script = script.tool_call("read_file", json!({ "path": path }));
+    }
+    script
+}
+
+fn up_to_20_turns() -> Options {
+    Options {
+        order: Order {
+            max_turns: Some(20),
+            ..order()
+        },
+        ..Default::default()
+    }
+}
+
+/// No call comes twice in a row and none comes often, and still it goes nowhere.
+#[tokio::test]
+async fn a_job_that_goes_round_in_circles_is_told_then_stopped() {
+    let script = round_and_round(Script::new(), 20);
+
+    let run = run_loop(script, &mut AcceptAll, up_to_20_turns()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::GaveUp);
+    assert_eq!(run.outcome.reason.as_deref(), Some("circling: README.md"));
+    assert_eq!(run.outcome.turns, 10, "2 reads, then 8 repeats");
+    let codes = warning_codes(&run.events);
+    assert_eq!(codes.iter().filter(|c| *c == "circling").count(), 1);
+    // Told after the 4th repeat, on turn 6: in the next request, and once.
+    let told = |request: usize| {
+        let messages = run.messages(request);
+        messages
+            .iter()
+            .filter(|m| m["content"] == NUDGE_CIRCLING)
+            .count()
+    };
+    assert_eq!((told(5), told(6), told(9)), (0, 1, 1));
+}
+
+/// A change starts the count again; a write that was refused doesn't.
+#[tokio::test]
+async fn only_a_change_to_a_file_starts_the_circling_count_again() {
+    let write = |path: &str| json!({ "path": path, "content": "// new\n" });
+    let circles = |path: &'static str| async move {
+        let script = round_and_round(Script::new(), 5).tool_call("write_file", write(path));
+        let script = round_and_round(script, 5).tool_call("finish", finish("done"));
+        let run = run_loop(script, &mut AcceptAll, up_to_20_turns()).await;
+        (run.outcome, warning_codes(&run.events))
+    };
+
+    let (outcome, codes) = circles("src/new.rs").await;
+    assert_eq!(outcome.end, LoopEnd::Finished, "{outcome:?}");
+    assert!(
+        !codes.contains(&"circling".to_string()),
+        "3 and 3: {codes:?}"
+    );
+
+    let (outcome, _) = circles("outside.rs").await;
+    assert_eq!(outcome.end, LoopEnd::GaveUp, "3 and 5: {outcome:?}");
+}
+
+#[test]
+fn a_circling_reason_names_the_file_the_pattern_or_the_tool() {
+    let named = |args: Value| circle_ident("grep", &args);
+    assert_eq!(named(json!({ "path": "src", "pattern": "x" })), "src");
+    assert_eq!(named(json!({ "pattern": "sum" })), "sum");
+    assert_eq!(named(json!({})), "grep");
 }
 
 #[tokio::test]
@@ -729,7 +802,7 @@ async fn near_its_last_turn_a_readonly_job_is_told_to_finish() {
     assert_eq!((told(1), told(2), told(3)), (0, 1, 1));
     assert!(warning_codes(&run.events).contains(&"turn_budget".to_string()));
 
-    // At 80% of its turns, and only for an order that leaves nothing behind.
+    // At 80% of its turns, for a write order as well as a read-only one.
     let after = |mode| {
         let order = Order {
             mode,
@@ -740,5 +813,43 @@ async fn near_its_last_turn_a_readonly_job_is_told_to_finish() {
         settings.turn_nudge_after
     };
     assert_eq!(after(OrderMode::Readonly), Some(32));
-    assert_eq!(after(OrderMode::Write), None);
+    assert_eq!(after(OrderMode::Write), Some(32));
+}
+
+#[tokio::test]
+async fn near_its_last_turn_a_write_order_is_told_to_finish_or_fix_the_checks() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs", "start": 1 }))
+        .tool_call("finish", finish("what I know"));
+    let options = Options {
+        order: Order {
+            mode: OrderMode::Write,
+            ..order()
+        },
+        turn_nudge_after: Some(2),
+        // As LoopSettings::new sets for a write order: the write nudge marks it as one.
+        write_nudge_after: Some(12),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let told = |request: usize| {
+        run.messages(request)
+            .iter()
+            .filter(|m| m["role"] == "user" && m["content"] == NUDGE_TURNS_WRITE)
+            .count()
+    };
+    // From the third request on, and only once.
+    assert_eq!((told(1), told(2), told(3)), (0, 1, 1));
+    assert!(
+        !run.messages(3)
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"] == NUDGE_TURNS),
+        "a write order never gets the read-only nudge"
+    );
+    assert!(warning_codes(&run.events).contains(&"turn_budget".to_string()));
 }

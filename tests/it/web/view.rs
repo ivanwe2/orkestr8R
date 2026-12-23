@@ -124,6 +124,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         open_questions: questions.iter().map(|q| q.to_string()).collect(),
         reason: None,
         rechecked: false,
+        checks_pass: false,
         verification: None,
         draft: None,
         places: vec![],

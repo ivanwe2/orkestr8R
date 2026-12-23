@@ -80,7 +80,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T05 `ork review`: a second model reads the change before you do · explain
 - [x] T06 A draft from your decisions, checked by a second model
 - [x] T07 See what's going on: a running job, the next change, everything open
-- [ ] T08 A stuck order: its checks run, and you can finish it yourself (#218)
+- [x] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [ ] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [x] T10 Setup and README for someone new
 - [ ] T11 Guide, skill, MCP, dashboard, war room
@@ -329,17 +329,19 @@ open says so; an old worktree is named with its `ork discard`.
   repeating itself. It stays `gave_up`; the report has the checks and `checks_pass`. An order that can write
   is told at 80% of its turns to finish too, as a read-only one is.
 - **A job that goes round in circles is told, then stopped.** Counted since it last changed a file: calls it has
-  made before with the very same arguments. In 174 old jobs, none that passed got past 2; all 9 that got to 3
-  gave up, two of them after 80 turns without writing a line. So: at 4, it's told that it's going round, and to
-  write its change or to call finish with what blocks it in `open_questions`; at 8, it ends `gave_up`,
-  `circling`, with the file it kept reading. (Now only the same call twice in a row is noticed.)
+  made before with the very same arguments, all of them together (a job goes round between files: in the four
+  that did, no single call came more than 4 times). In 190 jobs that passed, none got past 3. So: at 4, it's told
+  that it's going round, and to write its change or to call finish with what blocks it in `open_questions`; at 8,
+  it ends `gave_up`, `circling: FILE`. (Until now only the same call twice in a row was noticed.)
 - **`ork status JOB` on a job that didn't pass** says what's wrong without its logs: the failing check's lines
   that matter, what it did last, its worktree, and the moves.
 - **`ork plan retry PLAN ORDER --fixed`:** you finished it in its worktree. ork commits what's there (secret
   files refused), runs the order's checks, and merges it if they pass; if not, it stays held and says what
   failed. It also takes a job that ran out with its checks passing. Files outside the order's scope are
   allowed and named. The scoreboard doesn't count it as the model's (`rechecked` does that).
-- `ork plan status` offers it for a held order whose job didn't pass, with the worktree's path. MCP:
+- **`ork answer JOB "yes" --scope FILE`:** a grunt that asks whether it may change a file outside its scope can be
+  given it. (Added while building: it came up three times in this version alone.)
+- `ork plan status` offers `--fixed` for a held order whose job didn't pass, with the worktree's path. MCP:
   `ork_plan_act` with `fixed`.
 
 **Tests:** the circling guard: told at 4, stopped at 8, counted again from zero after a change to a file; checks

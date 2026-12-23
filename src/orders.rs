@@ -131,6 +131,15 @@ pub const KINDS: [&str; 7] = [
 pub const DEFAULT_ROLE: &str = "grunt";
 
 impl Order {
+    /// It may change these files (or globs) too from here on.
+    pub fn widen(&mut self, scope: &[String]) {
+        for glob in scope {
+            if !self.write_scope.contains(glob) {
+                self.write_scope.push(glob.clone());
+            }
+        }
+    }
+
     /// The role it runs on: its own, else [`DEFAULT_ROLE`].
     pub fn role_name(&self) -> &str {
         self.role.as_deref().unwrap_or(DEFAULT_ROLE)
@@ -361,6 +370,10 @@ pub struct Report {
     /// Its checks were run again by `ork recheck` (maybe corrected): not the model's own verdict.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rechecked: bool,
+    /// The job gave up at a limit with changes, and the checks were run once on what it left
+    /// behind: every one passed. `false` in every other case, including a run that failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks_pass: bool,
     /// What a verifier made of it (`ork verify`, or a plan's `verify`; v0.6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<crate::verify::Verification>,

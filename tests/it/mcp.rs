@@ -41,6 +41,56 @@ fn order() -> Value {
     json!({ "goal": "Add Sum to src/calc.rs", "write_scope": ["src/**"], "checks": [CHECK] })
 }
 
+#[tokio::test]
+async fn answer_with_scope_widens_the_stored_order() {
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call("ask", json!({ "question": "Where should the note go?" }))
+            .tool_call(
+                "write_file",
+                json!({ "path": "docs/extra.txt", "content": "extra\n" }),
+            )
+            .tool_call("finish", json!({ "summary": "wrote the note" })),
+    )
+    .await;
+    let ws = workspace(&server);
+    ws.write("docs/keep.txt", "keep\n");
+    ws.commit("a docs folder");
+    let client = connect(&ws).await;
+
+    let (error, queued) = call(
+        &client,
+        "ork_delegate",
+        json!({
+            "goal": "Write the note",
+            "write_scope": ["src/**"],
+            "checks": ["git grep --untracked -q extra -- docs/extra.txt"],
+        }),
+    )
+    .await;
+    assert!(!error, "{queued}");
+    let job = queued["job"].as_str().expect("the job id").to_string();
+    let ended = wait_for(&client, &job).await;
+    assert_eq!(ended["status"], "waiting", "{ended}");
+
+    let (error, answered) = call(
+        &client,
+        "ork_answer",
+        json!({ "job": job, "answer": "docs/extra.txt", "scope": ["docs/**"] }),
+    )
+    .await;
+    assert!(!error, "{answered}");
+    assert_eq!(answered["status"], "queued", "{answered}");
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    assert_eq!(
+        store.load_order(&job).unwrap().write_scope,
+        vec!["src/**".to_string(), "docs/**".to_string()]
+    );
+
+    let ended = wait_for(&client, &job).await;
+    assert_eq!(ended["status"], "passed", "{ended}");
+}
+
 /// The server in a task, at the workspace, and a client talking to it over an in-memory pipe.
 async fn connect(ws: &Workspace) -> Client {
     let (server_end, client_end) = tokio::io::duplex(1 << 20);

@@ -399,6 +399,7 @@ fn the_job_store_keeps_state_order_and_report() {
         open_questions: vec![],
         reason: Some("max_turns".into()),
         rechecked: false,
+        checks_pass: false,
         verification: None,
         draft: None,
         places: vec![],

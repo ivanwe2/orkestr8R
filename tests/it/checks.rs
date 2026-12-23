@@ -284,6 +284,77 @@ async fn giving_up_is_reported_with_the_reason_and_the_work_kept() {
         1,
         "committed anyway, for inspection"
     );
+    // The checks ran once on what it left behind, and they pass.
+    assert!(run.report.checks_pass);
+    assert_eq!(check_exits(&run.events), ["check 0"]);
+    assert_eq!(run.report.checks.len(), 1);
+    assert_eq!(run.report.checks[0].exit, 0);
+    assert_eq!(
+        serde_json::to_value(&run.report).unwrap()["checks_pass"],
+        json!(true)
+    );
+}
+
+#[tokio::test]
+async fn giving_up_at_max_turns_with_failing_checks_says_so() {
+    // The edit doesn't add Sum: the check fails on what it left behind.
+    let script = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "pub fn one()", "new": "pub fn two()" }),
+        )
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }));
+    let order = Order {
+        max_turns: Some(2),
+        ..order()
+    };
+
+    let run = run_job(script, order).await;
+
+    assert_eq!(run.report.status, JobStatus::GaveUp);
+    assert_eq!(run.report.reason.as_deref(), Some("max_turns"));
+    assert!(!run.report.files_changed.is_empty());
+    assert!(!run.report.checks_pass);
+    assert_eq!(check_exits(&run.events), ["check 1"]);
+    assert_eq!(run.report.checks.len(), 1);
+    assert_eq!(run.report.checks[0].exit, 1);
+    // `checks_pass` is omitted from the JSON when false.
+    assert!(
+        serde_json::to_value(&run.report)
+            .unwrap()
+            .get("checks_pass")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn giving_up_with_nothing_changed_runs_no_checks() {
+    let script = Script::new().tool_call("read_file", json!({ "path": "src/calc.rs" }));
+    let order = Order {
+        max_turns: Some(1),
+        ..order()
+    };
+
+    let run = run_job(script, order).await;
+
+    assert_eq!(run.report.status, JobStatus::GaveUp);
+    assert_eq!(run.report.reason.as_deref(), Some("max_turns"));
+    assert!(run.report.files_changed.is_empty());
+    assert!(run.report.checks.is_empty());
+    assert!(!run.report.checks_pass);
+    assert!(check_exits(&run.events).is_empty());
+}
+
+#[tokio::test]
+async fn an_error_runs_no_checks_even_with_changes() {
+    let script = Script::new().tool_call("edit_file", add_sum()).status(401);
+    let run = run_job(script, order()).await;
+
+    assert_eq!(run.report.status, JobStatus::Error);
+    assert!(!run.report.files_changed.is_empty());
+    assert!(run.report.checks.is_empty());
+    assert!(!run.report.checks_pass);
+    assert!(check_exits(&run.events).is_empty());
 }
 
 #[tokio::test]

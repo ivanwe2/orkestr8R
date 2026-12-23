@@ -621,6 +621,10 @@ pub enum Request {
         needs: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         same_job: bool,
+        /// With `same_job`: the job isn't as it was. Someone finished it by hand (`--fixed`), so a
+        /// verifier's verdict on what it was says nothing about it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
         /// More globs its next job may change (#203).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         scope: Vec<String>,
@@ -630,6 +634,8 @@ pub enum Request {
     },
     /// The plan's checks are these from now on.
     PlanChecks { checks: Vec<String> },
+    /// `ork answer --scope`: the order may change these files (or globs) too from here on.
+    Scope { order: String, scope: Vec<String> },
     /// The order and every order that needs it (all the way down) are dropped.
     Drop { order: String },
     /// A new order joins the plan.
@@ -654,11 +660,7 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
                         o.order.role = Some(role);
                     }
                     o.needs.extend(needs);
-                    for glob in scope {
-                        if !o.order.write_scope.contains(&glob) {
-                            o.order.write_scope.push(glob);
-                        }
-                    }
+                    o.order.widen(&scope);
                 }
                 if let Some(s) = state.order_mut(&order) {
                     s.status = if same_job {
@@ -669,6 +671,11 @@ pub fn with_requests(plan: &mut Plan, state: &mut PlanState, requests: Vec<Reque
                 }
             }
             Request::PlanChecks { checks } => plan.checks = checks,
+            Request::Scope { order, scope } => {
+                if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
+                    o.order.widen(&scope);
+                }
+            }
             Request::Drop { order } => {
                 for dropped in with_dependents(plan, &order) {
                     if let Some(s) = state.order_mut(&dropped)

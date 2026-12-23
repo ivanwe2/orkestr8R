@@ -849,6 +849,7 @@ fn apply_requests(
                 context,
                 needs,
                 same_job,
+                fixed,
                 scope,
                 keep,
             } => {
@@ -878,11 +879,7 @@ fn apply_requests(
                         o.needs.push(need);
                     }
                 }
-                for glob in &scope {
-                    if !o.order.write_scope.contains(glob) {
-                        o.order.write_scope.push(glob.clone());
-                    }
-                }
+                o.order.widen(&scope);
                 if let Some(s) = state.order_mut(&order) {
                     s.reason = None;
                     s.detail = None;
@@ -892,6 +889,9 @@ fn apply_requests(
                         // Its job passed: the next look merges it, as if it had just ended. A
                         // verifier that found nothing in it doesn't look again.
                         s.status = OrderStatus::Running;
+                        if fixed {
+                            s.verifier = None; // what was verified isn't what's merged
+                        }
                     } else {
                         s.status = OrderStatus::Pending;
                         s.verifier = None;
@@ -959,6 +959,11 @@ fn apply_requests(
             Request::PlanChecks { checks } => {
                 plan.checks = checks;
                 state.start_checks = None;
+            }
+            Request::Scope { order, scope } => {
+                if let Some(o) = plan.orders.iter_mut().find(|o| o.id == order) {
+                    o.order.widen(&scope);
+                }
             }
             Request::Drop { order } => {
                 for dropped in with_dependents(plan, &order) {

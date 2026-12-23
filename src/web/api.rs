@@ -379,6 +379,7 @@ async fn job_answer(
     let args = jobs::AnswerArgs {
         job,
         answer: body.answer,
+        scope: Vec::new(),
     };
     run_move(api, async move |ctx| {
         settle(&ctx, jobs::answer(&ctx, args)).await
@@ -440,6 +441,7 @@ async fn plan_retry(
         context: body.context,
         needs: Vec::new(),
         same_job: body.same_job,
+        fixed: false,
         // A scope only widens what files a job may change: it's no command, so the page may bring
         // one. The command checks it.
         scope: body.scope,
