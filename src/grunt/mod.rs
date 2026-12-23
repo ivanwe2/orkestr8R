@@ -437,6 +437,35 @@ impl<'a> GruntLoop<'a> {
             self.push(&mut messages, turn, reply.to_message());
 
             if reply.tool_calls.is_empty() {
+                // An answer in a set form, written out instead of handed in: it's the answer all
+                // the same. A reviewer did that twice, was told to use a tool, and then called
+                // finish without it (v0.9 T05).
+                if order.answer.is_some()
+                    && let Some(text) = reply.content.as_deref()
+                    && crate::answer::holds_one(text)
+                {
+                    let finish = FinishCall {
+                        turn,
+                        summary: text.to_string(),
+                        open_questions: Vec::new(),
+                    };
+                    self.events.emit(&OrkEvent::Finish {
+                        turn,
+                        summary: finish.summary.clone(),
+                    });
+                    let verdict = tokio::select! {
+                        biased;
+                        _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
+                        verdict = on_finish.on_finish(finish.clone()) => verdict,
+                    };
+                    match verdict {
+                        FinishVerdict::Accept => return tally.finished(finish),
+                        FinishVerdict::Reject(feedback) => {
+                            self.push(&mut messages, turn, WireMessage::user(feedback));
+                        }
+                    }
+                    continue;
+                }
                 if cut_off {
                     // Not the model's fault in the same way: tell it why, don't count it.
                     self.push(&mut messages, turn, WireMessage::user(NUDGE_CUT_OFF));

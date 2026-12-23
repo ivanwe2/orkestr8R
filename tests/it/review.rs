@@ -143,6 +143,41 @@ async fn no_findings_is_fine() {
     assert!(report.get("findings").is_none(), "{report:#}");
 }
 
+/// Some models write the answer out as text instead of calling finish with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_written_as_text_counts() {
+    let text = |checked: &str| {
+        let answer = json!({ "findings": [], "checked": checked });
+        Script::new().text(&format!("My review:\n\n```json\n{answer:#}\n```"))
+    };
+    // The first isn't right: it goes back like any other, and the second is taken.
+    let server = FakeModelServer::start(text("").then(text("Read it; it holds."))).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/a.rs", "fn one() {}\n");
+    ws.commit("a file");
+    let order = ws.dir().join("order.json");
+    let review = json!({ "goal": "Review it", "mode": "readonly", "answer": "findings" });
+    std::fs::write(&order, review.to_string()).unwrap();
+
+    let out = run_cli(
+        &["run", order.to_str().unwrap(), "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(result["report"]["summary"], "Read it; it holds.");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let told = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+    assert!(
+        told.as_str().unwrap().contains("checked: required"),
+        "{told}"
+    );
+}
+
 #[test]
 fn review_order_has_the_order_the_diff_the_orders_not_in_yet_and_says_when_it_cut() {
     let diff = "diff --git a/src/a.rs b/src/a.rs\n+fn one() {}\n";
