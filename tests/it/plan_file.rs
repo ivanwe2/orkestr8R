@@ -441,7 +441,12 @@ fn to_toml_leaves_out_nulls() {
 fn a_long_text_is_written_as_a_block() {
     let long = "It doesn't end here, and \"quotes\" are fine. ".repeat(4);
     let tricky = format!("{long}'''");
-    let given = json!({ "context": long, "orders": [{
+    // A line that looks like a long text of its own, inside a text of several lines.
+    let inner = format!(
+        "Write this:\nx = \"{long_word}\"\ny = '{long_word}'\n",
+        long_word = "a".repeat(120)
+    );
+    let given = json!({ "context": long, "notes": inner, "orders": [{
         "id": "a", "goal": long, "context": tricky, "write_scope": ["src/**"], "checks": ["cargo test"],
     }] });
     let text = parse_json(&given.to_string()).to_toml();

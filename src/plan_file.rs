@@ -264,7 +264,13 @@ impl PlanFile {
             table.insert("orders".to_string(), toml::Value::Array(orders));
         }
         // The table is ours, so it always prints.
-        in_blocks(&toml::to_string_pretty(&table).unwrap_or_default())
+        let text = toml::to_string_pretty(&table).unwrap_or_default();
+        let blocks = in_blocks(&text);
+        // Only when it reads back as the same plan.
+        match toml::from_str::<toml::Table>(&blocks) {
+            Ok(same) if same == table => blocks,
+            _ => text,
+        }
     }
 }
 
@@ -340,8 +346,19 @@ fn order_table(order: &Value) -> toml::Table {
 fn in_blocks(text: &str) -> String {
     const LONG: usize = 100;
     let mut out = String::with_capacity(text.len());
+    // Inside a block that's there already, a line may look like a key with a text of its own.
+    let mut inside: Option<&str> = None;
     for line in text.split_inclusive('\n') {
-        let block = (line.len() > LONG)
+        if let Some(end) = inside {
+            out += line;
+            inside = (!line.contains(end)).then_some(end);
+            continue;
+        }
+        inside = ["'''", "\"\"\""].into_iter().find(|quotes| {
+            let value = line.split_once(" = ").map_or("", |(_, value)| value);
+            value.starts_with(quotes) && !value[3..].contains(quotes)
+        });
+        let block = (line.len() > LONG && inside.is_none())
             .then(|| toml::from_str::<toml::Table>(line).ok())
             .flatten()
             .and_then(|table| match table.into_iter().next() {
@@ -352,6 +369,10 @@ fn in_blocks(text: &str) -> String {
             .filter(|(_, text)| {
                 let control = text.chars().any(|c| c.is_control() && c != '\t');
                 !control && !text.contains("'''") && !text.ends_with('\'')
+            })
+            .filter(|(key, _)| {
+                key.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             });
         match block {
             Some((key, text)) => out += &format!("{key} = '''\n{text}'''\n"),

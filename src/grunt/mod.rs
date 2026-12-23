@@ -50,6 +50,8 @@ pub const NUDGE_REREAD: &str = "You have read these files before; their old outp
 pub const NUDGE_WRITE: &str = "You have read for a while without changing a file. Write a first version now and let the checks tell you what's wrong; read only the few lines you still need.";
 /// The user message once a read-only job has used 80% of its turns. A write order that runs out leaves
 /// its changes behind; a read-only one that never calls `finish` leaves nothing at all.
+/// How many turns that hand nothing in don't count once only finish is left.
+const MAX_LATE: u32 = 4;
 pub const FINISH_ONLY: &str =
     "finish is the only tool left now: your turns are nearly gone. Call it with what you have.";
 pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
@@ -161,7 +163,7 @@ pub struct LoopSettings {
     pub turn_nudge_after: Option<u32>,
     /// Turns after which `finish` is the only tool, in a read-only order; `None`: never. Told to
     /// finish, some models read on until their turns were gone, and everything they had found out
-    /// with them (2 of 7 reviews, v0.9). A tool that isn't there can't be called.
+    /// with them (2 of 7 reviews, v0.9). Any other call is refused then.
     pub finish_only_after: Option<u32>,
     /// Extra turns a handler may add once (a draft whose critic found something, v0.9 T06): the
     /// loop's limit grows by this, and the nudges move with it.
@@ -318,7 +320,11 @@ impl<'a> GruntLoop<'a> {
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
         let mut told_finish_only = false;
 
-        for turn in first_turn..=self.settings.limit() {
+        // Not a `for` over a range: that's fixed when the loop starts, and the limit may grow.
+        let mut turn = first_turn.saturating_sub(1);
+        let mut late = 0u32;
+        while turn < self.settings.limit() {
+            turn += 1;
             tally.turns = turn;
             if nudge_now {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_BUDGET));
@@ -344,7 +350,9 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
             }
             let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
-            if finish_only && !told_finish_only {
+            if !finish_only {
+                told_finish_only = false; // extra turns moved the end: say it again then
+            } else if !told_finish_only {
                 told_finish_only = true;
                 self.push(&mut messages, turn, WireMessage::user(FINISH_ONLY));
             }
@@ -481,6 +489,17 @@ impl<'a> GruntLoop<'a> {
 
             // The assistant message goes in before the results: each result answers a call in it.
             self.push(&mut messages, turn, reply.to_message());
+
+            // With only finish left, some models still call what their history is full of, or think
+            // until the reply is cut off. A few such turns don't count: the work is done by now.
+            let hands_in = reply
+                .tool_calls
+                .iter()
+                .any(|c| c.name == Tool::Finish.name());
+            if finish_only && !hands_in && late < MAX_LATE {
+                late += 1;
+                self.settings.extra_turns += 1;
+            }
 
             if reply.tool_calls.is_empty() {
                 // An answer in a set form, written out instead of handed in: it's the answer all

@@ -3,8 +3,8 @@
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
 use orkestr8r::grunt::{
-    AcceptAll, FINISH_ONLY, LoopEnd, LoopSettings, NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE,
-    REPEAT_NOTE,
+    AcceptAll, FINISH_ONLY, FinishCall, FinishHandler, FinishVerdict, LoopEnd, LoopSettings,
+    NUDGE_REREAD, NUDGE_TURNS, NUDGE_WRITE, REPEAT_NOTE,
 };
 use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
@@ -641,6 +641,67 @@ async fn in_its_last_turns_a_readonly_job_has_only_finish() {
     assert_eq!(after(OrderMode::Readonly, 40), Some(37));
     assert_eq!(after(OrderMode::Readonly, 5), None);
     assert_eq!(after(OrderMode::Write, 40), None);
+}
+
+/// A model that reads on when only finish is left has done its work by then: a few such turns don't
+/// count, and then they do.
+#[tokio::test]
+async fn turns_that_hand_nothing_in_at_the_end_dont_count_for_a_while() {
+    let read = || Script::new().tool_call("read_file", json!({ "path": "README.md" }));
+    let run = |late: usize| async move {
+        let mut script = read();
+        for _ in 0..late {
+            script = script.then(read());
+        }
+        let script = script.then(Script::new().tool_call("finish", finish("what I know")));
+        let options = Options {
+            order: Order {
+                max_turns: Some(2),
+                ..order()
+            },
+            finish_only_after: Some(1),
+            ..Default::default()
+        };
+        run_loop(script, &mut AcceptAll, options).await.outcome
+    };
+    assert_eq!(run(4).await.end, LoopEnd::Finished);
+    let never = run(12).await;
+    assert_eq!(never.end, LoopEnd::GaveUp);
+    assert_eq!(never.turns, 6, "2, and 4 that didn't count");
+}
+
+/// A handler that sends the first finish back with more turns.
+struct MoreTurns(bool);
+
+impl FinishHandler for MoreTurns {
+    async fn on_finish(&mut self, _: FinishCall) -> FinishVerdict {
+        if std::mem::replace(&mut self.0, true) {
+            return FinishVerdict::Accept;
+        }
+        FinishVerdict::RejectWithExtra("look again".into(), 3)
+    }
+}
+
+/// The turns a handler adds are there: the loop goes past the limit it started with.
+#[tokio::test]
+async fn extra_turns_really_are_extra() {
+    let script = Script::new()
+        .tool_call("finish", finish("first"))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("finish", finish("second"));
+    let options = Options {
+        order: Order {
+            max_turns: Some(1),
+            ..order()
+        },
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut MoreTurns(false), options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    assert_eq!(run.outcome.turns, 4);
 }
 
 #[tokio::test]
