@@ -8,6 +8,16 @@
   font: 12px/1.5 var(--mono);
 }
 
+.track-legend {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.track-context-heading {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .track-marks {
   display: flex;
   flex-flow: row wrap;

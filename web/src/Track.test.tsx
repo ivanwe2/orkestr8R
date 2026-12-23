@@ -22,6 +22,18 @@ function sparkPoints(): number[][] {
 }
 
 describe("Track", () => {
+  test("the legend explains the marks above them", () => {
+    const { container } = renderSample();
+    const legend = screen.getByText(
+      /Each bar is one turn: the taller, the more it did; red when something in it failed\. The flag: it said it was finished\. The boxes: the checks\./,
+    );
+    const strip = screen.getByRole("list", { name: "Turns" });
+    expect(
+      legend.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelector(".track-legend")).toBe(legend);
+  });
+
   test("the sample's marks are turns in order, each with its spoken name and title", () => {
     renderSample();
     const strip = screen.getByRole("list", { name: "Turns" });
@@ -80,7 +92,8 @@ describe("Track", () => {
     const spark = screen.getByRole("img", { name: "Prompt size by request" });
     expect(spark).toHaveAttribute("preserveAspectRatio", "none");
     expect(spark).toHaveAttribute("height", "36");
-    expect(screen.getByText("context 21k of 131k (16%)")).toBeInTheDocument();
+    expect(screen.getByText("How full its memory is")).toBeInTheDocument();
+    expect(screen.getByText("21k of 131k tokens (16%)")).toBeInTheDocument();
     expect(document.querySelector(".track-context-accent")).toBeNull();
 
     const limited = sparkPoints();
@@ -93,7 +106,9 @@ describe("Track", () => {
       <Track marks={[]} context={jobDetail.context} contextTokens={null} />,
     );
     expect(screen.queryByRole("list", { name: "Turns" })).toBeNull();
-    expect(screen.getByText("context 21k")).toBeInTheDocument();
+    expect(screen.queryByText(/Each bar is one turn/)).toBeNull();
+    expect(screen.getByText("How full its memory is")).toBeInTheDocument();
+    expect(screen.getByText("21k tokens")).toBeInTheDocument();
     expect(screen.queryByText(/of 131k/)).toBeNull();
     const points = sparkPoints();
     expect(points[2]?.[1]).toBe(2);
@@ -108,9 +123,7 @@ describe("Track", () => {
     expect(document.querySelector(".track-context-accent")).toBeNull();
 
     rerender(<Track marks={[]} context={[98_304]} contextTokens={131_072} />);
-    expect(screen.getByText("context 98k of 131k (75%)")).toHaveClass(
-      "track-context-accent",
-    );
+    expect(screen.getByText("98k of 131k tokens (75%)")).toHaveClass("track-context-accent");
     expect(document.querySelector(".track-spark")).toHaveClass("track-context-accent");
   });
 
@@ -120,7 +133,7 @@ describe("Track", () => {
     );
     expect(screen.getByRole("list", { name: "Turns" })).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
-    expect(screen.queryByText(/^context/)).toBeNull();
+    expect(screen.queryByText("How full its memory is")).toBeNull();
 
     rerender(<Track marks={[]} context={[]} contextTokens={null} />);
     expect(screen.getByText("Nothing yet.")).toBeInTheDocument();

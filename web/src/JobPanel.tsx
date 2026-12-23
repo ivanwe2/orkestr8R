@@ -2,8 +2,48 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ActButton, Pill } from "./kit";
 import { duration, money, shortModel, tokens } from "./format";
-import type { ApplyMode, JobAction, JobDetail } from "./types";
+import type { ApplyMode, JobAction, JobDetail, JobRow } from "./types";
+import { reasonText, standing } from "./words";
 import "./JobPanel.css";
+
+/** One sentence on how the job stands, in plain words. */
+export function jobSentence(job: JobRow): string {
+  switch (job.status) {
+    case "running":
+      return `Working for ${duration(job.seconds)}, turn ${job.turns} of ${job.max_turns}.`;
+    case "queued":
+      return "Waiting for its turn.";
+    case "waiting":
+      return "It asks you something.";
+    case "passed":
+    case "applied":
+      return job.cost === null
+        ? `Done in ${duration(job.seconds)}.`
+        : `Done in ${duration(job.seconds)} for ${money(job.cost)}.`;
+    case "discarded":
+      return "Discarded.";
+    case "failed_checks":
+    case "gave_up":
+    case "error": {
+      const why = reasonText(job.reason) ?? reasonText(job.status);
+      return why === null
+        ? `It ran for ${duration(job.seconds)}.`
+        : `${why} It ran for ${duration(job.seconds)}.`;
+    }
+  }
+}
+
+/**
+ * A <details> whose open state the person controls: it starts at `initial` for
+ * each `resetKey`, and stays as they left it when new props come in.
+ */
+function useDetailsOpen(initial: boolean, resetKey: string) {
+  const [open, setOpen] = useState(initial);
+  useEffect(() => {
+    setOpen(initial);
+  }, [resetKey]);
+  return [open, setOpen] as const;
+}
 
 export function JobPanel({
   detail,
@@ -25,6 +65,12 @@ export function JobPanel({
   const stickRef = useRef(true);
   const answerId = useId();
   const modeId = useId();
+  const [trackOpen, setTrackOpen] = useDetailsOpen(
+    job.status === "running",
+    `${job.id}:${job.status}`,
+  );
+  const [numbersOpen, setNumbersOpen] = useDetailsOpen(false, job.id);
+  const [eventsOpen, setEventsOpen] = useDetailsOpen(false, job.id);
 
   useEffect(() => {
     setMode("merge");
@@ -64,56 +110,17 @@ export function JobPanel({
     <article className="job-panel">
       <header className="job-panel-header">
         <div className="job-panel-heading">
-          <span className="job-panel-id">{job.id}</span>
-          <Pill status={job.status} />
+          <Pill status={standing(job, false)} />
         </div>
         <h2 className="job-panel-title">{firstLine}</h2>
-        <dl className="job-panel-meta">
-          <div>
-            <dt>role</dt>
-            <dd>{job.role ?? "-"}</dd>
-          </div>
-          <div>
-            <dt>model</dt>
-            <dd>{shortModel(job.model)}</dd>
-          </div>
-          <div>
-            <dt>server</dt>
-            <dd>{job.server ?? "-"}</dd>
-          </div>
-          <div>
-            <dt>place</dt>
-            <dd>{job.place ?? "-"}</dd>
-          </div>
-          <div>
-            <dt>duration</dt>
-            <dd>{duration(job.seconds)}</dd>
-          </div>
-          <div>
-            <dt>tokens in</dt>
-            <dd>{tokens(job.tokens_in)}</dd>
-          </div>
-          <div>
-            <dt>tokens out</dt>
-            <dd>{tokens(job.tokens_out)}</dd>
-          </div>
-          <div>
-            <dt>cost</dt>
-            <dd>{money(job.cost)}</dd>
-          </div>
-          <div>
-            <dt>branch</dt>
-            <dd>{detail.branch}</dd>
-          </div>
-        </dl>
-        {job.reason !== null && <p className="job-panel-reason">{job.reason}</p>}
+        <p className="job-panel-sentence">{jobSentence(job)}</p>
         {job.plan !== null && (
           <button
             type="button"
             className="btn job-panel-plan"
             onClick={() => onOpenPlan(job.plan as string)}
           >
-            {job.order ? `part of ${job.plan}, order ${job.order}` : `part of ${job.plan}`}
+            Part of a plan: see it all
           </button>
         )}
       </header>
@@ -200,11 +207,9 @@ export function JobPanel({
         </div>
       )}
 
-      {track !== null && track !== undefined && <div className="job-panel-track">{track}</div>}
-
       {detail.summary !== "" && (
         <section className="job-panel-summary">
-          <h2>Summary</h2>
+          <h2>What it did</h2>
           <p>{detail.summary}</p>
         </section>
       )}
@@ -270,6 +275,73 @@ export function JobPanel({
 
       {diff !== null && diff !== undefined && <div className="job-panel-diff">{diff}</div>}
 
+      {track !== null && track !== undefined && (
+        <details
+          className="job-panel-track-details"
+          open={trackOpen}
+          onToggle={(e) => setTrackOpen(e.currentTarget.open)}
+        >
+          <summary>How it went, turn by turn</summary>
+          <div className="job-panel-track">{track}</div>
+        </details>
+      )}
+
+      <details
+        className="job-panel-numbers"
+        open={numbersOpen}
+        onToggle={(e) => setNumbersOpen(e.currentTarget.open)}
+      >
+        <summary>Numbers</summary>
+        <dl className="job-panel-meta">
+          <div>
+            <dt>job</dt>
+            <dd>{job.id}</dd>
+          </div>
+          {job.order && (
+            <div>
+              <dt>piece</dt>
+              <dd>{job.order}</dd>
+            </div>
+          )}
+          <div>
+            <dt>role</dt>
+            <dd>{job.role ?? "-"}</dd>
+          </div>
+          <div>
+            <dt>model</dt>
+            <dd>{shortModel(job.model)}</dd>
+          </div>
+          <div>
+            <dt>server</dt>
+            <dd>{job.server ?? "-"}</dd>
+          </div>
+          <div>
+            <dt>place</dt>
+            <dd>{job.place ?? "-"}</dd>
+          </div>
+          <div>
+            <dt>duration</dt>
+            <dd>{duration(job.seconds)}</dd>
+          </div>
+          <div>
+            <dt>tokens in</dt>
+            <dd>{tokens(job.tokens_in)}</dd>
+          </div>
+          <div>
+            <dt>tokens out</dt>
+            <dd>{tokens(job.tokens_out)}</dd>
+          </div>
+          <div>
+            <dt>cost</dt>
+            <dd>{money(job.cost)}</dd>
+          </div>
+          <div>
+            <dt>branch</dt>
+            <dd>{detail.branch}</dd>
+          </div>
+        </dl>
+      </details>
+
       {longGoal && (
         <details className="job-panel-goal">
           <summary>The whole goal</summary>
@@ -278,8 +350,12 @@ export function JobPanel({
       )}
 
       {detail.lines.length > 0 && (
-        <section className="job-panel-events">
-          <h2>Events</h2>
+        <details
+          className="job-panel-events"
+          open={eventsOpen}
+          onToggle={(e) => setEventsOpen(e.currentTarget.open)}
+        >
+          <summary>Events</summary>
           <pre
             ref={linesRef}
             className="job-panel-lines"
@@ -292,7 +368,7 @@ export function JobPanel({
           >
             {detail.lines.join("\n")}
           </pre>
-        </section>
+        </details>
       )}
     </article>
   );
