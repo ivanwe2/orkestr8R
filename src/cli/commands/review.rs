@@ -36,8 +36,10 @@ pub struct ReviewArgs {
 }
 
 pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandResult> {
-    if args.job.is_some() == args.since.is_some() {
-        bail!("give a job to review, or --since REF for your own branch, not both");
+    match (&args.job, &args.since) {
+        (None, None) => bail!("what to review: a job, or --since REF for your own branch"),
+        (Some(_), Some(_)) => bail!("a job or --since REF, not both"),
+        _ => {}
     }
     if args.goal.is_some() && args.since.is_none() {
         bail!("--goal goes with --since: a job's review is told the job's own order");

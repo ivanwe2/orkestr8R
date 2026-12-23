@@ -717,7 +717,7 @@ fn say_findings(ctx: &CliContext, state: &PlanState) {
     if !running.is_empty() {
         ctx.say(&format!("being reviewed: {}", running.join(", ")));
     } else if state.findings.is_empty()
-        && state.unreviewed.is_empty()
+        && state.unreviewed.is_empty() // one that couldn't start is in there too
         && state.orders.iter().any(|o| !o.reviews.is_empty())
     {
         ctx.say("reviews: nothing found");

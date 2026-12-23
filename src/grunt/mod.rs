@@ -272,6 +272,7 @@ impl<'a> GruntLoop<'a> {
         let (mut reread_nudged, mut reread_now) = (false, false);
         // The write nudge works the same way: once per job, after too many turns without a write.
         let (mut wrote, mut since_write, mut write_nudged) = (false, 0u32, false);
+        let mut told_finish_only = false;
 
         for turn in first_turn..=self.settings.max_turns {
             tally.turns = turn;
@@ -299,7 +300,8 @@ impl<'a> GruntLoop<'a> {
                 self.push(&mut messages, turn, WireMessage::user(NUDGE_TURNS));
             }
             let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
-            if finish_only && self.settings.finish_only_after == Some(turn - 1) {
+            if finish_only && !told_finish_only {
+                told_finish_only = true;
                 self.push(&mut messages, turn, WireMessage::user(FINISH_ONLY));
             }
             if turn > first_turn {

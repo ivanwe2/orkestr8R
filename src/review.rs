@@ -234,12 +234,13 @@ pub fn outcome(store: &JobStore, reviewer: &JobState) -> (Review, String) {
     };
     let mut checked = String::new();
     match reviewer.status {
-        JobStatus::Passed => {
-            if let Some(report) = report {
+        JobStatus::Passed => match report {
+            Some(report) => {
                 review.findings = report.findings;
                 checked = report.summary;
             }
-        }
+            None => review.no_answer = Some("the reviewer's report can't be read".into()),
+        },
         other => {
             review.no_answer = Some(format!(
                 "the reviewer {}{}",

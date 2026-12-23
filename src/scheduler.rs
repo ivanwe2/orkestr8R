@@ -603,10 +603,14 @@ pub async fn run(
                         plans.save(&mut state)?;
                         moved = true;
                     }
-                    Err(err) => events.emit(&OrkEvent::Warning {
-                        code: "review_skipped".into(),
-                        message: format!("no review for {order_id}: {err:#}"),
-                    }),
+                    Err(err) => {
+                        events.emit(&OrkEvent::Warning {
+                            code: "review_skipped".into(),
+                            message: format!("no review for {order_id}: {err:#}"),
+                        });
+                        state.unreviewed.push(order_id.clone());
+                        plans.save(&mut state)?;
+                    }
                 }
             }
         }
