@@ -75,8 +75,17 @@ fn changes(result: &Value, part: &str) -> Vec<String> {
         .collect()
 }
 
-const ALL: [&str; 8] = [
-    "--agent", "claude", "--agent", "codex", "--agent", "gemini", "--agent", "opencode",
+const ALL: [&str; 10] = [
+    "--agent",
+    "claude",
+    "--agent",
+    "codex",
+    "--agent",
+    "gemini",
+    "--agent",
+    "antigravity",
+    "--agent",
+    "opencode",
 ];
 
 #[tokio::test]
@@ -116,7 +125,7 @@ async fn agents_are_set_up_then_left_alone_on_a_rerun() {
     );
     assert_eq!(
         changes(result, "mcp"),
-        ["created", "created", "updated", "created"]
+        ["created", "created", "updated", "created", "created"]
     );
     // The rules: CLAUDE.md for Claude Code (its own text kept), AGENTS.md for the others.
     let claude_md = fs::read_to_string(setup.repo("CLAUDE.md")).unwrap();
@@ -127,6 +136,10 @@ async fn agents_are_set_up_then_left_alone_on_a_rerun() {
     assert!(claude_md.contains("ork_delegate"), "{claude_md}");
     let agents_md = fs::read_to_string(setup.repo("AGENTS.md")).unwrap();
     assert_eq!(agents_md.matches(RULES_BEGIN).count(), 1, "{agents_md}");
+    // Antigravity's entry says how long a call may take: its own limit is shorter than a review.
+    let antigravity = read_json(&setup.home(".gemini/config/mcp_config.json"));
+    assert_eq!(antigravity["mcpServers"]["ork"]["command"], "ork");
+    assert_eq!(antigravity["mcpServers"]["ork"]["timeoutSeconds"], 1200);
     // Gemini CLI reads GEMINI.md by default, not AGENTS.md.
     let gemini_md = fs::read_to_string(setup.repo("GEMINI.md")).unwrap();
     assert!(gemini_md.contains("ork_delegate"), "{gemini_md}");

@@ -50,7 +50,7 @@ pub struct InitArgs {
     #[arg(long)]
     pub force: bool,
     /// Set up an agent for this repo: register `ork mcp` with it, write the delegation rules into
-    /// CLAUDE.md, GEMINI.md or AGENTS.md, install the skill (claude, codex, gemini, opencode, other; repeat
+    /// CLAUDE.md, GEMINI.md or AGENTS.md, install the skill (claude, codex, gemini, antigravity, opencode, other; repeat
     /// for more). Without --url and --model, only this
     #[arg(long = "agent", value_name = "NAME")]
     pub agents: Vec<String>,

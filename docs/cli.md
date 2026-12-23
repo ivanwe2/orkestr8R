@@ -17,7 +17,7 @@ ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [
                                            is named from its URL: `box` for a local address, else the label
                                            before the last dot of the host (openrouter.ai gives `openrouter`)
 ork init --allow CMD…                      allow commands in the repo's ork.json (allow_commands; repeat for more); without --url and --model, only this
-ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
+ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, antigravity, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME] [--parallel N] [--notify]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take; --notify sends one test notification
@@ -88,7 +88,7 @@ ork mcp                                    the MCP server over stdio: agents sta
 ork eval [--suite DIR] --role A [--role B…] [--task NAME…] [--keep]
                                            a suite of tasks on several roles, each in a throwaway repo, judged by hidden
                                            checks; a table (a row per task, a column per role) and a results file (The eval below)
-ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, other, all
+ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, antigravity, other, all
 ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
@@ -99,7 +99,7 @@ ork                                        alone, in a terminal: the same as ork
 
 **`ork doctor`** also checks the role's server key: when the key variable isn't set in this
 environment it says so, and on Windows whether it's set for your user (then a new terminal sees it).
-It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, OpenCode) and whether
+It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) and whether
 `ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
 reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
 `max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
@@ -1074,7 +1074,7 @@ eval/                  (the suite; --suite DIR for another)
 
 `ork mcp` serves the same commands as twelve MCP tools, over stdio (JSON-RPC 2.0: `initialize`,
 `tools/list`, `tools/call`). An agent starts it in its project, and every tool works on that repo.
-`ork init --agent claude` (or `codex`, `gemini`, `opencode`) registers it as `ork`, where each
+`ork init --agent claude` (or `codex`, `gemini`, `antigravity`, `opencode`) registers it as `ork`, where each
 agent keeps its MCP servers:
 
 | Agent | Where |
@@ -1082,6 +1082,7 @@ agent keeps its MCP servers:
 | Claude Code | `claude mcp add -s user ork -- ork mcp` when `claude` is on PATH; else the repo's `.mcp.json`, `mcpServers.ork` |
 | Codex | `$CODEX_HOME/config.toml` (`~/.codex`), `[mcp_servers.ork]` |
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers.ork` |
+| Antigravity (app, IDE and `agy`) | `~/.gemini/config/mcp_config.json`, `mcpServers.ork`, with a `timeoutSeconds` of 20 minutes (its own limit is 3, and a review takes longer) |
 | OpenCode | the repo's `opencode.json`, `mcp.ork` (`type: local`) |
 
 Only ork's entry changes, after a backup (`<file>.ork-backup`; one inside the repo is kept out of
@@ -1146,6 +1147,7 @@ writes it to `<dir>/orkestr8r/SKILL.md`, for the agents named and no others:
 | OpenCode | `opencode` | `~/.config/opencode/skills` (`$XDG_CONFIG_HOME/opencode/skills`) | `.opencode/skills` |
 | Codex | `codex` | `~/.agents/skills` | `.agents/skills` |
 | Gemini CLI | `gemini` | `~/.gemini/skills` | `.gemini/skills` |
+| Antigravity | `antigravity` | `~/.agents/skills` | `.agents/skills` |
 | any other | `other` | `~/.agents/skills`, the shared location | `.agents/skills` |
 
 `~` is `%USERPROFILE%` on Windows. With `--repo`, nothing below the repo root may be a link: a cloned

@@ -1,5 +1,5 @@
 //! Edits to the files `ork init --agent` touches: it registers `ork mcp` with Claude Code,
-//! Codex, Gemini CLI and OpenCode (a JSON config entry, a TOML table) and writes the delegation
+//! Codex, Gemini CLI, Antigravity and OpenCode (a JSON config entry, a TOML table) and writes the delegation
 //! rules into CLAUDE.md or AGENTS.md (a marked Markdown block). A rerun changes nothing, and a
 //! file that changes is backed up first.
 
@@ -271,6 +271,13 @@ pub fn registration(agent: Agent, env: &Env, repo: &Path, claude: bool) -> Optio
             keys: vec!["mcpServers".into(), SERVER.into()],
             value: stdio,
         }),
+        // It stops a tool call after 180 s unless the entry says otherwise; a review takes minutes.
+        Agent::Antigravity => Some(Registration::Json {
+            path: crate::skill::config_dir(Agent::Antigravity, env, home.as_deref())?
+                .join("mcp_config.json"),
+            keys: vec!["mcpServers".into(), SERVER.into()],
+            value: json!({ "command": "ork", "args": ["mcp"], "timeoutSeconds": 1200 }),
+        }),
         Agent::OpenCode => Some(Registration::Json {
             path: repo.join("opencode.json"),
             keys: vec!["mcp".into(), SERVER.into()],
@@ -369,6 +376,16 @@ pub fn registered(agent: Agent, env: &Env, repo: &Path) -> Option<bool> {
                 return Some(true);
             }
             Some(json_has(&dir(Agent::Gemini)?.join("settings.json"), &keys))
+        }
+        Agent::Antigravity => {
+            let keys = ["mcpServers", SERVER];
+            if json_has(&repo.join(".agents").join("mcp_config.json"), &keys) {
+                return Some(true);
+            }
+            Some(json_has(
+                &dir(Agent::Antigravity)?.join("mcp_config.json"),
+                &keys,
+            ))
         }
         Agent::OpenCode => {
             let keys = ["mcp", SERVER];

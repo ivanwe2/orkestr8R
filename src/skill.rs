@@ -10,6 +10,7 @@
 //! | OpenCode | `~/.config/opencode/skills` (`$XDG_CONFIG_HOME/opencode/skills`) | `.opencode/skills` |
 //! | Codex | `~/.agents/skills` | `.agents/skills` |
 //! | Gemini CLI | `~/.gemini/skills` | `.gemini/skills` |
+//! | Antigravity | `~/.agents/skills` | `.agents/skills` |
 //! | any other | `~/.agents/skills`, the shared location | `.agents/skills` |
 
 use std::path::{Path, PathBuf};
@@ -29,16 +30,19 @@ pub enum Agent {
     OpenCode,
     Codex,
     Gemini,
+    /// Google Antigravity: its app, its IDE and `agy`, which share their settings.
+    Antigravity,
     /// Any agent that reads the shared `.agents/skills`.
     Other,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 5] = [
+    pub const ALL: [Agent; 6] = [
         Agent::Claude,
         Agent::OpenCode,
         Agent::Codex,
         Agent::Gemini,
+        Agent::Antigravity,
         Agent::Other,
     ];
 
@@ -49,6 +53,7 @@ impl Agent {
             Agent::OpenCode => "opencode",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
+            Agent::Antigravity => "antigravity",
             Agent::Other => "other",
         }
     }
@@ -59,6 +64,7 @@ impl Agent {
             Agent::OpenCode => "OpenCode",
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini CLI",
+            Agent::Antigravity => "Antigravity",
             Agent::Other => "Other agents",
         }
     }
@@ -76,6 +82,7 @@ impl Agent {
             Agent::OpenCode => Some("opencode"),
             Agent::Codex => Some("codex"),
             Agent::Gemini => Some("gemini"),
+            Agent::Antigravity => Some("agy"),
             Agent::Other => None,
         }
     }
@@ -240,6 +247,8 @@ pub(crate) fn config_dir(agent: Agent, env: &Env, home: Option<&Path>) -> Option
             .map(|dir| dir.join("opencode")),
         Agent::Codex => set(env, "CODEX_HOME").or_else(|| Some(home?.join(".codex"))),
         Agent::Gemini => Some(home?.join(".gemini")),
+        // Beside Gemini CLI's own files.
+        Agent::Antigravity => Some(home?.join(".gemini").join("config")),
         Agent::Other => None,
     }
 }
@@ -249,7 +258,9 @@ fn user_dir(agent: Agent, env: &Env, home: Option<&Path>) -> Option<PathBuf> {
         Agent::Claude | Agent::OpenCode | Agent::Gemini => {
             Some(config_dir(agent, env, home)?.join("skills"))
         }
-        Agent::Codex | Agent::Other => Some(home?.join(".agents").join("skills")),
+        Agent::Codex | Agent::Antigravity | Agent::Other => {
+            Some(home?.join(".agents").join("skills"))
+        }
     }
 }
 
@@ -257,7 +268,7 @@ fn repo_dir(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => ".claude/skills",
         Agent::OpenCode => ".opencode/skills",
-        Agent::Codex | Agent::Other => ".agents/skills",
+        Agent::Codex | Agent::Antigravity | Agent::Other => ".agents/skills",
         Agent::Gemini => ".gemini/skills",
     }
 }
