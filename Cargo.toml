@@ -47,6 +47,8 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal",
 tokio-util = "0.7.20"
 # `ork update` checks the download against the digest GitHub gives each release asset.
 sha2 = "0.11.3"
+# `ork serve --phone`: the link as a code to scan (text only, no image features).
+qrcode = { version = "0.15.0", default-features = false }
 which = "8.0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]

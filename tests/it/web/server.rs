@@ -45,6 +45,10 @@ async fn the_address_is_loopback_and_the_link_has_its_form() {
         server.link(),
         format!("http://127.0.0.1:{}/#token={}", addr.port(), server.token())
     );
+    assert_eq!(
+        server.link_at("https://laptop.tail1234.ts.net"),
+        format!("https://laptop.tail1234.ts.net/#token={}", server.token())
+    );
 }
 
 /// The pieces of a running server a test needs.
