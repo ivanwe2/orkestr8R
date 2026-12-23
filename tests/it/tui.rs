@@ -1748,6 +1748,28 @@ fn a_held_order_names_the_first_file_it_wanted() {
 }
 
 #[test]
+fn a_held_order_that_climbed_names_what_its_last_rung_wanted() {
+    let (_repo, store, plan, first) = held_with_refused(&["src/weaker.rs"]);
+    let next = store.create(&Order::default(), "abc123").unwrap().id;
+    store.set_plan(&next, &plan, "stats").unwrap();
+    store.link_escalation(&first, &next).unwrap();
+    store.set_status(&next, JobStatus::GaveUp, None).unwrap();
+    let mut done = report(&next, JobStatus::GaveUp, 1);
+    done.refused_writes = vec!["src/stronger.rs".into()];
+    store.write_report(&next, &done).unwrap();
+
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 200, 30);
+
+    assert!(
+        s.contains("held: gave_up · wanted src/stronger.rs"),
+        "\n{s}"
+    );
+    assert!(!s.contains("wanted src/weaker.rs"), "\n{s}");
+}
+
+#[test]
 fn a_held_order_counts_the_rest_of_the_files_it_wanted() {
     let (_repo, store, _plan, _job) =
         held_with_refused(&["src/stats.rs", "src/events.rs", "src/lib.rs"]);

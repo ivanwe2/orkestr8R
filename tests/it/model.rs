@@ -89,6 +89,23 @@ async fn the_request_has_the_openai_shape() {
 }
 
 #[tokio::test]
+async fn an_empty_reply_goes_back_as_words() {
+    // Mistral's servers refuse an assistant message with neither text nor a call (#222).
+    let server = FakeModelServer::start(Script::new().text("").text("ok")).await;
+    let client = server.client();
+    let mut req = request(true);
+
+    let reply = client.chat(&req).await.unwrap();
+    req.messages.push(reply.to_message());
+    client.chat(&req).await.unwrap();
+
+    let message = &server.requests()[1]["messages"][2];
+    assert_eq!(message["role"], "assistant");
+    assert_eq!(message["content"], "(empty reply)");
+    assert!(message.get("tool_calls").is_none(), "{message}");
+}
+
+#[tokio::test]
 async fn an_assistant_message_with_only_tool_calls_sends_null_content() {
     let server = FakeModelServer::start(
         Script::new()

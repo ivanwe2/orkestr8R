@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { JobPanel, jobSentence } from "./JobPanel";
 import { askingDetail, held, jobDetail, passed, running } from "./sample";
@@ -63,6 +63,10 @@ describe("jobSentence", () => {
   test("failed_checks, gave_up and error: reason, then how long it ran", () => {
     expect(
       jobSentence(job({ status: "failed_checks", seconds: 645, reason: "failed_checks" })),
+    ).toBe("Its checks fail. It ran for 10m 45s.");
+    // The reason a real job gives: the check's command line.
+    expect(
+      jobSentence(job({ status: "failed_checks", seconds: 645, reason: "cargo test exited 101" })),
     ).toBe("Its checks fail. It ran for 10m 45s.");
     expect(jobSentence(job({ status: "gave_up", seconds: 645, reason: null }))).toBe(
       "It stopped before it was finished. It ran for 10m 45s.",
@@ -426,6 +430,19 @@ describe("JobPanel body", () => {
     expect(pre).not.toBeNull();
     expect(pre.textContent).toContain("check cargo fmt --check passed");
     expect(container.querySelector(".job-panel-events")?.hasAttribute("open")).toBe(false);
+  });
+
+  test("events open at the last line", () => {
+    const { container } = renderPanel();
+    const events = container.querySelector(".job-panel-events") as HTMLDetailsElement;
+    const pre = container.querySelector(".job-panel-lines") as HTMLPreElement;
+    // jsdom has no layout: say how tall the lines are.
+    Object.defineProperty(pre, "scrollHeight", { value: 900 });
+    act(() => {
+      events.open = true;
+      events.dispatchEvent(new Event("toggle"));
+    });
+    expect(pre.scrollTop).toBe(900);
   });
 
   test("model-written text is rendered as text, not HTML", () => {

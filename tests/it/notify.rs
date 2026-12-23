@@ -969,3 +969,112 @@ async fn a_redirect_leaves_the_plan_done_with_a_warning() {
     assert_eq!(notify.requests().len(), 1, "the redirect was not followed");
     assert_no_secret(&events, &notify.url());
 }
+
+/// `notify_workspace` with a second rung: `grunt` climbs to `merc`, on `second`'s server.
+fn ladder_workspace(
+    first: &FakeModelServer,
+    second: &FakeModelServer,
+    notify_url: &str,
+) -> Workspace {
+    let mut ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": first.base_url() }, "cloud": { "url": second.base_url() } },
+        "roles": {
+            "grunt": { "server": "box", "model": "small", "escalate_to": "merc" },
+            "merc": { "server": "cloud", "model": "big" },
+        },
+        "allow_commands": ["git grep"],
+        "notify": { "url": notify_url, "key_env": "NTFY_TOKEN" },
+    }));
+    ws.env.set("NTFY_TOKEN", TOKEN);
+    ws.write("src/calc.rs", "pub fn one() -> i32 {\n    1\n}\n");
+    ws.commit("initial");
+    ws
+}
+
+fn adds_sum() -> Script {
+    Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "    1\n}", "new": "    1\n}\n\npub fn Sum() {}" }),
+        )
+        .tool_call("finish", json!({ "summary": "Added Sum" }))
+}
+
+/// Says it's done without doing anything: its check fails.
+fn lazy() -> Script {
+    Script::new().tool_call("finish", json!({ "summary": "done" }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_climbs_notifies_once_under_the_id_it_was_started_as() {
+    let notify = FakeNotifyServer::start().await;
+    let first = FakeModelServer::start(lazy()).await;
+    let second = FakeModelServer::start(adds_sum()).await;
+    let ws = ladder_workspace(&first, &second, &notify.url());
+
+    let id = run_detached(&ws, &["--escalate", "--max-repairs", "0"]).await;
+    let request = exactly_one(&notify).await;
+
+    let title = format!("{id} is done");
+    assert_eq!(request.header("title"), Some(title.as_str()));
+    assert!(
+        request.body.starts_with(&format!("{id} · passed")),
+        "{}",
+        request.body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_that_climbs_stays_its_plans_and_sends_nothing_of_its_own() {
+    let notify = FakeNotifyServer::start().await;
+    let first = FakeModelServer::start(lazy()).await;
+    let second = FakeModelServer::start(writes("src/a.txt", "AAA\n")).await;
+    let ws = ladder_workspace(&first, &second, &notify.url());
+    let mut order = plan_order("a", "src/a.txt", "AAA");
+    order["escalate"] = json!(true);
+    order["max_repairs"] = json!(0);
+
+    let id = run_plan_detached(&ws, json!({ "name": "climb", "orders": [order] })).await;
+    let state = wait_plan_status(&ws, &id, "done").await;
+    let request = exactly_one(&notify).await;
+
+    assert_eq!(request.header("title"), Some("climb is done"));
+    let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+    let job = state["orders"][0]["job"].as_str().unwrap();
+    let (last, climbed) = store.last_rung(job).unwrap();
+    assert_eq!(climbed.len(), 1, "it climbed");
+    let last = store.load(&last).unwrap();
+    assert_eq!(last.plan.as_deref(), Some(id.as_str()));
+    assert_eq!(last.plan_order.as_deref(), Some("a"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_you_watch_climb_sends_nothing() {
+    let notify = FakeNotifyServer::start().await;
+    let first = FakeModelServer::start(lazy()).await;
+    let second = FakeModelServer::start(adds_sum()).await;
+    let ws = ladder_workspace(&first, &second, &notify.url());
+
+    let out = run_cli(
+        &[
+            "run",
+            "--goal",
+            "Add Sum to src/calc.rs",
+            "--scope",
+            "src/**",
+            "--check",
+            "git grep --untracked -q Sum -- src/calc.rs",
+            "--max-repairs",
+            "0",
+            "--escalate",
+            "--json",
+        ],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(notify.requests().is_empty(), "{:#?}", notify.requests());
+}

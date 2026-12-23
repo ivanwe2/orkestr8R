@@ -3,7 +3,7 @@ use orkestr8r::env::Env;
 use orkestr8r::user_env::parse_reg_query;
 use serde_json::{Value, json};
 
-use crate::support::cli::run_cli;
+use crate::support::cli::{run_cli, run_cli_until};
 use crate::support::fake_notify::FakeNotifyServer;
 use crate::support::fake_server::{FakeModelServer, Script, unreachable_url};
 use crate::support::workspace::{Workspace, json_lines};
@@ -364,6 +364,56 @@ fn parallel_result(stdout: &str) -> Value {
     let result = json_lines(stdout).pop().unwrap();
     assert_eq!(result["event"], "result");
     result["data"]["parallel"].clone()
+}
+
+#[tokio::test]
+async fn the_parallel_probe_says_what_is_wrong_with_the_config() {
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": "http://unused/v1" } },
+        "roles": { "grunt": { "server": "bax", "model": "m" } },
+    }));
+
+    let out = run_cli(
+        &["doctor", "--parallel", "2", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    let error = result["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("fix the config first: ") && error.contains("bax"),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_parallel_probe_stops_when_cancelled() {
+    // Each reply takes a minute.
+    let server = FakeModelServer::start_delayed(probe_script(4), 60_000, false).await;
+    let ws = Workspace::new(&server.base_url(), &[]);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        stop.cancel();
+    });
+
+    let started = std::time::Instant::now();
+    let out = run_cli_until(
+        &["doctor", "--parallel", "2", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+        cancel,
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["error"], "cancelled");
+    assert!(started.elapsed().as_secs() < 30);
 }
 
 #[tokio::test]

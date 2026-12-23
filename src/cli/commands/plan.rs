@@ -1264,7 +1264,7 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
 
     // Landed: the plan's jobs, its merge worktree and its branch have done their job.
     retire(ctx, &git, &root, &plans, &state, true).await?;
-    git.branch_delete(&root, &state.branch, true).await?;
+    crate::worktree::delete_branch_or_warn(&git, &root, &state.branch, &*ctx.events).await;
     state.status = PlanStatus::Applied;
     plans.save(&mut state)?;
     match mode {
@@ -1367,7 +1367,15 @@ async fn retire(
                         let links = crate::worktree::load(&jobs.paths(&job).links);
                         let cache =
                             crate::worktree::recorded_cache(&jobs.paths(&job).cache, &worktree);
-                        crate::worktree::remove(git, root, &worktree, &links, cache).await?;
+                        crate::worktree::remove_or_warn(
+                            git,
+                            root,
+                            &worktree,
+                            &links,
+                            cache,
+                            &*ctx.events,
+                        )
+                        .await;
                     }
                     let _ = git.branch_delete(root, &job_state.branch, true).await;
                     jobs.set_status(&job, crate::orders::JobStatus::Applied, None)?;
@@ -1392,7 +1400,7 @@ async fn retire(
     if paths.merge.exists() {
         let links = crate::worktree::load(&paths.links);
         let cache = crate::worktree::recorded_cache(&paths.cache, &paths.merge);
-        crate::worktree::remove(git, root, &paths.merge, &links, cache).await?;
+        crate::worktree::remove_or_warn(git, root, &paths.merge, &links, cache, &*ctx.events).await;
     }
     Ok(())
 }

@@ -30,7 +30,11 @@ export function jobSentence(job: JobRow): string {
     case "failed_checks":
     case "gave_up":
     case "error": {
-      const why = reasonText(job.reason) ?? reasonText(job.status);
+      // A failed check's reason is its command line: the checks further down have it.
+      const why =
+        job.status === "failed_checks"
+          ? reasonText(job.status)
+          : (reasonText(job.reason) ?? reasonText(job.status));
       return why === null
         ? `It ran for ${duration(job.seconds)}.`
         : `${why} It ran for ${duration(job.seconds)}.`;
@@ -86,7 +90,7 @@ export function JobPanel({
     if (el && stickRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [detail.lines]);
+  }, [detail.lines, eventsOpen]);
 
   const firstLine = detail.goal.split("\n")[0] || job.goal;
   // The title is cut at three lines: a goal that may not fit is there whole, further down.
@@ -359,7 +363,11 @@ export function JobPanel({
         <details
           className="job-panel-events"
           open={eventsOpen}
-          onToggle={(e) => setEventsOpen(e.currentTarget.open)}
+          onToggle={(e) => {
+            // Opened, it starts at the last line: that's what just happened.
+            stickRef.current = true;
+            setEventsOpen(e.currentTarget.open);
+          }}
         >
           <summary>Events</summary>
           <pre

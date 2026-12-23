@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
 const CALC: &str = "pub fn one() -> i32 {\n    1\n}\n";
@@ -102,6 +103,47 @@ async fn three_jobs_land_one_at_a_time() {
     assert!(read(&ws, "src/calc.rs").contains("Sum"));
     assert!(read(&ws, "src/two.rs").contains("two"));
     assert!(read(&ws, "src/three.rs").contains("three"));
+    let store = JobStore::new(&ws.repo);
+    for id in [&a, &b, &c] {
+        assert_eq!(store.load(id).unwrap().status, JobStatus::Applied);
+    }
+}
+
+/// The warning codes among `events`.
+fn warnings(events: &[Value]) -> Vec<&str> {
+    let warnings = events.iter().filter(|e| e["event"] == "warning");
+    warnings.filter_map(|e| e["code"].as_str()).collect()
+}
+
+/// Has git refuse to remove a job's worktree, as Windows does while a program sits in it (#216).
+fn hold(ws: &Workspace, id: &str) {
+    let worktree = ws.repo.join(format!(".ork/worktrees/{id}"));
+    git(&ws.repo, &["worktree", "lock", worktree.to_str().unwrap()]);
+}
+
+#[tokio::test]
+async fn work_that_landed_stays_landed_when_its_folder_cant_go() {
+    let script = writes("src/two.rs", "pub fn two() -> i32 { 2 }\n")
+        .then(writes("src/three.rs", "pub fn three() -> i32 { 3 }\n"))
+        .then(writes("src/four.rs", "pub fn four() -> i32 { 4 }\n"));
+    let (ws, _server) = workspace(script).await;
+    let a = run_write(&ws, "src/two.rs", "two").await;
+    let b = run_write(&ws, "src/three.rs", "three").await;
+    let c = run_write(&ws, "src/four.rs", "four").await;
+    for id in [&a, &b, &c] {
+        hold(&ws, id);
+    }
+
+    // One job, then two at once.
+    for args in [vec!["apply", &a], vec!["apply", &b, &c]] {
+        let (code, events, stderr) = ork(&ws, &args).await;
+        assert_eq!(code, exit::OK, "{events:?}\n{stderr}");
+        assert!(warnings(&events).contains(&"worktree_left"), "{events:?}");
+    }
+
+    assert!(read(&ws, "src/two.rs").contains("two"));
+    assert!(read(&ws, "src/three.rs").contains("three"));
+    assert!(read(&ws, "src/four.rs").contains("four"));
     let store = JobStore::new(&ws.repo);
     for id in [&a, &b, &c] {
         assert_eq!(store.load(id).unwrap().status, JobStatus::Applied);

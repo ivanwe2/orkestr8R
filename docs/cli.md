@@ -612,17 +612,20 @@ whose model isn't the verified job's, else the verified job's own. In a plan the
 `detail`), anything else lets it merge. The verifier's test isn't merged: add it as an order if
 you want it.
 
-**Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork apply`
-lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted changes
-with `--patch` (always, for a plan whose `base` is `worktree`), with the same checks on your
-checkout (nothing staged, none of your uncommitted files among its). When its branch conflicts with
-yours, nothing changes: `git merge ork/p-<id>` by hand, settle the conflicts, commit, then apply again
-to close the plan. A plan that waits, or was
-cancelled, applies what's merged only with `--force`. Then the plan is `applied`, the job whose
-work each order merged is `applied` and the other attempts `discarded`, and every worktree and
-branch goes (the merge worktree's links first). `ork plan discard ID` stops a running plan, then
-discards its jobs and removes its branch and worktrees. `ork plan list` shows every plan, newest
-first: id, status (`stopped` when its process is gone), orders merged out of all, cost, name.
+**Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork
+apply` lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted
+changes with `--patch` (always, for a plan whose `base` is `worktree`), with the same checks on
+your checkout (nothing staged, none of your uncommitted files among its). When its branch
+conflicts with yours, nothing changes: `git merge ork/p-<id>` by hand, settle the conflicts,
+commit, then apply again to close the plan. A plan that waits, or was cancelled, applies what's
+merged only with `--force`. Then the plan is `applied`, the job whose work each order merged is
+`applied` and the other attempts `discarded`, and every worktree and branch goes (the merge
+worktree's links first). A folder that can't be removed, because a program sits in it on Windows,
+is a `worktree_left` warning that names it (a branch: `branch_left`): what landed stays landed,
+and the same goes for `ork apply` and `ork discard`. `ork plan discard ID` stops a running plan,
+then discards its jobs and removes its branch and worktrees. `ork plan list` shows every plan,
+newest first: id, status (`stopped` when its process is gone), orders merged out of all, cost,
+name.
 
 A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. An order's:
 `pending` (what it needs isn't merged), `ready` (waiting for an order whose scope may overlap),

@@ -21,6 +21,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::env::Env;
+use crate::events::{EventSink, OrkEvent};
 use crate::git::Git;
 
 /// Where [`cargo_env`] keeps your own `CARGO_TARGET_DIR`, so a job's env still knows it. ork's
@@ -263,6 +264,44 @@ pub fn load(file: &Path) -> Vec<Link> {
 pub fn save(file: &Path, links: &[Link]) -> anyhow::Result<()> {
     std::fs::write(file, serde_json::to_string_pretty(links)?)
         .with_context(|| format!("writing {}", file.display()))
+}
+
+/// [`remove`] for work that has landed or been dropped: a folder that can't go is a
+/// `worktree_left` warning that names it. On Windows a program that has it as its current folder is
+/// enough (a terminal looking at the job's work), and what was done stays done (#216).
+pub async fn remove_or_warn(
+    git: &Git,
+    root: &Path,
+    worktree: &Path,
+    links: &[Link],
+    cache: Option<PathBuf>,
+    events: &dyn EventSink,
+) {
+    if let Err(err) = remove(git, root, worktree, links, cache).await {
+        left(worktree, &err, events);
+    }
+}
+
+/// The `worktree_left` warning.
+pub fn left(worktree: &Path, err: &anyhow::Error, events: &dyn EventSink) {
+    events.emit(&OrkEvent::Warning {
+        code: "worktree_left".into(),
+        message: format!(
+            "{} couldn't be removed; close what uses it and delete it: {err:#}",
+            worktree.display()
+        ),
+    });
+}
+
+/// Deletes the branch of work that has landed or been dropped. Git keeps the branch of a worktree
+/// that's still there: a `branch_left` warning, not an error.
+pub async fn delete_branch_or_warn(git: &Git, root: &Path, branch: &str, events: &dyn EventSink) {
+    if let Err(err) = git.branch_delete(root, branch, true).await {
+        events.emit(&OrkEvent::Warning {
+            code: "branch_left".into(),
+            message: format!("the branch {branch} couldn't be deleted: {err:#}"),
+        });
+    }
 }
 
 /// Removes a worktree: its links first, then the worktree itself, then its build cache `cache`

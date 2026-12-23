@@ -44,22 +44,24 @@ pub async fn run(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandResu
     }
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let result = work::run_job(&store, id, &config, &ctx.env, None, ctx.cancel.clone()).await;
-    // An escalated job ran its whole ladder in here: one message, under the id it was started as,
-    // with what its last rung came to. A plan speaks for its own jobs, and a job you cancelled
-    // tells you nothing new.
-    let ended = store.last_rung(id).ok().and_then(|(last, _)| {
-        let state = store.load(&last).ok()?;
-        let of_a_plan = store.load(id).ok()?.plan.is_some();
+    // Each rung of an escalated job runs in a process of its own: only the last one has something to
+    // say, under the id the job was started as. A plan speaks for its own jobs, a job you cancelled
+    // tells you nothing new, and you're watching one you started without `--detach` (it had no
+    // worker, so no lock file).
+    let ended = store.load(id).ok().and_then(|state| {
+        let started_as = store.first_rung(id).ok()?;
         let cancelled = state.reason.as_deref() == Some("cancelled");
-        (!of_a_plan && !cancelled).then_some((last, state.status))
+        let watched = !store.paths(&started_as).dir.join("lock").exists();
+        let quiet = state.escalated_to.is_some() || state.plan.is_some() || cancelled || watched;
+        (!quiet).then_some((started_as, state.status))
     });
     // Nobody waits for the message: an answer may start the job's next worker meanwhile.
     drop(lock);
-    if let Some((last, status)) = ended {
-        let report = store.load_report(&last).ok().flatten();
+    if let Some((started_as, status)) = ended {
+        let report = store.load_report(id).ok().flatten();
         let duration = report.map_or(0.0, |report| report.duration_s);
-        let events = FileSink::new(store.paths(&last).events);
-        crate::notify::notify_job(&config, &ctx.env, id, status, duration, &events).await;
+        let events = FileSink::new(store.paths(id).events);
+        crate::notify::notify_job(&config, &ctx.env, &started_as, status, duration, &events).await;
     }
     Ok(result)
 }
