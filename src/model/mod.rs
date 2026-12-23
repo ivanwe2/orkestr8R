@@ -23,6 +23,72 @@ pub use wire::{
 use crate::config::{self, OrkConfig, RoleConfig, ServerConfig};
 use crate::env::Env;
 
+/// The most `context_tokens` `ork init` writes from a server's report. Every turn sends the
+/// whole conversation again, so a larger window mostly costs more, and jobs do well with this.
+pub const MOST_CONTEXT_TOKENS: u32 = 131_072;
+
+/// The context limit the server reports for `model` in its `/models` entries: the first
+/// present of `meta.n_ctx`, `context_length` and `max_model_len`.
+pub fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
+    let entry = models
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(model))?;
+    entry["meta"]["n_ctx"]
+        .as_u64()
+        .or_else(|| entry["context_length"].as_u64())
+        .or_else(|| entry["max_model_len"].as_u64())
+}
+
+/// Up to three of the server's model ids that look like `model` (a typo, or a size suffix
+/// the user left off), closest first. For "did you mean" when the named model isn't listed.
+pub fn similar_models(models: &[Value], model: &str) -> Vec<String> {
+    let wanted = model.to_ascii_lowercase();
+    let mut scored: Vec<(usize, String)> = models
+        .iter()
+        .filter_map(|entry| entry["id"].as_str().map(String::from))
+        .filter(|id| id.to_ascii_lowercase() != wanted)
+        .filter_map(|id| {
+            let lower = id.to_ascii_lowercase();
+            let distance = edit_distance(&wanted, &lower);
+            let close = lower.contains(&wanted) || wanted.contains(&lower) || distance <= 2;
+            close.then_some((distance, id))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().take(3).map(|(_, id)| id).collect()
+}
+
+/// Levenshtein distance, for telling a typo from an unrelated model id.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = (prev[j + 1] + 1)
+                .min(cur[j] + 1)
+                .min(prev[j] + usize::from(ca != cb));
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+/// A token count with thousands separators, for people: `1,048,576`.
+pub fn format_tokens(tokens: u64) -> String {
+    let digits = tokens.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 pub struct ModelClient {
     http: reqwest::Client,
     /// The server's base URL, without a trailing `/` (it already ends in `/v1`).

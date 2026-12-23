@@ -299,7 +299,7 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
             // The server says how much context the model has; a role asking for more than
             // that can't use it all. Still passing: the request may work, just cut short.
             if check.hint.is_none()
-                && let Some(limit) = reported_context_limit(&models, client.model())
+                && let Some(limit) = crate::model::reported_context_limit(&models, client.model())
                 && u64::from(context_tokens) > limit
             {
                 check = check.with_hint(format!(
@@ -307,6 +307,20 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
                      {limit} for {}: lower it",
                     client.model()
                 ));
+            } else if check.hint.is_none()
+                && let Some(limit) = crate::model::reported_context_limit(&models, client.model())
+            {
+                // The other way round: the config uses only a small part of the window.
+                // Count at most MOST_CONTEXT_TOKENS, the most `ork init` would write.
+                let room = limit.min(u64::from(crate::model::MOST_CONTEXT_TOKENS));
+                if u64::from(context_tokens) * 2 <= room {
+                    check = check.with_hint(format!(
+                        "the model has room for {} tokens, the config uses {}: set \
+                         roles.{role}.context_tokens",
+                        crate::model::format_tokens(room),
+                        crate::model::format_tokens(u64::from(context_tokens))
+                    ));
+                }
             }
             check
         }
@@ -316,18 +330,6 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
             "is the server running, and is the url right (it ends in /v1)?",
         ),
     }
-}
-
-/// The context limit the server reports for `model` in its `/models` entries: the first
-/// present of `meta.n_ctx`, `context_length` and `max_model_len`.
-fn reported_context_limit(models: &[Value], model: &str) -> Option<u64> {
-    let entry = models
-        .iter()
-        .find(|entry| entry["id"].as_str() == Some(model))?;
-    entry["meta"]["n_ctx"]
-        .as_u64()
-        .or_else(|| entry["context_length"].as_u64())
-        .or_else(|| entry["max_model_len"].as_u64())
 }
 
 /// `ork doctor --parallel N`: what the role's local server can take. Levels of 1, 2, 4, …
@@ -641,20 +643,18 @@ fn check_commands(ctx: &CliContext, allow: &[String], detected: &[String]) -> Ch
         }
     }
     if missing.is_empty() {
-        let check = Check::pass("commands", allow.join(", "));
-        if detected.is_empty() {
-            check
+        // Guessed commands are in the detail, so a newcomer sees where they came from.
+        let detail = if detected.is_empty() {
+            allow.join(", ")
         } else {
-            check.with_hint(format!(
-                "from this repo's build files: {} (list allow_commands in its ork.json to choose)",
-                detected.join(", ")
-            ))
-        }
+            format!("guessed from build files: {}", detected.join(", "))
+        };
+        Check::pass("commands", detail)
     } else {
         Check::fail(
             "commands",
             format!("not on PATH: {}", missing.join(", ")),
-            "install them, or remove them from allow_commands",
+            "install it, or say yourself which commands jobs may run: ork init --allow \"…\"",
         )
     }
 }

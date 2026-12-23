@@ -179,7 +179,14 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let setup = wanted.setup.iter().map(|cmd| ("setup", cmd));
     for (what, cmd) in setup.chain(wanted.warm.iter().map(|cmd| ("warm", cmd))) {
         match policy.check(cmd) {
-            Err(refused) => problems.push(format!("worktree.{what}: {cmd}: {refused}")),
+            Err(refused) => {
+                let refused = if policy.unlisted(cmd) {
+                    format!("{refused}; {}", crate::process::policy::how_to_allow(cmd))
+                } else {
+                    refused
+                };
+                problems.push(format!("worktree.{what}: {cmd}: {refused}"))
+            }
             Ok(argv) if here && crate::process::find(&argv[0], runner.env(), &root).is_none() => {
                 problems.push(format!(
                     "worktree.{what}: {cmd}: `{}` isn't on PATH",

@@ -286,12 +286,16 @@ impl Git {
             .to_string())
     }
 
-    /// No uncommitted changes, ignoring anything under `.ork/`.
+    /// No uncommitted changes, ignoring anything under `.ork/`, and an untracked `ork.json` in
+    /// the root: `ork init` writes it, and jobs read the config from your checkout, not their
+    /// worktree. A tracked `ork.json` that changed, or one in another folder, still counts.
     pub async fn is_clean(&self, root: &Path) -> anyhow::Result<bool> {
         let status = self.run(root, &["status", "--porcelain"]).await?;
         Ok(status.lines().all(|line| {
             let path = line.get(3..).unwrap_or_default().trim_matches('"');
-            path.starts_with(".ork/") || path == ".ork"
+            path.starts_with(".ork/")
+                || path == ".ork"
+                || (line.starts_with("??") && path == "ork.json")
         }))
     }
 

@@ -528,9 +528,12 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
     Some(dir.join("orkestr8r").join("ork.json"))
 }
 
-/// The build and test commands a repo's build files at `dir` imply: what checks and the grunt
-/// need there. `ork init` writes them into the repo's `ork.json`; [`load`] adds them when the repo
-/// doesn't list its own.
+/// The build and test commands a repo's build files imply: what checks and the grunt need
+/// there. `ork init` writes them into the repo's `ork.json`; [`load`] adds them when the repo
+/// doesn't list its own. The root and each folder directly below it count (sorted by name),
+/// except folders starting with `.` and `node_modules`, `target`, `dist`, `build` and `vendor`:
+/// a monorepo's `server/Cargo.toml` and `web/package.json` are found the same as a root one.
+/// Each command appears once, in root-then-subfolder order.
 ///
 /// - `Cargo.toml`: `cargo build|test|clippy|fmt`; `go.mod`: `go build|test|vet`;
 ///   a `.sln`/`.slnx`/`.csproj`: `dotnet build|test`;
@@ -538,6 +541,52 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
 ///   `<pm> test`), with the package manager its lockfile names (pnpm, yarn, bun, else npm);
 /// - `pyproject.toml`, `setup.py` or `pytest.ini`: `pytest`, `python -m pytest`.
 pub fn detect_commands(dir: &Path) -> Vec<String> {
+    let mut commands: Vec<String> = Vec::new();
+    for (_, found) in detected_in(dir) {
+        for command in found {
+            if !commands.contains(&command) {
+                commands.push(command);
+            }
+        }
+    }
+    commands
+}
+
+/// What [`detect_commands`] found, per folder: `"."` for the root first, then each folder
+/// directly below it (sorted by name) that had build files. Folders with nothing found are
+/// left out.
+pub fn detected_in(dir: &Path) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    let root = detect_one(dir);
+    if !root.is_empty() {
+        found.push((".".to_string(), root));
+    }
+    let mut subfolders: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let skipped = name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "node_modules" | "target" | "dist" | "build" | "vendor"
+                );
+            (!skipped && path.is_dir()).then_some((name, path))
+        })
+        .collect();
+    subfolders.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path) in subfolders {
+        let commands = detect_one(&path);
+        if !commands.is_empty() {
+            found.push((name, commands));
+        }
+    }
+    found
+}
+
+fn detect_one(dir: &Path) -> Vec<String> {
     let has_file = |name: &str| dir.join(name).is_file();
     let has_extension = |extensions: &[&str]| {
         std::fs::read_dir(dir)
@@ -788,6 +837,45 @@ impl OrkConfig {
         }
 
         problems
+    }
+}
+
+/// The name `ork init` gives a server from its URL: `box` for a local address (localhost, an
+/// IP, a name without a dot, or one ending in `.local`, `.lan`, `.home` or `.internal`), else
+/// the label before the last dot of the host, lower case, only `a-z`, `0-9` and `-`.
+pub fn server_name_for_url(url: &str) -> String {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let local = host == "localhost"
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || !host.contains('.')
+        || [".local", ".lan", ".home", ".internal"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix));
+    if local || host.is_empty() {
+        return "box".to_string();
+    }
+    // The label before the last dot: `api.deepseek.com` gives `deepseek`, `openrouter.ai` gives
+    // `openrouter`.
+    let word = host.rsplit('.').nth(1).unwrap_or(&host);
+    let name: String = word
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    if name.is_empty() {
+        "box".to_string()
+    } else {
+        name
     }
 }
 

@@ -220,6 +220,10 @@ async fn a_missing_command_fails_its_check() {
     let commands = check(&checks(&out.stdout), "commands").clone();
     assert_eq!(commands["ok"], false);
     assert_eq!(commands["detail"], "not on PATH: no-such-tool-x9");
+    assert_eq!(
+        commands["hint"],
+        "install it, or say yourself which commands jobs may run: ork init --allow \"…\""
+    );
 }
 
 #[tokio::test]
@@ -603,13 +607,57 @@ async fn server_check_warns_when_context_tokens_exceeds_the_reported_limit() {
 }
 
 #[tokio::test]
+async fn server_check_hints_when_the_config_uses_only_a_small_part() {
+    let server = FakeModelServer::with_models_meta(
+        Script::new().tool_call("ping", json!({ "value": "pong" })),
+        &[("fake-model", json!({ "meta": { "n_ctx": 262144 } }))],
+    )
+    .await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let found = checks(&out.stdout);
+    let server_check = check(&found, "server");
+    assert_eq!(server_check["ok"], true, "{server_check}");
+    let hint = server_check["hint"].as_str().unwrap();
+    assert!(hint.contains("131,072"), "{hint}");
+    assert!(hint.contains("32,768"), "{hint}");
+    assert!(hint.contains("roles.grunt.context_tokens"), "{hint}");
+}
+
+#[tokio::test]
+async fn server_check_stays_quiet_when_the_config_uses_more_than_half() {
+    let server = FakeModelServer::with_models_meta(
+        Script::new().tool_call("ping", json!({ "value": "pong" })),
+        &[("fake-model", json!({ "meta": { "n_ctx": 65536 } }))],
+    )
+    .await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model", "context_tokens": 40000 } },
+        "allow_commands": ["git status"],
+    }));
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(check(&checks(&out.stdout), "server").get("hint").is_none());
+}
+
+#[tokio::test]
 async fn server_check_stays_quiet_when_the_reported_limit_fits() {
     let server = FakeModelServer::with_models_meta(
         Script::new().tool_call("ping", json!({ "value": "pong" })),
         &[("fake-model", json!({ "meta": { "n_ctx": 65536 } }))],
     )
     .await;
-    let ws = Workspace::new(&server.base_url(), &["git status"]);
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model", "context_tokens": 40000 } },
+        "allow_commands": ["git status"],
+    }));
 
     let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
 

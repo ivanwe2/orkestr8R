@@ -9,7 +9,14 @@ it. Change it in the same PR as the code.
 
 ```
 ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [--force]
-                                           write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude
+                                           write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude.
+                                           Without --context-tokens, it asks the server for the model's
+                                           context window (at most 5 s) and writes it, capped at 131,072;
+                                           when the server can't be reached or doesn't say, it warns and
+                                           writes the file without it (jobs then use 32,768). The server
+                                           is named from its URL: `box` for a local address, else the label
+                                           before the last dot of the host (openrouter.ai gives `openrouter`)
+ork init --allow CMD…                      allow commands in the repo's ork.json (allow_commands; repeat for more); without --url and --model, only this
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
@@ -89,7 +96,10 @@ It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, OpenC
 `ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
 reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
 `max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
-carries a hint naming both numbers: the role asks for more context than one slot has.
+carries a hint naming both numbers: the role asks for more context than one slot has. The other
+way round, when `context_tokens` is at most half of what the server reports (counting at most
+131,072), the check passes with a hint saying the model has room for N tokens and the config uses
+M, and to set `roles.<role>.context_tokens`.
 
 **`ork doctor --notify`** sends one test notification to `notify.url` and reports it as a `notify`
 check (last in the list); plain `ork doctor` sends nothing. With no `notify.url` the check fails
@@ -164,7 +174,8 @@ and the TUI. That's computed, not written: if the run was only asleep, its final
 **Where a job starts, and how it lands.** With uncommitted changes in your checkout, a job starts
 from **your working tree**: a snapshot of it (modified, deleted, staged and untracked files; not
 ignored ones, nor `.ork/`) committed on top of HEAD through a temporary index, so your files and
-your index are never written. A clean checkout starts from HEAD. `--base head` (or the order's
+your index are never written. A clean checkout starts from HEAD; an untracked `ork.json` in the
+root alone doesn't count as uncommitted changes. `--base head` (or the order's
 `base`) starts from HEAD anyway, with the `dirty_checkout` warning; more than 1,000 untracked
 files or 100 MB of them are refused (add them to `.gitignore`, or `--base head`). `start.base`
 says which, and the human line ends `· from your working tree`. The job's diff is only its own
@@ -399,7 +410,8 @@ examples below leave `ts` out after the first two.
 - Every check must pass the command allow-list. A repo's `ork.json` that lists `allow_commands`
   sets it (replacing the user file's). Otherwise it's the user file's plus the commands the repo's
   build files imply (`config::detect_commands`: a Node repo's test, lint and
-  typecheck scripts with its package manager, `cargo test`, `go test`, `dotnet test`, `pytest`).
+  typecheck scripts with its package manager, `cargo test`, `go test`, `dotnet test`, `pytest`),
+  from the root and each folder directly below it.
   `ORK_CONFIG` is exact: nothing is added. `ork doctor` shows which commands came from the repo.
 - A check whose program isn't on PATH (looked up the way the run will, with `PATHEXT` on Windows)
   is a problem with the order: refused before any job or model request.
@@ -713,7 +725,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   8192 to 32768).
   - `context_tokens` is also the window the role's files are cut to: `ork ask` and a job's first
     message show at most 48,000 chars (40,000 for a job's `paths`) and 400 lines a file at 32768,
-    and both grow in proportion above it.
+    and both grow in proportion above it. `ork init` asks the server for the model's window and
+    writes it (capped at 131,072); left out, a role runs with 32,768, whatever its model has.
   - `thinking`: `true`/`false` turns a reasoning model's thinking on or off; left out, the server's
     default. OpenRouter gets `reasoning: {enabled: true}` / `{effort: "none"}` (models whose
     reasoning is mandatory reject `none`); llama.cpp, llama-swap, vLLM and SGLang get
@@ -726,7 +739,11 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
   - `extra_body`: an object merged into every request last, for what a server spells its own way
     (not `model`, `messages`, `tools`, `tool_choice` or `stream`). Only your own file (or `ORK_CONFIG`) sets
     it: it's sent with your API key, so a repo's `ork.json` can't (it's dropped with a warning).
-- `allow_commands`: what checks and the grunt may run (see The order).
+- `allow_commands`: what checks and the grunt may run (see The order). `ork init --allow CMD`
+  (repeat for more) adds commands to the repo's `ork.json`, keeping the rest of the file; a file
+  with no `allow_commands` yet starts from the commands the build files imply. When the repo's
+  file lists none, those commands are guessed from the root and each folder directly below it
+  (except folders starting with `.` and `node_modules`, `target`, `dist`, `build` and `vendor`).
 
 **Routing** (`routing.pool`, v0.4). An order with no role, or `role: auto` (`--role auto`, or an
 `ork_delegate` without `role`), goes to a role from the pool, by a fixed rule:

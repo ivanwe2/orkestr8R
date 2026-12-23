@@ -618,6 +618,54 @@ fn a_repo_without_its_own_list_gets_the_commands_its_build_files_imply() {
 }
 
 #[test]
+fn detect_commands_looks_one_folder_down_and_skips_the_built_in_folders() {
+    let setup = Setup::new();
+    fs::write(setup.repo().join("pyproject.toml"), "[project]\n").unwrap();
+    fs::create_dir_all(setup.repo().join("server")).unwrap();
+    fs::write(setup.repo().join("server/Cargo.toml"), "[package]\n").unwrap();
+    fs::create_dir_all(setup.repo().join("web")).unwrap();
+    write_json(
+        &setup.repo().join("web/package.json"),
+        json!({ "scripts": { "test": "vitest run", "lint": "eslint ." } }),
+    );
+    fs::create_dir_all(setup.repo().join("node_modules/pkg")).unwrap();
+    write_json(
+        &setup.repo().join("node_modules/pkg/package.json"),
+        json!({ "scripts": { "test": "vitest run" } }),
+    );
+
+    let commands = config::detect_commands(&setup.repo());
+
+    assert_eq!(
+        commands,
+        [
+            "pytest",
+            "python -m pytest",
+            "cargo build",
+            "cargo test",
+            "cargo clippy",
+            "cargo fmt",
+            "npm test",
+            "npm run lint",
+            "npm run test",
+        ],
+        "root first, then server and web by name; node_modules doesn't count"
+    );
+    let per_folder = config::detected_in(&setup.repo());
+    assert_eq!(
+        per_folder
+            .iter()
+            .map(|(folder, _)| folder.as_str())
+            .collect::<Vec<_>>(),
+        [".", "server", "web"]
+    );
+    assert_eq!(
+        per_folder[1].1,
+        ["cargo build", "cargo test", "cargo clippy", "cargo fmt"]
+    );
+}
+
+#[test]
 fn the_lockfile_names_the_package_manager() {
     let setup = Setup::new();
     node_repo(&setup, "pnpm-lock.yaml");
@@ -684,7 +732,7 @@ async fn doctor_says_which_commands_came_from_the_repo() {
         .clone();
     let said = format!("{} {}", commands["detail"], commands["hint"]);
     assert!(said.contains("cargo test"), "{said}");
-    assert!(said.contains("from this repo's build files"), "{said}");
+    assert!(said.contains("guessed from build files"), "{said}");
 }
 
 #[test]

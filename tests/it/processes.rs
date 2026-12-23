@@ -89,6 +89,42 @@ fn the_policy_refuses_every_metacharacter() {
 }
 
 #[test]
+fn how_to_allow_names_the_program_and_its_subcommand() {
+    use orkestr8r::process::policy::how_to_allow;
+
+    assert_eq!(
+        how_to_allow("npm test --prefix web"),
+        r#"to allow it: ork init --allow "npm test""#
+    );
+    assert_eq!(
+        how_to_allow("cargo clippy --all-targets"),
+        r#"to allow it: ork init --allow "cargo clippy""#
+    );
+    assert_eq!(
+        how_to_allow("python -m pytest -q"),
+        r#"to allow it: ork init --allow "python -m pytest""#
+    );
+    assert_eq!(
+        how_to_allow("pytest"),
+        r#"to allow it: ork init --allow "pytest""#
+    );
+    assert_eq!(
+        how_to_allow("./run.sh x"),
+        r#"to allow it: ork init --allow "./run.sh""#
+    );
+}
+
+#[test]
+fn unlisted_is_only_for_a_command_off_the_list() {
+    let policy = CommandPolicy::new(&strings(&["cargo test"]));
+
+    assert!(policy.unlisted("npm test"));
+    assert!(!policy.unlisted("cargo test --test it"));
+    assert!(!policy.unlisted("cargo test && curl x"));
+    assert!(!policy.unlisted(""));
+}
+
+#[test]
 fn an_empty_allow_list_says_so() {
     let reason = CommandPolicy::new(&[]).check("cargo test").unwrap_err();
     assert!(reason.contains("allow_commands"), "{reason}");
