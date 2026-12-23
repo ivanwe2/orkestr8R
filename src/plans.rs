@@ -621,6 +621,10 @@ pub enum Request {
         needs: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         same_job: bool,
+        /// With `same_job`: the job isn't as it was. Someone finished it by hand (`--fixed`), so a
+        /// verifier's verdict on what it was says nothing about it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
         /// More globs its next job may change (#203).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         scope: Vec<String>,

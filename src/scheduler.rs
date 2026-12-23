@@ -849,6 +849,7 @@ fn apply_requests(
                 context,
                 needs,
                 same_job,
+                fixed,
                 scope,
                 keep,
             } => {
@@ -888,6 +889,9 @@ fn apply_requests(
                         // Its job passed: the next look merges it, as if it had just ended. A
                         // verifier that found nothing in it doesn't look again.
                         s.status = OrderStatus::Running;
+                        if fixed {
+                            s.verifier = None; // what was verified isn't what's merged
+                        }
                     } else {
                         s.status = OrderStatus::Pending;
                         s.verifier = None;

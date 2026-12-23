@@ -2317,6 +2317,7 @@ fn retry_b() -> Request {
         context: None,
         needs: vec![],
         same_job: false,
+        fixed: false,
         scope: vec![],
         keep: false,
     }
@@ -3084,4 +3085,41 @@ async fn a_secret_file_is_refused_before_anything_is_committed() {
         assert_eq!(code, 1, "{result:#}");
         assert!(result["error"].as_str().unwrap().contains("--fixed merges"));
     }
+}
+
+/// A verifier's verdict was about the work before: what someone finished by hand is verified again.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_finished_by_hand_is_verified_again_before_it_merges() {
+    let breaks_it = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/a.txt", "old": "AAA", "new": "FINDING" }),
+        )
+        .tool_call("finish", json!({ "summary": "found one" }));
+    let finds_none = Script::new().tool_call("finish", json!({ "summary": "nothing" }));
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        breaks_it.then(finds_none),
+    ])
+    .await;
+    let plan = json!({
+        "verify": { "role": "b" },
+        "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
+    });
+    let id = held_plan(&ws, plan).await;
+    let plans = PlanStore::new(&ws.repo);
+    let held = plans.load(&id).unwrap().orders[0].clone();
+    assert_eq!(held.reason.as_deref(), Some("verifier"));
+    let worktree = ws.repo.join(".ork/worktrees").join(held.job.unwrap());
+    std::fs::write(worktree.join("src/a.txt"), "AAA better\n").unwrap();
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--fixed"]).await;
+    assert_eq!(code, 0, "{result:#}");
+    let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+
+    assert_eq!(code, 0, "{result:#}");
+    let state = plans.load(&id).unwrap();
+    assert_eq!(state.orders[0].verifiers.len(), 2, "looked at twice");
+    let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
+    assert_eq!(landed.trim(), "AAA better");
 }

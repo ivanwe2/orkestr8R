@@ -1576,6 +1576,7 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             context: args.context,
             needs: args.needs,
             same_job: merge_it,
+            fixed: args.fixed,
             scope: args.scope,
             keep: args.keep,
         },
