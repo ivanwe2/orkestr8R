@@ -63,7 +63,7 @@ describe("PlanPanel header", () => {
   test("name, pill, merged count, branch and checks", () => {
     setup(planDetail);
     expect(screen.getByRole("heading", { name: "csv-import" })).toBeInTheDocument();
-    expect(screen.getByText("waiting")).toHaveClass("pill-accent");
+    expect(screen.getByText("needs you")).toHaveClass("pill-accent");
     expect(screen.getByText("1 of 3 merged")).toBeInTheDocument();
     expect(screen.getByText("ork/p-demo")).toBeInTheDocument();
     expect(screen.getByText(/cargo test/)).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe("PlanPanel orders", () => {
     const user = userEvent.setup();
     const { opened } = setup(planDetail, "import");
     expect(screen.getByText("import")).toBeInTheDocument();
-    expect(screen.getByText("held")).toHaveClass("pill-accent");
+    expect(screen.getByText("stuck")).toHaveClass("pill-bad");
     expect(screen.getByText("Use the parser in the import command")).toBeInTheDocument();
     expect(screen.getByText(/types, parser/)).toBeInTheDocument();
     expect(screen.getByText("conflict")).toBeInTheDocument();

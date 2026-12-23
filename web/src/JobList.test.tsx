@@ -78,13 +78,13 @@ describe("JobList", () => {
 
   test("job row shows order id, goal, short model, duration, cost, turn and speed while running", () => {
     renderList();
-    const row = screen.getByRole("button", { name: /runningparser/ });
+    const row = screen.getByRole("button", { name: /workingparser/ });
     expect(row).toHaveTextContent("Add a CSV parser");
     expect(row).toHaveTextContent("muse-agents");
     expect(row).toHaveTextContent("1m 35s");
     expect(row).toHaveTextContent("turn 7/40");
     expect(row).toHaveTextContent("61.5 t/s");
-    const passedRow = screen.getByRole("button", { name: /passedcccc/ });
+    const passedRow = screen.getByRole("button", { name: /donecccc/ });
     expect(passedRow).toHaveTextContent("deepseek-v4.1-flash-1214");
     expect(passedRow).toHaveTextContent("$0.01");
     expect(passedRow).not.toHaveTextContent("turn");
@@ -97,14 +97,14 @@ describe("JobList", () => {
 
   test("selected job gets aria-current, others do not", () => {
     renderList({ selected: "bbbb" });
-    expect(screen.getByRole("button", { name: /waitingbbbb/ })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: /runningparser/ })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: /needs youbbbb/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: /workingparser/ })).not.toHaveAttribute("aria-current");
   });
 
   test("clicking a job opens it and clicking a plan opens the plan", async () => {
     const user = userEvent.setup();
     const { onOpenJob, onOpenPlan } = renderList();
-    await user.click(screen.getByRole("button", { name: /runningparser/ }));
+    await user.click(screen.getByRole("button", { name: /workingparser/ }));
     expect(onOpenJob).toHaveBeenCalledWith("aaaa");
     await user.click(screen.getByRole("button", { name: /csv-import/ }));
     expect(onOpenPlan).toHaveBeenCalledWith("p-demo");
@@ -112,7 +112,7 @@ describe("JobList", () => {
 
   test("notes are shown, held and asks notes in accent", () => {
     renderList();
-    const heldRow = screen.getByRole("button", { name: /passedimport/ });
+    const heldRow = screen.getByRole("button", { name: /doneimport/ });
     expect(heldRow).toHaveTextContent("held: conflict");
     expect(heldRow.querySelector(".job-list-note-accent")).not.toBeNull();
 
@@ -176,8 +176,8 @@ describe("JobList", () => {
 
   test("sample jobs render: asking and held are in the list", () => {
     renderList({ jobs: [asking, held, passed] });
-    expect(screen.getByRole("button", { name: /waitingbbbb/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /passedimport/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /passedcccc/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /needs youbbbb/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /doneimport/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /donecccc/ })).toBeInTheDocument();
   });
 });
