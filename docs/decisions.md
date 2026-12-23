@@ -4,6 +4,13 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-23
 
+- **v0.8.0 is released** (Ivan): the war room, and `ork plan retry --scope --keep`. He watched and applied a
+  plan of nine orders from his phone (docs/dogfood/v0.8.md).
+- **The page has plain words of its own** (v0.8 T06, after Ivan found it "a bit confusing"): pieces that are
+  done, stuck or need you, for orders that are `merged`, `held` or `waiting`. One file translates; the
+  commands, the API and the logs keep theirs, so agents and scripts see no change.
+- **A retry can keep the last job's work, but only when that job didn't pass** (#203): what stopped a job that
+  passed is on the plan's branch, and its own work doesn't have it.
 - **The war room is a page that asks, not a socket that pushes** (v0.8 T01): `GET /api/state` once a second,
   about 40 ms for 150 jobs. There's no connection to lose when a phone sleeps, and no daemon.
 - **Its key goes in a header, never in a cookie or the address** (v0.8 T01): cookies on localhost go to every

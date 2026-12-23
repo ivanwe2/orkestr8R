@@ -13,7 +13,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 - [x] T03 README, the guide's section, a screenshot
 - [x] T05 `ork serve --phone`: the phone's link as a code to scan
 - [x] T06 The page for someone who's new to it: what's going on in one sentence, plain words, details last (#215)
-- [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
+- [x] T04 Dogfood on the laptop and the phone, release v0.8.0
 
 ## What it is
 
