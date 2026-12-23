@@ -1,22 +1,16 @@
-// The page's parts: a status pill, a button that acts (and asks first), and an LED meter.
+// The page's parts: a status pill, a progress bar, a button that acts (and asks first), and an LED
+// meter.
 // The look is theme.css; the names and props are the contract the other parts build on.
 
 import { useEffect, useRef, useState } from "react";
 import "./theme.css";
-import type { JobStatus, OrderStatus, PlanStatus } from "./types";
-
-type Status = JobStatus | PlanStatus | OrderStatus;
-
-const LABELS: Record<string, string> = {
-  failed_checks: "checks failed",
-  gave_up: "gave up",
-};
+import { word, type Status } from "./words";
 
 const GREEN: Status[] = ["passed", "done", "merged", "applied"];
-const QUIET: Status[] = ["merged", "applied"];
+const QUIET: Status[] = ["passed", "merged", "applied"];
 const PULSE: Status[] = ["running", "merging", "verifying"];
-const ACCENT: Status[] = ["waiting", "held"];
-const BAD: Status[] = ["failed_checks", "gave_up", "error", "stopped"];
+const ACCENT: Status[] = ["waiting"];
+const BAD: Status[] = ["held", "failed_checks", "gave_up", "error", "stopped"];
 
 function toneOf(status: Status): "green" | "accent" | "bad" | "muted" {
   if (GREEN.includes(status) || PULSE.includes(status)) return "green";
@@ -34,8 +28,28 @@ export function Pill({ status }: { status: Status }) {
       data-status={status}
     >
       {pulse && <span className="pill-dot" aria-hidden="true" />}
-      {LABELS[status] ?? status}
+      {word(status)}
     </span>
+  );
+}
+
+/** How far something is: a sentence, and a bar under it. */
+export function Progress({ done, total, text }: { done: number; total: number; text: string }) {
+  const share = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  return (
+    <div className="progress">
+      <p className="progress-text">{text}</p>
+      <div
+        className="progress-bar"
+        role="progressbar"
+        aria-label="Pieces done"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+      >
+        <span className="progress-fill" style={{ width: `${share * 100}%` }} />
+      </div>
+    </div>
   );
 }
 

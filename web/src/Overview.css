@@ -1,0 +1,14 @@
+.overview {
+  min-width: 0;
+}
+
+/* The headline is the one big line at the top: 18px, not a banner. */
+.overview-headline {
+  font-family: var(--display);
+  font-size: 18px;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

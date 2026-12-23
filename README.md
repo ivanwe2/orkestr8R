@@ -335,12 +335,13 @@ themes in the brand's colours; `NO_COLOR` is respected.
 New on `main`, in the next release (v0.8). `ork serve` prints a link; open it in a browser:
 
 <p align="center">
-  <img src="assets/screenshots/war-room.png" width="100%" alt="The war room: a plan's nine orders as a graph, three merged and three running on a local model, the jobs with their turns and speed, and the total speed of all models">
+  <img src="assets/screenshots/war-room.png" width="100%" alt="The war room: one line says that work is under way and nothing needs you; a plan with two of nine pieces done and four working at once on local and cloud models, and its pieces as a graph">
 </p>
 
-- **What needs you**, on top: a job that asks, an order that's held, work that's ready to apply.
-- **A plan as a graph**, each job's turns, checks, context and diff, and every model's live speed, tokens
-  and cost.
+- **One line on top** says whether anything needs you: a question, a piece that's stuck, work that's ready
+  to apply. Under it, what's going on now; what's finished is one line each.
+- **A plan as a graph** of its pieces, each with what it did, its checks and its diff; and every model's
+  live speed, tokens and cost.
 - **The buttons are the commands**: answer, apply, discard, cancel; and a plan's retry and drop. It starts
   no new work and runs no command of its own.
 

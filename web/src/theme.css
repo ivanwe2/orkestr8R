@@ -212,6 +212,63 @@ input[type="checkbox"] {
   animation: pill-pulse 1.2s ease-in-out infinite;
 }
 
+/* What's folded says so: an arrow that turns, and a row big enough for a thumb. */
+summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--muted);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+/* The bar is there even at 0, so that the page doesn't jump when the first piece is done. */
+.progress {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.progress-text {
+  overflow-wrap: anywhere;
+}
+
+.progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--skin);
+  transition: width 0.4s ease;
+}
+
 @keyframes pill-pulse {
   0%,
   100% {

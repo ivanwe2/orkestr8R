@@ -3,6 +3,7 @@ import { Api, takeToken, type RequestError } from "./api";
 import { usePolled } from "./usePolled";
 import { Header, type Tab } from "./Header";
 import { itemsFor, NeedsYou } from "./NeedsYou";
+import { Overview } from "./Overview";
 import { JobList } from "./JobList";
 import { JobPanel } from "./JobPanel";
 import { JobDiff } from "./JobDiff";
@@ -101,6 +102,7 @@ function Room({ api, onExpired }: { api: Api; onExpired: () => void }) {
           ) : (
             <div className={`app-work${open ? " app-work-open" : ""}`}>
               <div className="app-list">
+                <Overview state={state} />
                 <NeedsYou
                   jobs={state.jobs}
                   plans={state.plans}
@@ -117,7 +119,7 @@ function Room({ api, onExpired }: { api: Api; onExpired: () => void }) {
               </div>
               <div className="app-detail">
                 {open === null ? (
-                  <p className="app-message">Pick a job or a plan.</p>
+                  <p className="app-message">Pick something on the left to see it.</p>
                 ) : (
                   <>
                     <button type="button" className="btn app-back" onClick={close}>
@@ -141,7 +143,7 @@ function Room({ api, onExpired }: { api: Api; onExpired: () => void }) {
 
 /** Before the first answer: that it's coming, or why it isn't. */
 function Loading({ error }: { error: RequestError | undefined }) {
-  if (error === undefined || error.status === 0) return <p className="app-message">Reading the jobs…</p>;
+  if (error === undefined || error.status === 0) return <p className="app-message">Loading…</p>;
   return <p className="app-message app-error">{error.message}</p>;
 }
 

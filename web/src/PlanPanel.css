@@ -1,11 +1,11 @@
-/* One plan: header, moves, the graph passed in, and the picked (or held/waiting) orders. */
+/* One plan: progress and moves first, pieces that need you, then the graph and technical details. */
 
 .plan-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  max-width: 100%;
+  width: 100%;
   color: var(--text);
   font-family: var(--mono);
 }
@@ -39,27 +39,8 @@
   min-width: 0;
 }
 
-.plan-panel-merged {
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.plan-panel-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 .plan-panel-branch {
   color: var(--accent);
-  overflow-wrap: anywhere;
-}
-
-.plan-panel-checks {
   overflow-wrap: anywhere;
 }
 
@@ -73,6 +54,56 @@
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+.plan-panel-apply-note {
+  flex-basis: 100%;
+}
+
+.plan-panel-apply-note,
+.plan-panel-graph-note {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-details,
+.plan-panel-error-details {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.plan-panel-details > summary,
+.plan-panel-error-details > summary {
+  padding: 8px 12px;
+}
+
+.plan-panel-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.plan-panel-checks li,
+.plan-panel-id,
+.plan-panel-raw-reason {
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-error-details {
+  background: var(--panel-2);
+}
+
+.plan-panel-error-details .plan-panel-detail {
+  margin: 0 8px 8px;
 }
 
 .plan-panel-moves {
@@ -89,6 +120,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .plan-panel-field {
@@ -151,12 +183,18 @@
 
 .plan-panel-job {
   min-height: 40px;
+  max-width: 100%;
+  min-width: 0;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .plan-panel-goal {
-  max-height: 9.5em;
-  overflow-y: auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -201,8 +239,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 13px;
   color: var(--accent);
+  overflow-wrap: anywhere;
 }
 
 .plan-panel-retry {
@@ -232,6 +273,10 @@
   min-width: 0;
 }
 
+.plan-panel-retry input[type="text"] {
+  min-height: 40px;
+}
+
 .plan-panel-retry textarea {
   min-height: 64px;
   resize: vertical;
@@ -241,6 +286,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  align-self: stretch;
   gap: 8px;
   min-width: 0;
   max-width: 100%;
@@ -293,5 +339,10 @@
 .plan-panel-error {
   font-size: 12px;
   color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-question {
+  color: var(--accent);
   overflow-wrap: anywhere;
 }

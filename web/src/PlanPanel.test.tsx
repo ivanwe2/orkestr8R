@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PlanPanel } from "./PlanPanel";
 import { planDetail } from "./sample";
@@ -60,13 +60,22 @@ describe("PlanPanel as a whole", () => {
 });
 
 describe("PlanPanel header", () => {
-  test("name, pill, merged count, branch and checks", () => {
+  test("name, pill and the progress sentence", () => {
     setup(planDetail);
     expect(screen.getByRole("heading", { name: "csv-import" })).toBeInTheDocument();
-    expect(screen.getByText("waiting")).toHaveClass("pill-accent");
-    expect(screen.getByText("1 of 3 merged")).toBeInTheDocument();
-    expect(screen.getByText("ork/p-demo")).toBeInTheDocument();
-    expect(screen.getByText(/cargo test/)).toBeInTheDocument();
+    expect(screen.getByText("needs you")).toHaveClass("pill-accent");
+    expect(
+      screen.getByText("1 of 3 pieces done. 1 working, 1 stuck."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Pieces done" })).toHaveAttribute(
+      "aria-valuenow",
+      "1",
+    );
+    expect(screen.getByRole("progressbar", { name: "Pieces done" })).toHaveAttribute(
+      "aria-valuemax",
+      "3",
+    );
+    expect(screen.queryByText("1 of 3 merged")).toBeNull();
   });
 
   test("falls back to the id when there is no name", () => {
@@ -74,17 +83,38 @@ describe("PlanPanel header", () => {
     expect(screen.getByRole("heading", { name: "p-demo" })).toBeInTheDocument();
   });
 
-  test("shows the reason when it has one", () => {
-    setup(withPlan({ status: "error", reason: "order import failed" }));
-    expect(screen.getByText("order import failed")).toBeInTheDocument();
+  test("an error gives its reason as a sentence; a waiting plan leaves it to its pieces", () => {
+    const { view } = setup(withPlan({ status: "error", reason: "error" }));
+    expect(screen.getByText("It couldn't run.")).toBeInTheDocument();
+    view.unmount();
+
+    setup(withPlan({ status: "waiting", reason: "held: import" }));
+    expect(document.querySelector(".plan-panel-head")).not.toHaveTextContent("held: import");
+    expect(screen.getByText("held: import")).toBeInTheDocument();
   });
 
-  test("the graph goes under the header", () => {
+  test("Details starts closed and holds the branch and one check per line", async () => {
+    const user = userEvent.setup();
+    setup(withPlan({}, { checks: ["cargo test", "cargo fmt --check"] }));
+    const details = screen.getByText("Details").closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details!).getByText("ork/p-demo")).toBeInTheDocument();
+    expect(within(details!).getByText("Checked after each piece:")).toBeInTheDocument();
+    expect(within(details!).getByText("cargo test")).toBeInTheDocument();
+    expect(within(details!).getByText("cargo fmt --check")).toBeInTheDocument();
+    expect(within(details!).getByText("p-demo")).toBeInTheDocument();
+    await user.click(screen.getByText("Details"));
+    expect(details).toHaveAttribute("open");
+  });
+
+  test("the graph has its plain instruction", () => {
     setup(planDetail);
+    expect(screen.getByText("Each box is a piece. Tap one to see it.")).toBeInTheDocument();
     expect(screen.getByTestId("graph")).toBeInTheDocument();
   });
 
-  test("once it ended, its width, counting only orders with a job", () => {
+  test("once it ended, its width in Details counts only pieces with a job", () => {
     const detail = withPlan(
       { status: "done" },
       {
@@ -109,7 +139,7 @@ describe("PlanPanel header", () => {
     setup(detail);
     expect(
       screen.getByText(
-        "3 orders in 14.0 min · 31.2 min of work · 2.2 at once · 3 or more for 52%",
+        "3 pieces in 14.0 min · 31.2 min of work · 2.2 at once · 3 or more for 52%",
       ),
     ).toBeInTheDocument();
   });
@@ -121,6 +151,9 @@ describe("PlanPanel moves", () => {
     const { acts } = setup(withPlan({ status: "done" }));
     const select = screen.getByLabelText("How it lands");
     expect(select).toHaveValue("merge");
+    expect(
+      screen.getByText("All of it is checked. Apply puts it on the branch you're on."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "merge commit" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "one commit" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "uncommitted changes" })).toBeInTheDocument();
@@ -133,7 +166,7 @@ describe("PlanPanel moves", () => {
     const user = userEvent.setup();
     const { acts } = setup(withPlan({ status: "running" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("Stop the plan and its jobs? Their work stays.")).toBeInTheDocument();
+    expect(screen.getByText("Stop the plan and its pieces? Their work stays.")).toBeInTheDocument();
     expect(acts).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Yes" }));
     expect(acts).toEqual([{ do: "cancel" }]);
@@ -144,7 +177,7 @@ describe("PlanPanel moves", () => {
     const { acts } = setup(withPlan({ status: "waiting" }));
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(
-      screen.getByText("The plan's branch and its jobs' work will be gone. Discard it?"),
+      screen.getByText("The plan's branch and its pieces' work will be gone. Discard it?"),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Yes" }));
     expect(acts).toEqual([{ do: "discard" }]);
@@ -171,8 +204,8 @@ describe("PlanPanel moves", () => {
   });
 });
 
-describe("PlanPanel orders", () => {
-  test("with none picked, every held or waiting order, one under the other", () => {
+describe("PlanPanel pieces", () => {
+  test("with none picked, every piece that needs you is above the graph", () => {
     const detail = withPlan(
       { status: "running" },
       {
@@ -194,25 +227,80 @@ describe("PlanPanel orders", () => {
       },
     );
     setup(detail);
-    expect(screen.getByText("import")).toBeInTheDocument();
-    expect(screen.getByText("docs")).toBeInTheDocument();
-    expect(screen.queryByText("parser")).toBeNull();
+    const graph = screen.getByTestId("graph");
+    const importCard = screen.getByRole("article", { name: "order import" });
+    const docsCard = screen.getByRole("article", { name: "order docs" });
+    expect(importCard.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(docsCard.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("article", { name: "order parser" })).toBeNull();
   });
 
-  test("the picked order shows its id, pill, goal, needs, reason, detail and job", async () => {
+  test("a picked ordinary piece is below the graph; a stuck one stays above and is never twice", () => {
+    const { view } = setup(planDetail, "parser");
+    const graph = screen.getByTestId("graph");
+    const picked = screen.getByRole("article", { name: "order parser" });
+    expect(graph.compareDocumentPosition(picked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("article", { name: "order import" })).toHaveLength(1);
+    view.unmount();
+
+    setup(planDetail, "import");
+    const stuck = screen.getAllByRole("article", { name: "order import" });
+    expect(stuck).toHaveLength(1);
+    expect(
+      stuck[0]!.compareDocumentPosition(screen.getByTestId("graph")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole("article", { name: "order parser" })).toBeNull();
+  });
+
+  test("a piece shows its id, pill, goal, dependencies, reason sentence, detail and job", async () => {
     const user = userEvent.setup();
     const { opened } = setup(planDetail, "import");
-    expect(screen.getByText("import")).toBeInTheDocument();
-    expect(screen.getByText("held")).toHaveClass("pill-accent");
-    expect(screen.getByText("Use the parser in the import command")).toBeInTheDocument();
-    expect(screen.getByText(/types, parser/)).toBeInTheDocument();
-    expect(screen.getByText("conflict")).toBeInTheDocument();
-    expect(screen.getByText("src/import.rs conflicts with what parser merged")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "job dddd" }));
+    const card = screen.getByRole("article", { name: "order import" });
+    expect(within(card).getByText("import")).toBeInTheDocument();
+    expect(within(card).getByText("stuck")).toHaveClass("pill-bad");
+    expect(within(card).getByText("Use the parser in the import command")).toBeInTheDocument();
+    expect(within(card).getByText("Comes after: types, parser")).toBeInTheDocument();
+    expect(
+      within(card).getByText("It changed the same lines as another piece."),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText("conflict")).toBeNull();
+    const full = within(card).getByText("What went wrong, in full").closest("details");
+    expect(full).toHaveAttribute("open");
+    expect(
+      within(card).getByText("src/import.rs conflicts with what parser merged"),
+    ).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "See its work" }));
     expect(opened).toEqual(["dddd"]);
   });
 
-  test("a waiting order says its job asks and opens it", async () => {
+  test("a long error starts closed, while a short one starts open", () => {
+    const { view } = setup(withOrder({ detail: "x".repeat(300) }), "import");
+    expect(screen.getByText("What went wrong, in full").closest("details")).not.toHaveAttribute(
+      "open",
+    );
+    view.unmount();
+    setup(withOrder({ detail: "x".repeat(299) }), "import");
+    expect(screen.getByText("What went wrong, in full").closest("details")).toHaveAttribute(
+      "open",
+    );
+  });
+
+  test("a detail that's only a code is said as a sentence", () => {
+    setup(withOrder({ reason: "gave_up", detail: "max_turns" }), "import");
+    expect(screen.getByText("It used up its turns before it was finished.")).toBeInTheDocument();
+    expect(screen.queryByText("max_turns")).toBeNull();
+    expect(screen.queryByText("What went wrong, in full")).toBeNull();
+  });
+
+  test("what throws work away comes after the pieces", () => {
+    setup(withPlan({ status: "waiting" }));
+    const piece = screen.getByRole("article", { name: "order import" });
+    const discard = screen.getByRole("button", { name: "Discard" });
+    expect(piece.compareDocumentPosition(discard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a waiting piece says its job asks and opens it", async () => {
     const user = userEvent.setup();
     const detail = withPlan(
       { status: "running" },
@@ -234,16 +322,18 @@ describe("PlanPanel orders", () => {
       },
     );
     const { opened } = setup(detail, "docs");
-    expect(screen.getByText("Its job asks you something")).toBeInTheDocument();
+    expect(screen.getByText("It asks you something")).toBeInTheDocument();
+    expect(screen.getByText("Should the old name still be read?")).toBeInTheDocument();
+    expect(screen.queryByText("What went wrong, in full")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Answer it" }));
     expect(opened).toEqual(["ffff"]);
   });
 
-  test("Drop asks first and sends the order", async () => {
+  test("Drop asks first and sends the piece", async () => {
     const user = userEvent.setup();
     const { acts } = setup(planDetail, "import");
     await user.click(screen.getByRole("button", { name: "Drop" }));
-    expect(screen.getByText("Drop this order and what needs it?")).toBeInTheDocument();
+    expect(screen.getByText("Drop this piece and what needs it?")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Yes" }));
     expect(acts).toEqual([{ do: "drop", order: "import" }]);
   });
@@ -254,9 +344,10 @@ describe("PlanPanel orders", () => {
     expect(screen.queryByRole("form", { name: "Try again" })).toBeNull();
   });
 
-  test("a merged order has no Drop", () => {
+  test("a merged piece has no Drop", () => {
     setup(planDetail, "types");
-    expect(screen.queryByRole("button", { name: "Drop" })).toBeNull();
+    const card = screen.getByRole("article", { name: "order types" });
+    expect(within(card).queryByRole("button", { name: "Drop" })).toBeNull();
   });
 });
 
@@ -271,7 +362,7 @@ describe("PlanPanel retry", () => {
       "import",
     );
     const box = screen.getByRole("region", { name: "Files outside its scope" });
-    expect(box).toHaveTextContent("It wanted to change files outside its scope");
+    expect(box).toHaveTextContent("It wanted to change files it wasn't allowed to");
     const first = screen.getByRole("checkbox", { name: "src/import.rs" });
     const second = screen.getByRole("checkbox", {
       name: "docs/a/very/long/path/that/must/wrap/import.md",
@@ -313,7 +404,7 @@ describe("PlanPanel retry", () => {
 
   test("there is no refused-file box without refused files", () => {
     setup(planDetail, "import");
-    expect(screen.queryByText("It wanted to change files outside its scope")).toBeNull();
+    expect(screen.queryByText("It wanted to change files it wasn't allowed to")).toBeNull();
     expect(screen.queryByRole("button", { name: /Allow these/ })).toBeNull();
   });
 
@@ -436,9 +527,14 @@ describe("PlanPanel retry", () => {
         onOpenJob={() => {}}
       />,
     );
-    expect(screen.getByLabelText("What to do differently")).toHaveValue("");
-    expect(screen.getByRole("checkbox", { name: "Merge the same job again" })).not.toBeChecked();
-    expect(screen.queryByRole("checkbox", { name: "Go on from its last work" })).toBeNull();
+    const docsCard = screen.getByRole("article", { name: "order docs" });
+    expect(within(docsCard).getByLabelText("What to do differently")).toHaveValue("");
+    expect(
+      within(docsCard).getByRole("checkbox", { name: "Merge the same job again" }),
+    ).not.toBeChecked();
+    expect(
+      within(docsCard).queryByRole("checkbox", { name: "Go on from its last work" }),
+    ).toBeNull();
   });
 
   test("a failed retry shows the error", async () => {

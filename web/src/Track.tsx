@@ -89,11 +89,12 @@ function Context({ values, limit }: { values: number[]; limit: number | null }) 
     return `${x},${y}`;
   });
   const note = hasLimit
-    ? `context ${tokens(last)} of ${tokens(limit)} (${percent(last / limit)})`
-    : `context ${tokens(last)}`;
+    ? `${tokens(last)} of ${tokens(limit)} tokens (${percent(last / limit)})`
+    : `${tokens(last)} tokens`;
 
   return (
     <div className="track-context">
+      <p className="track-context-heading">How full its memory is</p>
       <svg
         className={`track-spark${accent}`}
         viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
@@ -127,6 +128,12 @@ export function Track({
 
   return (
     <div className="track">
+      {marks.length > 0 && (
+        <p className="track-legend">
+          Each bar is one turn: the taller, the more it did; red when something in it failed. The
+          flag: it said it was finished. The boxes: the checks.
+        </p>
+      )}
       {marks.length > 0 && (
         <ol className="track-marks" aria-label="Turns">
           {marks.map((mark, index) => {

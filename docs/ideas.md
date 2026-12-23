@@ -36,6 +36,8 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | Idea | Assessment | Where |
 |---|---|---|
 | **The war room is "a bit confusing", "not too user friendly"** (after his first look on the phone) | One sentence on what's going on, plain words, finished work folded, details last. | v0.8 T06, #215 |
+| **Hand back a fix**: finish a stuck order's work yourself and let the plan take it (the scope plan: a two-minute fix went back as 500 pasted lines) | Two steps do it today, by the code: commit in the job's worktree and `ork recheck JOB`, then `ork plan retry … --same-job`. Make it one step that `ork plan status` and the guide offer, and that can't lose uncommitted work. | #218 |
+| **Announce v1.0** | Open: what v1.0 has to have, where to announce it and to whom. | with v1.0; not filed |
 
 ### 2026-12-21
 

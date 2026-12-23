@@ -71,6 +71,10 @@
   border-color: var(--accent);
 }
 
+.plan-graph-node--bad {
+  border-color: var(--bad);
+}
+
 .plan-graph-node--dropped {
   border-style: dashed;
   border-color: var(--line);
@@ -108,12 +112,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-
-.plan-graph-node-job {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
 }
 
 .plan-graph-node-recovered {

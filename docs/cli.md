@@ -256,6 +256,8 @@ as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a
 `apply`, `discard` and `cancel`. It starts no new work and takes no command to run (no `add`, no
 `--plan-check`).
 
+- It has plain words of its own for what the commands say: a plan's pieces (its orders) are waiting, working,
+  checking, done (`merged`), stuck (`held`) or need you (`waiting`).
 - It serves the repo you start it in, until Ctrl+C. Jobs and plans don't need it: it can stop and start
   while they run.
 - It listens on 127.0.0.1 only. **From your phone:** run `ork serve --phone`, run the `tailscale serve`
