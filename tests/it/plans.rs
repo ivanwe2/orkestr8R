@@ -1674,6 +1674,8 @@ fn retry_b() -> Request {
         context: None,
         needs: vec![],
         same_job: false,
+        scope: vec![],
+        keep: false,
     }
 }
 

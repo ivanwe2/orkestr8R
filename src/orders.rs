@@ -268,6 +268,10 @@ pub struct Report {
     /// or the check, and a stronger model wouldn't fix it either (no climb, #161).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failing_alike: bool,
+    /// The files it tried to change outside its `write_scope`, each once, in the order it first tried:
+    /// what the order may have needed (#203).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_writes: Vec<String>,
     pub tokens: TokenCount,
     pub model: String,
     /// The role that ran it (`""` in reports from before roles: `grunt`).

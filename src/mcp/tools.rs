@@ -447,6 +447,8 @@ impl OrkServer {
                             context: args.context.clone(),
                             needs: args.needs.clone(),
                             same_job: args.same_job,
+                            scope: Vec::new(),
+                            keep: false,
                             plan_checks: args.plan_checks.clone(),
                         },
                     )

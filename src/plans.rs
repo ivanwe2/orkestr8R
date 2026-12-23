@@ -509,6 +509,12 @@ pub enum Request {
         needs: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         same_job: bool,
+        /// More globs its next job may change (#203).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scope: Vec<String>,
+        /// The next job starts from the work of the last one, not from the plan's branch.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep: bool,
     },
     /// The plan's checks are these from now on.
     PlanChecks { checks: Vec<String> },
@@ -712,6 +718,9 @@ pub struct OrderState {
     /// says, for as long as the plan has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub also_check: Option<String>,
+    /// The job whose work the next one starts from (`ork plan retry --keep`), until it has started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_from: Option<String>,
 }
 
 impl OrderState {
@@ -732,6 +741,7 @@ impl OrderState {
             recovery: None,
             also_scope: Vec::new(),
             also_check: None,
+            keep_from: None,
         }
     }
 }

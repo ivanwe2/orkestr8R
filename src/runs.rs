@@ -266,6 +266,7 @@ impl RunService<'_> {
             },
             failing_before,
             failing_alike,
+            refused_writes: Vec::new(),
             tokens: TokenCount {
                 input: outcome.tokens_in,
                 output: outcome.tokens_out,

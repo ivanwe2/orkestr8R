@@ -15,6 +15,7 @@ function order(id: string, needs: string[] = [], status: OrderStatus = "pending"
     reason: null,
     detail: null,
     recovered: 0,
+    refused_writes: [],
   };
 }
 

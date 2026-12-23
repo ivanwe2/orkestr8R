@@ -132,6 +132,12 @@ pub struct RetryArgs {
     /// The plan's checks from now on, instead of the ones it has (repeat for more)
     #[arg(long = "plan-check", value_name = "CMD")]
     pub plan_checks: Vec<String>,
+    /// It may change this file (or glob) too (repeat for more)
+    #[arg(long = "scope", value_name = "GLOB")]
+    pub scope: Vec<String>,
+    /// Start from the work of its last job, instead of from the plan's branch
+    #[arg(long)]
+    pub keep: bool,
 }
 
 #[derive(Debug, Args)]
@@ -894,6 +900,8 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             context: args.context,
             needs: args.needs,
             same_job: args.same_job,
+            scope: args.scope,
+            keep: args.keep,
         },
     )?;
     let what = if args.same_job {

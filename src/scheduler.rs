@@ -717,6 +717,7 @@ fn apply_requests(
                 context,
                 needs,
                 same_job,
+                ..
             } => {
                 let held = state.order(&order).map(|o| o.status) == Some(OrderStatus::Held);
                 let Some(o) = plan

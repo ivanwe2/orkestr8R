@@ -90,6 +90,7 @@ fn report(job: &str, status: JobStatus, files: usize) -> Report {
         files_read: vec![],
         failing_before: vec![],
         failing_alike: false,
+        refused_writes: vec![],
         tokens: TokenCount {
             input: 1,
             output: 1,

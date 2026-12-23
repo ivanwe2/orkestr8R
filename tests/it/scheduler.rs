@@ -153,6 +153,8 @@ fn retry_puts_a_held_order_back_to_pending_appends_its_needs_and_replaces_its_ro
             context: None,
             needs: vec!["fix".into()],
             same_job: false,
+            scope: vec![],
+            keep: false,
         }],
     );
 
@@ -185,6 +187,8 @@ fn a_retry_with_the_same_job_leaves_it_to_be_merged_and_plan_checks_replace_the_
                 context: None,
                 needs: vec![],
                 same_job: true,
+                scope: vec![],
+                keep: false,
             },
         ],
     );
