@@ -9,6 +9,7 @@
 //! the rest don't have, so the CLI and the tools can't drift apart.
 
 mod tools;
+pub use tools::wait_s;
 
 use std::path::PathBuf;
 

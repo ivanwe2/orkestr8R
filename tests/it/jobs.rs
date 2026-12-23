@@ -326,6 +326,205 @@ async fn diff_shows_the_changes() {
     );
 }
 
+/// A job written by hand: state.json only, no run behind it.
+fn hand_job(ws: &Workspace, id: &str, status: &str, finished_at: Option<&str>) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut state = json!({
+        "id": id,
+        "status": status,
+        "goal": format!("Goal of {id}"),
+        "base_sha": "a".repeat(64),
+        "branch": format!("ork/{id}"),
+        "worktree": format!(".ork/worktrees/{id}"),
+        "created_at": now,
+        "updated_at": now,
+    });
+    if let Some(finished_at) = finished_at {
+        state["finished_at"] = json!(finished_at);
+    }
+    ws.write(
+        &format!(".ork/jobs/{id}/state.json"),
+        &serde_json::to_string_pretty(&state).unwrap(),
+    );
+}
+
+/// A plan written by hand, saved with a status and its orders' statuses.
+fn hand_plan(ws: &Workspace, name: &str, status: &str, orders: &[(&str, &str)]) -> String {
+    use orkestr8r::plans::{Plan, PlanStatus, PlanStore};
+    let plans = PlanStore::new(&ws.repo);
+    let given: Vec<Value> = orders
+        .iter()
+        .map(|(id, _)| json!({ "id": id, "goal": "g" }))
+        .collect();
+    let plan: Plan = serde_json::from_value(json!({ "name": name, "orders": given })).unwrap();
+    let mut state = plans.create(&plan, "head", "0").unwrap();
+    state.status = serde_json::from_value::<PlanStatus>(json!(status)).unwrap();
+    for (order, (_, status)) in state.orders.iter_mut().zip(orders) {
+        order.status = serde_json::from_value(json!(status)).unwrap();
+        order.reason = (*status == "held").then(|| "failed_checks".to_string());
+    }
+    plans.save(&mut state).unwrap();
+    state.id
+}
+
+/// The order a hand-written job was made for.
+fn hand_order(ws: &Workspace, id: &str, order: Value) {
+    ws.write(&format!(".ork/jobs/{id}/order.json"), &order.to_string());
+}
+
+/// The report of a hand-written job.
+fn hand_report(ws: &Workspace, id: &str, more: Value) {
+    let mut report = json!({
+        "job": id, "status": "passed", "summary": "", "files_changed": [], "checks": [],
+        "repairs_used": 0, "turns": 1, "tokens": { "in": 1, "out": 2 }, "model": "m",
+        "branch": format!("ork/{id}"), "open_questions": [],
+    });
+    for (key, value) in more.as_object().unwrap() {
+        report[key] = value.clone();
+    }
+    ws.write(&format!(".ork/jobs/{id}/report.json"), &report.to_string());
+}
+
+/// `ork status --json`: `(kind, id, next)` of everything that's open.
+async fn open_now(ws: &Workspace) -> Vec<(String, String, String)> {
+    let out = run_cli(&["status", "--json"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    let result = json_lines(&out.stdout).pop().unwrap();
+    let text = |one: &Value, key: &str| one[key].as_str().unwrap().to_string();
+    result["data"]["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| (text(one, "kind"), text(one, "id"), text(one, "next")))
+        .collect()
+}
+
+#[tokio::test]
+async fn status_with_no_job_lists_everything_open_with_its_next_command() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let write = json!({ "goal": "g", "write_scope": ["src/**"] });
+    let read = json!({ "goal": "g", "mode": "readonly" });
+    hand_job(&ws, "asks1", "waiting", None);
+    hand_report(&ws, "asks1", json!({ "open_questions": ["Which name?"] }));
+    hand_job(&ws, "fail1", "failed_checks", None);
+    hand_order(&ws, "fail1", write.clone());
+    hand_job(&ws, "pass1", "passed", None);
+    hand_order(&ws, "pass1", write.clone());
+    hand_job(&ws, "draft1", "passed", None);
+    let revision =
+        json!({ "goal": "g", "mode": "readonly", "answer": "plan", "continues": "before" });
+    hand_order(&ws, "draft1", revision);
+    let draft = |file: &str| json!({ "draft": { "file": file, "problems": [] } });
+    hand_report(&ws, "draft1", draft(".ork/drafts/draft1.toml"));
+    ws.write(
+        ".ork/drafts/draft1.toml",
+        "name = \"new\"\n[[orders]]\nid = \"a\"\ngoal = \"g\"\n",
+    );
+    hand_job(&ws, "live1", "running", None);
+    let old = (chrono::Utc::now() - chrono::Duration::days(8)).to_rfc3339();
+    hand_job(&ws, "old1", "gave_up", Some(&old));
+    hand_order(&ws, "old1", write.clone());
+    std::fs::create_dir_all(ws.repo.join(".ork/worktrees/old1")).unwrap();
+    let held = hand_plan(
+        &ws,
+        "stuck one",
+        "waiting",
+        &[("a", "merged"), ("b", "held")],
+    );
+    // One that was revised: the new one took its place.
+    hand_job(&ws, "before", "passed", None);
+    hand_order(&ws, "before", read.clone());
+    hand_report(&ws, "before", draft(".ork/drafts/before.toml"));
+    ws.write(
+        ".ork/drafts/before.toml",
+        "name = \"older\"\n[[orders]]\nid = \"a\"\ngoal = \"g\"\n",
+    );
+    // Its plan came later, under the same name: it ran.
+    hand_job(&ws, "ran", "passed", None);
+    hand_order(&ws, "ran", read.clone());
+    hand_report(&ws, "ran", draft(".ork/drafts/ran.toml"));
+    ws.write(
+        ".ork/drafts/ran.toml",
+        "name = \"done one\"\n[[orders]]\nid = \"a\"\ngoal = \"g\"\n",
+    );
+    let done = hand_plan(&ws, "done one", "done", &[("a", "merged")]);
+
+    // Nothing to decide about these: an answered question, a job that landed, a plan that's gone.
+    hand_job(&ws, "answered", "passed", None);
+    hand_order(&ws, "answered", read);
+    hand_job(&ws, "applied", "applied", None);
+    hand_plan(&ws, "gone", "discarded", &[("a", "held")]);
+
+    let open = open_now(&ws).await;
+
+    let expected = [
+        ("asks", "asks1", "ork answer asks1 \"…\"".to_string()),
+        ("stuck", &held, format!("ork plan status {held}")),
+        ("stuck", "fail1", "ork status fail1".into()),
+        ("apply", &done, format!("ork plan apply {done}")),
+        ("apply", "pass1", "ork apply pass1".into()),
+        (
+            "draft",
+            "draft1",
+            "ork plan run .ork/drafts/draft1.toml".into(),
+        ),
+        ("running", "live1", "ork wait live1".into()),
+        ("left_behind", "old1", "ork discard old1".into()),
+    ]
+    .map(|(kind, id, next)| (kind.to_string(), id.to_string(), next));
+    assert_eq!(open, expected);
+
+    let out = run_cli(&["status"], &ws.repo, ws.env.clone()).await;
+    assert!(out.stdout.contains("Which name?"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("stuck one: b (failed_checks)"),
+        "{}",
+        out.stdout
+    );
+    // A job that waits in the queue has no events yet: turn 0, not nothing.
+    assert!(out.stdout.contains("turn 0 of "), "{}", out.stdout);
+}
+
+/// A plan speaks for its jobs: a question of one of them is there once.
+#[tokio::test]
+async fn a_plans_question_is_listed_once() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let plan = hand_plan(&ws, "asking", "waiting", &[("a", "waiting")]);
+    hand_job(&ws, "first", "failed_checks", None);
+    hand_job(&ws, "second", "waiting", None);
+    let store = JobStore::new(&ws.repo);
+    store.set_plan("first", &plan, "a").unwrap();
+    store.set_plan("second", &plan, "a").unwrap();
+    store.link_escalation("first", "second").unwrap();
+    let plans = orkestr8r::plans::PlanStore::new(&ws.repo);
+    let mut state = plans.load(&plan).unwrap();
+    state.orders[0].job = Some("first".into());
+    plans.save(&mut state).unwrap();
+
+    let open = open_now(&ws).await;
+
+    // The one that asks is the last rung.
+    let answer = "ork answer second \"…\"".to_string();
+    assert_eq!(open, [("asks".to_string(), "second".to_string(), answer)]);
+}
+
+#[tokio::test]
+async fn status_with_no_job_and_only_an_applied_job_says_nothing_open() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_job(&ws, "a111", "applied", None);
+
+    let out = run_cli(&["status", "--json"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert_eq!(
+        json_lines(&out.stdout).last().unwrap()["data"]["open"],
+        json!([])
+    );
+
+    let out = run_cli(&["status"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert!(out.stdout.contains("nothing open"), "{}", out.stdout);
+}
+
 #[tokio::test]
 async fn logs_read_like_a_conversation() {
     let (ws, _server, job) = passing_job().await;
@@ -962,6 +1161,75 @@ async fn an_unknown_job_fails_at_once() {
 
     assert!(error.contains("no job zzzz"), "{error}");
     assert!(took < std::time::Duration::from_millis(100), "{took:?}");
+}
+
+/// A running job, written by hand: its state, order and events, no run behind it.
+fn hand_written_running_job(ws: &Workspace) {
+    let now = chrono::Utc::now().to_rfc3339();
+    ws.write(
+        ".ork/jobs/abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "abcd",
+            "status": "running",
+            "goal": "Do the distinctive thing",
+            "base_sha": "a".repeat(64),
+            "branch": "ork/abcd",
+            "worktree": ".ork/worktrees/abcd",
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/order.json",
+        &serde_json::to_string_pretty(&json!({
+            "goal": "Do the distinctive thing",
+            "max_turns": 60,
+            "max_minutes": 40,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/events.jsonl",
+        concat!(
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":1,"model":"m","server":"s","tokens_in":1000,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":2,"model":"m","server":"s","tokens_in":3100,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"tool","ts":"2026-01-01T00:00:00.000Z","turn":2,"name":"write_file","args":{"path":"src/a.rs"},"ok":true,"ms":5}"#,
+            "\n",
+        ),
+    );
+}
+
+#[tokio::test]
+async fn status_of_a_running_job_shows_progress_not_the_goal() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_job(&ws);
+
+    let out = run_cli(&["status", "abcd", "--json"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    let events = json_lines(&out.stdout);
+    let result = events.last().unwrap();
+    assert_eq!(result["data"]["progress"]["turn"], 2);
+    assert_eq!(
+        result["data"]["progress"]["files_changed"],
+        json!(["src/a.rs"])
+    );
+
+    let out = run_cli(&["status", "abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stderr);
+    assert!(out.stdout.contains("turn 2 of 60"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("changed so far: src/a.rs"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("Do the distinctive thing"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[tokio::test]

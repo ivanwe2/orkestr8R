@@ -202,6 +202,8 @@ pub struct JobStats {
     pub last_ts: Option<DateTime<Utc>>,
     /// The files `read_file` read, each once, in the order first read.
     pub files_read: Vec<String>,
+    /// The files `write_file` and `edit_file` changed, each once, in the order first changed.
+    pub files_changed: Vec<String>,
     /// Waiting for a slot on a full server: its last `queued` event, until a `slot` or a request.
     pub waiting: Option<Waiting>,
 }
@@ -278,6 +280,13 @@ impl JobStats {
                     && !self.files_read.iter().any(|p| p == path)
                 {
                     self.files_read.push(path.to_string());
+                }
+                if *ok
+                    && (name == "write_file" || name == "edit_file")
+                    && let Some(path) = args.as_ref().and_then(|a| a["path"].as_str())
+                    && !self.files_changed.iter().any(|p| p == path)
+                {
+                    self.files_changed.push(path.to_string());
                 }
                 self.tool_seconds += *ms as f64 / 1000.0;
                 if !ok {

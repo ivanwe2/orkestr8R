@@ -1,9 +1,10 @@
 //! Plans (v0.6): `ork plan check` and the plan file's validation; `ork plan run`: the scheduler,
 //! the merge queue on the plan's branch, held orders, resume.
 
+use orkestr8r::cli::commands::plan::next_command;
 use orkestr8r::plans::{
-    PlanStore, Request, detail_excerpt, in_order, is_plan_id, scopes_may_overlap,
-    width as plan_width,
+    PlanChange, PlanState, PlanStore, Request, changes_in, detail_excerpt, in_order, is_plan_id,
+    scopes_may_overlap, width as plan_width,
 };
 use serde_json::{Value, json};
 
@@ -305,6 +306,76 @@ fn width_is_the_wall_time_the_work_and_the_share_with_three_or_more() {
     // Nothing ran, or in no time at all: no division by zero.
     assert_eq!(plan_width(&[]).average, 0.0);
     assert_eq!(plan_width(&[(start, start)]).share_3, 0.0);
+}
+
+#[test]
+fn changes_in_reports_merged_held_and_review_and_skips_the_rest() {
+    let text = concat!(
+        r#"{"event":"plan","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","orders":["a","b"],"branch":"ork/p-abcd","base":"head"}"#,
+        "\n",
+        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"running","job":"j1"}"#,
+        "\n",
+        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","job":"j1","commit":"abc123","checks":[],"ok":true}"#,
+        "\n",
+        r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","status":"held","job":"j2","reason":"failed_checks"}"#,
+        "\n",
+        r#"{"event":"review","ts":"2026-01-01T00:00:00.000Z","job":"j1","review_job":"r1","findings":0,"no_answer":false}"#,
+        "\n",
+        r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"b","job":"j2","checks":[],"ok":false}"#,
+        "\n",
+    );
+    let text = text.as_bytes();
+    let change = |kind: &str, order: Option<&str>, job: &str, detail: Option<&str>| PlanChange {
+        kind: kind.into(),
+        order: order.map(Into::into),
+        job: Some(job.into()),
+        detail: detail.map(Into::into),
+    };
+    let (changes, offset) = changes_in(text, 0);
+    assert_eq!(
+        changes,
+        vec![
+            change("merged", Some("a"), "j1", None),
+            change("held", Some("b"), "j2", Some("failed_checks")),
+            change("review", None, "r1", Some("0 findings")),
+        ]
+    );
+    assert_eq!(offset, text.len());
+    // From the end, nothing again.
+    let (again, offset) = changes_in(text, offset);
+    assert!(again.is_empty());
+    assert_eq!(offset, text.len());
+    // From mid-file, earlier events are skipped; from the middle of a line, that line too.
+    let first_line = text.iter().position(|b| *b == b'\n').unwrap() + 1;
+    assert_eq!(changes_in(text, first_line).0.len(), 3);
+    let after_merge = String::from_utf8_lossy(text).find("\"held\"").unwrap();
+    let kinds: Vec<String> = changes_in(text, after_merge)
+        .0
+        .into_iter()
+        .map(|c| c.kind)
+        .collect();
+    assert_eq!(kinds, ["review"]);
+    // A cursor past the end counts as the end.
+    let (past, offset) = changes_in(text, text.len() + 10);
+    assert!(past.is_empty());
+    assert_eq!(offset, text.len());
+}
+
+/// A line that's still being written waits, even when it's cut inside a character; a whole line that
+/// can't be read (a newer ork's event) is passed over, or a wait would hang on it for good.
+#[test]
+fn changes_in_waits_for_half_a_line_and_passes_over_an_unknown_one() {
+    let asks = r#"{"event":"order","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"a","status":"waiting","job":"j1"}"#;
+    let whole = format!("{{\"event\":\"from_the_future\"}}\n{asks}\n");
+    let mut log = whole.clone().into_bytes();
+    log.extend_from_slice(r#"{"event":"merge","plan":"é"#.as_bytes());
+    log.pop();
+
+    let (changes, offset) = changes_in(&log, 0);
+
+    let kinds: Vec<&str> = changes.iter().map(|c| c.kind.as_str()).collect();
+    assert_eq!(kinds, ["asks"]);
+    assert_eq!(offset, whole.len(), "the half line is looked at again");
 }
 
 // --- ork plan run (T03) --------------------------------------------------------------------------
@@ -1842,16 +1913,28 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
             .get("unreviewed")
             .is_none_or(|u| u.as_array().unwrap().is_empty())
     );
-    // For people: numbered, with the order and the case.
+    // For people: numbered, with the order; the case when it is asked for.
     let id = state["id"].as_str().unwrap();
-    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
     let first = &findings[0];
     let line = format!(
-        "findings:\n  1  {}  {}:1  worth a look\n      it shows on the first line\n  2  ",
+        "  1  {}  {}:1  worth a look\n",
         first["order"].as_str().unwrap(),
         first["path"].as_str().unwrap()
     );
-    assert!(out.stdout.contains(&line), "{}", out.stdout);
+    let case = "      it shows on the first line\n";
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&line) && !out.stdout.contains(case),
+        "{}",
+        out.stdout
+    );
+    let full = ["plan", "status", id, "--findings"];
+    let out = run_cli(&full, &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains(&format!("{line}{case}")),
+        "{}",
+        out.stdout
+    );
     for o in state["orders"].as_array().unwrap() {
         assert_eq!(o["reviews"].as_array().unwrap().len(), 1);
         // The order's budget goes for its review too.
@@ -2548,6 +2631,148 @@ write_scope = ["src/a.rs"]
     assert!(plan.get("defaults").is_none(), "{plan:#}");
 }
 
+/// A plan state from JSON, for `next_command`: id `p-test`, one order per entry.
+fn next_state(status: &str, orders: Value) -> PlanState {
+    serde_json::from_value(json!({
+        "id": "p-test",
+        "status": status,
+        "branch": "ork/p-test",
+        "base": "head",
+        "base_sha": "abc123",
+        "orders": orders,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    }))
+    .unwrap()
+}
+
+#[test]
+fn next_command_points_at_the_one_move() {
+    let running = next_state("running", json!([{ "id": "a", "status": "running" }]));
+    assert_eq!(
+        next_command(&running, false, None),
+        "ork plan wait p-test --change"
+    );
+
+    let held = next_state(
+        "waiting",
+        json!([
+            { "id": "a", "status": "merged" },
+            { "id": "b", "status": "held" },
+        ]),
+    );
+    assert_eq!(next_command(&held, false, None), "ork plan retry p-test b");
+    // A question first: its job has its work open.
+    assert_eq!(
+        next_command(&held, false, Some("abcd")),
+        "ork answer abcd \"…\""
+    );
+    // Its own checks fail before any merge: the plan itself is retried.
+    let checks = next_state("waiting", json!([{ "id": "a", "status": "pending" }]));
+    assert_eq!(next_command(&checks, false, None), "ork plan retry p-test");
+
+    let done = next_state("done", json!([{ "id": "a", "status": "merged" }]));
+    assert_eq!(next_command(&done, false, None), "ork plan apply p-test");
+
+    // A stale plan's process is gone, whatever its status says.
+    assert_eq!(
+        next_command(&running, true, None),
+        "ork plan run --resume p-test"
+    );
+
+    let applied = next_state("applied", json!([{ "id": "a", "status": "merged" }]));
+    assert_eq!(next_command(&applied, false, None), "nothing to do");
+}
+
+/// A plan with one running order, and its job, written by hand: no run behind either.
+fn hand_written_running_plan(ws: &Workspace) {
+    let now = chrono::Utc::now().to_rfc3339();
+    ws.write(
+        ".ork/plans/p-abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "p-abcd",
+            "status": "running",
+            "branch": "ork/p-abcd",
+            "base": "head",
+            "base_sha": "a".repeat(64),
+            "orders": [{
+                "id": "one",
+                "status": "running",
+                "job": "abcd",
+                "jobs": ["abcd"],
+            }],
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/plans/p-abcd/plan.json",
+        &serde_json::to_string_pretty(&json!({
+            "orders": [{
+                "id": "one",
+                "goal": "Do the thing",
+                "write_scope": ["src/**"],
+                "checks": ["git grep -q x"],
+            }],
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "abcd",
+            "status": "running",
+            "goal": "Do the thing",
+            "base_sha": "a".repeat(64),
+            "branch": "ork/abcd",
+            "worktree": ".ork/worktrees/abcd",
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/order.json",
+        &serde_json::to_string_pretty(&json!({
+            "goal": "Do the thing",
+            "max_turns": 60,
+            "max_minutes": 40,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/jobs/abcd/events.jsonl",
+        concat!(
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":1,"model":"m","server":"s","tokens_in":1000,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"call","ts":"2026-01-01T00:00:00.000Z","turn":2,"model":"m","server":"s","tokens_in":3100,"tokens_out":10,"seconds":1.0,"tokens_per_second":78.0}"#,
+            "\n",
+            r#"{"event":"tool","ts":"2026-01-01T00:00:00.000Z","turn":2,"name":"write_file","args":{"path":"src/a.rs"},"ok":true,"ms":5}"#,
+            "\n",
+        ),
+    );
+}
+
+#[tokio::test]
+async fn plan_status_shows_a_running_orders_progress_under_it() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    let order = lines
+        .iter()
+        .position(|line| line.contains("one") && line.contains("running"))
+        .unwrap_or_else(|| panic!("no running order line: {}", out.stdout));
+    assert!(
+        lines[order + 1].contains("turn 2 of 60"),
+        "progress not under the order: {}",
+        out.stdout
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn show_of_an_id_prints_the_plan_it_ran() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
@@ -2582,4 +2807,73 @@ async fn show_of_an_id_prints_the_plan_it_ran() {
     assert_eq!(plan["orders"][0]["context"], "Shared text.");
     assert_eq!(plan["orders"][0]["role"], "grunt");
     assert!(plan.get("defaults").is_none(), "{plan:#}");
+}
+
+/// Everything that happened since the cursor in one go, and nothing twice.
+#[tokio::test]
+async fn plan_wait_change_reports_what_happened_once() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let state = ".ork/plans/p-abcd/state.json";
+    let text = std::fs::read_to_string(ws.repo.join(state)).unwrap();
+    let mut with_review: Value = serde_json::from_str(&text).unwrap();
+    with_review["orders"][0]["reviews"] = json!(["rev1"]);
+    ws.write(state, &with_review.to_string());
+    ws.write(
+        ".ork/plans/p-abcd/events.jsonl",
+        concat!(
+            r#"{"event":"plan","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","orders":["one"],"branch":"ork/p-abcd","base":"head"}"#,
+            "\n",
+            r#"{"event":"merge","ts":"2026-01-01T00:00:00.000Z","plan":"p-abcd","order":"one","job":"abcd","commit":"abc123","checks":[],"ok":true}"#,
+            "\n",
+            r#"{"event":"review","ts":"2026-01-01T00:00:00.000Z","job":"abcd","review_job":"rev1","findings":2,"no_answer":false}"#,
+            "\n",
+        ),
+    );
+    let wait = ["plan", "wait", "p-abcd", "--change", "--timeout", "1"];
+
+    let (code, result, stderr) = ork(&ws, &wait).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    let data = &result["data"];
+    assert_eq!(data["changes"][0]["kind"], "merged", "{result:#}");
+    assert_eq!(data["changes"][1]["order"], "one", "{result:#}");
+    assert_eq!(data["changes"][1]["detail"], "2 findings", "{result:#}");
+    let cursor = data["cursor"].to_string();
+    assert_eq!(
+        data["next"],
+        format!("ork plan wait p-abcd --change --since {cursor}")
+    );
+
+    let since = [&wait[..], &["--since", &cursor]].concat();
+    let (code, result, stderr) = ork(&ws, &since).await;
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["timed_out"], true, "{result:#}");
+    assert_eq!(result["data"]["changes"], json!([]), "{result:#}");
+    assert_eq!(result["data"]["cursor"].to_string(), cursor);
+
+    // A plan that ended says so at once, with its own exit code.
+    with_review["status"] = json!("waiting");
+    ws.write(state, &with_review.to_string());
+    let (code, result, _) = ork(&ws, &since).await;
+    assert_eq!(code, 3, "{result:#}");
+    assert_eq!(result["data"]["changes"], json!([]));
+
+    // A cursor without --change would be passed over without a word.
+    let (code, ..) = ork(&ws, &["plan", "wait", "p-abcd", "--since", "0"]).await;
+    assert_ne!(code, 0);
+}
+
+/// What's in a plan's state ends up in commands that an agent runs: an id that isn't one is refused.
+#[test]
+fn a_plan_state_with_an_id_that_isnt_one_is_refused() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+    let path = ws.repo.join(".ork/plans/p-abcd/state.json");
+    let good = std::fs::read_to_string(&path).unwrap();
+    let plans = PlanStore::new(&ws.repo);
+    assert!(plans.load("p-abcd").is_ok());
+    for (from, to) in [("\"abcd\"", "\"a; rm -rf ~\""), ("\"one\"", "\"$(id)\"")] {
+        std::fs::write(&path, good.replace(from, to)).unwrap();
+        assert!(plans.load("p-abcd").is_err(), "{to}");
+    }
 }

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
+use crate::events::{EventLine, OrkEvent};
 use crate::jobs::write_atomic;
 use crate::orders::{self, CheckResult, Order, OrderMode};
 use crate::plan_file::{Format, PlanFile};
@@ -531,6 +532,77 @@ pub fn widest(plan: &Plan) -> usize {
             }
         }
     }
+}
+
+/// Something that happened in a plan that whoever waits for it may act on (`ork plan wait --change`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanChange {
+    /// `merged`, `held`, `asks` or `review`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// Why it's held, or what came of a review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// The changes in a plan's events from byte `from` on, and where the next look goes on: after the
+/// last whole line. A line still being written waits for its end; a whole one that can't be read (an
+/// event of a newer ork, say) is passed over, or a wait would hang on it for good.
+pub fn changes_in(log: &[u8], from: usize) -> (Vec<PlanChange>, usize) {
+    let mut at = from.min(log.len());
+    let mut changes = Vec::new();
+    while let Some(len) = log[at..].iter().position(|byte| *byte == b'\n') {
+        let line = String::from_utf8_lossy(&log[at..at + len]);
+        changes.extend(EventLine::parse(&line).and_then(|line| change_of(&line.event)));
+        at += len + 1;
+    }
+    (changes, at)
+}
+
+/// The change an event is; `None` for one nobody has to act on.
+fn change_of(event: &OrkEvent) -> Option<PlanChange> {
+    let (kind, order, job, detail) = match event {
+        OrkEvent::Merge { order, job, ok, .. } if *ok => {
+            ("merged", Some(order.clone()), Some(job.clone()), None)
+        }
+        OrkEvent::Order {
+            order,
+            status,
+            job,
+            reason,
+            ..
+        } => {
+            let kind = match status.as_str() {
+                "held" => "held",
+                "waiting" => "asks",
+                _ => return None,
+            };
+            (kind, Some(order.clone()), job.clone(), reason.clone())
+        }
+        OrkEvent::Review {
+            review_job,
+            findings,
+            no_answer,
+            ..
+        } => {
+            let came = match findings {
+                _ if *no_answer => "no answer".to_string(),
+                1 => "1 finding".to_string(),
+                n => format!("{n} findings"),
+            };
+            ("review", None, Some(review_job.clone()), Some(came))
+        }
+        _ => return None,
+    };
+    Some(PlanChange {
+        kind: kind.to_string(),
+        order,
+        job,
+        detail,
+    })
 }
 
 /// The chief's moves on a plan (T04), as `ork plan retry`, `drop` and `add` leave them.
@@ -1068,7 +1140,14 @@ impl PlanStore {
         let state: PlanState =
             serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
         let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
-        if state.id != id || state.branch != format!("ork/{id}") || !hex(&state.base_sha) {
+        // The ids inside end up in the commands ork suggests, and an agent runs those.
+        let ids = state.orders.iter().all(|o| {
+            let jobs = [&o.job, &o.review, &o.verifier].into_iter().flatten();
+            let jobs = jobs.chain(&o.jobs).chain(&o.reviews).chain(&o.verifiers);
+            valid_id(&o.id) && jobs.into_iter().all(|job| crate::jobs::is_job_id(job))
+        });
+        let own = state.id == id && state.branch == format!("ork/{id}") && hex(&state.base_sha);
+        if !own || !ids {
             bail!("{} doesn't describe plan {id}", path.display());
         }
         Ok(state)

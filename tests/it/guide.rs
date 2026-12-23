@@ -115,6 +115,16 @@ fn the_skill_and_rules_mention_drafting() {
     );
 }
 
+#[test]
+fn the_guide_says_how_a_new_session_starts() {
+    let section = GUIDE
+        .split("## Starting fresh")
+        .nth(1)
+        .expect("the section");
+    let section = section.split("\n## ").next().unwrap();
+    assert!(section.contains("`ork status`") && section.contains("`ork plan show ID`"));
+}
+
 #[tokio::test]
 async fn ork_guide_prints_the_guide() {
     let out = run_cli(&["guide"], &std::env::temp_dir(), Env::default()).await;

@@ -264,6 +264,74 @@ impl EventLine {
     }
 }
 
+/// One step of a job in words, for the last-five-steps list: the human line for the event,
+/// without its leading spaces and without the held-back call stats a tool or finish line
+/// carries. `None` for events that are not steps. HumanSink uses this too, so the two
+/// wordings stay one.
+pub fn step_words(event: &OrkEvent) -> Option<String> {
+    match event {
+        OrkEvent::Tool {
+            turn,
+            name,
+            args,
+            ok,
+            ms,
+            error,
+        } => {
+            let mut line = format!("t{turn}  {name}");
+            if let Some(arg) = args.as_ref().and_then(primary_arg) {
+                line += &format!(" {arg}");
+            }
+            if *ok {
+                line += &format!("   ok  {ms}ms");
+            } else {
+                let error = error.as_deref().unwrap_or("failed");
+                line += &format!("   error: {}", first_line(error, 100));
+            }
+            Some(line)
+        }
+        OrkEvent::Finish { turn, summary } => {
+            Some(format!("t{turn}  finish  {}", first_line(summary, 100)))
+        }
+        OrkEvent::Check {
+            cmd, exit, seconds, ..
+        } => Some(if *exit == 0 {
+            format!("✓ {cmd}  {seconds:.1}s")
+        } else {
+            format!("✗ {cmd}  exit {exit}  {seconds:.1}s")
+        }),
+        OrkEvent::Repair { attempt } => Some(format!("repair {attempt}")),
+        OrkEvent::Queued { server, ahead, max } => {
+            Some(format!("queued for {server} (max {max}): {ahead} ahead"))
+        }
+        OrkEvent::Slot { server, waited_s } => {
+            Some(format!("slot on {server} after {waited_s:.1}s"))
+        }
+        OrkEvent::Escalated {
+            to, role, reason, ..
+        } => Some(format!("escalated to {role}: job {to} ({reason})")),
+        OrkEvent::Routed {
+            role,
+            reason,
+            skipped,
+        } => {
+            // What was passed over for a reason worth saying: down or busy.
+            let passed: Vec<String> = skipped
+                .iter()
+                .filter(|s| s.why.starts_with("not up") || s.why.starts_with("busy"))
+                .map(|s| format!("{} {}", s.role, s.why))
+                .collect();
+            Some(if passed.is_empty() {
+                format!("routed to {role}: {reason}")
+            } else {
+                format!("routed to {role}: {reason}; {}", passed.join(", "))
+            })
+        }
+        OrkEvent::Warning { code, message } => Some(format!("warning {code}: {message}")),
+        _ => None,
+    }
+}
+
 /// Anything that receives events. `Send + Sync` so one sink can be shared across tasks.
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: &OrkEvent);
@@ -425,58 +493,30 @@ impl EventSink for HumanSink {
                 *pending = Some(CallStats { turn: *turn, text });
                 None
             }
-            OrkEvent::Tool {
-                turn,
-                name,
-                args,
-                ok,
-                ms,
-                error,
-            } => {
+            OrkEvent::Tool { turn, .. } => {
                 let call = self.take_call(&mut pending, Some(*turn));
-                let mut line = format!("  t{turn}  {name}");
-                if let Some(arg) = args.as_ref().and_then(primary_arg) {
-                    line += &format!(" {arg}");
-                }
-                if *ok {
-                    line += &format!("   ok  {ms}ms");
-                } else {
-                    let error = error.as_deref().unwrap_or("failed");
-                    line += &format!("   error: {}", first_line(error, 100));
-                }
+                let mut line = format!("  {}", step_words(event).unwrap_or_default());
                 if let Some(call) = call {
                     line += &format!("   {call}");
                 }
                 Some(line)
             }
-            OrkEvent::Finish { turn, summary } => {
+            OrkEvent::Finish { turn, .. } => {
                 let call = self.take_call(&mut pending, Some(*turn));
-                let mut line = format!("  t{turn}  finish  {}", first_line(summary, 100));
+                let mut line = format!("  {}", step_words(event).unwrap_or_default());
                 if let Some(call) = call {
                     line += &format!("   {call}");
                 }
                 Some(line)
             }
-            OrkEvent::Check {
-                cmd, exit, seconds, ..
-            } => {
+            OrkEvent::Check { .. } => {
                 self.take_call(&mut pending, None);
-                Some(if *exit == 0 {
-                    format!("  ✓ {cmd}  {seconds:.1}s")
-                } else {
-                    format!("  ✗ {cmd}  exit {exit}  {seconds:.1}s")
-                })
+                step_words(event).map(|line| format!("  {line}"))
             }
-            OrkEvent::Repair { attempt } => Some(format!("  repair {attempt}")),
-            OrkEvent::Queued { server, ahead, max } => {
-                Some(format!("  queued for {server} (max {max}): {ahead} ahead"))
-            }
-            OrkEvent::Slot { server, waited_s } => {
-                Some(format!("  slot on {server} after {waited_s:.1}s"))
-            }
-            OrkEvent::Escalated {
-                to, role, reason, ..
-            } => Some(format!("  escalated to {role}: job {to} ({reason})")),
+            OrkEvent::Repair { .. }
+            | OrkEvent::Queued { .. }
+            | OrkEvent::Slot { .. }
+            | OrkEvent::Escalated { .. } => step_words(event).map(|line| format!("  {line}")),
             OrkEvent::Sandbox {
                 mode,
                 enforced,
@@ -492,23 +532,7 @@ impl EventSink for HumanSink {
                 }
                 Some(line)
             }
-            OrkEvent::Routed {
-                role,
-                reason,
-                skipped,
-            } => {
-                // What was passed over for a reason worth saying: down or busy.
-                let passed: Vec<String> = skipped
-                    .iter()
-                    .filter(|s| s.why.starts_with("not up") || s.why.starts_with("busy"))
-                    .map(|s| format!("{} {}", s.role, s.why))
-                    .collect();
-                Some(if passed.is_empty() {
-                    format!("  routed to {role}: {reason}")
-                } else {
-                    format!("  routed to {role}: {reason}; {}", passed.join(", "))
-                })
-            }
+            OrkEvent::Routed { .. } => step_words(event).map(|line| format!("  {line}")),
             OrkEvent::Setup {
                 cmd, exit, seconds, ..
             } => Some(if *exit == 0 {
@@ -614,7 +638,7 @@ impl EventSink for HumanSink {
                 "  notify {on}: {}",
                 if *ok { "sent" } else { "failed" }
             )),
-            OrkEvent::Warning { code, message } => Some(format!("  warning {code}: {message}")),
+            OrkEvent::Warning { .. } => step_words(event).map(|line| format!("  {line}")),
             OrkEvent::Result {
                 status,
                 error,

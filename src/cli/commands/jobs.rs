@@ -13,18 +13,26 @@ use serde_json::{Value, json};
 use crate::checks::CheckRunner;
 use crate::cli::{CliContext, CommandResult, exit};
 use crate::config::{self, OrkConfig};
-use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
+use crate::events::{CompositeSink, EventLine, EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::grunt::short_args;
 use crate::jobs::{Base, JobState, JobStore};
 use crate::orders::{JobStatus, OrderMode};
 use crate::process::{CommandPolicy, ProcessRunner};
+use crate::progress::{self, Progress, ProgressLimits};
+use crate::stats::JobStats;
 use crate::text;
 
 #[derive(Debug, Args)]
 pub struct JobArg {
     /// The job id (as `ork jobs` lists it; `ork/<id>` works too)
     pub job: String,
+}
+
+#[derive(Debug, Args)]
+pub struct StatusArgs {
+    /// The job id (as `ork jobs` lists it; `ork/<id>` works too). With no job, everything open.
+    pub job: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -138,9 +146,12 @@ pub async fn jobs(ctx: &CliContext) -> anyhow::Result<CommandResult> {
 /// `ork status JOB`: the state, the report when there is one, the last event while it runs. The
 /// result's status is the job's, with `ork run`'s exit codes, so polling a running job ends with
 /// exactly what the run would have returned.
-pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandResult> {
+pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<CommandResult> {
+    let Some(job) = args.job else {
+        return super::open::status(ctx).await;
+    };
     let (_, _, store) = open(ctx).await?;
-    let asked = job_id(&args.job);
+    let asked = job_id(&job);
     // A job that escalated: the last rung's status, the way `ork wait` follows it.
     let (rung, climbed) = store.last_rung(asked)?;
     if !climbed.is_empty() {
@@ -156,6 +167,15 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
     {
         result.data.as_mut().unwrap()["last_event"] = last;
     }
+    // A live job shows how far it has got, not its goal again.
+    let progress = state
+        .status
+        .is_live()
+        .then(|| job_progress(&store, id, &state, &config_for_status(ctx)));
+    if let Some(progress) = &progress {
+        let data = result.data.get_or_insert_with(|| json!({}));
+        data["progress"] = serde_json::to_value(progress)?;
+    }
 
     ctx.say(&format!(
         "{} · {} · {} · {}",
@@ -164,7 +184,22 @@ pub async fn status(ctx: &CliContext, args: JobArg) -> anyhow::Result<CommandRes
         state.branch,
         age(&state)
     ));
-    ctx.say(&state.goal);
+    if let Some(progress) = &progress {
+        ctx.say(&progress.line());
+        if progress.files_changed.is_empty() {
+            ctx.say("no files changed yet");
+        } else {
+            ctx.say(&format!(
+                "changed so far: {}",
+                progress.files_changed.join(", ")
+            ));
+        }
+        for step in &progress.steps {
+            ctx.say(&format!("  {step}"));
+        }
+    } else {
+        ctx.say(&state.goal);
+    }
     if let Some(routed) = &state.routed {
         ctx.say(&format!(
             "routed to {}: {routed}",
@@ -230,6 +265,43 @@ pub fn job_result(store: &JobStore, id: &str) -> anyhow::Result<CommandResult> {
         );
     }
     Ok(result)
+}
+
+/// A live job's progress, from its events and its limits. A queued job has no events yet: turn 0.
+pub fn job_progress(store: &JobStore, id: &str, state: &JobState, config: &OrkConfig) -> Progress {
+    let text = std::fs::read_to_string(store.paths(id).events).unwrap_or_default();
+    let lines: Vec<EventLine> = text.lines().filter_map(EventLine::parse).collect();
+    let mut stats = JobStats::default();
+    for line in &lines {
+        stats.push(line);
+    }
+    let order = store.load_order(id).ok();
+    let (max_turns, max_minutes) = match &order {
+        Some(order) => (
+            order.max_turns.unwrap_or(config.defaults.max_turns),
+            order.max_minutes.unwrap_or(config.defaults.max_minutes),
+        ),
+        None => (config.defaults.max_turns, config.defaults.max_minutes),
+    };
+    let role = state
+        .role
+        .clone()
+        .or_else(|| order.as_ref().map(|order| order.role_name().to_string()));
+    let context_tokens = role
+        .as_deref()
+        .and_then(|role| config.roles.get(role))
+        .map(|role| role.context_tokens);
+    progress::progress(
+        &lines,
+        &stats,
+        &ProgressLimits {
+            max_turns,
+            max_minutes,
+            context_tokens,
+            started_at: state.started_at.unwrap_or(state.created_at),
+        },
+        Utc::now(),
+    )
 }
 
 /// The last line of the job's events.jsonl.
@@ -1307,5 +1379,20 @@ fn age(job: &JobState) -> String {
         60..3600 => format!("{}m", seconds / 60),
         3600..86_400 => format!("{}h", seconds / 3600),
         _ => format!("{}d", seconds / 86_400),
+    }
+}
+
+/// The config a status needs, for limits and context windows. One that doesn't load is said, and the
+/// status stands without it.
+pub fn config_for_status(ctx: &CliContext) -> OrkConfig {
+    match config::load(&ctx.cwd, &ctx.env) {
+        Ok(loaded) => loaded.config,
+        Err(err) => {
+            ctx.emit(OrkEvent::Warning {
+                code: "config".into(),
+                message: format!("{err:#}"),
+            });
+            OrkConfig::default()
+        }
     }
 }

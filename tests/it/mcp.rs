@@ -967,6 +967,114 @@ async fn a_path_on_another_machine_is_refused_by_its_text() {
     assert!(server.requests().is_empty());
 }
 
+/// A running plan, written by hand: its state and one merged event in its events file.
+fn hand_plan(ws: &Workspace, id: &str) -> String {
+    use orkestr8r::plans::{OrderState, PlanState, PlanStatus};
+    let now = chrono::Utc::now();
+    let state = PlanState {
+        id: id.to_string(),
+        name: None,
+        status: PlanStatus::Running,
+        branch: format!("ork/{id}"),
+        base: "head".to_string(),
+        base_sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        orders: vec![OrderState::pending("one")],
+        created_at: now,
+        updated_at: now,
+        finished_at: None,
+        reason: None,
+        start_checks: None,
+        width: None,
+        findings: Vec::new(),
+        unreviewed: Vec::new(),
+    };
+    let dir = ws.repo.join(".ork").join("plans").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    let event = json!({
+        "event": "merge",
+        "plan": id,
+        "order": "one",
+        "job": "j1",
+        "ok": true,
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+    });
+    let text = format!("{}\n", event);
+    std::fs::write(dir.join("events.jsonl"), &text).unwrap();
+    text.len().to_string()
+}
+
+#[tokio::test]
+async fn ork_wait_until_change_on_a_plan_returns_the_change_and_cursor() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let id = "p-abcd1234";
+    let cursor = hand_plan(&ws, id);
+
+    let (error, result) = call(
+        &client,
+        "ork_wait",
+        json!({ "jobs": [id], "until": "change", "timeout_s": 5 }),
+    )
+    .await;
+
+    assert!(!error, "{result}");
+    let changes = json!([{ "kind": "merged", "order": "one", "job": "j1" }]);
+    assert_eq!(result["data"]["changes"], changes, "{result}");
+    assert_eq!(result["data"]["cursor"].to_string(), cursor, "{result}");
+
+    // The cursor goes back as it came, a number: nothing more has happened since.
+    let since = result["data"]["cursor"].clone();
+    let (error, result) = call(
+        &client,
+        "ork_wait",
+        json!({ "jobs": [id], "until": "change", "since": since, "timeout_s": 1 }),
+    )
+    .await;
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["timed_out"], true, "{result}");
+}
+
+#[tokio::test]
+async fn ork_wait_until_change_on_a_job_is_an_error() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let (error, result) = call(
+        &client,
+        "ork_wait",
+        json!({ "jobs": ["j1"], "until": "change", "timeout_s": 5 }),
+    )
+    .await;
+
+    assert!(error, "{result}");
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap()
+            .contains("is for a plan: j1 is a job"),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn ork_result_with_no_job_returns_the_open_list() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+
+    let (error, result) = call(&client, "ork_result", json!({})).await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["data"]["open"], json!([]), "{result}");
+}
+
 #[test]
 fn a_local_path_isnt_on_another_machine() {
     for path in ["src/a.rs", "../a.rs", "/tmp/a.rs", r"C:\repo\a.rs", "", "/"] {
@@ -995,4 +1103,13 @@ async fn ork_plan_draft_says_what_is_missing_or_too_much() {
         assert!(result["error"].as_str().unwrap().contains(says), "{result}");
     }
     assert!(server.requests().is_empty());
+}
+
+/// Codex stops a tool call at 60 s; Claude Code doesn't, and each call costs it a step.
+#[test]
+fn a_wait_is_as_long_as_the_client_allows() {
+    use orkestr8r::mcp::wait_s;
+    assert_eq!(wait_s(None), (45, 50));
+    assert_eq!(wait_s(Some("codex-mcp-client")), (45, 50));
+    assert_eq!(wait_s(Some("claude-code")), (600, 600));
 }

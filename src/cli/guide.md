@@ -232,7 +232,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   the job and run its checks again; a conflict there changes nothing, and `ork run --base JOB` can
   have a model resolve it.
 - `ork logs JOB`: the whole conversation with the model, for when something needs debugging.
-- `ork jobs`: every job, newest first. `ork status JOB`: one job.
+- `ork status`: everything that's open, each with its next command. `ork status JOB`: one job, and
+  how far it is while it runs. `ork jobs`: every job, newest first.
 - `ork watch JOB`: the job's events live, until it ends.
 - `ork wait JOB… [--any] [--timeout SECONDS]`: block until the job(s) end; the same result as
   `ork run`.
@@ -292,7 +293,8 @@ a clean draft at once, for when you'd rather read the diffs.
   `ork plan show FILE|ID` prints it as text to read before it runs.
 
 Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
-you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --timeout 540`. It ends
+you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --change`,
+which returns as soon as something happened (`--since` the last cursor for the next one). It ends
 `done` (exit 0): `ork plan apply ID` (`ork_apply` the plan id) lands its one branch. Or
 `waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID` (`ork_result`)
 says why and what to do:
@@ -335,6 +337,13 @@ every job starts on that build cache instead of building cold. It does nothing o
 job waits or ends: `https`, or `http` to a private or local address. A job of a plan sends none of its
 own. `ork doctor --notify` sends one test message.
 
+## Starting fresh
+
+Every step reads your whole context again, so late in a long session each one costs several times what
+it did at the start. When a piece of work is done and the next one doesn't need what's in your head,
+start it in a new session: `ork status` lists everything that's open, each with its next command, and
+`ork plan show ID` has what was decided. Nothing of a plan lives only in your conversation.
+
 ## Setup and the rest
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
@@ -376,8 +385,10 @@ own. `ork doctor --notify` sends one test message.
   `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and `ork_plan_act`: the job
   tools take a plan id too), for agents that work through tools; people register it once
   (`ork init --agent claude`, or codex, gemini, opencode). A client with MCP Tasks (Claude Code)
-  gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait` returns within 50 s: call it again while
-  `data.timed_out`.
+  gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait`
+  returns within 50 s (600 for Claude Code): call it again while `data.timed_out`. For a plan,
+  `until: "change"` returns as soon as something happened; `ork_result` with no job lists everything
+  that's open.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
   agent reads it: claude, opencode, codex, gemini, other. `ork skill list` shows where it is.
   People do this once; you don't need to.
