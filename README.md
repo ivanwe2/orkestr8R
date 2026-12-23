@@ -36,13 +36,13 @@
 </p>
 
 > [!NOTE]
-> **v0.7.0 is out (December 2026): one goal in, one checked branch out.** `ork plan draft` turns a
-> sentence into a plan that your agent reads, edits and starts. Jobs start on a warm build of your
-> code, `ork doctor --parallel` measures how many agents your server can take, and a plan can recover
-> once from a broken merge. A good part of v0.7 was written by three agents of a local 30B model, side by
-> side ([docs/dogfood/v0.7.md](docs/dogfood/v0.7.md)). Downloads for Linux and Windows are on the
-> [releases page](https://github.com/ivanwe2/orkestr8R/releases), or run `ork update`. Every idea is in
-> [docs/ideas.md](docs/ideas.md).
+> **v0.8.0 is out (December 2026): the war room.** `ork serve` is a web page on this repo's agents: whether
+> anything needs you, each plan as a graph, and the buttons to answer, retry and apply. On your phone too:
+> scan a code and it opens there. A plan of nine pieces was watched and landed that way before the
+> release ([docs/dogfood/v0.8.md](docs/dogfood/v0.8.md)). And a piece that got stuck on a file it wasn't
+> allowed to change says so, and goes on from its own work once you allow it. Downloads for Linux and
+> Windows are on the [releases page](https://github.com/ivanwe2/orkestr8R/releases), or run `ork update`.
+> Every idea is in [docs/ideas.md](docs/ideas.md).
 
 ## The idea
 
@@ -332,7 +332,7 @@ themes in the brand's colours; `NO_COLOR` is respected.
 
 ## The war room
 
-New on `main`, in the next release (v0.8). `ork serve` prints a link; open it in a browser:
+`ork serve` prints a link; open it in a browser:
 
 <p align="center">
   <img src="assets/screenshots/war-room.png" width="100%" alt="The war room: one line says that work is under way and nothing needs you; a plan with two of nine pieces done and four working at once on local and cloud models, and its pieces as a graph">
