@@ -2,6 +2,8 @@
 //! the chief does (src/review.rs). A review is a read-only job built on the reviewed one, run here
 //! like `ork run`; its findings go into the reviewed job's report.
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, bail};
 use clap::Args;
 use serde_json::json;
@@ -11,6 +13,7 @@ use crate::config;
 use crate::events::{EventSink, FileSink, OrkEvent};
 use crate::git::Git;
 use crate::jobs::JobStore;
+use crate::orders::Order;
 use crate::process::ProcessRunner;
 
 #[derive(Debug, Args)]
@@ -23,6 +26,9 @@ pub struct ReviewArgs {
     /// With --since: the order's text (default: the commits' messages)
     #[arg(long)]
     pub goal: Option<String>,
+    /// The review's budget in US dollars (default: the reviewed order's)
+    #[arg(long, value_name = "USD")]
+    pub max_cost: Option<f64>,
     /// The reviewer's role (default: the cheapest free one in the pool whose model isn't the
     /// job's, else the job's own role)
     #[arg(long, value_name = "NAME")]
@@ -38,12 +44,14 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
     }
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
     let root = git.repo_root(&ctx.cwd).await?;
+    // Before anything under `.ork/` is read or written: a repo could bring one of its own.
+    git.claim_ork_dir(&root).await?;
     let store = JobStore::new(&root);
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let secrets = crate::secrets::Secrets::new(&config.secrets.deny, &config.secrets.allow)?;
 
     // What's reviewed: a job's branch, or your own branch since a ref.
-    let (reviewed, base, order_text, diff, author) = match (&args.job, &args.since) {
+    let (reviewed, base, order_text, diff, author, budget) = match (&args.job, &args.since) {
         (Some(job), _) => {
             let id = job.strip_prefix("ork/").unwrap_or(job);
             let state = store.load(id)?;
@@ -81,8 +89,10 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
                 text,
                 diff,
                 Some(state),
+                order.max_cost,
             )
         }
+        (_, Some(since)) if since.starts_with('-') => bail!("--since {since}: not a commit"),
         (_, Some(since)) => {
             let head = git
                 .head_sha(&root)
@@ -103,7 +113,7 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
                     .trim()
                     .to_string(),
             };
-            (None, "head".to_string(), text, diff, None)
+            (None, "head".to_string(), text, diff, None, None)
         }
         _ => unreachable!("checked above"),
     };
@@ -116,17 +126,16 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
         &root,
     )
     .await;
-    let review_order = crate::review::review_order(&order_text, &diff, &role, &[]);
-    let file = match &reviewed {
-        Some(id) => store.paths(id).dir.join("review-order.json"),
-        None => {
-            let dir = root.join(".ork");
-            std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-            dir.join("review-order.json")
-        }
+    let window = config::window_of(&config, &role);
+    let review_order = Order {
+        max_cost: args.max_cost.or(budget),
+        ..crate::review::review_order(&order_text, &diff, &role, window, &[])
     };
-    std::fs::write(&file, serde_json::to_vec_pretty(&review_order)?)
-        .with_context(|| format!("writing {}", file.display()))?;
+    // Two reviews may start at once: each has a file of its own, and it goes once it's read.
+    let mut file = tempfile_in(&root.join(".ork"))?;
+    serde_json::to_writer_pretty(&mut file.1, &review_order)
+        .with_context(|| format!("writing {}", file.0.display()))?;
+    let file = file.0;
     ctx.say(&format!(
         "a reviewer on {}, as role {role}",
         reviewed.as_deref().unwrap_or("your branch")
@@ -134,13 +143,15 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
 
     // The reviewer is a job like any other, built on what it reviews; it runs here.
     let run_args = super::run::RunArgs {
-        order: Some(file),
+        order: Some(file.clone()),
         base: Some(base),
         // Its answer is the findings, which this command prints: no summary of its own.
         answer: Some(crate::orders::Form::Findings),
         ..Default::default()
     };
-    let ran = super::run::run(ctx, run_args).await?;
+    let ran = super::run::run(ctx, run_args).await;
+    let _ = std::fs::remove_file(&file);
+    let ran = ran?;
     let review_job = ran.job.clone().context("the reviewer's job didn't start")?;
     let reviewer = store.load(&review_job)?;
     let (review, checked) = crate::review::outcome(&store, &reviewer);
@@ -193,4 +204,19 @@ pub async fn run(ctx: &CliContext, args: ReviewArgs) -> anyhow::Result<CommandRe
         CommandResult::new(status, code).with_data(json!({ "review": review, "checked": checked }));
     result.job = reviewed;
     Ok(result)
+}
+
+/// A new file in `dir`, by a name nobody has: one that's there already, a link too, is never
+/// written to.
+fn tempfile_in(dir: &Path) -> anyhow::Result<(PathBuf, std::fs::File)> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    for _ in 0..20 {
+        let path = dir.join(format!("review-{:08x}.json", fastrand::u32(..)));
+        match std::fs::File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err).with_context(|| format!("creating {}", path.display())),
+        }
+    }
+    bail!("no free name for a file in {}", dir.display())
 }

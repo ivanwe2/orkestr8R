@@ -284,6 +284,8 @@ pub struct ReviewArgs {
     pub since: Option<String>,
     /// With `since`: the order's text (default: the commits' messages)
     pub goal: Option<String>,
+    /// The review's budget in US dollars (default: the reviewed order's)
+    pub max_cost: Option<f64>,
     /// The reviewer's role (default: the cheapest free one in the pool whose model isn't the
     /// job's, else the job's own role)
     pub role: Option<String>,
@@ -760,6 +762,7 @@ impl OrkServer {
             job: args.job,
             since: args.since,
             goal: args.goal,
+            max_cost: args.max_cost,
             role: args.role,
         };
         let ctx = self.context(None);

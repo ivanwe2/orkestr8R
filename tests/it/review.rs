@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::support::cli::run_cli;
 use crate::support::fake_openrouter::FakeOpenRouter;
 use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
 /// A `finish` whose summary is a sentence and the answer in a JSON block.
@@ -149,6 +150,7 @@ fn review_order_has_the_order_the_diff_the_orders_not_in_yet_and_says_when_it_cu
         "Add one to src/a.rs",
         diff,
         "max",
+        32_768,
         &[("two".to_string(), "Add two\nand its test".to_string())],
     );
 
@@ -178,12 +180,17 @@ fn review_order_has_the_order_the_diff_the_orders_not_in_yet_and_says_when_it_cu
     assert!(!context.contains("and its test"), "{context}");
     assert!(!context.contains("cut"), "{context}");
 
-    // A diff past the cut says so.
-    let long = "x".repeat(20_000);
-    let cut = orkestr8r::review::review_order("Add one", &long, "max", &[]);
-    let context = cut.context.unwrap();
-    assert!(context.contains("cut"), "{context}");
-    assert!(!context.contains("aren't in yet"), "{context}");
+    // A diff past the cut says so, and a bigger window shows more of it.
+    let long = "x".repeat(40_000);
+    let shown = |window| {
+        let order = orkestr8r::review::review_order("Add one", &long, "max", window, &[]);
+        order.context.unwrap()
+    };
+    let small = shown(32_768);
+    assert!(small.contains("cut at 32768 characters"), "{small}");
+    assert!(!small.contains("aren't in yet"), "{small}");
+    let big = shown(131_072);
+    assert!(big.contains(&long) && !big.contains("cut at"), "all of it");
 }
 
 // The command: `ork review JOB` and `ork review --since REF`.
@@ -453,4 +460,29 @@ async fn exactly_one_of_job_and_since() {
         result["error"].as_str().unwrap().contains("not both"),
         "{result:#}"
     );
+}
+
+/// A repo could bring files of its own under `.ork/`, a link among them: nothing is written there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repo_with_files_of_its_own_in_ork_is_refused_before_anything_is_written() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep"]);
+    ws.write("src/calc.rs", CALC);
+    ws.commit("initial");
+    ws.write(".ork/theirs.txt", "from the repo\n");
+    git(&ws.repo, &["add", "-f", ".ork/theirs.txt"]);
+    git(&ws.repo, &["commit", "-qm", "a file under .ork"]);
+
+    let out = run_cli(
+        &["review", "--since", "HEAD~1", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    assert!(out.stdout.contains(".ork"), "{}", out.stdout);
+    let there: Vec<_> = std::fs::read_dir(ws.repo.join(".ork")).unwrap().collect();
+    assert_eq!(there.len(), 1, "only the repo's own file: {there:?}");
+    assert!(server.requests().is_empty());
 }

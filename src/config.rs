@@ -967,6 +967,13 @@ pub fn server_name_for_url(url: &str) -> String {
     } else {
         name
     }
+
+/// How big `role`'s context window is, by the config: the default for a role that isn't there.
+pub fn window_of(config: &OrkConfig, role: &str) -> u32 {
+    config.roles.get(role).map_or_else(
+        || RoleConfig::default().context_tokens,
+        |role| role.context_tokens,
+    )
 }
 
 /// The API key for `server`: the value of its `key_env` variable, when both are set.

@@ -70,10 +70,10 @@ ork cancel JOB                             stop a queued or running job: error, 
 ork answer JOB "ANSWER"                     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer
 ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
                                            (found, exit 4), or none (held_up, exit 0)
-ork review JOB [--role R]                   another model reads a finished job's change and says what's wrong with it
-                                            (findings, exit 0; no answer, exit 1)
-ork review --since REF [--goal "…"] [--role R]
-                                            the same, for your own branch: the change from where HEAD left REF to HEAD
+ork review JOB [--role R] [--max-cost USD] another model reads a finished job's change and says what's wrong with it
+                                           (findings, exit 0; no answer, exit 1)
+ork review --since REF [--goal "…"] [--role R] [--max-cost USD]
+                                           the same, for your own branch: the change from where HEAD left REF to HEAD
 ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
                                          the report and status follow, marked `rechecked`
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
@@ -1041,7 +1041,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
 | `ork_answer` | `job`, `answer` | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
-| `ork_review` | `job` or `since`, `goal` (with `since`), `role` | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
+| `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
 | `ork_plan_draft` (v0.7) | `goal`, `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep` (retry), `new_order` (add) | `ork plan retry/drop/add/cancel` | the command's result |

@@ -270,13 +270,25 @@ pub async fn run(
             let Some(review_job) = state.orders[i].review.clone() else {
                 continue;
             };
-            let reviewer = jobs.load(&review_job)?;
-            if reviewer.status.is_live() {
-                continue;
-            }
             let order_id = state.orders[i].id.clone();
-            let merged = state.orders[i].job.clone();
-            let (review, _checked) = crate::review::outcome(&jobs, &reviewer);
+            // The job that was merged: the last rung, when it climbed.
+            let merged = state.orders[i]
+                .job
+                .as_deref()
+                .map(|first| match jobs.last_rung(first) {
+                    Ok((last, _)) => last,
+                    Err(_) => first.to_string(),
+                });
+            // An opinion never stops a plan: a review that can't be read is one with no answer.
+            let review = match jobs.load(&review_job) {
+                Ok(reviewer) if reviewer.status.is_live() => continue,
+                Ok(reviewer) => crate::review::outcome(&jobs, &reviewer).0,
+                Err(err) => crate::review::Review {
+                    job: review_job.clone(),
+                    findings: Vec::new(),
+                    no_answer: Some(format!("{err:#}")),
+                },
+            };
             if let Some(merged) = &merged {
                 let _ = crate::review::record(&jobs, merged, &review);
             }
@@ -1186,7 +1198,17 @@ async fn start_review(
         .collect();
     let start = Start {
         order_id,
-        order: crate::review::review_order(&order_text, &diff, &role, &not_in_yet),
+        // The order's budget is per job, and its review is one (`plans::notes` counts it).
+        order: crate::orders::Order {
+            max_cost: order.max_cost,
+            ..crate::review::review_order(
+                &order_text,
+                &diff,
+                &role,
+                crate::config::window_of(config, &role),
+                &not_in_yet,
+            )
+        },
         tip: commit,
         base: Base::Head,
         base_job: None,

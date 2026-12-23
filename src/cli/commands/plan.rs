@@ -687,7 +687,7 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
 
 /// The reviews' findings, after the orders: each numbered by its place in the plan's state, with
 /// the case under it. A review that gave no answer is said by name, not counted as finding nothing;
-/// `reviews: nothing found` only when reviews were asked for and every one answered clean.
+/// `reviews: nothing found` only when every one that was asked for has answered clean.
 fn say_findings(ctx: &CliContext, state: &PlanState) {
     if !state.findings.is_empty() {
         ctx.say("findings:");
@@ -706,9 +706,17 @@ fn say_findings(ctx: &CliContext, state: &PlanState) {
         }
     }
     for order in &state.unreviewed {
-        ctx.say(&format!("no review of {order}: gave_up"));
+        ctx.say(&format!("no review of {order}: it gave no answer"));
     }
-    if state.findings.is_empty()
+    let running: Vec<&str> = state
+        .orders
+        .iter()
+        .filter(|o| o.review.is_some())
+        .map(|o| o.id.as_str())
+        .collect();
+    if !running.is_empty() {
+        ctx.say(&format!("being reviewed: {}", running.join(", ")));
+    } else if state.findings.is_empty()
         && state.unreviewed.is_empty()
         && state.orders.iter().any(|o| !o.reviews.is_empty())
     {

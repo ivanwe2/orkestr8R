@@ -1801,6 +1801,7 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
         &ws,
         json!({
             "review": { "role": "c" },
+            "defaults": { "max_cost": 0.2 },
             "orders": [
                 order("a", "grunt", "src/a.txt", "AAA", &[]),
                 order("b", "b", "src/b.txt", "BBB", &["a"]),
@@ -1841,8 +1842,23 @@ async fn reviews_findings_are_numbered_over_the_whole_plan() {
             .get("unreviewed")
             .is_none_or(|u| u.as_array().unwrap().is_empty())
     );
+    // For people: numbered, with the order and the case.
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    let first = &findings[0];
+    let line = format!(
+        "findings:\n  1  {}  {}:1  worth a look\n      it shows on the first line\n  2  ",
+        first["order"].as_str().unwrap(),
+        first["path"].as_str().unwrap()
+    );
+    assert!(out.stdout.contains(&line), "{}", out.stdout);
     for o in state["orders"].as_array().unwrap() {
         assert_eq!(o["reviews"].as_array().unwrap().len(), 1);
+        // The order's budget goes for its review too.
+        let review = orkestr8r::jobs::JobStore::new(&ws.repo)
+            .load_order(o["reviews"][0].as_str().unwrap())
+            .unwrap();
+        assert_eq!(review.max_cost, Some(0.2));
         let report = orkestr8r::jobs::JobStore::new(&ws.repo)
             .load_report(o["job"].as_str().unwrap())
             .unwrap()
@@ -1933,6 +1949,14 @@ async fn a_review_that_gives_up_leaves_the_plan_done_and_says_so() {
     );
     let review = &events[at(&events, |e| e["event"] == "review")];
     assert_eq!(review["no_answer"], json!(true));
+    let id = state["id"].as_str().unwrap();
+    let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("no review of a: it gave no answer")
+            && !out.stdout.contains("nothing found"),
+        "{}",
+        out.stdout
+    );
     assert_eq!(review["findings"], json!(0));
     assert!(
         events

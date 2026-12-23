@@ -17,10 +17,6 @@ use crate::tools::PathGuard;
 /// At most this many findings in one answer: the most serious ones.
 pub const MAX_FINDINGS: usize = 6;
 
-/// Chars of the diff the reviewer is shown: a quarter of the default 32,768-token window, a char
-/// to a token. The order names the role, not the config, so the default window stands.
-const DIFF_CHARS: usize = 8_192;
-
 const NO_ANSWER: &str = "the summary has no answer: put it at its end, as one ```json block with \
                          `findings` and `checked`";
 
@@ -187,6 +183,17 @@ impl AnswerForm for Reviewer {
     fn gave_up(&self, tries: u32) -> String {
         format!("no valid findings in {tries} tries")
     }
+
+    /// A finding that checks out is worth having without the one that doesn't.
+    fn settle(&mut self, problems: &[String]) -> bool {
+        if self.findings.is_empty() || self.checked.is_empty() {
+            return false;
+        }
+        self.findings.truncate(MAX_FINDINGS);
+        self.checked
+            .push_str(&format!("\n(left out: {})", problems.join("; ")));
+        true
+    }
 }
 
 /// The reviewer's role: `wanted`, else the cheapest free role in the pool whose model isn't the
@@ -258,19 +265,23 @@ pub fn record(store: &JobStore, reviewed: &str, review: &Review) -> anyhow::Resu
 }
 
 /// The reviewer's order: read-only, its answer in the findings form, told the order the change was
-/// made for, the change itself (cut at [`DIFF_CHARS`]), and what the plan's other orders will add.
+/// made for, the change itself, and what the plan's other orders will add. `window` is the role's
+/// `context_tokens`: the diff gets as many characters, about a quarter of it, so that most of it is
+/// left for the code around the change.
 pub fn review_order(
     order_text: &str,
     diff: &str,
     role: &str,
+    window: u32,
     not_in_yet: &[(String, String)],
 ) -> Order {
-    let (shown, cut) = crate::text::cut(diff, DIFF_CHARS);
+    let room = window as usize;
+    let (shown, cut) = crate::text::cut(diff, room);
     let mut context =
         format!("The order it was made for:\n{order_text}\n\nThe change:\n```diff\n{shown}\n```\n");
     if cut {
         context.push_str(&format!(
-            "(the diff was cut at {DIFF_CHARS} characters: read the files for the rest)\n"
+            "(the diff was cut at {room} characters: read the files for the rest)\n"
         ));
     }
     if !not_in_yet.is_empty() {

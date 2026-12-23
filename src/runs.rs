@@ -179,40 +179,13 @@ impl RunService<'_> {
         let earlier = earlier.and_then(|(_, report)| report);
         let outcome = grunt.run(order, &ctx, &mut handler).await;
         let bad_answer = handler.failure();
-        let (judge, places, places_answer, findings, checked, draft) = match handler {
-            Handler::Checks(judge) => (
-                Some(*judge),
-                Vec::new(),
-                String::new(),
-                Vec::new(),
-                String::new(),
-                None,
-            ),
-            Handler::Plan(judge) => (
-                None,
-                Vec::new(),
-                String::new(),
-                Vec::new(),
-                String::new(),
-                judge.form.last,
-            ),
-            Handler::Places(judge) => (
-                None,
-                judge.form.places,
-                judge.form.answer,
-                Vec::new(),
-                String::new(),
-                None,
-            ),
-            Handler::Findings(judge) => (
-                None,
-                Vec::new(),
-                String::new(),
-                judge.form.findings,
-                judge.form.checked,
-                None,
-            ),
-        };
+        let Handed {
+            judge,
+            draft,
+            places,
+            findings,
+            words,
+        } = handler.handed();
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
@@ -301,10 +274,8 @@ impl RunService<'_> {
                 Some(summary) if order.answer == Some(Form::Plan) => {
                     crate::answer::split(&summary).0
                 }
-                // The places are in the report: its summary is the answer they came with.
-                Some(_) if order.answer == Some(Form::Places) => places_answer.clone(),
-                // The findings are in the report: its summary is what the reviewer checked.
-                Some(_) if order.answer == Some(Form::Findings) => checked.clone(),
+                // Places and findings are in the report: its summary is the words they came with.
+                Some(_) if matches!(order.answer, Some(Form::Places | Form::Findings)) => words,
                 summary => summary.unwrap_or_default(),
             },
             files_changed,
@@ -542,7 +513,41 @@ enum Handler<'a> {
     Findings(Box<FormJudge<Reviewer>>),
 }
 
-impl Handler<'_> {
+/// What a handler leaves behind for the report.
+#[derive(Default)]
+struct Handed<'a> {
+    judge: Option<Judge<'a>>,
+    draft: Option<crate::draft::Draft>,
+    places: Vec<crate::places::Place>,
+    findings: Vec<crate::review::Finding>,
+    /// The words that came with places or findings: the answer, or what was checked.
+    words: String,
+}
+
+impl<'a> Handler<'a> {
+    fn handed(self) -> Handed<'a> {
+        match self {
+            Handler::Checks(judge) => Handed {
+                judge: Some(*judge),
+                ..Default::default()
+            },
+            Handler::Plan(judge) => Handed {
+                draft: judge.form.last,
+                ..Default::default()
+            },
+            Handler::Places(judge) => Handed {
+                places: judge.form.places,
+                words: judge.form.answer,
+                ..Default::default()
+            },
+            Handler::Findings(judge) => Handed {
+                findings: judge.form.findings,
+                words: judge.form.checked,
+                ..Default::default()
+            },
+        }
+    }
+
     /// Why the job gave up, when its last answer still had problems.
     fn failure(&self) -> Option<String> {
         match self {
