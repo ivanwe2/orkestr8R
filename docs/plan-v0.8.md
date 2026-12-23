@@ -9,7 +9,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too.
 ## Progress
 
 - [x] T01 `ork serve` and the page, as one plan of ork's · explain
-- [ ] T02 The web checks in CI (Ivan's: `.github/workflows/`)
+- [x] T02 The web checks in CI (Ivan's: `.github/workflows/`)
 - [x] T03 README, the guide's section, a screenshot
 - [x] T05 `ork serve --phone`: the phone's link as a code to scan
 - [ ] T04 Dogfood on the laptop and the phone, release v0.8.0
