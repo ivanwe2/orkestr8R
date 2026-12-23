@@ -81,7 +81,10 @@ pub async fn run(ctx: &CliContext, args: ServeArgs) -> anyhow::Result<CommandRes
 async fn phone_link(ctx: &CliContext, server: &Server) -> Result<String, String> {
     let runner = ProcessRunner::new(ctx.env.clone());
     let spec = ProcessSpec {
-        argv: vec!["tailscale".into(), "status".into(), "--json".into()],
+        // Only this machine: ork has no use for the names of your other devices.
+        argv: ["tailscale", "status", "--json", "--peers=false"]
+            .map(String::from)
+            .to_vec(),
         cwd: ctx.cwd.clone(),
         timeout: Duration::from_secs(10),
     };

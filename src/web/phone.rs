@@ -7,8 +7,14 @@ use qrcode::types::EcLevel;
 /// This machine's address on the Tailscale network, from `tailscale status --json`: `https://NAME`,
 /// where NAME is `Self.DNSName` without its trailing dot.
 pub fn address(status_json: &str) -> Result<String, String> {
-    let status: serde_json::Value = serde_json::from_str(status_json)
-        .map_err(|_| "tailscale status didn't answer with JSON".to_string())?;
+    // Its warnings (a newer version, a DNS problem) come before or after, on stderr: the first value
+    // from the first brace on is the answer.
+    let start = status_json.find('{').unwrap_or(0);
+    let status = serde_json::Deserializer::from_str(&status_json[start..])
+        .into_iter::<serde_json::Value>()
+        .next()
+        .and_then(Result::ok)
+        .ok_or("tailscale status didn't answer with JSON")?;
     let state = status
         .get("BackendState")
         .and_then(|value| value.as_str())

@@ -13,6 +13,12 @@ fn address_is_the_self_dns_name_without_its_trailing_dot() {
 }
 
 #[test]
+fn address_ignores_what_tailscale_warns_about() {
+    let warned = format!("Warning: client version differs\n{GOOD}\n# Health check: DNS\n");
+    assert_eq!(address(&warned).unwrap(), "https://laptop.tail1234.ts.net");
+}
+
+#[test]
 fn address_says_when_tailscale_is_stopped() {
     let stopped = r#"{"BackendState": "Stopped", "Self": {"DNSName": "laptop.tail1234.ts.net."}}"#;
     let err = address(stopped).unwrap_err();
