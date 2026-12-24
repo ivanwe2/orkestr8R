@@ -23,7 +23,7 @@ use crate::model::{self, ModelClient, format_tokens};
 use crate::openrouter::{self, Catalog};
 use crate::orders::DEFAULT_ROLE;
 use crate::skill::{self, Agent, Scope};
-use crate::stats::money;
+use crate::stats::{self, money};
 use crate::tui::ask::{Answer, Asker, Kind, Person, Question, Row};
 use crate::tui::picker;
 use crate::tui::theme::Theme;
@@ -31,6 +31,8 @@ use crate::tui::theme::Theme;
 /// What does most of ork's own work (README): first in OpenRouter's long list.
 const RECOMMENDED: &str = "deepseek/deepseek-v4.1-flash-1214";
 const OPENROUTER_KEY: &str = "OPENROUTER_API_KEY";
+/// For someone who has no model yet.
+const FIRST_MODEL: &str = "https://github.com/ivanwe2/orkestr8R/blob/main/docs/local-model.md";
 /// A server on this machine answers at once, or isn't there.
 const LOOK: Duration = Duration::from_millis(800);
 const ASK: Duration = Duration::from_secs(10);
@@ -323,7 +325,11 @@ impl Setup<'_> {
             "Another address",
             "a server in your network, or any OpenAI-compatible service",
         ));
-        let help = ["The models that will do the work ork hands out."];
+        let mut help = vec!["The models that will do the work ork hands out."];
+        if found.is_empty() {
+            help.push("None runs on this machine yet. How to get one, and whether yours can:");
+            help.push(FIRST_MODEL);
+        }
         let Some(choice) = self.one("Where do the models run?", &help, rows)? else {
             return Ok(None);
         };
@@ -518,11 +524,7 @@ impl Setup<'_> {
                 return Ok(None);
             };
             let id = &candidates[choice].id;
-            let limit = model::reported_context_limit(&models, id);
-            let window = limit.map(|limit| {
-                let window = u32::try_from(limit).unwrap_or(u32::MAX);
-                window.min(model::MOST_CONTEXT_TOKENS)
-            });
+            let window = context_tokens(&models, id);
             let mut role = RoleConfig {
                 server: place.name.clone(),
                 model: id.clone(),
@@ -545,7 +547,16 @@ impl Setup<'_> {
                 doctor::check_tool_calling(&client, role.temperature, role.reply_tokens()).await;
             if check.ok {
                 self.ctx.say(&format!("✓ model: {}", check.detail));
-                return Ok(Some((id.clone(), window)));
+                match self.room(&client, &role, window).await? {
+                    None => return Ok(None),
+                    Some(Room::Takes(window)) => return Ok(Some((id.clone(), window))),
+                    Some(Room::Another) => {
+                        help = vec![format!(
+                            "{id} keeps too little of a conversation. Another one?"
+                        )];
+                        continue;
+                    }
+                }
             }
             let title = format!("{id} didn't call the tool. What now?");
             let said = crate::text::ellipsize(&check.detail.replace('\n', " "), 74);
@@ -557,6 +568,61 @@ impl Setup<'_> {
                 None => return Ok(None),
                 Some(1) => return Ok(Some((id.clone(), window))),
                 Some(_) => help = vec![format!("{id} didn't call the tool. Another one?")],
+            }
+        }
+    }
+
+    /// Whether the server keeps enough of a conversation for a job. The small try says nothing about it: it
+    /// passes with 4,096 tokens, and the first job doesn't. `listed` is what the server's list said.
+    async fn room(
+        &mut self,
+        client: &ModelClient,
+        role: &RoleConfig,
+        mut listed: Option<u32>,
+    ) -> Asked<Room> {
+        // A provider's model is as it is.
+        if stats::Place::of_url(client.base_url()) != Some(stats::Place::Local) {
+            return Ok(Some(Room::Takes(listed)));
+        }
+        loop {
+            let running = client.running_window().await;
+            let window = running.map_or(listed, |window| {
+                let tokens = u32::try_from(window.tokens).unwrap_or(u32::MAX);
+                Some(tokens.min(model::MOST_CONTEXT_TOKENS))
+            });
+            let Some(tokens) = window.filter(|&tokens| tokens < model::LEAST_CONTEXT_TOKENS) else {
+                return Ok(Some(Room::Takes(window)));
+            };
+            let program = running.map_or(model::Program::Other, |window| window.program);
+            let title = format!("It keeps only {tokens} tokens of a conversation. What now?");
+            let need = format!(
+                "A job needs {}: with less it loses the start of its own work.",
+                model::LEAST_CONTEXT_TOKENS
+            );
+            let rows = vec![
+                Row::new("I've changed it, look again", ""),
+                Row::new("Pick another model", ""),
+                Row::new("Take it all the same", "its jobs will probably fail"),
+            ];
+            match self.one(&title, &[need.as_str(), program.how()], rows)? {
+                None => return Ok(None),
+                Some(1) => return Ok(Some(Room::Another)),
+                Some(2) => return Ok(Some(Room::Takes(window))),
+                // Loaded again, with the new setting.
+                Some(_) => {
+                    self.ctx.say(&format!(
+                        "trying {}… (loading it may take a while)",
+                        role.model
+                    ));
+                    let check =
+                        doctor::check_tool_calling(client, role.temperature, role.reply_tokens())
+                            .await;
+                    let mark = if check.ok { "✓" } else { "✗" };
+                    self.ctx.say(&format!("{mark} model: {}", check.detail));
+                    if let Ok(models) = client.list_models_raw().await {
+                        listed = context_tokens(&models, client.model());
+                    }
+                }
             }
         }
     }
@@ -902,6 +968,20 @@ fn or_none(commands: &[String]) -> String {
         true => "none".to_string(),
         false => commands.join(", "),
     }
+}
+
+/// What the server's list says a model takes, as a role's `context_tokens`.
+fn context_tokens(models: &[Value], id: &str) -> Option<u32> {
+    let limit = model::reported_context_limit(models, id)?;
+    let limit = u32::try_from(limit).unwrap_or(u32::MAX);
+    Some(limit.min(model::MOST_CONTEXT_TOKENS))
+}
+
+/// What came of looking at how much a model keeps.
+enum Room {
+    /// It's taken, with this as its `context_tokens` when the server said.
+    Takes(Option<u32>),
+    Another,
 }
 
 /// The models at `url`.

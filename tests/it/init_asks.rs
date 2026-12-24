@@ -693,3 +693,76 @@ fn every_kind_of_question_fits_80_columns() {
         pictures[3]
     );
 }
+
+/// What Ollama says it has loaded.
+fn loaded(model: &str, tokens: u64) -> Value {
+    json!({ "models": [{ "name": model, "model": model, "context_length": tokens }] })
+}
+
+/// #268: Ollama gives a model 4,096 tokens on most cards. The small try passes with that, a job doesn't.
+#[tokio::test]
+async fn a_model_that_keeps_too_little_is_said_and_looked_at_again() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(3), &["worker"])
+        .await
+        .page(
+            "/api/ps",
+            &[loaded("worker", 4_096), loaded("worker", 65_536)],
+        );
+
+    let answers = vec![
+        Do::Pick("Ollama, on this machine"),
+        Do::Pick("worker"),
+        Do::Pick("I've changed it"),
+        Do::AsItIs,
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    let asked = ran.question("keeps only 4096 tokens");
+    assert!(asked.help[0].contains("32768"), "{asked:?}");
+    assert!(asked.help[1].contains("Ollama's app"), "{asked:?}");
+    assert_eq!(home.config()["roles"]["grunt"]["context_tokens"], 65_536);
+}
+
+/// llama.cpp says it in its list. Taken all the same, the role counts on no more than there is.
+#[tokio::test]
+async fn a_model_that_keeps_too_little_can_be_taken_or_left() {
+    let home = Home::new();
+    let small = json!({ "meta": { "n_ctx": 8_192 } });
+    let server =
+        FakeModelServer::with_models_meta(pings(3), &[("one", small.clone()), ("two", small)])
+            .await;
+
+    let answers = vec![
+        Do::Pick("Ollama, on this machine"),
+        Do::Pick("one"),
+        Do::Pick("Pick another"),
+        Do::Pick("two"),
+        Do::Pick("Take it all the same"),
+        Do::AsItIs,
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    assert!(ran.question("keeps only 8192").help[1].contains("llama.cpp"));
+    let role = &home.config()["roles"]["grunt"];
+    assert_eq!(role["model"], "two");
+    assert_eq!(role["context_tokens"], 8_192);
+}
+
+/// Someone who has no model yet reads where to begin; who has one doesn't.
+#[tokio::test]
+async fn with_nothing_on_the_machine_it_says_where_to_begin() {
+    let home = Home::new();
+    let ran = home.run(nothing_local(DEAD), vec![Do::Stop]).await;
+    let help = ran.question("Where do the models run?").help.join("\n");
+    assert!(help.contains("docs/local-model.md"), "{help}");
+
+    let server = FakeModelServer::with_models(Script::new(), &["worker"]).await;
+    let ran = home.run(ollama(&server), vec![Do::Stop]).await;
+    let help = ran.question("Where do the models run?").help.join("\n");
+    assert!(!help.contains("local-model"), "{help}");
+}
