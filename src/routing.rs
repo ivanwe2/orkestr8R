@@ -70,6 +70,9 @@ pub struct Seen {
     /// without finished jobs of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
+    /// Its server is drained: treated as not up, and never picked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drained: bool,
 }
 
 impl Seen {
@@ -100,21 +103,46 @@ pub async fn decide(
     kind: Option<&str>,
     records: &[crate::stats::JobRecord],
 ) -> Decision {
+    decide_within(config, env, kind, records, None).await
+}
+
+/// As [`decide`], but a role whose known price per job is above `max_cost` is skipped too.
+pub async fn decide_within(
+    config: &OrkConfig,
+    env: &Env,
+    kind: Option<&str>,
+    records: &[crate::stats::JobRecord],
+    max_cost: Option<f64>,
+) -> Decision {
     let pool = &config.routing.pool;
     let catalog = Catalog::load(env, config, false).await;
-    let up = probe_all(config, pool, env).await;
+    let state_dir = queue::state_dir(env);
+    // Nobody asks a drained server anything: someone wants it for themselves.
+    let asked: Vec<String> = pool
+        .iter()
+        .filter(|role| !crate::drain::role_drained(config, env, role))
+        .cloned()
+        .collect();
+    let up = probe_all(config, &asked, env).await;
     let mut roles: Vec<Seen> = pool
         .iter()
         .map(|name| {
-            let up = up
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| Up::no("not probed"));
             let facts = config
                 .roles
                 .get(name)
                 .map(|role| catalog.catalog.facts(config, role))
                 .unwrap_or_default();
+            let drained = state_dir.as_deref().is_some_and(|dir| {
+                crate::drain::server_of(config, name)
+                    .is_some_and(|(_, server)| crate::drain::is_drained(dir, &server.url))
+            });
+            let up = if drained {
+                Up::no("drained")
+            } else {
+                up.get(name)
+                    .cloned()
+                    .unwrap_or_else(|| Up::no("not probed"))
+            };
             Seen {
                 role: name.clone(),
                 queue: if up.up { free(config, name, env) } else { None },
@@ -124,8 +152,15 @@ pub async fn decide(
                 strength: facts.strength,
                 skipped: None,
                 record: None,
+                drained,
             }
         })
+        .collect();
+
+    // Over the order's budget: a role whose known price per job is above `max_cost` is skipped.
+    let over_cost: Vec<bool> = roles
+        .iter()
+        .map(|seen| max_cost.is_some_and(|c| seen.price.is_some_and(|p| p > c)))
         .collect();
 
     // Your own record (T04): a role that keeps failing this kind of order is skipped for it.
@@ -157,9 +192,12 @@ pub async fn decide(
             }
         }
         // Skipping them all would leave nothing: the record is ignored, and said so.
-        let any_up = roles.iter().any(|s| s.up);
-        let any_left = roles.iter().enumerate().any(|(i, s)| s.up && !ruled_out[i]);
-        if any_up && !any_left {
+        let any_within = roles.iter().enumerate().any(|(i, s)| s.up && !over_cost[i]);
+        let any_left = roles
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.up && !over_cost[i] && !ruled_out[i]);
+        if any_within && !any_left {
             ruled_out.fill(false);
             warnings.push((
                 "routing_record_ignored",
@@ -181,14 +219,14 @@ pub async fn decide(
     let picked = order
         .iter()
         .copied()
-        .filter(|&i| !ruled_out[i])
+        .filter(|&i| !ruled_out[i] && !over_cost[i])
         .find(|&i| roles[i].free())
         .map(|i| (i, true))
         .or_else(|| {
             order
                 .iter()
                 .copied()
-                .filter(|&i| !ruled_out[i])
+                .filter(|&i| !ruled_out[i] && !over_cost[i])
                 .find(|&i| roles[i].up)
                 .map(|i| (i, false))
         });
@@ -198,9 +236,17 @@ pub async fn decide(
             .iter()
             .map(|s| format!("{} ({})", s.role, s.detail))
             .collect();
+        let error = match max_cost {
+            Some(c) if roles.iter().any(|s| s.up) => format!(
+                "no role in routing.pool is up within max_cost ({}): {}",
+                money(c),
+                why.join(", ")
+            ),
+            _ => format!("no role in routing.pool is up: {}", why.join(", ")),
+        };
         return Decision {
             pick: None,
-            error: Some(format!("no role in routing.pool is up: {}", why.join(", "))),
+            error: Some(error),
             roles,
             warnings,
         };
@@ -213,6 +259,8 @@ pub async fn decide(
         }
         seen.skipped = Some(if !seen.up {
             format!("not up ({})", seen.detail)
+        } else if over_cost[i] {
+            format!("over max_cost ({})", money(seen.price.unwrap_or_default()))
         } else if ruled_out[i] {
             format!("record: {}", seen.record.as_deref().unwrap_or_default())
         } else if let Some(q) = seen.queue.filter(|q| !q.free) {

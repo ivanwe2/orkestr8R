@@ -255,24 +255,31 @@ pub async fn wait_for(
     cancel: &tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<crate::jobs::JobState> {
     let mut queued_since: Option<std::time::Instant> = None;
+    let mut id = id.to_string();
     loop {
-        let state = store.load(id)?;
+        let state = store.load(&id)?;
         if !state.status.is_live() {
+            // Moved to another model: that one's answer counts.
+            let (last, _) = store.last_rung(&id)?;
+            if last != id {
+                id = last;
+                continue;
+            }
             return Ok(state);
         }
         // Only the wait for a slot counts, not the setup of its worktree before it.
         match queued_since {
-            _ if !waits_for_a_slot(store, id) => queued_since = None,
+            _ if !waits_for_a_slot(store, &id) => queued_since = None,
             None => queued_since = Some(std::time::Instant::now()),
             Some(since) if since.elapsed() >= MAX_QUEUED => {
-                let _ = store.request_cancel(id);
+                let _ = store.request_cancel(&id);
                 anyhow::bail!("no free slot for a second model");
             }
             Some(_) => {}
         }
         tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = store.request_cancel(id);
+                let _ = store.request_cancel(&id);
                 anyhow::bail!("cancelled");
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}

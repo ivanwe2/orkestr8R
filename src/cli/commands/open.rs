@@ -43,6 +43,13 @@ pub async fn status(ctx: &CliContext) -> anyhow::Result<CommandResult> {
         &config,
         Utc::now(),
     )?;
+    // First, so that nobody forgets a server they gave back.
+    let drained = crate::drain::drained_servers(&config, &ctx.env);
+    for server in &drained {
+        ctx.say(&format!(
+            "drained      {server}  nothing new starts there  → ork drain {server} --off"
+        ));
+    }
     if open.is_empty() {
         ctx.say("nothing open");
     }
@@ -55,7 +62,9 @@ pub async fn status(ctx: &CliContext) -> anyhow::Result<CommandResult> {
             one.next
         ));
     }
-    Ok(CommandResult::ok_with(json!({ "open": open })))
+    Ok(CommandResult::ok_with(
+        json!({ "open": open, "drained": drained }),
+    ))
 }
 
 /// Everything that's open: what waits for someone first, then what runs, then what was left behind.

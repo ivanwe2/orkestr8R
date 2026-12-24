@@ -72,6 +72,10 @@ pub enum Commands {
     Discard(commands::jobs::DiscardArgs),
     /// Stop a queued or running job (it ends as error, reason cancelled; its work is kept)
     Cancel(commands::jobs::JobArg),
+    /// Stop a job, keep its work, and go on from it with another model
+    Move(commands::job_move::MoveArgs),
+    /// Give a server back while jobs run: nothing new starts there until --off; --now moves what runs
+    Drain(commands::drain::DrainArgs),
     /// Run a finished job's checks again (or corrected ones) and update its report
     Recheck(commands::jobs::RecheckArgs),
     /// Answer the question of a job whose grunt asked (waiting): it goes on from where it stopped
@@ -236,6 +240,8 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Apply(args) => Box::pin(commands::jobs::apply(ctx, args)),
         Commands::Discard(args) => Box::pin(commands::jobs::discard(ctx, args)),
         Commands::Cancel(args) => Box::pin(commands::jobs::cancel(ctx, args)),
+        Commands::Move(args) => Box::pin(commands::job_move::run(ctx, args)),
+        Commands::Drain(args) => Box::pin(commands::drain::run(ctx, args)),
         Commands::Recheck(args) => Box::pin(commands::jobs::recheck(ctx, args)),
         Commands::Answer(args) => Box::pin(commands::jobs::answer(ctx, args)),
         Commands::Verify(args) => Box::pin(commands::verify::run(ctx, args)),

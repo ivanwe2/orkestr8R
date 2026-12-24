@@ -473,6 +473,36 @@ impl JobStore {
         Ok(())
     }
 
+    /// Takes the link back: `from`'s `escalated_to` and `to`'s `escalated_from` are cleared.
+    pub fn unlink_escalation(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        let mut old = self.load_raw(from)?;
+        old.escalated_to = None;
+        write_atomic(&self.paths(from).state, &serde_json::to_vec_pretty(&old)?)?;
+        let mut new = self.load_raw(to)?;
+        new.escalated_from = None;
+        write_atomic(&self.paths(to).state, &serde_json::to_vec_pretty(&new)?)?;
+        Ok(())
+    }
+
+    /// Writes the job's role, model and server, and its order's role.
+    pub fn reassign(
+        &self,
+        id: &str,
+        role: &str,
+        model: &str,
+        server: &str,
+    ) -> anyhow::Result<JobState> {
+        let mut state = self.load_raw(id)?;
+        state.role = Some(role.to_string());
+        state.model = Some(model.to_string());
+        state.server = Some(server.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)?;
+        let mut order = self.load_order(id)?;
+        order.role = Some(role.to_string());
+        self.save_order(id, &order)?;
+        Ok(state)
+    }
+
     pub fn set_status(
         &self,
         id: &str,

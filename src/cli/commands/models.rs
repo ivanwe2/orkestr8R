@@ -71,7 +71,9 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
     for name in config.roles.keys() {
         let (mut client, role) = ModelClient::for_role(config, name, &ctx.env)?;
         client.retry_delays.clear();
-        let test = if args.test {
+        // Someone wants that server for themselves: it isn't asked anything.
+        let drained = crate::drain::role_drained(config, &ctx.env, name);
+        let test = if args.test && !drained {
             Some(test_role(&client, role.temperature).await)
         } else {
             None
@@ -101,6 +103,9 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             Some(true) => human += "  thinking on",
             Some(false) => human += "  thinking off",
             None => {}
+        }
+        if drained {
+            human += "  drained";
         }
         let facts = catalog.facts(config, role);
         if strengths {
@@ -165,12 +170,18 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
         let place = crate::stats::Place::of_url(&server.url).map(|p| p.as_str());
         let max = crate::queue::limit(server);
         let default = server.max_concurrent.is_none();
+        let drained = crate::queue::state_dir(&ctx.env)
+            .is_some_and(|dir| crate::drain::is_drained(&dir, &server.url));
         ctx.say(&format!(
-            "server {name}  {}  {}  {}{}",
+            "server {name}  {}  {}  {}{}{}",
             server.url,
             place.unwrap_or("?"),
             max.map_or("no limit".to_string(), |m| format!("max {m}")),
-            if default { " (default)" } else { "" }
+            if default { " (default)" } else { "" },
+            match drained {
+                true => format!("  drained: ork drain {name} --off uses it again"),
+                false => String::new(),
+            }
         ));
         servers.push(json!({
             "name": name,
@@ -178,6 +189,7 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             "place": place,
             "max_concurrent": max,
             "default": default,
+            "drained": drained,
         }));
     }
     // The scores' source, as OpenRouter's terms ask.

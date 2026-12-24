@@ -467,6 +467,14 @@ impl Git {
             .collect())
     }
 
+    /// Whether `branch` is there.
+    pub async fn branch_exists(&self, root: &Path, branch: &str) -> bool {
+        let full = format!("refs/heads/{branch}");
+        self.run(root, &["show-ref", "--verify", "--quiet", &full])
+            .await
+            .is_ok()
+    }
+
     /// Which of `paths` the repo's `.gitattributes` call generated (`linguist-generated`).
     pub async fn generated(&self, root: &Path, paths: &[String]) -> anyhow::Result<Vec<String>> {
         let mut out = Vec::new();

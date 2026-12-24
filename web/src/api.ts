@@ -5,6 +5,7 @@ import type {
   PlanAction,
   PlanDetail,
   Scoreboard,
+  ServerAction,
   State,
 } from "./types";
 
@@ -69,6 +70,13 @@ export class Api {
 
   async planAct(id: string, action: PlanAction): Promise<void> {
     await this.act("plans", id, action);
+  }
+
+  async drain(name: string, action: ServerAction): Promise<void> {
+    await this.send(`/api/servers/${encodeURIComponent(name)}/drain`, {
+      method: "POST",
+      body: JSON.stringify(action),
+    });
   }
 
   private async act(

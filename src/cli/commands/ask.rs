@@ -114,6 +114,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
             name
         }
     };
+    crate::drain::refuse_if_drained(config, &ctx.env, &role_name)?;
     let (client, role) = ModelClient::for_role(config, &role_name, &ctx.env)?;
 
     let (prompt, truncated) = render(&args.question, &files, role.context_tokens)?;

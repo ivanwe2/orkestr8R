@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use orkestr8r::config::OrkConfig;
 use orkestr8r::jobs::JobStore;
 use orkestr8r::orders::JobStatus;
 use orkestr8r::web::api::Api;
@@ -32,7 +31,7 @@ struct Running {
 
 impl Running {
     async fn start(ws: &Workspace) -> Self {
-        let config = OrkConfig::default();
+        let config = orkestr8r::config::load(&ws.repo, &ws.env).unwrap().config;
         let api = Api::new(
             ws.repo.clone(),
             ws.env.clone(),
@@ -516,6 +515,7 @@ async fn every_route_is_401_without_the_token() {
         ("POST", format!("/api/plans/{plan_id}/apply")),
         ("POST", format!("/api/plans/{plan_id}/discard")),
         ("POST", format!("/api/plans/{plan_id}/cancel")),
+        ("POST", "/api/servers/box/drain".to_string()),
     ] {
         let response = if method == "GET" {
             running
@@ -543,5 +543,38 @@ async fn every_route_is_401_without_the_token() {
         assert!(body["error"].as_str().is_some(), "{method} {path}: {body}");
     }
 
+    running.stop().await;
+}
+
+/// The button on your machine's card: `ork drain`, and back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_given_back_and_used_again() {
+    let (ws, _servers) = crate::drain_start::two_servers(Script::new(), Script::new()).await;
+    let running = Running::start(&ws).await;
+    let drained = async || {
+        let (_, state) = running.get("/api/state").await;
+        let servers = state["servers"].as_array().unwrap().clone();
+        let box_ = servers.iter().find(|s| s["name"] == "box").unwrap();
+        assert_eq!(box_["place"], "local", "{box_}");
+        box_["drained"].clone()
+    };
+    assert_eq!(drained().await, false);
+
+    let give = json!({ "on": true, "now": true });
+    let (status, body) = running.post_json("/api/servers/box/drain", give).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["moved"], json!([]));
+    assert_eq!(drained().await, true);
+
+    let back = json!({ "on": false, "now": false });
+    let (status, body) = running.post_json("/api/servers/box/drain", back).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(drained().await, false);
+
+    let any = json!({ "on": true, "now": false });
+    let (status, _) = running.post_json("/api/servers/nobody/drain", any).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = running.post_json("/api/servers/box/drain", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     running.stop().await;
 }

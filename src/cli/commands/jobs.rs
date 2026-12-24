@@ -162,7 +162,7 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     // A job that escalated: the last rung's status, the way `ork wait` follows it.
     let (rung, climbed) = store.last_rung(asked)?;
     if !climbed.is_empty() {
-        ctx.say(&format!("{asked} escalated: {}", climbed.join(" → ")));
+        ctx.say(&format!("{asked} went on as {}", climbed.join(" → ")));
     }
     let id = rung.as_str();
     let state = store.load(id)?;
@@ -1513,23 +1513,7 @@ pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<Comm
 
 /// Asks a live job to stop and waits (up to 30 s) until it says it has.
 async fn stop(ctx: &CliContext, store: &JobStore, id: &str) -> anyhow::Result<JobState> {
-    store.request_cancel(id)?;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let state = store.load(id)?;
-        if !state.status.is_live() {
-            return Ok(state);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            bail!(
-                "{id} didn't stop within 30 s; if its ork process is gone, it reads as stopped once its \n                 heartbeat is 90 s old (then ork cancel {id} again)"
-            );
-        }
-        tokio::select! {
-            _ = ctx.cancel.cancelled() => bail!("cancelled"),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
-        }
-    }
+    crate::escalation::stop_job(store, id, &ctx.cancel).await
 }
 
 /// A read-only job (`--readonly`): nothing to diff or apply; its worktree is gone when it ends.

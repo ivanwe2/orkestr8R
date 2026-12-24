@@ -3,10 +3,12 @@
 
 pub mod ask;
 pub mod doctor;
+pub mod drain;
 pub mod eval;
 pub mod follow;
 pub mod guide;
 pub mod init;
+pub mod job_move;
 pub mod jobs;
 pub mod mcp;
 pub mod models;

@@ -80,6 +80,10 @@ export const state: State = {
   now: "2026-12-22T10:01:35Z",
   jobs: [running, held, asking, passed],
   plans: [plan],
+  servers: [
+    { name: "box", place: "local", running: 2, drained: false },
+    { name: "openrouter", place: "cloud", running: 0, drained: false },
+  ],
   models: [
     {
       model: "muse-agents",

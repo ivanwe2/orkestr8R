@@ -241,7 +241,8 @@ impl Queue {
 
     /// Waits for one of `max` slots, in turn behind the jobs that came first. `ticket` names this
     /// job's place in line (see [`ticket_name`]); `on_wait(ahead)` is called whenever the number of
-    /// jobs ahead changes while it waits. A cancel gives up its place.
+    /// jobs ahead changes while it waits. A cancel gives up its place, and so does a server that's drained
+    /// meanwhile ([`Drained`]): the job goes elsewhere.
     pub async fn acquire(
         &self,
         max: u32,
@@ -271,6 +272,10 @@ impl Queue {
             if cancel.is_cancelled() {
                 gave_up(ticket_file);
                 bail!("cancelled");
+            }
+            if self.dir.join(crate::drain::MARKER).exists() {
+                gave_up(ticket_file);
+                return Err(Drained.into());
             }
             let ahead = self.live_ahead(&wait_dir, ticket);
             if ahead == 0
@@ -348,6 +353,19 @@ impl Queue {
         live
     }
 }
+
+/// The server was drained while a job waited for it (src/drain.rs): an error of its own, so the worker
+/// can tell it from any other and try another role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drained;
+
+impl std::fmt::Display for Drained {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server was drained")
+    }
+}
+
+impl std::error::Error for Drained {}
 
 /// A claim's name: the repo and the job.
 pub fn claim_name(repo: &Path, job: &str) -> String {

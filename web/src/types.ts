@@ -41,6 +41,22 @@ export interface State {
   /** Newest first. */
   plans: PlanRow[];
   models: ModelRow[];
+  servers: ServerRow[];
+}
+
+export interface ServerRow {
+  name: string;
+  place: Place | null;
+  /** This repo's jobs that run there. */
+  running: number;
+  /** Given back (`ork drain`): nothing new starts there. */
+  drained: boolean;
+}
+
+/** POST /api/servers/{name}/drain: `now` moves what runs there to other models. */
+export interface ServerAction {
+  on: boolean;
+  now: boolean;
 }
 
 export interface JobRow {

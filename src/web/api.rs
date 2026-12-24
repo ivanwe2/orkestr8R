@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::cli::commands::{jobs, plan, stats};
+use crate::cli::commands::{drain, jobs, plan, stats};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::config::OrkConfig;
 use crate::env::Env;
@@ -49,6 +49,7 @@ pub struct Api {
     cwd: PathBuf,
     root: PathBuf,
     env: Env,
+    config: OrkConfig,
     cancel: CancellationToken,
     live: Live,
     git: Git,
@@ -78,6 +79,7 @@ impl Api {
             cwd,
             root,
             env,
+            config: config.clone(),
             cancel,
             live,
             git,
@@ -87,7 +89,7 @@ impl Api {
     }
 
     /// The routes, relative to `/api` (the server nests them): `/state`, `/jobs/{id}`,
-    /// `/jobs/{id}/diff`, `/plans/{id}`, `/scoreboard`, and the jobs' and plans' moves.
+    /// `/jobs/{id}/diff`, `/plans/{id}`, `/scoreboard`, and the jobs', the plans' and the servers' moves.
     pub fn routes(api: Arc<Api>) -> Router {
         Router::new()
             .route("/state", get(state))
@@ -104,6 +106,7 @@ impl Api {
             .route("/plans/{id}/apply", post(plan_apply))
             .route("/plans/{id}/discard", post(plan_discard))
             .route("/plans/{id}/cancel", post(plan_cancel))
+            .route("/servers/{name}/drain", post(server_drain))
             .with_state(api)
     }
 
@@ -223,7 +226,13 @@ async fn state(State(api): State<Arc<Api>>) -> Response {
     let live = api.clone();
     let result = tokio::task::spawn_blocking(move || live.live.state(Utc::now(), branch)).await;
     match result {
-        Ok(Ok(state)) => json_response(StatusCode::OK, to_value(&state)),
+        Ok(Ok(mut state)) => {
+            let drained = crate::drain::drained_servers(&api.config, &api.env);
+            for server in &mut state.servers {
+                server.drained = drained.contains(&server.name);
+            }
+            json_response(StatusCode::OK, to_value(&state))
+        }
         Ok(Err(err)) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{err:#}")),
         Err(err) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -350,6 +359,13 @@ struct ApplyBody {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DrainBody {
+    on: bool,
+    now: bool,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -508,6 +524,27 @@ async fn plan_cancel(
     let args = plan::PlanIdArg { plan };
     run_move(api, async move |ctx| {
         settle(&ctx, plan::cancel(&ctx, args)).await
+    })
+    .await
+}
+
+/// `ork drain SERVER`: `on` (with `now`, what runs there moves too), or taken back.
+async fn server_drain(
+    State(api): State<Arc<Api>>,
+    Path(name): Path<String>,
+    Fields(body): Fields<DrainBody>,
+) -> Response {
+    if !api.config.servers.contains_key(&name) {
+        return error(StatusCode::NOT_FOUND, &format!("no server {name}"));
+    }
+    run_move(api, async move |ctx| {
+        let ran = async {
+            match (body.on, body.now) {
+                (true, true) => drain::drain_now(&ctx, &name).await,
+                (on, _) => drain::set(&ctx, &name, on).await,
+            }
+        };
+        settle(&ctx, ran).await
     })
     .await
 }

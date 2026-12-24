@@ -102,6 +102,20 @@ pub enum OrkEvent {
         role: String,
         reason: String,
     },
+    /// A job's role was on a drained server, so it went on with another role; in the job's events.
+    Drained {
+        server: String,
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// A running job was moved to another role (`ork move`, `ork drain --now`); in both jobs'
+    /// events.
+    Moved {
+        from: String,
+        to: String,
+        role: String,
+    },
     /// An order with no role was routed (v0.4): the role ork picked, why, and what it passed over.
     Routed {
         role: String,
@@ -319,6 +333,11 @@ pub fn step_words(event: &OrkEvent) -> Option<String> {
         OrkEvent::Escalated {
             to, role, reason, ..
         } => Some(format!("escalated to {role}: job {to} ({reason})")),
+        OrkEvent::Drained { server, role, to } => Some(match to {
+            Some(to) => format!("drained {server}: {role} -> {to}"),
+            None => format!("drained {server}: {role} -> nothing in the pool"),
+        }),
+        OrkEvent::Moved { from, to, role } => Some(format!("moved {from} -> {to} ({role})")),
         OrkEvent::Routed {
             role,
             reason,
@@ -525,7 +544,9 @@ impl EventSink for HumanSink {
             OrkEvent::Repair { .. }
             | OrkEvent::Queued { .. }
             | OrkEvent::Slot { .. }
-            | OrkEvent::Escalated { .. } => step_words(event).map(|line| format!("  {line}")),
+            | OrkEvent::Escalated { .. }
+            | OrkEvent::Drained { .. }
+            | OrkEvent::Moved { .. } => step_words(event).map(|line| format!("  {line}")),
             OrkEvent::Sandbox {
                 mode,
                 enforced,

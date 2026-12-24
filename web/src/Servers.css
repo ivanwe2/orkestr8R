@@ -1,0 +1,40 @@
+.servers {
+  min-width: 0;
+  margin-bottom: 20px;
+  font-family: var(--mono);
+}
+
+.servers-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 10px;
+}
+
+.servers-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.servers-card h3 {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.servers-state {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.servers-drained {
+  border-style: dashed;
+}

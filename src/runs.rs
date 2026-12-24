@@ -878,18 +878,18 @@ impl PlanJudge<'_> {
             let status = state.status.as_str();
             return Err(format!("the second model {status}: {reason}"));
         }
-        let report = self.store.load_report(&critic.id).ok().flatten();
+        let answered = state.id;
+        checked.job = answered.clone();
+        let report = self.store.load_report(&answered).ok().flatten();
         checked.findings = report
             .ok_or("the second model's report can't be read")?
             .criticism;
         // It answered: nothing of it is needed any more, as with `ork review`'s own job. (A read-only
         // job's worktree and branch go when it ends.)
-        let _ = self
-            .store
-            .set_status(&critic.id, JobStatus::Discarded, None);
+        let _ = self.store.set_status(&answered, JobStatus::Discarded, None);
         self.events.emit(&OrkEvent::DraftCheck {
             job: self.job.id.clone(),
-            critic: critic.id,
+            critic: answered,
             findings: checked.findings.len(),
         });
         Ok(())
