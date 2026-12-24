@@ -398,6 +398,28 @@ async fn run_again_it_changes_one_thing() {
     assert_eq!(config["servers"]["gpu"], before["servers"]["gpu"]);
 }
 
+/// The variable isn't set in this terminal, and the server lists its models to anyone: no reason to forget
+/// the variable's name.
+#[tokio::test]
+async fn a_servers_variable_stays_in_the_config() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(2), &["old", "new"]).await;
+    let mine = json!({ "url": server.base_url(), "key_env": "ORK_TEST_NOT_SET" });
+    let before = json!({
+        "servers": { "gpu": mine },
+        "roles": { "grunt": { "server": "gpu", "model": "old" } },
+    });
+    home.write_config(&before.to_string());
+
+    let answers = vec![Do::Pick("The usual model"), Do::Pick("new")];
+    let ran = home.run(nothing_local(DEAD), answers).await;
+
+    assert!(ran.result.is_ok(), "{}", ran.shown);
+    let config = home.config();
+    assert_eq!(config["servers"]["gpu"], mine);
+    assert_eq!(config["roles"]["grunt"]["model"], "new");
+}
+
 #[tokio::test]
 async fn stopping_writes_nothing() {
     let home = Home::new();

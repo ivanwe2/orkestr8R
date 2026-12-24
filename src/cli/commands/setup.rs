@@ -419,8 +419,8 @@ impl Setup<'_> {
             Tried::Models(models) => {
                 place.models = Some(models);
                 match config::key_source(&server, env)? {
-                    KeySource::None => {}
-                    KeySource::Unset(_) => place.key_env = None,
+                    // A variable that isn't set here may be elsewhere: the config keeps its name.
+                    KeySource::None | KeySource::Unset(_) => {}
                     source => self.ctx.say(&format!("✓ {}", source.words())),
                 }
                 return Ok(Some(()));
