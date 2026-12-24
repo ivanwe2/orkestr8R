@@ -37,6 +37,7 @@ use crate::plans::{PlanState, PlanStatus};
 use crate::skill::{Agent, Installed};
 use crate::stats::{JobStats, Mark, ModelStats, Place, money};
 use crate::tui::app::{App, JobView, Pager, PagerKind, RowKind, Screen, Tone, label};
+use crate::tui::ask::{Asking, Kind, VISIBLE};
 use crate::tui::commands::Palette;
 use crate::tui::picker::{self, Picker};
 use crate::tui::theme::Theme;
@@ -1620,4 +1621,102 @@ fn picker_note(agent: Agent, found: bool, installed: Installed) -> String {
         Installed::No => {}
     }
     parts.join(" · ")
+}
+
+/// How tall a question is: its words, its rows (at most `VISIBLE`), the keys and the border.
+pub fn question_height(asking: &Asking) -> u16 {
+    let rows = match asking.question.kind {
+        Kind::Text { .. } => 1,
+        _ => asking.rows().len().min(VISIBLE) + usize::from(asking.searches()),
+    };
+    (asking.question.help.len() + rows + 7) as u16
+}
+
+/// A question of `ork init` or `ork key set` (src/tui/ask.rs), in `area`: the whole inline viewport.
+pub fn draw_question(frame: &mut Frame, t: &Theme, asking: &Asking, area: Rect) {
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(t.fg(t.green))
+        .title(tab(t, "ORK", t.green, ""))
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t.raised).fg(t.text));
+    let bold = |color| t.fg(color).add_modifier(Modifier::BOLD);
+    let question = &asking.question;
+    let mut lines = vec![
+        Line::default(),
+        Line::from(Span::styled(question.title.as_str(), bold(t.text))),
+    ];
+    for line in &question.help {
+        lines.push(Line::from(Span::styled(line.as_str(), t.fg(t.muted))));
+    }
+    lines.push(Line::default());
+    let shown = asking.shown();
+    if asking.searches() {
+        lines.push(Line::from(vec![
+            Span::styled("Type to search: ", t.fg(t.muted)),
+            Span::styled(format!("{}█", asking.typed), t.fg(t.text)),
+            Span::styled(
+                format!("  {} of {}", shown.len(), asking.rows().len()),
+                t.fg(t.faint),
+            ),
+        ]));
+    }
+    if let Kind::Text { secret } = question.kind {
+        let typed = match secret {
+            true => "*".repeat(asking.typed.chars().count()),
+            false => asking.typed.clone(),
+        };
+        // The end of it is what's being typed: a long one loses its start.
+        let room = usize::from(area.width).saturating_sub(8);
+        let from = typed.chars().count().saturating_sub(room);
+        let typed: String = typed.chars().skip(from).collect();
+        lines.push(Line::from(vec![
+            Span::styled("▌ ", t.fg(t.amber)),
+            Span::styled(format!("{typed}█"), t.fg(t.text)),
+        ]));
+    }
+    let ticks = matches!(question.kind, Kind::Many(_));
+    let names = asking.rows().iter().map(|row| row.name.chars().count());
+    let column = names.max().unwrap_or(0).min(44) + 2;
+    let place = shown.iter().enumerate().skip(asking.first()).take(VISIBLE);
+    for (i, &row) in place {
+        let on = i == asking.cursor;
+        let row = &asking.rows()[row];
+        let lit = if ticks { row.ticked } else { on };
+        let mut spans = vec![Span::styled(if on { "▌" } else { " " }, t.fg(t.amber))];
+        if ticks {
+            spans.push(match row.ticked {
+                true => Span::styled("■ ", bold(t.green)),
+                false => Span::styled("□ ", t.fg(t.faint)),
+            });
+        } else {
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(
+            format!("{:<column$}", row.name),
+            if lit { bold(t.text) } else { t.fg(t.muted) },
+        ));
+        spans.push(Span::styled(row.note.as_str(), t.fg(t.faint)));
+        let line = Line::from(spans);
+        lines.push(if on { line.style(t.selected()) } else { line });
+    }
+    let missing = asking.rows().len().min(VISIBLE).saturating_sub(shown.len());
+    lines.extend((0..missing).map(|_| Line::default()));
+    lines.push(Line::default());
+    let mut keys = vec![("Enter ", if ticks { "go on   " } else { "choose   " })];
+    match question.kind {
+        Kind::Text { .. } => keys = vec![("Enter ", "go on   ")],
+        Kind::Many(_) => keys.insert(0, ("Space ", "tick   ")),
+        Kind::One(_) => keys.insert(0, ("↑↓ ", "move   ")),
+    }
+    keys.push(("Esc ", "stop"));
+    let keys = keys.into_iter().flat_map(|(key, does)| {
+        [
+            Span::styled(key, bold(t.amber)),
+            Span::styled(does, t.fg(t.muted)),
+        ]
+    });
+    lines.push(Line::from_iter(keys));
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }

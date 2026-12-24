@@ -19,6 +19,7 @@ pub mod review;
 pub mod route;
 pub mod run;
 pub mod serve;
+pub mod setup;
 pub mod skill;
 pub mod stats;
 pub mod tui;

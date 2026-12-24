@@ -4,14 +4,14 @@
 
 use anyhow::bail;
 use clap::{Args, Subcommand};
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use serde_json::json;
 
 use super::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::config::{self, KeySource, OrkConfig, ServerConfig};
 use crate::keys;
+use crate::tui::ask::{self, Answer, Kind, Question};
+use crate::tui::theme::Theme;
 
 #[derive(Debug, Args)]
 pub struct KeyArgs {
@@ -82,7 +82,15 @@ fn set(ctx: &CliContext, config: &OrkConfig, name: &str) -> anyhow::Result<Comma
         );
     }
     let key = if ctx.terminal {
-        ask(&format!("API key for {name} ({}): ", server.url))?
+        let question = Question {
+            title: format!("The API key for {name}?"),
+            help: vec![format!("It goes to {} and nowhere else.", server.url)],
+            kind: Kind::Text { secret: true },
+        };
+        match ask::on_terminal(question, Theme::new(super::tui::theme(ctx)))? {
+            Some(Answer::Text(key)) => key,
+            _ => bail!("cancelled: no key was kept"),
+        }
     } else {
         let text = ctx.stdin.read_all()?;
         // PowerShell may put a byte order mark before what it pipes.
@@ -117,61 +125,4 @@ fn find<'c>(config: &'c OrkConfig, name: &str) -> anyhow::Result<&'c ServerConfi
         "no server {name:?} in the config; it has: {}",
         names.join(", ")
     )
-}
-
-/// The terminal hands over each key press as it comes and prints none itself, until this is dropped,
-/// however that comes about.
-struct Raw;
-
-impl Raw {
-    fn on() -> anyhow::Result<Self> {
-        enable_raw_mode()?;
-        Ok(Self)
-    }
-}
-
-impl Drop for Raw {
-    fn drop(&mut self) {
-        let _ = disable_raw_mode();
-    }
-}
-
-/// Asks for a secret on the terminal: a star for each character.
-fn ask(question: &str) -> anyhow::Result<String> {
-    use std::io::Write;
-    let mut out = std::io::stderr();
-    write!(out, "{question}")?;
-    out.flush()?;
-    let raw = Raw::on()?;
-    let mut key = String::new();
-    let done = loop {
-        let Event::Key(press) = event::read()? else {
-            continue;
-        };
-        if press.kind == KeyEventKind::Release {
-            continue;
-        }
-        match press.code {
-            KeyCode::Enter => break true,
-            KeyCode::Esc => break false,
-            KeyCode::Char('c') if press.modifiers.contains(KeyModifiers::CONTROL) => break false,
-            KeyCode::Backspace => {
-                if key.pop().is_some() {
-                    write!(out, "\u{8} \u{8}")?;
-                }
-            }
-            KeyCode::Char(c) => {
-                key.push(c);
-                write!(out, "*")?;
-            }
-            _ => {}
-        }
-        out.flush()?;
-    };
-    drop(raw);
-    writeln!(out)?;
-    if !done {
-        bail!("cancelled: no key was kept");
-    }
-    Ok(key.trim().to_string())
 }

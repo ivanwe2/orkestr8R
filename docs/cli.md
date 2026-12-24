@@ -8,6 +8,8 @@ it. Change it in the same PR as the code.
 ### v0.1
 
 ```
+ork init                                   alone, in a terminal: it asks (v0.9.5): where the models run, the key, which model, what may run in
+                                           this repo, which agents; then the doctor. Run again, it changes one thing
 ork init --url URL --model MODEL [--key-env VAR] [--context-tokens N] [--user] [--force]
                                            write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude.
                                            Without --context-tokens, it asks the server for the model's
@@ -105,6 +107,22 @@ ork serve [--port N] [--phone]             the war room, for people: a web page 
                                            only (port 6757); it prints the link, with a new key in it at each start
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
+
+**`ork init` alone, in a terminal, asks (v0.9.5).** One question at a time, under the prompt; Esc stops.
+
+1. **Where the models run:** what answers on this machine (Ollama 11434, LM Studio 1234, llama.cpp or llama-swap 8080, vLLM 8000),
+   OpenRouter, or an address you type.
+2. **The key,** when the service wants one. It's tried at once, then kept (`ork key`). `OPENROUTER_API_KEY`, when it's set, is used for
+   OpenRouter's own address without asking.
+3. **Which model:** the service's list, searched by typing; for OpenRouter with price and strength, a recommended one on top, and
+   without the models that can't call tools. Yours is tried: it has to call one.
+4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
+   than what ork finds by itself.
+5. **Which agents you use,** as `ork init --agent` does it.
+
+It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
+changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
+commands, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
 
 **`ork key`: where the API keys are (v0.9.5).** One line per server of the config: its name, its address, and
 `key: NAME (set)` (a variable), `key: kept by ork`, `key: NAME (NOT set)` or `no key`; never the key or a part of it. JSON:

@@ -357,7 +357,7 @@ conversation.
 
 ## Setup and the rest
 
-- `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own). `ork key` says where each
+- `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own; for people, `ork init` alone asks). `ork key` says where each
   server's API key comes from; `ork key set SERVER` keeps one. People type it there: don't ask for a key. `ork init --agent NAME`
   (claude, codex, gemini, antigravity, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md),

@@ -27,6 +27,7 @@ mod git;
 mod grunt;
 mod guide;
 mod init;
+mod init_asks;
 mod jobs;
 mod keys;
 mod mcp;

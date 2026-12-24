@@ -9,6 +9,7 @@
 //! - here: the loops that tie them to the terminal, and the runner for the CLI's commands.
 
 pub mod app;
+pub mod ask;
 pub mod commands;
 pub mod picker;
 pub mod theme;
@@ -18,7 +19,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{DefaultTerminal, TerminalOptions, Viewport};
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
@@ -122,30 +123,48 @@ fn event_loop(terminal: &mut DefaultTerminal, app: &mut App, ork: &Ork) -> anyho
 /// `ork skill install` with no agents named, in a terminal: the picker, inline under the prompt
 /// (the rest of the screen stays). Returns the agents chosen; `None` for Esc.
 pub fn pick_agents(targets: &[Target], theme: Theme) -> anyhow::Result<Option<Vec<Agent>>> {
-    let mut picker = Picker::new(targets);
-    let height = ui::picker_height(&picker);
+    let picker = std::cell::RefCell::new(Picker::new(targets));
+    let height = ui::picker_height(&picker.borrow());
+    inline(
+        height,
+        |frame| ui::draw_picker(frame, &theme, &picker.borrow(), frame.area()),
+        |key| {
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+                return Some(None);
+            }
+            match picker.borrow_mut().on_key(key.code) {
+                Picked::Choosing => None,
+                Picked::Cancel => Some(None),
+                Picked::Install(agents) => Some(Some(agents)),
+            }
+        },
+    )
+}
+
+/// Draws a few lines under the prompt and hands over each key press, until `on_key` has a result.
+fn inline<T>(
+    height: u16,
+    draw: impl Fn(&mut ratatui::Frame),
+    on_key: impl Fn(KeyEvent) -> Option<T>,
+) -> anyhow::Result<T> {
     let mut terminal = ratatui::try_init_with_options(TerminalOptions {
         viewport: Viewport::Inline(height),
     })?;
     let result = (|| loop {
-        terminal.draw(|frame| ui::draw_picker(frame, &theme, &picker, frame.area()))?;
-        if let Event::Key(key) = event::read()? {
-            if key.kind != KeyEventKind::Press {
-                continue;
-            }
-            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-                return Ok(None);
-            }
-            match picker.on_key(key.code) {
-                Picked::Choosing => {}
-                Picked::Cancel => return Ok(None),
-                Picked::Install(agents) => return Ok(Some(agents)),
-            }
+        terminal.draw(|frame| draw(frame))?;
+        if let Event::Key(key) = event::read()?
+            && key.kind != KeyEventKind::Release
+            && let Some(result) = on_key(key)
+        {
+            return Ok(result);
         }
     })();
-    // Clear the picker, so what was installed prints where it was. No `restore`: that leaves an
-    // alternate screen this never entered.
+    // Clear it, so what comes next prints where it was. No `restore`: that leaves an alternate
+    // screen this never entered.
+    let top = terminal.get_frame().area().y;
     let _ = terminal.clear();
+    // Where it began: "clear" leaves the cursor at the end of a line, and the next one would start there.
+    let _ = terminal.set_cursor_position((0, top));
     let _ = terminal.show_cursor();
     let _ = ratatui::crossterm::terminal::disable_raw_mode();
     result

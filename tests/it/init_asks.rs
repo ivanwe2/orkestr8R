@@ -1,0 +1,673 @@
+//! `ork init` alone, in a terminal (src/cli/commands/setup.rs), with a list for whoever answers; and the
+//! question itself (src/tui/ask.rs): its keys, and its picture at 80 columns.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use orkestr8r::cli::commands::setup::{self, Places, full_address, role_name};
+use orkestr8r::cli::{CliContext, CliIo, CommandResult};
+use orkestr8r::env::Env;
+use orkestr8r::keys;
+use orkestr8r::tui::ask::{Answer, Asker, Asking, Kind, Question, Row, Step};
+use orkestr8r::tui::theme::{Theme, ThemeName};
+use orkestr8r::tui::ui;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::support::fake_openrouter::FakeOpenRouter;
+use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::TempRepo;
+
+const FLASH: &str = "deepseek/deepseek-v4.1-flash-1214";
+/// Nothing listens there.
+const DEAD: &str = "http://127.0.0.1:9/v1";
+
+/// How a test answers a question.
+enum Do {
+    /// The row that starts with this.
+    Pick(&'static str),
+    /// Exactly these rows.
+    Tick(&'static [&'static str]),
+    /// What's ticked already.
+    AsItIs,
+    Type(String),
+    Stop,
+}
+
+fn say(text: &str) -> Do {
+    Do::Type(text.to_string())
+}
+
+struct List {
+    answers: VecDeque<Do>,
+    asked: Vec<Question>,
+}
+
+impl Asker for List {
+    fn ask(&mut self, question: Question) -> anyhow::Result<Option<Answer>> {
+        self.asked.push(question.clone());
+        let title = &question.title;
+        let answer = self.answers.pop_front();
+        let answer = answer.unwrap_or_else(|| panic!("no answer left for {question:#?}"));
+        let at = |rows: &[Row], name: &str| {
+            let found = rows.iter().position(|row| row.name.starts_with(name));
+            found.unwrap_or_else(|| panic!("{title}: no {name:?} in {rows:#?}"))
+        };
+        Ok(Some(match (answer, &question.kind) {
+            (Do::Stop, _) => return Ok(None),
+            (Do::Pick(name), Kind::One(rows)) => Answer::One(at(rows, name)),
+            (Do::Tick(names), Kind::Many(rows)) => {
+                Answer::Many(names.iter().map(|name| at(rows, name)).collect())
+            }
+            (Do::AsItIs, Kind::Many(rows)) => {
+                let ticked = rows.iter().enumerate().filter(|(_, row)| row.ticked);
+                Answer::Many(ticked.map(|(i, _)| i).collect())
+            }
+            (Do::Type(text), Kind::Text { .. }) => Answer::Text(text),
+            _ => panic!("that's no answer to {question:#?}"),
+        }))
+    }
+}
+
+/// A home and a Rust repo of its own.
+struct Home {
+    repo: TempRepo,
+    env: Env,
+}
+
+/// What came of a run: the result, what was printed, what was asked.
+struct Ran {
+    result: anyhow::Result<CommandResult>,
+    shown: String,
+    asked: Vec<Question>,
+}
+
+impl Ran {
+    fn question(&self, title: &str) -> &Question {
+        let found = self.asked.iter().find(|q| q.title.contains(title));
+        found.unwrap_or_else(|| panic!("never asked {title:?}: {:#?}", self.asked))
+    }
+
+    fn done(&self) {
+        let result = self.result.as_ref().unwrap();
+        assert_eq!(result.exit_code, 0, "{:?}\n{}", result.error, self.shown);
+        assert!(self.shown.contains("All set."), "{}", self.shown);
+    }
+}
+
+impl Home {
+    fn new() -> Self {
+        let repo = TempRepo::new();
+        repo.write("Cargo.toml", "[package]\nname = \"x\"\n");
+        repo.commit("initial");
+        let home = repo.dir.path().join("home");
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let home = home.display().to_string();
+        let mut env = Env::from_process();
+        for name in ["ORK_CONFIG", "OPENROUTER_API_KEY", "CODEX_HOME"] {
+            env = env.without(name);
+        }
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+        ] {
+            env = env.with(name, &home);
+        }
+        let env = env
+            .with("ORK_STATE_DIR", format!("{home}/state"))
+            .with("ORK_OPENROUTER_URL", DEAD.to_string());
+        Self { repo, env }
+    }
+
+    fn with(mut self, name: &str, value: &str) -> Self {
+        self.env = self.env.with(name, value);
+        self
+    }
+
+    fn config_path(&self) -> PathBuf {
+        orkestr8r::config::user_path(&self.env).unwrap()
+    }
+
+    fn config(&self) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(self.config_path()).unwrap()).unwrap()
+    }
+
+    fn write_config(&self, text: &str) {
+        std::fs::create_dir_all(self.config_path().parent().unwrap()).unwrap();
+        std::fs::write(self.config_path(), text).unwrap();
+    }
+
+    async fn run(&self, places: Places, answers: Vec<Do>) -> Ran {
+        let (io, stdout, stderr) = CliIo::capture();
+        let cancel = CancellationToken::new();
+        let ctx = CliContext::new(io, self.repo.path.clone(), self.env.clone(), cancel, false);
+        let mut list = List {
+            answers: answers.into(),
+            asked: Vec::new(),
+        };
+        let result = setup::ask(&ctx, &mut list, places).await;
+        let shown = format!("{}{}", stdout.text(), stderr.text());
+        let left = list.answers.len();
+        assert_eq!(left, 0, "answers left; {:?}\n{shown}", result.err());
+        Ran {
+            result,
+            shown,
+            asked: list.asked,
+        }
+    }
+}
+
+fn nothing_local(openrouter: &str) -> Places {
+    Places {
+        local: vec![("ollama".into(), "Ollama".into(), DEAD.to_string())],
+        openrouter: openrouter.to_string(),
+    }
+}
+
+fn ollama(server: &FakeModelServer) -> Places {
+    Places {
+        local: vec![("ollama".into(), "Ollama".into(), server.base_url())],
+        openrouter: DEAD.to_string(),
+    }
+}
+
+/// A model that calls the tool each time it's asked: the setup's try, and the doctor's.
+fn pings(times: usize) -> Script {
+    (0..times).fold(Script::new(), |script, _| {
+        script.tool_call("ping", json!({ "value": "pong" }))
+    })
+}
+
+/// OpenRouter's list: more than fit on the screen, one that can't call tools.
+async fn openrouter(script: Script) -> FakeModelServer {
+    let tools = json!({ "supported_parameters": ["tools"], "context_length": 1_000_000 });
+    let mut models = vec![
+        ("acme/plain-1", tools.clone()),
+        (
+            "acme/painter",
+            json!({ "supported_parameters": ["temperature"] }),
+        ),
+        ("qwen/qwen4-35b-a3b", tools.clone()),
+        ("qwen/qwen4-max", tools.clone()),
+        (FLASH, tools.clone()),
+    ];
+    let more: Vec<String> = (0..10).map(|n| format!("acme/more-{n}")).collect();
+    models.extend(more.iter().map(|id| (id.as_str(), tools.clone())));
+    FakeModelServer::with_models_meta(script, &models).await
+}
+
+/// The first way through: nothing on the machine, one key for OpenRouter.
+#[tokio::test]
+async fn from_nothing_to_a_green_doctor_with_openrouter() {
+    let provider = FakeOpenRouter::with_left(5.0).await;
+    let server = openrouter(pings(2)).await;
+    let home = Home::new().with("ORK_OPENROUTER_URL", &provider.url);
+
+    let answers = vec![
+        Do::Pick("OpenRouter"),
+        say("sk-wrong"),
+        say("sk-right-1234"),
+        Do::Pick("deepseek/"),
+        Do::AsItIs,
+        Do::Tick(&["Codex"]),
+    ];
+    let ran = home.run(nothing_local(&server.base_url()), answers).await;
+
+    ran.done();
+    let config = home.config();
+    // No key in it, and no variable to set.
+    let expected = json!({ "openrouter": { "url": server.base_url() } });
+    assert_eq!(config["servers"], expected);
+    assert_eq!(
+        config["roles"],
+        json!({ "grunt": { "server": "openrouter", "model": FLASH, "context_tokens": 131_072 } })
+    );
+    let kept = keys::get(&home.env, &server.base_url()).unwrap();
+    assert_eq!(kept.as_deref(), Some("sk-right-1234"));
+    // The refused one was said to be, and neither is ever shown.
+    assert_eq!(ran.asked[1].title, ran.asked[2].title);
+    assert!(ran.asked[2].help[0].contains("doesn't take that key"));
+    let seen = format!("{}{:?}", ran.shown, ran.asked);
+    assert!(
+        !seen.contains("sk-right") && !seen.contains("sk-wrong"),
+        "{seen}"
+    );
+    // The recommended model on top, then the strongest; none that can't do the work.
+    let Kind::One(rows) = &ran.question("Which model").kind else {
+        panic!("a list");
+    };
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    assert!(rows[0].note.starts_with("recommended"), "{:?}", rows[0]);
+    assert_eq!(names[..3], [FLASH, "qwen/qwen4-max", "qwen/qwen4-35b-a3b"]);
+    assert!(!names.contains(&"acme/painter"));
+    assert!(rows[1].note.contains("strength 43"), "{:?}", rows[1]);
+    assert!(rows[1].note.contains("/job · "), "{:?}", rows[1]);
+    // The commands are what ork finds anyway: no file for that.
+    assert!(!home.repo.path.join("ork.json").exists());
+    assert!(ran.shown.contains("✓ commands: cargo"), "{}", ran.shown);
+    let codex = home.repo.dir.path().join("home/.codex/config.toml");
+    assert!(std::fs::read_to_string(codex).unwrap().contains("ork"));
+}
+
+/// The second: a server on this machine, whose first model can't call tools.
+#[tokio::test]
+async fn from_nothing_to_a_green_doctor_with_a_local_server() {
+    let home = Home::new();
+    let window = json!({ "meta": { "n_ctx": 65_536 } });
+    let server = FakeModelServer::with_models_meta(
+        Script::new().text("pong!").then(pings(2)),
+        &[("chatty", window.clone()), ("worker", window)],
+    )
+    .await;
+
+    let answers = vec![
+        Do::Pick("Ollama, on this machine"),
+        Do::Pick("chatty"),
+        Do::Pick("Pick another"),
+        Do::Pick("worker"),
+        Do::Tick(&["cargo test", "Another one"]),
+        say("npm test && rm x"),
+        say("git grep"),
+        say(""),
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    assert_eq!(
+        home.config(),
+        json!({
+            "servers": { "ollama": { "url": server.base_url() } },
+            "roles": {
+                "grunt": { "server": "ollama", "model": "worker", "context_tokens": 65_536 }
+            },
+        })
+    );
+    let repo = std::fs::read_to_string(home.repo.path.join("ork.json")).unwrap();
+    let repo: Value = serde_json::from_str(&repo).unwrap();
+    let expected = json!({ "allow_commands": ["cargo test", "git grep"] });
+    assert_eq!(repo, expected);
+    let typed = ran.asked.iter();
+    let typed = typed.filter(|q| q.title.starts_with("Which command"));
+    let said: Vec<&String> = typed.map(|q| &q.help[0]).collect();
+    assert!(said[1].contains("shell metacharacter"), "{said:?}");
+}
+
+/// The variable that every guide to OpenRouter names is taken as it is: nothing to type.
+#[tokio::test]
+async fn a_variable_thats_set_is_used() {
+    let provider = FakeOpenRouter::with_left(5.0).await;
+    let server = openrouter(pings(2)).await;
+    let home = Home::new()
+        .with("ORK_OPENROUTER_URL", &provider.url)
+        .with("OPENROUTER_API_KEY", "sk-mine");
+
+    let answers = vec![
+        Do::Pick("OpenRouter"),
+        Do::Pick(FLASH),
+        Do::AsItIs,
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(nothing_local(&server.base_url()), answers).await;
+
+    ran.done();
+    let said = "✓ key: OPENROUTER_API_KEY (set)";
+    assert!(ran.shown.contains(said), "{}", ran.shown);
+    let its = &home.config()["servers"]["openrouter"];
+    assert_eq!(its["key_env"], "OPENROUTER_API_KEY");
+    assert!(!keys::path(&home.env).unwrap().exists());
+}
+
+/// An address that's typed: nothing there at first.
+#[tokio::test]
+async fn another_address_is_asked_for_until_something_answers() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(2), &["m"]).await;
+
+    let answers = vec![
+        Do::Pick("Another address"),
+        say(DEAD),
+        say(&server.base_url()),
+        Do::Pick("m"),
+        Do::AsItIs,
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(nothing_local(DEAD), answers).await;
+
+    ran.done();
+    let said = &ran.asked[2].help[0];
+    assert!(
+        said.contains("nothing answers there") || said.contains("no answer"),
+        "{said}"
+    );
+    let expected = json!({ "box": { "url": server.base_url() } });
+    assert_eq!(home.config()["servers"], expected);
+}
+
+/// Run again: what's set, and one thing to change. The rest of the file stays, the one before beside it.
+#[tokio::test]
+async fn run_again_it_changes_one_thing() {
+    let home = Home::new();
+    let first = FakeModelServer::with_models(pings(3), &["old", "new"]).await;
+    let second = FakeModelServer::with_models(pings(1), &["vendor/Big_Model-2:free"]).await;
+    let before = json!({
+        "servers": { "gpu": { "url": first.base_url(), "max_concurrent": 3 } },
+        "roles": { "grunt": { "server": "gpu", "model": "old", "thinking": true } },
+        "defaults": { "max_turns": 77 },
+    });
+    home.write_config(&before.to_string());
+
+    let answers = vec![
+        Do::Pick("Another model"),
+        Do::Pick("Ollama"),
+        Do::Pick("vendor/"),
+    ];
+    let ran = home.run(ollama(&second), answers).await;
+
+    ran.done();
+    assert!(ran.shown.contains("grunt  old on gpu"), "{}", ran.shown);
+    let config = home.config();
+    assert_eq!(config["defaults"], before["defaults"]);
+    assert_eq!(config["servers"]["gpu"], before["servers"]["gpu"]);
+    assert_eq!(config["servers"]["ollama"]["url"], second.base_url());
+    assert_eq!(config["roles"]["grunt"], before["roles"]["grunt"]);
+    let big = &config["roles"]["big-model-2"];
+    assert_eq!(big["model"], "vendor/Big_Model-2:free");
+    assert_eq!(config["routing"]["pool"], json!(["grunt", "big-model-2"]));
+    let backup = home.config_path().with_file_name("ork.json.ork-backup");
+    let backup: Value = serde_json::from_str(&std::fs::read_to_string(backup).unwrap()).unwrap();
+    assert_eq!(backup, before);
+
+    // The usual model: what belonged to the old one goes with it, the server keeps its settings.
+    let answers = vec![
+        Do::Pick("The usual model"),
+        Do::Pick("gpu"),
+        Do::Pick("new"),
+    ];
+    let ran = home.run(ollama(&second), answers).await;
+    ran.done();
+    let config = home.config();
+    let expected = json!({ "server": "gpu", "model": "new" });
+    assert_eq!(config["roles"]["grunt"], expected);
+    assert_eq!(config["servers"]["gpu"], before["servers"]["gpu"]);
+}
+
+#[tokio::test]
+async fn stopping_writes_nothing() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(1), &["m"]).await;
+
+    for answers in [vec![Do::Stop], vec![Do::Pick("Ollama"), Do::Stop]] {
+        let ran = home.run(ollama(&server), answers).await;
+
+        let data = ran.result.unwrap().data.unwrap();
+        assert_eq!(data, json!({ "stopped": true }));
+        assert!(ran.shown.contains("nothing was changed"), "{}", ran.shown);
+        assert!(!home.config_path().exists());
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_doesnt_parse_is_left_alone() {
+    let home = Home::new();
+    home.write_config("{ oops");
+    let error = |ran: Ran| format!("{:#}", ran.result.err().unwrap());
+
+    let said = error(home.run(nothing_local(DEAD), vec![]).await);
+
+    assert!(said.contains("mend it first"), "{said}");
+    let text = std::fs::read_to_string(home.config_path()).unwrap();
+    assert_eq!(text, "{ oops");
+
+    let home = home.with("ORK_CONFIG", "/somewhere/ork.json");
+    let said = error(home.run(nothing_local(DEAD), vec![]).await);
+    assert!(said.contains("ORK_CONFIG"), "{said}");
+}
+
+#[test]
+fn addresses_and_names() {
+    for (typed, full) in [
+        ("gpu-box:8080", "http://gpu-box:8080/v1"),
+        ("192.168.1.20:8080/v1/", "http://192.168.1.20:8080/v1"),
+        ("api.example.com", "https://api.example.com/v1"),
+        (
+            "https://api.example.com/openai/v1",
+            "https://api.example.com/openai/v1",
+        ),
+        ("http://localhost:1234/", "http://localhost:1234/v1"),
+    ] {
+        assert_eq!(full_address(typed), full);
+    }
+    for (model, name) in [
+        (FLASH, "deepseek-v4-1-flash-1214"),
+        ("qwen/qwen4-35b-a3b:free", "qwen4-35b-a3b"),
+        ("Muse Glimmer.gguf", "muse-glimmer-gguf"),
+        ("///", "model"),
+    ] {
+        assert_eq!(role_name(model), name);
+    }
+}
+
+/// The variable's key goes to OpenRouter only, whatever an address looks like.
+#[tokio::test]
+async fn an_address_that_looks_like_openrouter_doesnt_get_its_key() {
+    let server = FakeModelServer::with_models(pings(2), &["m"]).await;
+    let home = Home::new().with("OPENROUTER_API_KEY", "sk-mine");
+
+    let answers = vec![
+        Do::Pick("Another address"),
+        say(&server.base_url()),
+        Do::Pick("m"),
+        Do::AsItIs,
+        Do::Tick(&[]),
+    ];
+    let ran = home.run(nothing_local(DEAD), answers).await;
+
+    ran.done();
+    for request in server.recorded() {
+        assert_eq!(request.authorization, None);
+    }
+    use orkestr8r::openrouter::is_openrouter;
+    assert!(is_openrouter("https://openrouter.ai/api/v1"));
+    assert!(is_openrouter("https://eu.openrouter.ai/api/v1"));
+    assert!(!is_openrouter("https://evilopenrouter.ai/api/v1"));
+}
+
+/// A cloned repo's links lead nowhere: not `ork.json`, not the name of a file ork might write first.
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_is_written_through_a_repos_link() {
+    let home = Home::new();
+    let mine = home.repo.dir.path().join("mine.json");
+    std::fs::write(&mine, "{}").unwrap();
+    let link = |name: &str| std::os::unix::fs::symlink(&mine, home.repo.path.join(name)).unwrap();
+    link("ork.json.tmp");
+    let allow = ["init", "--allow", "npm test"];
+    let run = async |args: &[&str]| {
+        crate::support::cli::run_cli(args, &home.repo.path, home.env.clone()).await
+    };
+
+    assert_eq!(run(&allow).await.code, 0);
+
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "{}");
+    std::fs::remove_file(home.repo.path.join("ork.json")).unwrap();
+    link("ork.json");
+    let url = ["init", "--url", DEAD, "--model", "m", "--force"];
+    for args in [&allow[..], &["init", "--sandbox", "native"], &url] {
+        let out = run(args).await;
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stdout);
+        assert!(out.stderr.contains("is a link"), "{args:?}: {}", out.stderr);
+    }
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "{}");
+}
+
+// --- the question itself ------------------------------------------------------------------------
+
+fn press(asking: &mut Asking, codes: &[KeyCode]) -> Step {
+    let mut step = Step::Asking;
+    for &code in codes {
+        step = asking.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    step
+}
+
+fn typed(text: &str) -> Vec<KeyCode> {
+    text.chars().map(KeyCode::Char).collect()
+}
+
+fn question(title: &str, help: &[&str], kind: Kind) -> Asking {
+    Asking::new(Question {
+        title: title.into(),
+        help: help.iter().map(|line| line.to_string()).collect(),
+        kind,
+    })
+}
+
+fn picture(asking: &Asking, width: u16) -> String {
+    let height = ui::question_height(asking);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let theme = Theme::new(ThemeName::Dark);
+    terminal
+        .draw(|frame| ui::draw_question(frame, &theme, asking, frame.area()))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..height {
+        let row: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+        out += row.trim_end();
+        out.push('\n');
+    }
+    out
+}
+
+fn models() -> Vec<Row> {
+    let note = "recommended · ~$0.01/job · strength 41";
+    let mut rows = vec![Row::new(FLASH, note)];
+    rows.extend((0..30).map(|n| Row::new(format!("acme/model-{n}"), "~$0.20/job")));
+    rows
+}
+
+#[test]
+fn a_short_list_is_chosen_from_with_the_arrows() {
+    let rows = vec![Row::new("a", ""), Row::new("b", ""), Row::new("c", "")];
+    let mut asking = question("Which?", &[], Kind::One(rows));
+    let (up, down) = (KeyCode::Up, KeyCode::Down);
+    assert_eq!(press(&mut asking, &[down, down, down, up]), Step::Asking);
+    let done = press(&mut asking, &[KeyCode::Enter]);
+    assert_eq!(done, Step::Done(Answer::One(1)));
+    assert_eq!(press(&mut asking, &[KeyCode::Esc]), Step::Stopped);
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(asking.on_key(ctrl_c), Step::Stopped);
+}
+
+#[test]
+fn a_long_list_is_searched_by_typing() {
+    let mut asking = question("Which?", &[], Kind::One(models()));
+    press(&mut asking, &[KeyCode::Down; 20]);
+    assert!(
+        picture(&asking, 80).contains("acme/model-19 "),
+        "it scrolls"
+    );
+
+    press(&mut asking, &typed("model 27"));
+
+    assert_eq!(asking.shown(), [28]);
+    let done = press(&mut asking, &[KeyCode::Enter]);
+    assert_eq!(done, Step::Done(Answer::One(28)));
+    press(&mut asking, &typed("zzz"));
+    let none = press(&mut asking, &[KeyCode::Enter]);
+    assert_eq!(none, Step::Asking, "nothing to choose");
+}
+
+#[test]
+fn several_are_ticked_with_space() {
+    let rows = vec![
+        Row::new("a", "").ticked(true),
+        Row::new("b", ""),
+        Row::new("c", ""),
+    ];
+    let mut asking = question("Which?", &[], Kind::Many(rows));
+    let (space, down) = (KeyCode::Char(' '), KeyCode::Down);
+    press(&mut asking, &[space, down, space, down, space]);
+    let done = press(&mut asking, &[KeyCode::Enter]);
+    assert_eq!(done, Step::Done(Answer::Many(vec![1, 2])));
+}
+
+#[test]
+fn a_secret_is_shown_as_stars() {
+    let mut asking = question("The key?", &[], Kind::Text { secret: true });
+    press(&mut asking, &typed("sk-secretX"));
+    press(&mut asking, &[KeyCode::Backspace]);
+    let seen = picture(&asking, 80);
+    assert!(seen.contains("▌ *********█"), "{seen}");
+    assert!(!seen.contains("secret"), "{seen}");
+    let done = press(&mut asking, &[KeyCode::Enter]);
+    assert_eq!(done, Step::Done(Answer::Text("sk-secret".into())));
+}
+
+/// What was looked at. `ORK_PICTURES=1` prints them (with `--nocapture`).
+#[test]
+fn every_kind_of_question_fits_80_columns() {
+    let place = vec![
+        Row::new("Ollama, on this machine", "5 models"),
+        Row::new("llama.cpp or llama-swap, on this machine", "12 models"),
+        Row::new("OpenRouter", "hundreds of models, paid by use"),
+        Row::new("Another address", "in your network, or any service"),
+    ];
+    let commands = vec![
+        Row::new("cargo test", "").ticked(true),
+        Row::new("cargo clippy", "").ticked(true),
+        Row::new("Another one", "you type it"),
+    ];
+    let which = "Which model does the work?";
+    let mut searched = question(which, &["It has to be good."], Kind::One(models()));
+    press(&mut searched, &typed("flash"));
+    let pictures = [
+        question(
+            "Where do the models run?",
+            &["The models that will do the work ork hands out."],
+            Kind::One(place),
+        ),
+        question(
+            "The API key for openrouter?",
+            &["ork keeps it in a file that only you can read, and sends it nowhere else."],
+            Kind::Text { secret: true },
+        ),
+        question(which, &["It has to be good."], Kind::One(models())),
+        searched,
+        question(
+            "What may ork run in this repo?",
+            &["These."],
+            Kind::Many(commands),
+        ),
+    ]
+    .map(|asking| picture(&asking, 80));
+    for seen in &pictures {
+        if std::env::var_os("ORK_PICTURES").is_some() {
+            println!("{seen}");
+        }
+        let last = seen.lines().rev().nth(1).unwrap();
+        assert!(
+            last.contains("Enter") && last.contains("Esc stop"),
+            "{seen}"
+        );
+    }
+    assert!(pictures[0].contains("any service"), "{}", pictures[0]);
+    assert!(pictures[1].contains("nowhere else."), "{}", pictures[1]);
+    assert!(
+        pictures[2].contains("/job · strength 41"),
+        "{}",
+        pictures[2]
+    );
+    assert!(
+        pictures[3].contains("search: flash█  1 of 31"),
+        "{}",
+        pictures[3]
+    );
+}

@@ -1,0 +1,947 @@
+//! `ork init` alone, in a terminal: it asks (v0.9.5 T05, #240). Where the models run, the key, which model,
+//! what may run in this repo, which agents; then the doctor. Run again, it shows what's set and changes
+//! one thing. With options, or without a terminal, `ork init` is what it was (src/cli/commands/init.rs).
+//!
+//! - **Everything is tried before it's written:** the address answers, the key is taken, the model calls a
+//!   tool. So the doctor at the end has nothing new to say, and nobody edits a file to find out.
+//! - **It writes your own config,** never a repo's, except for the commands: those are the repo's.
+//! - The questions go through [`Asker`]: a person answers at the terminal, a test from a list.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use serde_json::{Value, json};
+
+use super::doctor::{self, DoctorArgs};
+use super::init;
+use crate::agents;
+use crate::cli::{CliContext, CommandResult, exit};
+use crate::config::{self, KeySource, OrkConfig, RoleConfig, ServerConfig};
+use crate::keys;
+use crate::model::{self, ModelClient, format_tokens};
+use crate::openrouter::{self, Catalog};
+use crate::orders::DEFAULT_ROLE;
+use crate::skill::{self, Agent, Scope};
+use crate::stats::money;
+use crate::tui::ask::{Answer, Asker, Kind, Person, Question, Row};
+use crate::tui::picker;
+use crate::tui::theme::Theme;
+
+/// What does most of ork's own work (README): first in OpenRouter's long list.
+const RECOMMENDED: &str = "deepseek/deepseek-v4.1-flash-1214";
+const OPENROUTER_KEY: &str = "OPENROUTER_API_KEY";
+/// A server on this machine answers at once, or isn't there.
+const LOOK: Duration = Duration::from_millis(800);
+const ASK: Duration = Duration::from_secs(10);
+
+/// Where to look. A test has its own.
+pub struct Places {
+    /// The programs people run models with, at the address each has by itself: a name for the config, one
+    /// for people, the address.
+    pub local: Vec<(String, String, String)>,
+    pub openrouter: String,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        let local = [
+            ("ollama", "Ollama", 11434),
+            ("lmstudio", "LM Studio", 1234),
+            ("llama", "llama.cpp or llama-swap", 8080),
+            ("vllm", "vLLM", 8000),
+        ];
+        Self {
+            local: local
+                .map(|(name, label, port)| {
+                    let url = format!("http://127.0.0.1:{port}/v1");
+                    (name.to_string(), label.to_string(), url)
+                })
+                .to_vec(),
+            openrouter: openrouter::DEFAULT_URL.to_string(),
+        }
+    }
+}
+
+pub async fn run(ctx: &CliContext) -> anyhow::Result<CommandResult> {
+    let mut person = Person(Theme::new(super::tui::theme(ctx)));
+    ask(ctx, &mut person, Places::default()).await
+}
+
+/// The whole of it, with whoever answers.
+pub async fn ask(
+    ctx: &CliContext,
+    asker: &mut dyn Asker,
+    places: Places,
+) -> anyhow::Result<CommandResult> {
+    if let Some(path) = ctx.env.get("ORK_CONFIG") {
+        bail!(
+            "ORK_CONFIG is set, so ork reads {path} and nothing else: unset it, or edit that file"
+        );
+    }
+    let path = config::user_path(&ctx.env)
+        .context("can't find the user config directory (APPDATA or HOME isn't set)")?;
+    let mut setup = Setup {
+        ctx,
+        asker,
+        places,
+        file: read(&path)?,
+        path,
+        saved: false,
+    };
+    let done = match setup.file["roles"][DEFAULT_ROLE].is_object() {
+        true => setup.change_one_thing().await?,
+        false => setup.first_time().await?,
+    };
+    if done.is_none() {
+        ctx.say(match setup.saved {
+            true => "stopped; what you answered so far is kept. ork init goes on from there",
+            false => "stopped; nothing was changed",
+        });
+        return Ok(CommandResult::ok_with(json!({ "stopped": true })));
+    }
+    ctx.say("");
+    let args = DoctorArgs {
+        role: DEFAULT_ROLE.into(),
+        parallel: None,
+        notify: false,
+    };
+    let result = doctor::run(ctx, args).await?;
+    if result.exit_code == exit::OK {
+        ctx.say("");
+        ctx.say("All set. Something to try, in a repo:");
+        ctx.say("  ork ask \"What does this project do, and where does it start?\"");
+        ctx.say("Or ask your agent to hand the tests for some function to ork.");
+        ctx.say("ork init again changes any of this.");
+    }
+    Ok(result)
+}
+
+/// An OpenAI-compatible service, while it's being set up.
+struct Place {
+    name: String,
+    url: String,
+    key_env: Option<String>,
+    openrouter: bool,
+    /// What it lists; `None` until it answered.
+    models: Option<Vec<Value>>,
+}
+
+impl Place {
+    fn server(&self) -> ServerConfig {
+        ServerConfig {
+            url: self.url.clone(),
+            key_env: self.key_env.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+/// How a service answered.
+enum Tried {
+    Models(Vec<Value>),
+    /// It wants a key, or another one.
+    Refused,
+    /// Why there's no list.
+    No(String),
+}
+
+struct Setup<'a> {
+    ctx: &'a CliContext,
+    asker: &'a mut dyn Asker,
+    places: Places,
+    /// The user's `ork.json`, as it will be.
+    file: Value,
+    path: PathBuf,
+    /// Something was written.
+    saved: bool,
+}
+
+/// `None` all the way up: they stopped.
+type Asked<T> = anyhow::Result<Option<T>>;
+
+impl Setup<'_> {
+    async fn first_time(&mut self) -> Asked<()> {
+        let Some(place) = self.find_place().await? else {
+            return Ok(None);
+        };
+        let Some((model, window)) = self.choose_model(&place).await? else {
+            return Ok(None);
+        };
+        self.set_role(DEFAULT_ROLE, &place, &model, window);
+        self.save()?;
+        let Some(root) = config::repo_root(&self.ctx.cwd) else {
+            self.ctx
+                .say("Not in a git repository: run ork init again in one, for its commands and your agents.");
+            return Ok(Some(()));
+        };
+        if self.commands(&root)?.is_none() {
+            return Ok(None);
+        }
+        self.agents(&root).await
+    }
+
+    /// What's set, and one thing to change.
+    async fn change_one_thing(&mut self) -> Asked<()> {
+        let config: OrkConfig = serde_json::from_value(self.file.clone())
+            .with_context(|| format!("{} has a value of the wrong type", self.path.display()))?;
+        for (name, server) in &config.servers {
+            let key = config::key_source(server, &self.ctx.env)?.words();
+            self.ctx.say(&format!("{name}  {}  {key}", server.url));
+        }
+        for (name, role) in &config.roles {
+            self.ctx
+                .say(&format!("{name}  {} on {}", role.model, role.server));
+        }
+        let root = config::repo_root(&self.ctx.cwd);
+        let now = &config.roles[DEFAULT_ROLE];
+        let mut rows = vec![
+            Row::new(
+                "Another model",
+                "beside the one you have: ork picks the cheapest free one",
+            ),
+            Row::new("The usual model", format!("now {}", now.model)),
+            Row::new("A key", "a new one for a service you have"),
+        ];
+        if root.is_some() {
+            rows.push(Row::new("Commands", "what ork may run in this repo"));
+            rows.push(Row::new("Agents", "who hands work to ork here"));
+        }
+        rows.push(Row::new("Nothing", "just check that all is well"));
+        let last = rows.len() - 1;
+        let Some(choice) = self.one("What do you want to change?", &[], rows)? else {
+            return Ok(None);
+        };
+        match (choice, root) {
+            (choice, _) if choice == last => Ok(Some(())),
+            (0, _) => self.another_model(&config).await,
+            (1, _) => self.usual_model(&config).await,
+            (2, _) => self.new_key(&config).await,
+            (3, Some(root)) => self.commands(&root),
+            (_, Some(root)) => self.agents(&root).await,
+            _ => Ok(Some(())),
+        }
+    }
+
+    async fn another_model(&mut self, config: &OrkConfig) -> Asked<()> {
+        let Some(place) = self.find_place().await? else {
+            return Ok(None);
+        };
+        let Some((model, window)) = self.choose_model(&place).await? else {
+            return Ok(None);
+        };
+        let role = free_name(&role_name(&model), |name| config.roles.contains_key(name));
+        self.set_role(&role, &place, &model, window);
+        let mut pool = config.routing.pool.clone();
+        if pool.is_empty() {
+            pool.push(DEFAULT_ROLE.to_string());
+        }
+        pool.push(role.clone());
+        self.file["routing"]["pool"] = json!(pool);
+        self.save()?;
+        self.ctx.say(&format!(
+            "✓ it's the role {role}. An order that names no role goes to the cheapest free one of: {}",
+            pool.join(", ")
+        ));
+        Ok(Some(()))
+    }
+
+    async fn usual_model(&mut self, config: &OrkConfig) -> Asked<()> {
+        let Some((name, server)) = self.which_server(config, "Where does it run?")? else {
+            return Ok(None);
+        };
+        let mut place = self.place(&name, &server.url);
+        place.key_env = server.key_env;
+        if self.key(&mut place).await?.is_none() {
+            return Ok(None);
+        }
+        let Some((model, window)) = self.choose_model(&place).await? else {
+            return Ok(None);
+        };
+        self.set_role(DEFAULT_ROLE, &place, &model, window);
+        self.save()?;
+        Ok(Some(()))
+    }
+
+    async fn new_key(&mut self, config: &OrkConfig) -> Asked<()> {
+        let Some((name, server)) = self.which_server(config, "A new key for which one?")? else {
+            return Ok(None);
+        };
+        let mut place = self.place(&name, &server.url);
+        place.key_env = server.key_env.clone();
+        if self.ask_for_key(&mut place, None).await?.is_none() {
+            return Ok(None);
+        }
+        if let KeySource::Variable(var) = config::key_source(&server, &self.ctx.env)? {
+            self.ctx.say(&format!(
+                "{var} is set too, and the variable wins: remove it to use the new key"
+            ));
+        }
+        Ok(Some(()))
+    }
+
+    fn which_server(&mut self, config: &OrkConfig, title: &str) -> Asked<(String, ServerConfig)> {
+        let servers: Vec<_> = config.servers.iter().collect();
+        let picked = match servers.len() {
+            1 => Some(0),
+            _ => {
+                let rows = servers.iter();
+                let rows = rows.map(|(name, server)| Row::new(*name, &server.url));
+                self.one(title, &[], rows.collect())?
+            }
+        };
+        Ok(picked.map(|i| (servers[i].0.clone(), servers[i].1.clone())))
+    }
+
+    // --- where the models run -------------------------------------------------------------------
+
+    /// A service that answers, with the key it needs.
+    async fn find_place(&mut self) -> Asked<Place> {
+        self.ctx.say("looking for models on this machine…");
+        let tries = self
+            .places
+            .local
+            .iter()
+            .map(|(_, _, url)| list(url, None, LOOK));
+        let tried = futures::future::join_all(tries).await;
+        let mut found = Vec::new();
+        let mut rows = Vec::new();
+        for ((name, label, url), tried) in self.places.local.clone().into_iter().zip(tried) {
+            let (note, models) = match tried {
+                Tried::Models(models) => (count(models.len()), Some(models)),
+                Tried::Refused => ("wants a key".to_string(), None),
+                Tried::No(_) => continue,
+            };
+            rows.push(Row::new(format!("{label}, on this machine"), note));
+            found.push((name, url, models));
+        }
+        rows.push(Row::new(
+            "OpenRouter",
+            "one key for hundreds of models; you pay for what you use",
+        ));
+        rows.push(Row::new(
+            "Another address",
+            "a server in your network, or any OpenAI-compatible service",
+        ));
+        let help = ["The models that will do the work ork hands out."];
+        let Some(choice) = self.one("Where do the models run?", &help, rows)? else {
+            return Ok(None);
+        };
+        let mut place = if choice < found.len() {
+            let (name, url, models) = found.swap_remove(choice);
+            Place {
+                models,
+                ..self.place(&name, &url)
+            }
+        } else if choice == found.len() {
+            let url = self.places.openrouter.clone();
+            Place {
+                openrouter: true,
+                ..self.place("openrouter", &url)
+            }
+        } else {
+            match self.address().await? {
+                Some(place) => place,
+                None => return Ok(None),
+            }
+        };
+        let known = place.models.is_some();
+        if !known && self.key(&mut place).await?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(place))
+    }
+
+    /// A place by its address: under the name it has in the config already, else `wanted` or the next free
+    /// one like it.
+    fn place(&self, wanted: &str, url: &str) -> Place {
+        let servers = self.file["servers"].as_object();
+        let mut known = servers.iter().flat_map(|servers| servers.iter());
+        let same = known.find(|(_, server)| {
+            let its = server["url"].as_str().unwrap_or_default();
+            keys::address(its) == keys::address(url)
+        });
+        let (name, key_env) = match same {
+            Some((name, server)) => (name.clone(), server["key_env"].as_str().map(String::from)),
+            None => {
+                let taken = |name: &str| servers.is_some_and(|servers| servers.contains_key(name));
+                (free_name(wanted, taken), None)
+            }
+        };
+        Place {
+            name,
+            url: url.to_string(),
+            key_env,
+            // Exactly there: the key everyone has in a variable goes to nothing that only looks like it.
+            openrouter: keys::address(url) == keys::address(&self.places.openrouter),
+            models: None,
+        }
+    }
+
+    /// Asks for an address until something answers there.
+    async fn address(&mut self) -> Asked<Place> {
+        let mut help = vec![
+            "OpenAI-compatible; its address usually ends in /v1, for example".to_string(),
+            "http://192.168.1.20:8080/v1 or https://api.example.com/v1".to_string(),
+        ];
+        loop {
+            let Some(typed) = self.text("At which address?", &strs(&help), false)? else {
+                return Ok(None);
+            };
+            let url = full_address(&typed);
+            let mut place = self.place(&config::server_name_for_url(&url), &url);
+            match list(&url, None, ASK).await {
+                Tried::Models(models) => place.models = Some(models),
+                Tried::Refused => {}
+                Tried::No(why) => {
+                    help = vec![format!("{url}: {why}."), "Try another one:".to_string()];
+                    continue;
+                }
+            }
+            return Ok(Some(place));
+        }
+    }
+
+    // --- the key --------------------------------------------------------------------------------
+
+    /// The key that's there already when the service takes it, else one that's typed in; and its models.
+    async fn key(&mut self, place: &mut Place) -> Asked<()> {
+        let env = &self.ctx.env;
+        // The variable that everyone's instructions name.
+        if place.openrouter && place.key_env.is_none() {
+            let set = env.get(OPENROUTER_KEY).is_some_and(|key| !key.is_empty());
+            place.key_env = set.then(|| OPENROUTER_KEY.to_string());
+        }
+        let server = place.server();
+        let key = config::api_key(&server, env);
+        let mut why = None;
+        match self.try_key(place, key.as_deref()).await {
+            Tried::Models(models) => {
+                place.models = Some(models);
+                match config::key_source(&server, env)? {
+                    KeySource::None => {}
+                    KeySource::Unset(_) => place.key_env = None,
+                    source => self.ctx.say(&format!("✓ {}", source.words())),
+                }
+                return Ok(Some(()));
+            }
+            Tried::No(why) => bail!("{} doesn't answer: {why}", place.url),
+            Tried::Refused => {
+                if key.is_some() {
+                    let source = config::key_source(&server, env)?.words();
+                    let source = source.trim_start_matches("key: ");
+                    why = Some(format!(
+                        "{} doesn't take the key you have ({source}).",
+                        place.name
+                    ));
+                    // A refused variable would win over the new key.
+                    place.key_env = None;
+                }
+            }
+        }
+        self.ask_for_key(place, why).await
+    }
+
+    /// Asks until the service takes one; ork keeps it.
+    async fn ask_for_key(&mut self, place: &mut Place, why: Option<String>) -> Asked<()> {
+        let mut help = vec![
+            "ork keeps it in a file that only you can read, and sends it nowhere else.".into(),
+        ];
+        if place.openrouter {
+            help.push("You make one at https://openrouter.ai/settings/keys".to_string());
+        }
+        help.extend(why);
+        let title = format!("The API key for {}?", place.name);
+        loop {
+            let Some(key) = self.text(&title, &strs(&help), true)? else {
+                return Ok(None);
+            };
+            let said = match key.is_empty() {
+                true => "Nothing typed. Esc stops.".to_string(),
+                false => match self.try_key(place, Some(&key)).await {
+                    Tried::Models(models) => match keys::set(&self.ctx.env, &place.url, &key) {
+                        Ok(()) => {
+                            place.models = Some(models);
+                            self.saved = true;
+                            self.ctx
+                                .say(&format!("✓ key: {} takes it; kept by ork", place.name));
+                            return Ok(Some(()));
+                        }
+                        Err(err) => format!("{err:#}"),
+                    },
+                    Tried::Refused => format!("{} doesn't take that key. Try again:", place.name),
+                    Tried::No(why) => format!("{}: {why}. Try again:", place.name),
+                },
+            };
+            help = vec![said];
+        }
+    }
+
+    /// OpenRouter lists its models to anyone, so there the key itself is asked about.
+    async fn try_key(&self, place: &Place, key: Option<&str>) -> Tried {
+        if place.openrouter {
+            let Some(key) = key else {
+                return Tried::Refused;
+            };
+            let url = format!("{}/key", openrouter::base_url(&self.ctx.env));
+            match get(&url, Some(key), ASK).await {
+                Ok((401 | 403, _)) => return Tried::Refused,
+                Ok(_) => {}
+                Err(why) => return Tried::No(why),
+            }
+        }
+        list(&place.url, key, ASK).await
+    }
+
+    // --- the model ------------------------------------------------------------------------------
+
+    /// One of the service's models, tried: it can call a tool. With its window, when the service says it.
+    async fn choose_model(&mut self, place: &Place) -> Asked<(String, Option<u32>)> {
+        let models = place.models.clone().unwrap_or_default();
+        let key = config::api_key(&place.server(), &self.ctx.env);
+        let candidates = self.candidates(place, &models, key.as_deref()).await;
+        if candidates.is_empty() {
+            bail!(
+                "{} lists no models: load or pull one there first",
+                place.url
+            );
+        }
+        let rows: Vec<Row> = candidates.iter().map(Candidate::row).collect();
+        let mut help = vec!["It has to be good at calling tools; ork tries that next.".to_string()];
+        if candidates[0].recommended {
+            help.push("The first one does most of ork's own work.".to_string());
+        }
+        loop {
+            let Some(choice) =
+                self.one("Which model does the work?", &strs(&help), rows.clone())?
+            else {
+                return Ok(None);
+            };
+            let id = &candidates[choice].id;
+            let limit = model::reported_context_limit(&models, id);
+            let window = limit.map(|limit| {
+                let window = u32::try_from(limit).unwrap_or(u32::MAX);
+                window.min(model::MOST_CONTEXT_TOKENS)
+            });
+            let mut role = RoleConfig {
+                server: place.name.clone(),
+                model: id.clone(),
+                ..Default::default()
+            };
+            if let Some(window) = window {
+                role.context_tokens = window;
+            }
+            self.ctx.say(&match place.openrouter {
+                true => format!("trying {id}…"),
+                false => format!("trying {id}… (loading it may take a while)"),
+            });
+            let client = ModelClient::new(
+                &place.server(),
+                &role,
+                key.clone(),
+                Duration::from_secs(300),
+            )?;
+            let check =
+                doctor::check_tool_calling(&client, role.temperature, role.reply_tokens()).await;
+            if check.ok {
+                self.ctx.say(&format!("✓ model: {}", check.detail));
+                return Ok(Some((id.clone(), window)));
+            }
+            let title = format!("{id} didn't call the tool. What now?");
+            let said = crate::text::ellipsize(&check.detail.replace('\n', " "), 74);
+            let rows = vec![
+                Row::new("Pick another model", ""),
+                Row::new("Take it all the same", "its jobs will probably fail"),
+            ];
+            match self.one(&title, &[said.as_str()], rows)? {
+                None => return Ok(None),
+                Some(1) => return Ok(Some((id.clone(), window))),
+                Some(_) => help = vec![format!("{id} didn't call the tool. Another one?")],
+            }
+        }
+    }
+
+    /// The models to choose from: the recommended one first, then by strength, then by name. Those that say
+    /// they can't call tools are left out.
+    async fn candidates(
+        &self,
+        place: &Place,
+        models: &[Value],
+        key: Option<&str>,
+    ) -> Vec<Candidate> {
+        let mut config = OrkConfig::default();
+        let mut catalog = Catalog::default();
+        if place.openrouter {
+            let server = ServerConfig {
+                url: openrouter::DEFAULT_URL.into(),
+                ..Default::default()
+            };
+            config.servers.insert("openrouter".into(), server);
+            let any = role_on_openrouter(RECOMMENDED);
+            config.roles.insert(DEFAULT_ROLE.into(), any);
+            let env = self.ctx.env.clone();
+            let env = env.with(OPENROUTER_KEY, key.unwrap_or_default());
+            catalog = Catalog::load(&env, &config, false).await.catalog;
+        }
+        let mut candidates: Vec<Candidate> = models
+            .iter()
+            .filter(|entry| {
+                let can = entry["supported_parameters"].as_array();
+                can.is_none_or(|can| can.iter().any(|one| one == "tools"))
+            })
+            .filter_map(|entry| entry["id"].as_str())
+            .map(|id| {
+                let facts = catalog.facts(&config, &role_on_openrouter(id));
+                Candidate {
+                    id: id.to_string(),
+                    recommended: place.openrouter && id == RECOMMENDED,
+                    price: facts.price.filter(|_| place.openrouter),
+                    strength: facts.strength.filter(|_| place.openrouter),
+                    window: model::reported_context_limit(models, id),
+                }
+            })
+            .collect();
+        candidates.sort_by(|a, b| {
+            let strength = |c: &Candidate| c.strength.unwrap_or(-1.0);
+            b.recommended
+                .cmp(&a.recommended)
+                .then(strength(b).total_cmp(&strength(a)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        candidates
+    }
+
+    /// The role and its server, in the file as it will be. A role that's there is replaced: what else it had
+    /// (thinking, a price) was about the model before.
+    fn set_role(&mut self, role: &str, place: &Place, model: &str, window: Option<u32>) {
+        let server = &mut self.file["servers"][&place.name];
+        server["url"] = json!(place.url);
+        match &place.key_env {
+            Some(var) => server["key_env"] = json!(var),
+            None => {
+                if let Some(server) = server.as_object_mut() {
+                    server.remove("key_env");
+                }
+            }
+        }
+        let mut entry = json!({ "server": place.name, "model": model });
+        if let Some(window) = window {
+            entry["context_tokens"] = json!(window);
+        }
+        self.file["roles"][role] = entry;
+    }
+
+    /// Writes the user's file, the one before beside it.
+    fn save(&mut self) -> anyhow::Result<()> {
+        let problems = serde_json::from_value::<OrkConfig>(self.file.clone())?.validate();
+        if !problems.is_empty() {
+            bail!("not written:\n  {}", problems.join("\n  "));
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        if self.path.exists() {
+            std::fs::copy(&self.path, self.path.with_file_name("ork.json.ork-backup"))
+                .with_context(|| format!("backing up {}", self.path.display()))?;
+        }
+        let text = serde_json::to_string_pretty(&self.file)? + "\n";
+        crate::jobs::write_atomic(&self.path, text.as_bytes())?;
+        self.saved = true;
+        self.ctx.say(&format!("✓ wrote {}", self.path.display()));
+        Ok(())
+    }
+
+    // --- the repo -------------------------------------------------------------------------------
+
+    /// What ork may run in the repo. Written only when it isn't what ork finds by itself anyway.
+    fn commands(&mut self, root: &Path) -> Asked<()> {
+        let path = root.join("ork.json");
+        let mut file = read(&path)?;
+        let found = config::detect_commands(root);
+        let listed: Option<Vec<String>> = file["allow_commands"].as_array().map(|list| {
+            let list = list.iter().filter_map(Value::as_str);
+            list.map(String::from).collect()
+        });
+        let mut commands = listed.clone().unwrap_or_else(|| found.clone());
+        let mut rows: Vec<Row> = commands
+            .iter()
+            .map(|command| Row::new(command, "").ticked(true))
+            .collect();
+        for command in &found {
+            if !commands.contains(command) {
+                commands.push(command.clone());
+                rows.push(Row::new(command, "found in this repo"));
+            }
+        }
+        rows.push(Row::new("Another one", "you type it"));
+        let help = [
+            "The model may run these, and checks are made of them. Each stands for",
+            "everything that starts with it.",
+        ];
+        let Some(ticked) = self.many("What may ork run in this repo?", &help, rows)? else {
+            return Ok(None);
+        };
+        let mut chosen: Vec<String> = ticked
+            .iter()
+            .filter_map(|&i| commands.get(i).cloned())
+            .collect();
+        let mut help =
+            vec!["For example: npm test. Without a shell: no && and no pipes.".to_string()];
+        while ticked.contains(&commands.len()) {
+            let Some(typed) =
+                self.text("Which command? (Enter alone: no more)", &strs(&help), false)?
+            else {
+                return Ok(None);
+            };
+            if typed.is_empty() {
+                break;
+            }
+            help = match init::check_command(&typed) {
+                Ok(()) => {
+                    chosen.push(typed.clone());
+                    vec![format!("{typed}: added. Another one?")]
+                }
+                Err(err) => vec![format!("{err:#}")],
+            };
+        }
+        if chosen == *listed.as_ref().unwrap_or(&found) {
+            self.ctx.say(&format!("✓ commands: {}", or_none(&chosen)));
+            return Ok(Some(()));
+        }
+        file["allow_commands"] = json!(chosen);
+        init::write_repo_config(&path, &file)?;
+        self.saved = true;
+        self.ctx.say(&format!(
+            "✓ commands: {} (in {})",
+            or_none(&chosen),
+            path.display()
+        ));
+        Ok(Some(()))
+    }
+
+    /// Registers `ork mcp` with each agent, writes the rules, installs the skill (`ork init --agent`).
+    async fn agents(&mut self, root: &Path) -> Asked<()> {
+        let targets = skill::targets(&self.ctx.env, &self.ctx.cwd, Scope::User, Some(root))?;
+        let rows = targets.iter().map(|target| {
+            let ready = agents::registered(target.agent, &self.ctx.env, root) == Some(true);
+            let note = match (ready, target.found) {
+                (true, _) => "knows ork already",
+                (false, true) => "on this machine",
+                (false, false) => "",
+            };
+            Row::new(picker::label(target.agent), note).ticked(target.found)
+        });
+        let rows = rows.collect();
+        let help = [
+            "ork gives each its tools and a skill, and writes a few lines about",
+            "handing over work into the rules file it reads in this repo.",
+        ];
+        let Some(ticked) = self.many("Which agents do you use?", &help, rows)? else {
+            return Ok(None);
+        };
+        let picked: Vec<Agent> = ticked.iter().map(|&i| targets[i].agent).collect();
+        if !picked.is_empty() {
+            init::setup_agents(self.ctx, &picked, root).await?;
+            self.saved = true;
+        }
+        Ok(Some(()))
+    }
+
+    // --- the questions --------------------------------------------------------------------------
+
+    fn one(&mut self, title: &str, help: &[&str], rows: Vec<Row>) -> Asked<usize> {
+        match self.put(title, help, Kind::One(rows))? {
+            Some(Answer::One(row)) => Ok(Some(row)),
+            None => Ok(None),
+            other => bail!("not an answer to {title:?}: {other:?}"),
+        }
+    }
+
+    fn many(&mut self, title: &str, help: &[&str], rows: Vec<Row>) -> Asked<Vec<usize>> {
+        match self.put(title, help, Kind::Many(rows))? {
+            Some(Answer::Many(rows)) => Ok(Some(rows)),
+            None => Ok(None),
+            other => bail!("not an answer to {title:?}: {other:?}"),
+        }
+    }
+
+    fn text(&mut self, title: &str, help: &[&str], secret: bool) -> Asked<String> {
+        match self.put(title, help, Kind::Text { secret })? {
+            Some(Answer::Text(text)) => Ok(Some(text)),
+            None => Ok(None),
+            // Not what came: it may be a key.
+            Some(_) => bail!("not an answer to {title:?}"),
+        }
+    }
+
+    fn put(&mut self, title: &str, help: &[&str], kind: Kind) -> Asked<Answer> {
+        // What a server or a file said may be in it: nothing of that reaches the terminal raw.
+        let clean = |text: &str| crate::text::clean(text).to_string();
+        let kind = match kind {
+            Kind::One(rows) => {
+                Kind::One(rows.into_iter().map(|row| clean_row(row, clean)).collect())
+            }
+            Kind::Many(rows) => {
+                Kind::Many(rows.into_iter().map(|row| clean_row(row, clean)).collect())
+            }
+            text => text,
+        };
+        self.asker.ask(Question {
+            title: clean(title),
+            help: help.iter().map(|line| clean(line)).collect(),
+            kind,
+        })
+    }
+}
+
+fn strs(lines: &[String]) -> Vec<&str> {
+    lines.iter().map(String::as_str).collect()
+}
+
+fn clean_row(row: Row, clean: impl Fn(&str) -> String) -> Row {
+    Row {
+        name: clean(&row.name),
+        note: clean(&row.note),
+        ticked: row.ticked,
+    }
+}
+
+struct Candidate {
+    id: String,
+    recommended: bool,
+    price: Option<f64>,
+    strength: Option<f64>,
+    window: Option<u64>,
+}
+
+impl Candidate {
+    fn row(&self) -> Row {
+        let mut note = Vec::new();
+        if self.recommended {
+            note.push("recommended".to_string());
+        }
+        match self.price {
+            Some(0.0) => note.push("free".to_string()),
+            Some(price) => note.push(format!("~{}/job", money(price))),
+            None => {}
+        }
+        if let Some(strength) = self.strength {
+            note.push(format!("strength {strength:.0}"));
+        }
+        if let Some(window) = self.window.filter(|_| !self.recommended) {
+            note.push(format!("reads {} tokens", format_tokens(window)));
+        }
+        Row::new(&self.id, note.join(" · "))
+    }
+}
+
+fn role_on_openrouter(model: &str) -> RoleConfig {
+    RoleConfig {
+        server: "openrouter".into(),
+        model: model.into(),
+        ..Default::default()
+    }
+}
+
+/// The JSON in the file, or `{}` without one. Never `{}` for one that doesn't parse: it would be written
+/// over.
+fn read(path: &Path) -> anyhow::Result<Value> {
+    if !path.exists() {
+        return Ok(json!({}));
+    }
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let file: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .with_context(|| format!("{} isn't JSON; mend it first", path.display()))?;
+    match file.is_object() {
+        true => Ok(file),
+        false => bail!("{} isn't a JSON object; mend it first", path.display()),
+    }
+}
+
+/// `gpu-box:8080` → `http://gpu-box:8080/v1`: `http` for an address in the network, `https` for a service.
+pub fn full_address(typed: &str) -> String {
+    let typed = typed.trim().trim_end_matches('/');
+    let full = if typed.contains("://") {
+        typed.to_string()
+    } else {
+        let guess = format!("http://{typed}");
+        match crate::stats::Place::of_url(&guess) {
+            Some(crate::stats::Place::Cloud) => format!("https://{typed}"),
+            _ => guess,
+        }
+    };
+    match reqwest::Url::parse(&full) {
+        Ok(url) if url.path() == "/" => format!("{}/v1", full.trim_end_matches('/')),
+        _ => full,
+    }
+}
+
+/// `deepseek/deepseek-v4.1-flash-1214` → `deepseek-v4-1-flash-1214`.
+pub fn role_name(model: &str) -> String {
+    let last = model.rsplit('/').next().unwrap_or(model);
+    let last = last.split(':').next().unwrap_or(last).to_ascii_lowercase();
+    let words = last.split(|c: char| !c.is_ascii_alphanumeric());
+    let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+    match words.is_empty() {
+        true => "model".to_string(),
+        false => words.join("-"),
+    }
+}
+
+fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut names = (2..).map(|n| format!("{wanted}-{n}"));
+    match taken(wanted) {
+        true => names.find(|name| !taken(name)).unwrap_or_default(),
+        false => wanted.to_string(),
+    }
+}
+
+fn count(models: usize) -> String {
+    match models {
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    }
+}
+
+fn or_none(commands: &[String]) -> String {
+    match commands.is_empty() {
+        true => "none".to_string(),
+        false => commands.join(", "),
+    }
+}
+
+/// The models at `url`.
+async fn list(url: &str, key: Option<&str>, timeout: Duration) -> Tried {
+    let url = format!("{}/models", url.trim_end_matches('/'));
+    match get(&url, key, timeout).await {
+        Ok((401 | 403, _)) => Tried::Refused,
+        Ok((200..=299, body)) => match serde_json::from_str::<Value>(&body) {
+            Ok(body) if body["data"].is_array() => {
+                Tried::Models(body["data"].as_array().cloned().unwrap_or_default())
+            }
+            _ => Tried::No("answers, but not with a list of models".to_string()),
+        },
+        Ok((status, _)) => Tried::No(format!("answers {status}")),
+        Err(why) => Tried::No(why),
+    }
+}
+
+async fn get(url: &str, key: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(|err| err.to_string())?;
+    let mut request = client.get(url);
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let reply = request.send().await.map_err(|err| match err {
+        err if err.is_timeout() => format!("no answer in {} s", timeout.as_secs_f32()),
+        err if err.is_builder() => "that isn't an address, or not a key".to_string(),
+        _ => "nothing answers there".to_string(),
+    })?;
+    let status = reply.status().as_u16();
+    let body = reply.text().await.map_err(|err| err.to_string())?;
+    Ok((status, body))
+}

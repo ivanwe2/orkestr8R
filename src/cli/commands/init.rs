@@ -23,18 +23,10 @@ use crate::skill::{self, Agent, Scope};
 #[derive(Debug, Args)]
 pub struct InitArgs {
     /// The server's OpenAI-compatible URL, ending in /v1 (e.g. http://gpu-box:9876/v1)
-    #[arg(
-        long,
-        required_unless_present_any = ["agents", "sandbox", "allow"],
-        requires = "model"
-    )]
+    #[arg(long, requires = "model")]
     pub url: Option<String>,
     /// The grunt's model, as the server names it
-    #[arg(
-        long,
-        required_unless_present_any = ["agents", "sandbox", "allow"],
-        requires = "url"
-    )]
+    #[arg(long, requires = "url")]
     pub model: Option<String>,
     /// The environment variable that holds the API key (the key itself never goes in the file).
     /// Needs --user.
@@ -67,6 +59,21 @@ pub struct InitArgs {
 }
 
 pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResult> {
+    let says_what = args.url.is_some()
+        || args.sandbox.is_some()
+        || !(args.agents.is_empty() && args.allow.is_empty());
+    if !says_what {
+        let bare =
+            !args.user && !args.force && args.key_env.is_none() && args.context_tokens.is_none();
+        // A person at a terminal is asked; scripts and agents say it all in options.
+        if bare && ctx.terminal && !ctx.json {
+            return super::setup::run(ctx).await;
+        }
+        bail!(
+            "say what to set up: --url URL --model MODEL, --agent NAME, --allow CMD or --sandbox MODE \
+             (ork init alone, in a terminal, asks)"
+        );
+    }
     // The agents named, all checked before anything is written.
     let mut picked = Vec::new();
     for id in &args.agents {
@@ -166,11 +173,15 @@ async fn write_config(
         bail!("not written:\n  {}", problems.join("\n  "));
     }
 
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    if !args.user {
+        write_repo_config(&path, &file)?;
+    } else {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
+            .with_context(|| format!("writing {}", path.display()))?;
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
-        .with_context(|| format!("writing {}", path.display()))?;
     if let (false, Some(root)) = (args.user, &root) {
         Git::new(ProcessRunner::new(ctx.env.clone()))
             .add_exclude(root, ".ork/")
@@ -294,8 +305,7 @@ fn write_sandbox(ctx: &CliContext, mode: &str, image: Option<&str>) -> anyhow::R
     }
     let changed = file != before;
     if changed {
-        std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
-            .with_context(|| format!("writing {}", path.display()))?;
+        write_repo_config(&path, &file)?;
     }
     ctx.say(&if changed {
         format!("wrote sandbox.mode {mode} to {}", path.display())
@@ -309,24 +319,55 @@ fn write_sandbox(ctx: &CliContext, mode: &str, image: Option<&str>) -> anyhow::R
     }))
 }
 
+/// Writes a repo's `ork.json`. The repo may be somebody else's, so never through a link that came with it:
+/// not `ork.json` itself, nor the file beside it that the new text goes into first.
+pub(super) fn write_repo_config(path: &Path, file: &Value) -> anyhow::Result<()> {
+    use std::io::Write;
+    let link = path.symlink_metadata();
+    if link.is_ok_and(|found| found.file_type().is_symlink()) {
+        bail!(
+            "{} is a link, so ork doesn't write through it: edit the file it leads to",
+            path.display()
+        );
+    }
+    let new = path.with_extension(format!("json.{}.new", std::process::id()));
+    let written = (|| -> anyhow::Result<()> {
+        // `create_new` fails on anything that's there, a link too.
+        let mut out = std::fs::File::create_new(&new)?;
+        let written = writeln!(out, "{}", serde_json::to_string_pretty(file)?)
+            .and_then(|()| std::fs::rename(&new, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&new);
+        }
+        Ok(written?)
+    })();
+    written.with_context(|| format!("writing {}", path.display()))
+}
+
+/// Whether a command can go on the list at all.
+pub(super) fn check_command(command: &str) -> anyhow::Result<()> {
+    if command.trim().is_empty() {
+        bail!("--allow: the command is empty");
+    }
+    // The same characters `CommandPolicy` refuses: a command with one could never run.
+    if command
+        .chars()
+        .any(|c| matches!(c, ';' | '&' | '|' | '<' | '>' | '$' | '`' | '\n' | '\r'))
+    {
+        bail!(
+            "--allow: {command} has a shell metacharacter; commands run without a shell, one at a time"
+        );
+    }
+    Ok(())
+}
+
 /// The repo's `allow_commands` (`--allow`): each command added to the repo's ork.json, keeping
 /// the rest of the file as it is, and creating the file when there's none. A file with no
 /// `allow_commands` yet starts from what `detect_commands` finds, since listing some turns the
 /// guessing off. A rerun changes nothing.
 fn write_allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
     for command in commands {
-        if command.trim().is_empty() {
-            bail!("--allow: the command is empty");
-        }
-        // The same characters `CommandPolicy` refuses: a command with one could never run.
-        if command
-            .chars()
-            .any(|c| matches!(c, ';' | '&' | '|' | '<' | '>' | '$' | '`' | '\n' | '\r'))
-        {
-            bail!(
-                "--allow: {command} has a shell metacharacter; commands run without a shell, one at a time"
-            );
-        }
+        check_command(command)?;
     }
     let root = config::repo_root(&ctx.cwd)
         .context("not inside a git repository: ork init --allow sets a repo's allow_commands")?;
@@ -356,8 +397,7 @@ fn write_allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
     file["allow_commands"] = json!(list);
     let changed = file != before;
     if changed {
-        std::fs::write(&path, serde_json::to_string_pretty(&file)? + "\n")
-            .with_context(|| format!("writing {}", path.display()))?;
+        write_repo_config(&path, &file)?;
     }
     ctx.say(&format!(
         "{}: allow_commands: {}",
@@ -373,7 +413,11 @@ fn write_allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
 
 /// Each agent: `ork mcp` registered, the rules block written, the skill installed. One line each
 /// for people; `data.agents` says the same.
-async fn setup_agents(ctx: &CliContext, picked: &[Agent], root: &Path) -> anyhow::Result<Value> {
+pub(super) async fn setup_agents(
+    ctx: &CliContext,
+    picked: &[Agent],
+    root: &Path,
+) -> anyhow::Result<Value> {
     let claude = crate::process::find("claude", &ctx.env, root).is_some();
     let skills = skill::targets(&ctx.env, &ctx.cwd, Scope::User, Some(root))?;
     let mut out = Vec::new();
