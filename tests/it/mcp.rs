@@ -1086,6 +1086,7 @@ fn hand_plan(ws: &Workspace, id: &str) -> String {
         findings: Vec::new(),
         unreviewed: Vec::new(),
         flaky: Vec::new(),
+        preparing: None,
     };
     let dir = ws.repo.join(".ork").join("plans").join(id);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1275,6 +1276,7 @@ fn a_plan_with_20_findings_briefs_to_under_6_kb() {
         findings,
         unreviewed: vec!["two".to_string()],
         flaky: Vec::new(),
+        preparing: None,
     };
     let brief = brief(&state);
     assert_eq!(brief["id"], "p-abcd1234");
@@ -1348,6 +1350,7 @@ async fn ork_result_with_findings_returns_full_findings_and_nothing_else() {
         ],
         unreviewed: Vec::new(),
         flaky: Vec::new(),
+        preparing: None,
     };
     let dir = ws.repo.join(".ork").join("plans").join(id);
     std::fs::create_dir_all(&dir).unwrap();

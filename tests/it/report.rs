@@ -116,6 +116,7 @@ fn plan() -> PlanReport {
         ],
         unreviewed: vec!["twice".to_string()],
         flaky: Vec::new(),
+        preparing: None,
     };
     let reports = [
         report("aaaa", "local", JobStatus::Passed, 1.0),

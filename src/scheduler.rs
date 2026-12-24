@@ -204,7 +204,16 @@ pub async fn run(
     crate::worktree::save(&paths.links, &links)?;
     crate::worktree::record_cache(&paths.cache, env)?;
     let mut process = crate::worktree::job_runner(env, &paths.merge, config);
-    crate::warm::ensure(config, env, root, &paths.dir, events, cancel).await?;
+    state.preparing = Some("the shared build cache".to_string());
+    plans.save(&mut state)?;
+    let warmed = crate::warm::ensure(config, env, root, &paths.dir, events, cancel).await;
+    state.preparing = None;
+    if warmed.is_err() {
+        let _ = plans.save(&mut state);
+    } else {
+        plans.save(&mut state)?;
+    }
+    warmed?;
     let sandbox = crate::sandbox::prepare(config, env, root, &paths.merge, &paths.dir)?;
     let finish = sandbox.as_ref().map(|sandbox| {
         let cache = crate::worktree::cargo_target(env, &paths.merge);

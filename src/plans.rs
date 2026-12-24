@@ -606,6 +606,7 @@ pub fn widest(plan: &Plan) -> usize {
         findings: Vec::new(),
         unreviewed: Vec::new(),
         flaky: Vec::new(),
+        preparing: None,
     };
     let mut widest = 0;
     loop {
@@ -1203,6 +1204,10 @@ pub struct PlanState {
     /// The plan's checks that failed after a merge and passed when they ran again (v0.9.5 T02).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flaky: Vec<String>,
+    /// What the plan is preparing before its first orders start (e.g. `the shared build cache`
+    /// while `warm::ensure` builds it), so a status view can say so instead of looking idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparing: Option<String>,
 }
 
 impl PlanState {
@@ -1354,6 +1359,7 @@ impl PlanStore {
             findings: Vec::new(),
             unreviewed: Vec::new(),
             flaky: Vec::new(),
+            preparing: None,
             id,
         };
         self.save(&mut state)?;
