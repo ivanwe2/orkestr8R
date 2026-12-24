@@ -68,5 +68,5 @@
     if (($env:Path -split ';') -notcontains $dir) { $env:Path += ";$dir" }
     $first = (Get-Command ork -CommandType Application | Select-Object -First 1).Source
     if ($first -ne $exe) { Write-Host "But 'ork' still starts $first, which comes first on your PATH. Remove that one if this should replace it." }
-    Write-Host 'Next: https://github.com/ivanwe2/orkestr8R#start-here (step 2)'
+    Write-Host 'Next, in the repo you want to work on: ork init'
 }

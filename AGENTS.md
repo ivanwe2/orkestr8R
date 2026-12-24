@@ -22,8 +22,8 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**Work from docs/plan-v0.9.5.md (what ork saves, and one line to install it); docs/plan-v1.0.md comes after
-it. v0.9.0 is released (docs/plan-v0.9.md; earlier: docs/plan-v0.8.md, docs/plan-v0.7.md, docs/plan-v0.6.md,
+**Work from docs/plan-v1.0.md (ork for people who aren't us). v0.9.5 is released (docs/plan-v0.9.5.md;
+earlier: docs/plan-v0.9.md, docs/plan-v0.8.md, docs/plan-v0.7.md, docs/plan-v0.6.md,
 docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md).**
 - Take the first unticked task in its Progress list whose dependencies are ticked.
 - One task per branch and PR; tick it in the same PR.

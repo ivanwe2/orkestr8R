@@ -36,8 +36,8 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.9.0 is out:** your agent writes down what it decided, and ork makes the plan, runs it and has it reviewed. What
-each version brought: [CHANGELOG.md](CHANGELOG.md).
+**v0.9.5 is out:** `ork init` asks instead of you typing options, your graphics card comes back with one command, and
+there's a number for what ork saves. What each version brought: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it's for
 
@@ -52,9 +52,26 @@ the work. ork runs the checks and hands back a short report, and nothing reaches
 | Several pieces at once: a plan of orders, merged one by one, with your checks after each | A two-line fix: writing the order takes longer |
 | Finding where something is in a big repo, without your agent reading it all | Code whose tests you wouldn't run yourself |
 
-What that looks like on ork's own code: a plan of three orders, about 1,300 lines with tests, took 18 minutes on a
-cheap cloud model and cost $0.07. How each version did on real work, the failures too, is in
-[docs/dogfood/](docs/dogfood/).
+### What it saves, and when it doesn't pay
+
+We had the same feature built three times by the same agent (Claude Code), from the same decisions: a form with its server
+side, guides and tests, over 1,000 lines.
+
+| | Without ork | With ork 0.9.0 | With ork 0.9.5 |
+|---|---|---|---|
+| Cost, everything included | $5.56 | $5.39 | **$4.48** |
+| Time | **20 minutes** | 36 minutes | 52 minutes |
+| New tests | 20 | 44 | 29 |
+
+**So for one feature like this, ork saves about a dollar and takes half an hour longer.** If you sit and wait for it, it isn't
+worth it. It may be when it works while you do something else, or when your agent's limits run out before the month does.
+Two models reviewed the first two versions without knowing which was which, and found no difference that matters. The
+third wasn't reviewed that way.
+
+The cheap models' share was $0.29. The rest is your agent reading the code, deciding and checking, and ork takes little of that
+over. It has the best chance where typing is most of the work: the same change in thirty files, tests for code that has
+none, several pieces at once. That we haven't measured yet, and one run each is an example, not a proof.
+[How we measured](docs/dogfood/v0.9.5.md), and [how each version did on real work](docs/dogfood/), the failures too.
 
 ## Start here
 
@@ -87,29 +104,42 @@ PATH. The Linux file needs nothing from your system. A Mac may refuse a file tha
 
 </details>
 
-**2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
+**2. Set it up**, in the repo you want to work on:
 
-- **You have an API key.** Put it in a variable (`export OPENROUTER_API_KEY=…`; on Windows
-  `setx OPENROUTER_API_KEY "…"` and a new terminal), then name the variable, never the key itself:
+```
+ork init
+```
 
-  ```
-  ork init --user --url https://openrouter.ai/api/v1 --model deepseek/deepseek-v4.1-flash-1214 --key-env OPENROUTER_API_KEY
-  ```
+It asks one thing at a time, and tries each answer before it goes on:
 
-  Any OpenAI-compatible service works, with any model that can call tools. This one does most of ork's own work.
+- **where the models run:** a server that answers on your machine (Ollama, LM Studio, llama.cpp, llama-swap, vLLM),
+  [OpenRouter](https://openrouter.ai), or any other OpenAI-compatible address;
+- **the API key**, if it needs one. ork keeps it in a file that only you can read, and sends it nowhere else;
+- **which model.** It has to be good at calling tools, with a context of 32k tokens or more. On OpenRouter, the one on top
+  does most of ork's own work;
+- **what may run here:** it finds your project's test and build commands itself;
+- **which agents you use** (Claude Code, OpenCode, Codex, Gemini CLI, Antigravity): they get ork's tools and the rules for
+  when to use them.
 
-- **You have a local model** in llama.cpp, llama-swap, Ollama, vLLM or LM Studio. It has to be good at calling
-  tools, with a context of 32k tokens or more:
+All ✓ at the end means that it works. Run it again to change something.
 
-  ```
-  ork init --user --url http://localhost:8080/v1 --model <the model's name>
-  ```
+<details>
+<summary>With options instead, for a script</summary>
 
-**3. Check it**, in the repo you want to work on: `ork doctor`. All ✓ means the model answers and calls tools, and
-the commands your project needs are there. ork guesses those from `Cargo.toml`, `package.json`, `go.mod`,
-`pyproject.toml` or `*.csproj`; to allow another one: `ork init --allow "npm test"`.
+```
+ork init --user --url https://openrouter.ai/api/v1 --model deepseek/deepseek-v4.1-flash-1214
+ork key set openrouter          # reads the key from stdin
+ork init --allow "npm test"     # one more command that may run in this repo
+ork init --agent claude         # or codex, gemini, antigravity, opencode
+ork doctor
+```
 
-**4. Try an order.** Pick a file that has no tests yet:
+A key in an environment variable works too: `--key-env OPENROUTER_API_KEY`. On Windows `ork key set` is the safer way: a
+sandboxed job can read a variable that `setx` made, but not ork's file.
+
+</details>
+
+**3. Try an order.** Pick a file that has no tests yet:
 
 ```
 ork run --goal "Add tests for the helpers in src/format.ts that have none yet" --path src/format.ts --scope src/format.test.ts --check "npm test"
@@ -122,9 +152,8 @@ ork diff k7f2
 ork apply k7f2        # or: ork discard k7f2
 ```
 
-**5. Let your agent do it.** `ork init --agent claude` (or `codex`, `gemini`, `antigravity`, `opencode`) gives it ork's tools and
-the rules for when to use them. From then on, ask for things as you always do: it delegates what a check can judge.
-Leave `ork` open in another terminal to watch, or `ork serve` in a browser.
+**4. Let your agent do it.** Start a new session of it and ask for things as you always do: it hands over what a check
+can judge. Leave `ork` open in another terminal to watch, or `ork serve` in a browser.
 
 **Before you let it near code you don't trust:** the checks run what the model wrote. `ork init --sandbox docker
 --image <an image with your tools>` runs them in a container ([SECURITY.md](SECURITY.md)).
@@ -176,18 +205,21 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 - **A second model tries to break a change** (`ork verify`), by writing a test that fails.
 - **Failed work isn't lost.** An order that fails can go to a stronger model, ask you a question and go on with your
   answer, or go on from its own work with more room.
+- **Your graphics card back, at once.** `ork drain SERVER --now` moves what runs there to another model, with the work it has.
 - **A budget in dollars** per order, and a sandbox (Landlock on Linux, or a container anywhere).
 
 ## Commands
 
 | | |
 |---|---|
-| `ork init` | the setup: the server and the model; `--allow` a command; `--agent claude` (codex, gemini, antigravity, opencode) registers `ork mcp` with your agent and writes the delegation rules; `--sandbox` sets the repo's sandbox |
+| `ork init` | the setup: it asks, or takes it as options (`--url`, `--model`, `--allow`, `--agent`, `--sandbox`) |
+| `ork key` · `ork key set SERVER` | where each server's API key comes from; keep one |
 | `ork doctor` | is everything in place? config, git, server, tool calling, commands, the sandbox |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…"` | where something is in the code, with the exact lines; with `--path FILE`, a quick answer about those files |
 | `ork run …` | run one order: worktree, grunt loop, checks, report; `--detach` for the background, `--role` for the model |
 | `ork wait JOB…` · `ork watch JOB` · `ork cancel JOB` | block until jobs end; follow one live; stop one |
+| `ork drain SERVER --now` · `ork move JOB` | give your graphics card back while jobs run: they go on with another model; the same for one job |
 | `ork jobs` · `ork status JOB` | every job; one job |
 | `ork stats` | the scoreboard: which model does which kind of order well |
 | `ork diff JOB` · `ork logs JOB` | the changes; the whole conversation with the model |
@@ -249,7 +281,7 @@ time `ork serve` starts. [SECURITY.md](SECURITY.md) has the details.
 ## Safety, briefly
 
 Every job runs in its own worktree, paths are guarded, commands are allow-listed and get a scrubbed
-environment, and API keys only go to servers your own config names. But the allow-list isn't a
+environment without your keys, and API keys only go to servers your own config names. But the allow-list isn't a
 sandbox: checks run code the grunt wrote. Turn the sandbox on to contain them (`docker` for
 the most), and otherwise use orkestr8R on code whose tests you'd run yourself.
 Details, and how to report a problem: [SECURITY.md](SECURITY.md).
@@ -262,7 +294,7 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 | [docs/cli.md](docs/cli.md) | the `ork` CLI and MCP contract: commands, orders, reports, events, exit codes |
 | [docs/agent-loop.md](docs/agent-loop.md) | what an agent loop is, one turn on the wire, how the grunt's loop works, a learning path |
 | [docs/dogfood/](docs/dogfood/) | how each version did on real work, with the numbers and the failures |
-| [docs/plan-v0.9.5.md](docs/plan-v0.9.5.md) | what's being built now, task by task; [v1.0](docs/plan-v1.0.md) comes after it (the earlier plans are beside it) |
+| [docs/plan-v1.0.md](docs/plan-v1.0.md) | what's being built now, task by task (the earlier plans are beside it) |
 | [docs/swarm.md](docs/swarm.md) | where it goes next: tiers, plans, parallel grunts, verifiers, merge queue |
 | [docs/landscape.md](docs/landscape.md) | what already exists, what's current (Nov 2026), and what we take from it |
 | [docs/decisions.md](docs/decisions.md) | decisions so far, open questions |

@@ -5,8 +5,9 @@ rules are written down:
 
 - **[AGENTS.md](AGENTS.md)** has the conventions, and they apply to people too: what to work on, the
   merge policy, the CLI contract, tests.
-- **[docs/plan-v0.1.md](docs/plan-v0.1.md)** is the build plan: tasks, contracts, acceptance
-  commands. **[docs/decisions.md](docs/decisions.md)** says what was decided and why.
+- **The plan being built** is named there under "Status": tasks, what each has to do, and the command that proves it.
+  **[docs/decisions.md](docs/decisions.md)** says what was decided and why, **[docs/ideas.md](docs/ideas.md)** has what
+  isn't built yet.
 
 ## Build and test
 

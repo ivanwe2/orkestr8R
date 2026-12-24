@@ -3,6 +3,32 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.5 (2026-12-24): easy to start, and a number for what it saves
+
+Setting ork up took a line of options and an environment variable, and nobody could say whether it pays. Now it
+asks, and there's a number.
+
+- **What it saves, measured: about a fifth of the cost on one feature of 1,000 lines, for more than twice the time.** $4.48 against
+  $5.56 without ork, and 52 minutes against 20. With v0.9.0 it was $5.39 and 36 minutes. The README says so on its first page.
+- **Setup is one command.** `ork init` in a terminal asks where your models run (it finds Ollama, LM Studio, llama.cpp and
+  vLLM on your machine), for the key, which model, what may run, which agents you use. It tries each answer before it's
+  written. Run it again to change something. With options it's what it was.
+- **One line installs it** on Linux, macOS and Windows.
+- **An API key without a variable.** `ork key set SERVER` keeps it in a file that only you can read, sends it to that address
+  and nowhere else. On Windows that's safer than `setx`: a sandboxed job can read such a variable, but not this file.
+- **Your graphics card back, at once.** `ork drain SERVER --now`, or a button in the war room: nothing new starts there, and what
+  runs goes on with another model, from the work it has. A plan that's running just goes on. `ork move JOB` does it for one job.
+- **Fewer steps for your agent.** `ork plan draft --from notes.md --run` goes from its notes to a running plan: what the
+  drafter settled itself is said and stops nothing. `ork plan wait` ends with all that's needed next, and the diff comes in parts.
+  A plan's check that fails once and then passes holds nothing up.
+- **Money.** On OpenRouter a job never sends a request that could go over its `max_cost` (one had gone 38% over). `ork doctor` says
+  what your key has left, and a plan warns when that won't do. A long conversation is trimmed rarely and a lot, since each
+  trim costs the provider's discount.
+- **A job keeps its last minutes for the answer,** as it already did with its last turns: a second model once thought for its whole ten
+  minutes and handed in nothing.
+- **Safer with other people's repos:** `ork init` no longer writes through an `ork.json` that's a link, and only
+  `openrouter.ai` itself counts as OpenRouter.
+
 ## v0.9.0 (2026-12-24): your agent decides, ork does the legwork
 
 The expensive agent used to write half of what the cheap ones wrote: orders, status checks, reviews. Now it
