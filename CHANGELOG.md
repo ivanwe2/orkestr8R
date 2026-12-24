@@ -3,6 +3,22 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.6 (2026-12-25): a safer sandbox, and a first local model
+
+Found by using v0.9.5: on Ivan's own machine, with small models, and with a real Ollama.
+
+- **A command in a job's folder uses your repo's own `ork.json`.** ork suggests finishing a stuck order in `.ork/worktrees/ID`. There it
+  read that folder's `ork.json`, which may be missing or written by the job, so `ork plan retry --fixed` could run the checks without the
+  sandbox. In older versions, run that command from the repo's own folder.
+- **[Your first local model](docs/local-model.md):** which one your graphics card can run, step by step, and when an API key is the better start.
+- **A model that keeps too little of a conversation is noticed.** Ollama gives it 4,096 tokens by default, and a job needs 32,768. `ork init` and `ork
+  doctor` say so, with the setting that changes it.
+- **Small models get further.** Tools understand the names other harnesses use (`line_start`, `search`, `old_string`), and say what they ignore.
+- **A summary that names a file the job didn't change** is said so in the report.
+- **`ork drain SERVER --now` stops every job at once,** instead of one after the other.
+- **A plan says what it's preparing** while it builds the shared cache.
+- Each download has a checksum file beside it.
+
 ## v0.9.5 (2026-12-24): easy to start, and a number for what it saves
 
 Setting ork up took a line of options and an environment variable, and nobody could say whether it pays. Now it
