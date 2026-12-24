@@ -9,6 +9,7 @@ pub mod checks;
 pub mod cli;
 pub mod config;
 pub mod critic;
+pub mod diff_parts;
 pub mod draft;
 pub mod env;
 pub mod escalation;

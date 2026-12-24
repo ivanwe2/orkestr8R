@@ -19,6 +19,12 @@ pub struct PlanReport {
     pub findings: Vec<FindingReport>,
     /// Orders whose review gave no answer.
     pub unreviewed: Vec<String>,
+    /// What the drafter settled itself (v0.9.5 T02), when a model drafted the plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumed: Vec<String>,
+    /// The plan's checks that failed after a merge and passed when they ran again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flaky: Vec<String>,
     /// From the jobs that landed: what the others asked went with them.
     pub open_questions: Vec<String>,
     pub width: Option<PlanWidth>,
@@ -155,6 +161,8 @@ pub fn build(
         orders,
         findings: state.findings.iter().enumerate().map(found).collect(),
         unreviewed: state.unreviewed.clone(),
+        assumed: Vec::new(),
+        flaky: state.flaky.clone(),
         open_questions,
         width: state.width,
         by_model,
@@ -196,6 +204,20 @@ pub fn markdown(report: &PlanReport) -> String {
             format!(
                 "No answer from the review of: {}.",
                 report.unreviewed.join(", ")
+            ),
+        ]);
+    }
+    if !report.assumed.is_empty() {
+        out.extend(["", "## Settled along the way", ""].map(String::from));
+        let assumed = report.assumed.iter();
+        out.extend(assumed.map(|line| format!("- {}", squash(line))));
+    }
+    if !report.flaky.is_empty() {
+        out.extend([
+            String::new(),
+            format!(
+                "Failed once after a merge, and passed when it ran again (a test that isn't steady, maybe a new one): `{}`.",
+                report.flaky.join("`, `")
             ),
         ]);
     }

@@ -45,10 +45,11 @@ use crate::orders::CheckResult;
 pub enum Merge {
     /// On the branch, as `commit`, and the checks passed. When the job brought nothing new (its
     /// changes are on the branch already: a restarted plan merging again), `commit` is the tip it
-    /// found and no check ran.
+    /// found and no check ran. `flaky`: checks that failed once and passed when run again.
     Merged {
         commit: String,
         checks: Vec<CheckResult>,
+        flaky: Vec<String>,
     },
     /// Its changes and the branch's touch the same lines in `files`. Nothing was committed.
     Conflict { files: Vec<String> },
@@ -231,6 +232,7 @@ impl MergeQueue {
             return Ok(Merge::Merged {
                 commit: before,
                 checks: Vec::new(),
+                flaky: Vec::new(),
             });
         }
         // 2. One commit: the branch moves. From here on, whatever goes wrong puts it back: an
@@ -259,13 +261,14 @@ impl MergeQueue {
         let commit = self.tip().await?;
 
         // 3. The checks, on the merged result.
-        let run = self
-            .run_checks(&commit, checks, runner, events, cancel)
+        let (run, flaky) = self
+            .run_checks_twice(&commit, checks, runner, events, cancel)
             .await?;
         let Some(failure) = run.failure else {
             return Ok(Merge::Merged {
                 commit,
                 checks: run.results,
+                flaky,
             });
         };
         // 4. Undone: the branch goes back to the tip before. Then the check that failed, there:
@@ -310,6 +313,53 @@ impl MergeQueue {
             self.put_back(&tip).await;
         }
         run
+    }
+
+    /// The checks, and once more from the one that failed: a check that fails and then passes on the
+    /// same commit doesn't say that the change is wrong (v0.9.5 T02: one such test held an order, and the
+    /// chief ran it four times to find out). Those are named beside the run, since the unsteady test may be
+    /// one that the change brought.
+    ///
+    /// Again from the commit as it is: a check that writes files (a snapshot on its first run, say) mustn't
+    /// pass the second time on what it wrote itself.
+    async fn run_checks_twice(
+        &self,
+        at: &str,
+        checks: &[String],
+        runner: &CheckRunner,
+        events: &dyn EventSink,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<(CheckRun, Vec<String>)> {
+        let mut flaky = Vec::new();
+        let mut results = Vec::new();
+        // The checks from `next` on haven't passed yet; `again` when that one failed already.
+        let (mut next, mut again) = (0, false);
+        loop {
+            let run = self
+                .run_checks(at, &checks[next..], runner, events, cancel)
+                .await?;
+            // Every one that ran, but the last when it failed.
+            let passed = run.results.len() - usize::from(run.failure.is_some());
+            if again && passed > 0 {
+                let cmd = checks[next].clone();
+                events.emit(&OrkEvent::Warning {
+                    code: "flaky_check".into(),
+                    message: format!(
+                        "{cmd} failed, and passed when it ran again on the same commit: something in it isn't steady"
+                    ),
+                });
+                flaky.push(cmd);
+            }
+            results.extend(run.results.iter().take(passed).cloned());
+            if run.failure.is_none() || (again && passed == 0) {
+                results.extend(run.results.into_iter().skip(passed));
+                let failure = run.failure;
+                return Ok((CheckRun { results, failure }, flaky));
+            }
+            next += passed;
+            again = true;
+            self.reset(at).await?;
+        }
     }
 
     /// The checks, in the worktree, with the branch at `at`. They run the grunts' code: whatever it

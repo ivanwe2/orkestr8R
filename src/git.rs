@@ -467,6 +467,25 @@ impl Git {
             .collect())
     }
 
+    /// Which of `paths` the repo's `.gitattributes` call generated (`linguist-generated`).
+    pub async fn generated(&self, root: &Path, paths: &[String]) -> anyhow::Result<Vec<String>> {
+        let mut out = Vec::new();
+        // A few at a time: a command line has an end.
+        for some in paths.chunks(100) {
+            let mut args = vec!["check-attr", "-z", "linguist-generated", "--"];
+            args.extend(some.iter().map(String::as_str));
+            // path NUL attribute NUL value NUL
+            let said = self.run(root, &args).await?;
+            let fields: Vec<&str> = said.split('\0').collect();
+            for set in fields.as_chunks::<3>().0 {
+                if matches!(set[2], "set" | "true") {
+                    out.push(set[0].to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// `git diff base..branch`, or its `--stat`.
     pub async fn diff(
         &self,

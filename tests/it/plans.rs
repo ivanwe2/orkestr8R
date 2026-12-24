@@ -1745,6 +1745,14 @@ async fn an_order_that_asks_makes_the_plan_wait_and_the_answer_finishes_it() {
         ]}),
     )
     .await;
+    // Whoever waited reads the question there, not only that there is one.
+    let out = run_cli(&["plan", "wait", &id], &ws.repo, ws.env.clone()).await;
+    assert!(
+        out.stdout.contains("asks: Which content?"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("next: ork answer "), "{}", out.stdout);
     let (_, result, _) = ork(&ws, &["plan", "status", &id]).await;
     let plan = &result["data"]["plan"];
     assert_eq!(plan["reason"], "asks: a", "{plan:#}");
@@ -3619,6 +3627,7 @@ fn fix_state(findings: Vec<PlanFinding>) -> PlanState {
         width: None,
         findings,
         unreviewed: Vec::new(),
+        flaky: Vec::new(),
     }
 }
 
@@ -3827,6 +3836,20 @@ async fn a_done_plan_fixes_the_findings_you_pick() {
     assert!(told.goal.contains("1. src/a.txt:1: darn") && told.goal.ends_with("Be kind."));
     let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
     assert_eq!(landed.trim(), "good");
+    // The end says how to read it: the diff in parts, then what comes next.
+    let out = run_cli(&["plan", "wait", &id], &ws.repo, ws.env.clone()).await;
+    let read = format!("read it: ork diff {id} --part 1 · 1 file");
+    assert!(out.stdout.contains(&read), "{}", out.stdout);
+    let then = format!("ork plan report {id} (for the pull request) · ork plan apply {id}");
+    assert!(out.stdout.contains(&then), "{}", out.stdout);
+    let (code, part, _) = ork(&ws, &["diff", &id, "--part", "1"]).await;
+    assert_eq!(code, 0, "{part:#}");
+    assert_eq!(part["data"]["parts"], 1);
+    assert_eq!(part["data"]["files"], json!(["src/a.txt"]));
+    assert!(part["data"]["diff"].as_str().unwrap().contains("+good"));
+    let (code, none, _) = ork(&ws, &["diff", &id, "--part", "2"]).await;
+    assert_eq!(code, 1);
+    assert_eq!(none["error"], "--part 2: this diff has 1 part");
     // All it has merged, in one diff.
     let out = run_cli(&["diff", &id], &ws.repo, ws.env.clone()).await;
     assert_eq!(out.code, 0, "{}", out.stderr);

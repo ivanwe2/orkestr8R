@@ -186,9 +186,9 @@ pub struct PlanDraftArgs {
     /// out with `from` (the decisions stand), or with `revise` say what to change
     pub goal: Option<String>,
     /// The decisions, as text: the pieces and what you decided about each. The model looks up the
-    /// rest. Not a file name
+    /// rest. With `revise`: what to change. Not a file name
     pub from: Option<String>,
-    /// A draft's job id to go on with: `goal` says what to change
+    /// A draft's job id to go on with: `goal`, `from` or both say what to change
     pub revise: Option<String>,
     /// Constraints and conventions, in plain words
     pub context: Option<String>,
@@ -289,6 +289,9 @@ pub struct ResultArgs {
     pub include_diff: bool,
     /// At most this many lines of the diff (default 300)
     pub max_diff_lines: Option<usize>,
+    /// Only this part (1, 2, …) of a long diff, whole: a finished plan's result says how many there are
+    /// (diff_parts). Ask for all of them side by side
+    pub diff_part: Option<usize>,
     /// With a plan id: its report (what each order did, the findings, the numbers by model)
     #[serde(default)]
     pub report: bool,
@@ -452,18 +455,32 @@ impl OrkServer {
                 true => findings_result(status),
                 false => brief_result(status),
             };
-            if args.include_diff && result.status != "error" {
+            let part = args.diff_part;
+            if (args.include_diff || part.is_some()) && result.status != "error" {
                 let diff = jobs::DiffArgs {
                     job: plan,
                     stat: false,
+                    part,
                 };
                 let diff = settle(&ctx, jobs::diff(&ctx, diff)).await;
+                if part.is_some() {
+                    // The part alone: who asks for one has the plan's result already.
+                    return tool_result(diff);
+                }
                 let text = diff.data.as_ref().and_then(|data| data["diff"].as_str());
                 let max = args.max_diff_lines.unwrap_or(DEFAULT_DIFF_LINES);
                 let data = result.data.get_or_insert_with(|| json!({}));
                 add_diff(data, text.unwrap_or_default(), max);
             }
             return tool_result(result);
+        }
+        if let Some(part) = args.diff_part {
+            let diff = jobs::DiffArgs {
+                job,
+                stat: false,
+                part: Some(part),
+            };
+            return tool_result(settle(&ctx, jobs::diff(&ctx, diff)).await);
         }
         let result = settle(&ctx, async {
             let mut result = jobs::status(
@@ -474,7 +491,12 @@ impl OrkServer {
             )
             .await?;
             if args.include_diff {
-                let diff = jobs::diff(&ctx, jobs::DiffArgs { job, stat: false }).await?;
+                let diff = jobs::DiffArgs {
+                    job,
+                    stat: false,
+                    part: None,
+                };
+                let diff = jobs::diff(&ctx, diff).await?;
                 let text = diff
                     .data
                     .as_ref()

@@ -48,14 +48,14 @@ From the work, the same day:
 | **The Linux file doesn't start on older systems**, and there is none for ARM or a Mac | A static build starts on all seven systems tried. | #246, in v0.9.0 |
 | **The same feature with ork and without it** | The first question anyone will have, and nobody has measured it: in the two outside tests the agents cost $0.56 and $0.22, and the chief around them $14.41 and $5.17. Measured on localdub#54: no cheaper with ork, and nearly twice the time. | v0.9.5 T01, done |
 | **A draft drops the roles, the budget and the review its notes ask for** (localdub's second run) | Its brief said there were no such fields. Now it says when there are, and ork reminds it once. | #248 |
-| **An agent's memory of ork goes out of date**: localdub's chief wrote its fixes by hand, since a note from the night before said `ork plan fix` ignores the role | `ork guide` is always current, a note isn't. Maybe the guide names what changed in the last version, so an agent can check its notes against it. | v0.9.5 T02 |
-| **`ork plan draft --revise` takes no notes file** (drafting T06): the correction was 90 lines, and only `--from` reads a file | Let `--from` go with `--revise`. Small. | v0.9.5 T02 |
+| **An agent's memory of ork goes out of date**: localdub's chief wrote its fixes by hand, since a note from the night before said `ork plan fix` ignores the role | `ork guide` is always current, a note isn't. Maybe the guide names what changed in the last version, so an agent can check its notes against it. | v0.9.5 T02, built |
+| **`ork plan draft --revise` takes no notes file** (drafting T06): the correction was 90 lines, and only `--from` reads a file | Let `--from` go with `--revise`. Small. | v0.9.5 T02, built |
 | **Say what the key has left** (a plan of seven orders was started on a key with $0.27) | OpenRouter tells: beside the server in `ork doctor`, and a warning before a plan that may cost more. | #255, v0.9.5 T04 |
 | **Trim a long conversation rarely and a lot**, and stop before a request that goes over the limit | A trim loses the provider's discount for what it has seen; ork trims a little at every turn. $0.83 spent with a limit of $0.60. | #256 |
 | **A plan that says "pending" while it builds the shared cache** (two minutes, T06) | One line in `ork plan status`: what it's preparing. | open |
 | **Install with one line** | macOS refuses an unsigned program a browser downloaded, and Windows warns; a file fetched by a script has neither. | v0.9.5 T03, built |
 | **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
-| **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | v0.9.5 T02 |
+| **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | v0.9.5 T02, built |
 
 ### 2026-12-23
 

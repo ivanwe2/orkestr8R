@@ -35,7 +35,7 @@ that keeps a newcomer from their first change, gets in.
 ## Progress
 
 - [x] T01 Does it pay? The same feature without ork · measure
-- [ ] T02 The chief reads less and steps less
+- [x] T02 The chief reads less and steps less
 - [x] T03 One line to install
 - [ ] T04 A key without a variable (#240) · explain
 - [ ] T05 `ork init` asks (#240)
@@ -128,6 +128,20 @@ roles (#245), the lost review and the draft that dropped the budget (#248). What
   since a note it had kept from the night before was out of date.
 
 That's enough for one task: the first two are the guide's words and small fixes, and they're worth the most.
+
+**What it turned out to be (2026-12-24).** The skill had said "don't go through the code first" and "read one diff" since
+#244, and the second run's chief did neither. It wasn't the words:
+
+- **`--run` was blocked nine times out of ten.** It doesn't start a draft with open questions, and the drafter was told to put
+  whatever it had settled itself there: 18 of 20 good drafts had some, nearly all "I chose X; say if not". They're
+  `assumed` now, which stops nothing. The notes that gave questions four times out of four gave none, and four assumptions.
+- **One diff couldn't be read in one step.** An agent's shell shows about 30,000 characters of a command, and that plan's diff
+  was 81,000: the chief cut it up itself, in three steps. `ork diff ID --part N` gives it in parts that fit, to read side by side in one step.
+- **`ork plan wait` said that a plan had stopped, not why:** the question, the findings and the next command took two more
+  looks. It ends with all of them now. (The chief of this version answered the wrong question that way.)
+- The skill has the five steps with their commands, so the common case needs no guide of 27,000 characters.
+
+Whether a chief takes that way is what mark 2 measures.
 
 ### T03 · One line to install
 

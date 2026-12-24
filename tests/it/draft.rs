@@ -889,37 +889,24 @@ async fn revise_of_a_draft_whose_transcript_is_gone_is_an_error() {
     assert_eq!(server.requests().len(), 1, "no second run was started");
 }
 
+/// What to change can be a file too: a correction is often longer than a line (T06's was 90).
 #[tokio::test]
-async fn revise_with_from_is_refused() {
-    let (ws, server) = drafting(hands_in(&good_plan())).await;
+async fn revise_takes_what_to_change_from_a_file() {
+    let (ws, server) = drafting(hands_in(&good_plan()).then(hands_in(&good_plan()))).await;
     let (old_job, _) = first_draft(&ws, &server).await;
     let notes = ws.dir().join("notes.txt");
-    std::fs::write(&notes, "decided").unwrap();
+    std::fs::write(&notes, "Two pieces are enough.\nDrop the third.\n").unwrap();
+    let from = ["--from", notes.to_str().unwrap()];
 
-    let out = run_cli(
-        &[
-            "plan",
-            "draft",
-            "--revise",
-            &old_job,
-            "Change it",
-            "--from",
-            notes.to_str().unwrap(),
-            "--json",
-        ],
-        &ws.repo,
-        ws.env.clone(),
-    )
-    .await;
+    let (code, events, stderr) = revise(&ws, &old_job, "Change it:", &from).await;
 
-    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let requests = server.requests();
+    let told = requests.last().unwrap()["messages"].to_string();
     assert!(
-        out.stdout.contains("--from") || out.stderr.contains("--from"),
-        "{}{}",
-        out.stdout,
-        out.stderr
+        told.contains("Change it:\\n\\nTwo pieces are enough.\\nDrop the third."),
+        "{told}"
     );
-    assert_eq!(server.requests().len(), 1, "no second run was started");
 }
 
 /// A draft that never had a file is refused before a job is made for it.

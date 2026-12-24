@@ -100,7 +100,7 @@ async fn jobs_that_change_different_files_merge_one_commit_each() {
     let first = s.merge(&mut queue, &one, "one: change a").await;
     let second = s.merge(&mut queue, &two, "two: change b").await;
 
-    let Merge::Merged { commit, checks } = second else {
+    let Merge::Merged { commit, checks, .. } = second else {
         panic!("{second:?}");
     };
     assert!(matches!(first, Merge::Merged { .. }), "{first:?}");
@@ -188,7 +188,7 @@ async fn merging_a_job_again_changes_nothing() {
 
     let again = s.merge(&mut queue, &one, "one").await;
 
-    let Merge::Merged { commit, checks } = again else {
+    let Merge::Merged { commit, checks, .. } = again else {
         panic!("{again:?}");
     };
     assert_eq!(commit, tip);
@@ -343,4 +343,81 @@ async fn a_check_that_fails_without_the_change_too_is_the_environments() {
     assert!(environment);
     assert_eq!(checks.len(), 1, "the merge's own run, not the second one");
     assert_eq!(queue.tip().await.unwrap(), tip, "nothing was merged");
+}
+
+/// A check that fails once and then passes says nothing about the change: it lands, and the check is named.
+#[cfg(feature = "testtool")]
+#[tokio::test]
+async fn a_check_that_fails_only_once_doesnt_undo_the_merge() {
+    let s = Setup::new();
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let runner = with_testtool();
+    let flag = s.repo.dir.path().join("ran-once").display().to_string();
+    let flaky = format!("ork-testtool second-time {}", flag.replace('\\', "/"));
+    let checks = [CHECK.to_string(), flaky.clone(), CHECK.to_string()];
+    let sink = CollectSink::default();
+
+    let merged = queue
+        .merge(
+            &one,
+            "one",
+            &checks,
+            &runner,
+            &sink,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let Merge::Merged {
+        checks: ran,
+        flaky: named,
+        ..
+    } = merged
+    else {
+        panic!("{merged:?}");
+    };
+    assert_eq!(named, [flaky.as_str()]);
+    let ran: Vec<(&str, i32)> = ran.iter().map(|c| (c.cmd.as_str(), c.exit)).collect();
+    assert_eq!(ran, [(CHECK, 0), (flaky.as_str(), 0), (CHECK, 0)]);
+    assert_eq!(s.show(&format!("{BRANCH}:a.txt")), "a1\n");
+}
+
+/// One that passes the second time only on a file its first run wrote is a failure: a snapshot that's
+/// missing from the change, say.
+#[cfg(feature = "testtool")]
+#[tokio::test]
+async fn a_check_that_passes_on_what_it_wrote_undoes_the_merge() {
+    let s = Setup::new();
+    let one = s.job("one", &[("a.txt", "a1\n")]);
+    let mut queue = s.open().await.unwrap();
+    let tip = queue.tip().await.unwrap();
+    let checks = ["ork-testtool second-time snapshot.txt".to_string()];
+    let (sink, cancel) = (CollectSink::default(), CancellationToken::new());
+
+    let merged = queue
+        .merge(&one, "one", &checks, &with_testtool(), &sink, &cancel)
+        .await
+        .unwrap();
+
+    assert!(matches!(merged, Merge::ChecksFailed { .. }), "{merged:?}");
+    assert_eq!(queue.tip().await.unwrap(), tip, "nothing was merged");
+}
+
+/// Checks may run `ork-testtool` too.
+#[cfg(feature = "testtool")]
+fn with_testtool() -> CheckRunner {
+    let tool = std::path::Path::new(env!("CARGO_BIN_EXE_ork-testtool"));
+    let mut path = vec![tool.parent().unwrap().to_path_buf()];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(path).unwrap();
+    let env = Env::from_process().with("PATH", path.to_string_lossy());
+    CheckRunner::new(
+        CommandPolicy::new(&["git grep".to_string(), "ork-testtool".to_string()]),
+        ProcessRunner::new(env),
+        Duration::from_secs(60),
+    )
 }

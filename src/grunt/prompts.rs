@@ -241,5 +241,8 @@ A good split:
 - `needs` only where an order uses another's code.
 - As few orders as the work really has. One is fine.
 
-If the goal leaves something open, take the sensible reading and say so in open_questions.
+If something is left open, choose as someone who knows the project would, and say what you chose in `assumed`.
+`open_questions` stops the plan until someone answers, maybe hours later. It's only for what you can't
+choose: a wrong guess would throw most of the work away, and nothing in the repository or in what's decided
+tells you. Most plans have none.
 "#;

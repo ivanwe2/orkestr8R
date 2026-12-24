@@ -55,6 +55,11 @@ pub fn schema() -> serde_json::Value {
                 "type": "object",
                 "description": "Fields that are the same for the orders: kind, paths, checks; and role, max_cost and review, only when what's decided names them"
             },
+            "assumed": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "What you settled yourself: where the goal or what's decided could be read two ways, or the code contradicts it (with path:line). What you chose, one line each. Whoever asked reads them; nothing waits for them"
+            },
             "orders": {
                 "type": "array",
                 "description": "The orders, each doing one thing",
@@ -133,8 +138,8 @@ pub fn file_for(id: &str) -> String {
 const THIS_STANDS: &str = "This stands. Keep the pieces, their ids when they have one, and every \
      decision, also where you'd choose differently. Your part is what can be looked up: names and \
      signatures, line numbers, every file a change touches, the tests to add and what they expect, \
-     the checks. Where the code contradicts a decision, keep the decision and say in open_questions \
-     what contradicts it, with path:line. Don't add pieces nobody asked for.";
+     the checks. Where the code contradicts a decision, keep the decision and say in `assumed` what \
+     contradicts it, with path:line. Don't add pieces nobody asked for.";
 
 const DECIDED: &str = "What's decided:\n";
 

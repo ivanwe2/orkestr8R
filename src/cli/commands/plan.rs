@@ -69,9 +69,10 @@ pub struct DraftArgs {
     #[arg(required_unless_present = "from")]
     pub goal: Option<String>,
     /// Go on in a draft's own conversation: a draft's job id, or its file under .ork/drafts
-    #[arg(long, value_name = "DRAFT", conflicts_with_all = ["from", "context", "paths"])]
+    #[arg(long, value_name = "DRAFT", conflicts_with_all = ["context", "paths"])]
     pub revise: Option<String>,
-    /// Your notes: the pieces and what's decided about each (`-` reads stdin)
+    /// Your notes: the pieces and what's decided about each; with --revise, what to change (`-` reads
+    /// stdin)
     #[arg(long, value_name = "FILE")]
     pub from: Option<PathBuf>,
     /// Constraints and conventions, in plain words
@@ -332,10 +333,6 @@ fn draft_job_id(draft: &str) -> &str {
 /// `ork run`; the plan it hands in is a file to read, edit and start with `ork plan run`, or with
 /// `--run` it starts at once when it passed, was checked and has no open questions.
 pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandResult> {
-    // The command line refuses these too, but the MCP tool builds its arguments itself.
-    if args.revise.is_some() && args.from.is_some() {
-        bail!("revise a draft, or start one from notes, not both");
-    }
     // Said now: when the draft is done and paid for, it would only be a warning.
     if let Some(role) = &args.check_role {
         let config = config::load(&ctx.cwd, &ctx.env)?.config;
@@ -375,12 +372,27 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         old_context = order.context.clone();
         continues = Some(old.to_string());
     }
-    let (goal, context) = match &args.from {
+    let notes = match &args.from {
         Some(from) => {
             let notes = read_input(ctx, from, "the notes")?;
             if notes.trim().is_empty() {
                 bail!("the notes are empty");
             }
+            Some(notes)
+        }
+        None => None,
+    };
+    let (goal, context) = match notes {
+        // What to change: the goal, the notes, or both.
+        Some(notes) if continues.is_some() => {
+            let notes = notes.trim();
+            let change = match args.goal.as_deref().map(str::trim) {
+                Some(goal) if !goal.is_empty() => format!("{goal}\n\n{notes}"),
+                _ => notes.to_string(),
+            };
+            (change, old_context)
+        }
+        Some(notes) => {
             let goal = args
                 .goal
                 .clone()
@@ -393,7 +405,9 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
                 .goal
                 .clone()
                 .filter(|goal| !goal.trim().is_empty())
-                .context("--revise needs what to change: ork plan draft --revise DRAFT \"…\"")?;
+                .context(
+                    "--revise needs what to change: ork plan draft --revise DRAFT \"…\", or --from FILE",
+                )?;
             (change, old_context)
         }
         None => {
@@ -479,6 +493,10 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
     for problem in &drafted.problems {
         ctx.say(&format!("✗ {problem}"));
     }
+    let assumed: Vec<&str> = given.as_ref().map(PlanFile::assumed).unwrap_or_default();
+    for line in &assumed {
+        ctx.say(&format!("~ assumed: {line}"));
+    }
     for question in &report.open_questions {
         ctx.say(&format!("? {question}"));
     }
@@ -489,6 +507,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
                 "next: read {file} against the code, change what's wrong, then ork plan run {file}"
             );
             match why_not_started(&drafted, &report.open_questions) {
+                // Read while it works: a wrong order costs cents, and can be retried or dropped.
                 None if args.run => {
                     // From the root: the command may have been called in a folder below it.
                     let run_args = RunArgs {
@@ -528,6 +547,8 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         // As it was written, not as it was read: with the fields it left out left out.
         "plan": given.as_ref().map(PlanFile::to_json),
         "notes": notes,
+        // What the drafter settled itself: to look over, nothing waits for it.
+        "assumed": assumed,
         "problems": drafted.problems,
         "checked": drafted.checked,
         // With `--run`: the id of the plan that runs now; null when something was in the way.
@@ -641,6 +662,13 @@ pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandRes
     if let Some(notes) = file.as_ref().and_then(PlanFile::notes) {
         ctx.say("notes:");
         for line in notes.lines() {
+            ctx.say(&format!("  {line}"));
+        }
+    }
+    let assumed = file.as_ref().map(PlanFile::assumed).unwrap_or_default();
+    if !assumed.is_empty() {
+        ctx.say("assumed, by whoever drafted it:");
+        for line in assumed {
             ctx.say(&format!("  {line}"));
         }
     }
@@ -840,7 +868,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
     let file: Arc<dyn EventSink> = Arc::new(FileSink::new(plans.paths(&id).events));
     let events = CompositeSink(vec![ctx.events.clone(), file]);
     let state = crate::scheduler::run(&root, &id, config, &env, &events, &ctx.cancel).await?;
-    Ok(finished(ctx, &state))
+    Ok(ended(ctx, &git, &root, &state).await)
 }
 
 /// `ork __plan ID`: runs the plan to where it stops, its events going only to its events.jsonl
@@ -869,11 +897,77 @@ pub async fn work(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandRes
     if let Some(ended) = ended {
         crate::notify::notify_plan(&config, &ctx.env, &ended, &events).await;
     }
-    Ok(finished(ctx, &ran?))
+    Ok(finished(ctx, &ran?, false))
 }
 
-/// The plan's result: its state, and a line for people.
-fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
+/// The end of a plan for whoever waited for it: all that the next move needs, so nobody has to look again
+/// (v0.9.5 T02). What each stuck order asks or why it's held, with its commands; the findings in full;
+/// and a finished plan's diff in parts that an agent's shell shows whole, to read side by side.
+async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> CommandResult {
+    let mut result = finished(ctx, state, true);
+    let jobs = JobStore::new(root);
+    say_environment(ctx, state);
+    for o in &state.orders {
+        if !matches!(o.status, OrderStatus::Held | OrderStatus::Waiting) {
+            continue;
+        }
+        let last = o.job.as_ref().and_then(|job| jobs.last_rung(job).ok());
+        let last = last.map(|(last, _)| last);
+        let job = last.as_ref().map(|job| format!(" job {job}"));
+        ctx.say(&format!(
+            "  {} {}{}: {}",
+            o.id,
+            o.status.as_str(),
+            job.unwrap_or_default(),
+            o.reason.as_deref().unwrap_or("no reason given")
+        ));
+        say_stuck(ctx, root, &jobs, state, o, last.as_deref());
+    }
+    let mut parts = None;
+    if state.status == PlanStatus::Done {
+        // A diff that can't be read now doesn't undo a plan that's done.
+        let split = super::jobs::diff_parts(git, root, &state.base_sha, &state.branch).await;
+        if let Ok(split) = split
+            && !split.parts.is_empty()
+        {
+            let all = split.parts.len();
+            let commands: Vec<String> = (1..=all)
+                .map(|n| format!("ork diff {} --part {n}", state.id))
+                .collect();
+            let files = split.files();
+            ctx.say(&format!(
+                "read it{}: {} · {files} file{}{}",
+                if all == 1 { "" } else { ", all at once" },
+                commands.join(" · "),
+                if files == 1 { "" } else { "s" },
+                super::jobs::left_out(&split)
+            ));
+            parts = Some(all);
+        }
+        let fix = match state.findings.is_empty() {
+            true => String::new(),
+            false => format!("ork plan fix {} NUMBERS · ", state.id),
+        };
+        ctx.say(&format!(
+            "then: {fix}ork plan report {id} (for the pull request) · ork plan apply {id}",
+            id = state.id
+        ));
+    }
+    let next = next_command(state, false, asked_by(state, &jobs).as_deref());
+    if state.status == PlanStatus::Error {
+        ctx.say(&format!("next: {next}"));
+    }
+    if let Some(data) = result.data.as_mut().and_then(|data| data.as_object_mut()) {
+        data.insert("next".into(), json!(next));
+        if let Some(parts) = parts {
+            data.insert("diff_parts".into(), json!(parts));
+        }
+    }
+    result
+}
+
+/// The plan's result: its state, and a few lines for people; its findings `in_full` or a line each.
+fn finished(ctx: &CliContext, state: &PlanState, in_full: bool) -> CommandResult {
     let (merged, all) = state.merged();
     ctx.say(&match state.status {
         PlanStatus::Done => format!(
@@ -900,7 +994,8 @@ fn finished(ctx: &CliContext, state: &PlanState) -> CommandResult {
     if let Some(width) = &state.width {
         ctx.say(&width_line(state, width));
     }
-    say_findings(ctx, state, false);
+    say_flaky(ctx, state);
+    say_findings(ctx, state, in_full);
     CommandResult::new(state.status.as_str(), state.status.exit_code())
         .with_data(json!({ "plan": state }))
 }
@@ -973,6 +1068,124 @@ fn stale_hint(id: &str) -> String {
     format!("plan {id}'s process is gone (its heartbeat stopped): ork plan run --resume {id}")
 }
 
+/// A plan check that fails on the plan's branch as it is, when the plan waits for that.
+fn say_environment(ctx: &CliContext, state: &PlanState) {
+    if state.waits_for_environment()
+        && let Some(check) = state.failing_check()
+    {
+        let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
+        for line in plans::detail_excerpt(&output, 6) {
+            ctx.say(&format!("      {line}"));
+        }
+        ctx.say(&format!(
+            "      next: fix it, then ork plan retry {id} (it goes on even if the check still fails) \
+             · another check: ork plan retry {id} --plan-check \"CMD\"",
+            id = state.id
+        ));
+    }
+}
+
+/// The plan's checks that failed once and passed when they ran again.
+fn say_flaky(ctx: &CliContext, state: &PlanState) {
+    for check in &state.flaky {
+        ctx.say(&format!(
+            "  `{check}` failed once after a merge and passed when it ran again: a test in it isn't steady, maybe a new one"
+        ));
+    }
+}
+
+/// What an order that waits for someone needs: its question, or why it's held, and the commands that move
+/// it on. Nothing for any other.
+fn say_stuck(
+    ctx: &CliContext,
+    root: &Path,
+    jobs: &JobStore,
+    state: &PlanState,
+    o: &plans::OrderState,
+    last: Option<&str>,
+) {
+    if o.status == OrderStatus::Waiting {
+        if let Some(question) = &o.detail {
+            ctx.say(&format!("      asks: {question}"));
+        }
+        if let Some(job) = last {
+            let refused = jobs
+                .load_report(job)
+                .ok()
+                .flatten()
+                .map(|report| report.refused_writes)
+                .unwrap_or_default();
+            if !refused.is_empty() {
+                ctx.say(&format!(
+                    "      wanted to change, outside its scope: {}",
+                    refused.join(", ")
+                ));
+            }
+            let scopes = scope_flags(&refused);
+            ctx.say(&format!("      next: ork answer {job} \"…\"{scopes}"));
+        }
+    }
+    if o.status == OrderStatus::Held {
+        if let Some(detail) = &o.detail {
+            for detail_line in plans::detail_excerpt(detail, 6) {
+                ctx.say(&format!("      {detail_line}"));
+            }
+        }
+        let report = last.and_then(|job| jobs.load_report(job).ok().flatten());
+        let refused = report
+            .as_ref()
+            .map(|r| r.refused_writes.clone())
+            .unwrap_or_default();
+        if !refused.is_empty() {
+            ctx.say(&format!(
+                "      wanted to change, outside its scope: {}",
+                refused.join(", ")
+            ));
+            let scopes = scope_flags(&refused);
+            let keep = if last
+                .and_then(|job| jobs.load(job).ok())
+                .is_some_and(|j| j.status != crate::orders::JobStatus::Passed)
+            {
+                " --keep"
+            } else {
+                ""
+            };
+            ctx.say(&format!(
+                "      next: ork plan retry {id} {order}{scopes}{keep}",
+                id = state.id,
+                order = o.id,
+            ));
+        }
+        let moves = if o.reason.as_deref() == Some(plans::ENVIRONMENT) {
+            "--same-job, once what the check needs is there (or with --plan-check \"CMD\")"
+        } else if same_job(jobs, o).is_ok() {
+            "[--context \"…\"] [--role R] [--needs ORDER], or --same-job to merge it again"
+        } else {
+            "[--context \"…\"] [--role R] [--needs ORDER]"
+        };
+        ctx.say(&format!(
+            "      next: ork plan retry {id} {order} {moves} · ork plan drop {id} {order}{diff}",
+            id = state.id,
+            order = o.id,
+            diff = last.map(|j| format!(" · ork diff {j}")).unwrap_or_default()
+        ));
+        let worktree = last.and_then(|job| jobs.load(job).ok());
+        let worktree = worktree.map(|job| job.worktree);
+        if let Some(worktree) =
+            worktree.filter(|w| root.join(w).exists() && same_job(jobs, o).is_err())
+        {
+            let first = match report.is_some_and(|r| r.checks_pass) {
+                true => "it ran out, but its checks pass: read the diff, then".to_string(),
+                false => format!("or finish it in {worktree}, then"),
+            };
+            ctx.say(&format!(
+                "      {first} ork plan retry {} {} --fixed",
+                state.id, o.id
+            ));
+        }
+    }
+}
+
 /// `ork plan status`: the plan, each order (its last job, minutes, cost), and for each held order
 /// why and what to do.
 pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<CommandResult> {
@@ -1003,19 +1216,7 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     if stale {
         ctx.say(&format!("  {}", stale_hint(&state.id)));
     }
-    if state.waits_for_environment()
-        && let Some(check) = state.failing_check()
-    {
-        let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
-        for line in plans::detail_excerpt(&output, 6) {
-            ctx.say(&format!("      {line}"));
-        }
-        ctx.say(&format!(
-            "      next: fix it, then ork plan retry {id} (it goes on even if the check still fails) \
-             · another check: ork plan retry {id} --plan-check \"CMD\"",
-            id = state.id
-        ));
-    }
+    say_environment(ctx, &state);
     for o in &state.orders {
         let mut line = format!("  {:<12} {:<8}", o.id, o.status.as_str());
         let last = o
@@ -1066,96 +1267,12 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
             let progress = super::jobs::job_progress(&jobs, last, &job, &config);
             ctx.say(&format!("      {}", progress.line()));
         }
-        if o.status == OrderStatus::Waiting {
-            if let Some(question) = &o.detail {
-                ctx.say(&format!("      asks: {question}"));
-            }
-            if let Some(job) = &last {
-                let refused = jobs
-                    .load_report(job)
-                    .ok()
-                    .flatten()
-                    .map(|report| report.refused_writes)
-                    .unwrap_or_default();
-                if !refused.is_empty() {
-                    ctx.say(&format!(
-                        "      wanted to change, outside its scope: {}",
-                        refused.join(", ")
-                    ));
-                }
-                let scopes = scope_flags(&refused);
-                ctx.say(&format!("      next: ork answer {job} \"…\"{scopes}"));
-            }
-        }
-        if o.status == OrderStatus::Held {
-            if let Some(detail) = &o.detail {
-                for detail_line in plans::detail_excerpt(detail, 6) {
-                    ctx.say(&format!("      {detail_line}"));
-                }
-            }
-            let report = last
-                .as_ref()
-                .and_then(|job| jobs.load_report(job).ok().flatten());
-            let refused = report
-                .as_ref()
-                .map(|r| r.refused_writes.clone())
-                .unwrap_or_default();
-            if !refused.is_empty() {
-                ctx.say(&format!(
-                    "      wanted to change, outside its scope: {}",
-                    refused.join(", ")
-                ));
-                let scopes = scope_flags(&refused);
-                let keep = if last
-                    .as_ref()
-                    .and_then(|job| jobs.load(job).ok())
-                    .is_some_and(|j| j.status != crate::orders::JobStatus::Passed)
-                {
-                    " --keep"
-                } else {
-                    ""
-                };
-                ctx.say(&format!(
-                    "      next: ork plan retry {id} {order}{scopes}{keep}",
-                    id = state.id,
-                    order = o.id,
-                ));
-            }
-            let moves = if o.reason.as_deref() == Some(plans::ENVIRONMENT) {
-                "--same-job, once what the check needs is there (or with --plan-check \"CMD\")"
-            } else if same_job(&jobs, o).is_ok() {
-                "[--context \"…\"] [--role R] [--needs ORDER], or --same-job to merge it again"
-            } else {
-                "[--context \"…\"] [--role R] [--needs ORDER]"
-            };
-            ctx.say(&format!(
-                "      next: ork plan retry {id} {order} {moves} · ork plan drop {id} {order}{diff}",
-                id = state.id,
-                order = o.id,
-                diff = last
-                    .as_ref()
-                    .map(|j| format!(" · ork diff {j}"))
-                    .unwrap_or_default()
-            ));
-            let worktree = last.as_ref().and_then(|job| jobs.load(job).ok());
-            let worktree = worktree.map(|job| job.worktree);
-            if let Some(worktree) =
-                worktree.filter(|w| root.join(w).exists() && same_job(&jobs, o).is_err())
-            {
-                let first = match report.is_some_and(|r| r.checks_pass) {
-                    true => "it ran out, but its checks pass: read the diff, then".to_string(),
-                    false => format!("or finish it in {worktree}, then"),
-                };
-                ctx.say(&format!(
-                    "      {first} ork plan retry {} {} --fixed",
-                    state.id, o.id
-                ));
-            }
-        }
+        say_stuck(ctx, &root, &jobs, &state, o, last.as_deref());
     }
     if let Some(width) = &state.width {
         ctx.say(&width_line(&state, width));
     }
+    say_flaky(ctx, &state);
     say_findings(ctx, &state, args.findings);
     // For a session that didn't start the plan: where to read what it's about, in a line, since a
     // chief asks for this status again and again.
@@ -1247,25 +1364,25 @@ fn width_line(state: &PlanState, width: &PlanWidth) -> String {
 /// error, with the way to carry on. With `--change`, until the first actionable change in its
 /// events (or the plan ends), with a cursor for the next wait.
 pub async fn wait(ctx: &CliContext, args: WaitArgs) -> anyhow::Result<CommandResult> {
-    let (_, root, plans) = open(ctx).await?;
+    let (git, root, plans) = open(ctx).await?;
     let deadline = args
         .timeout
         .map(|s| tokio::time::Instant::now() + std::time::Duration::from_secs(s));
     let mut cursor = args.since.unwrap_or(0);
     loop {
         let state = plans.load(&args.plan)?;
-        let ended = state.status != PlanStatus::Running;
+        let over = state.status != PlanStatus::Running;
         if args.change {
             // The log after the state: once the plan has ended, all of it is there.
             let log = std::fs::read(plans.paths(&args.plan).events).unwrap_or_default();
             let (changes, seen) = plans::changes_in(&log, cursor);
             cursor = seen;
-            if ended || !changes.is_empty() {
+            if over || !changes.is_empty() {
                 let jobs = JobStore::new(&root);
                 return Ok(changed(ctx, &jobs, &state, changes, cursor));
             }
-        } else if ended {
-            return Ok(finished(ctx, &state));
+        } else if over {
+            return Ok(ended(ctx, &git, &root, &state).await);
         }
         if plans.is_stale(&state) {
             bail!("{}", stale_hint(&state.id));
@@ -1887,14 +2004,14 @@ pub async fn cancel(ctx: &CliContext, args: PlanIdArg) -> anyhow::Result<Command
         state.reason = Some("cancelled".into());
         state.finished_at = Some(chrono::Utc::now());
         plans.save(&mut state)?;
-        return Ok(finished(ctx, &state));
+        return Ok(finished(ctx, &state, false));
     }
     plans.request_cancel(&args.plan)?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let state = plans.load(&args.plan)?;
         if state.status != PlanStatus::Running {
-            return Ok(finished(ctx, &state));
+            return Ok(finished(ctx, &state, false));
         }
         if tokio::time::Instant::now() >= deadline {
             bail!(
@@ -2254,12 +2371,15 @@ pub async fn report(ctx: &CliContext, args: ReportArgs) -> anyhow::Result<Comman
     let state = plans.load(&args.plan)?;
     let plan = plans.load_plan(&args.plan)?;
     let jobs = JobStore::new(&root);
-    let report = crate::plan_report::build(
+    let mut report = crate::plan_report::build(
         &plan,
         &state,
         |job| jobs.load_report(job).ok().flatten(),
         |job| jobs.ladder(job),
     );
+    let file = plans.load_file(&args.plan);
+    let assumed = file.as_ref().map(PlanFile::assumed).unwrap_or_default();
+    report.assumed = assumed.into_iter().map(String::from).collect();
     if !ctx.json {
         for line in crate::plan_report::markdown(&report).lines() {
             ctx.say(line);

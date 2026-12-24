@@ -605,6 +605,7 @@ pub fn widest(plan: &Plan) -> usize {
         width: None,
         findings: Vec::new(),
         unreviewed: Vec::new(),
+        flaky: Vec::new(),
     };
     let mut widest = 0;
     loop {
@@ -1199,6 +1200,9 @@ pub struct PlanState {
     /// Orders whose review gave no answer, by id (v0.9 T05): not the same as finding nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreviewed: Vec<String>,
+    /// The plan's checks that failed after a merge and passed when they ran again (v0.9.5 T02).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flaky: Vec<String>,
 }
 
 impl PlanState {
@@ -1349,6 +1353,7 @@ impl PlanStore {
             width: None,
             findings: Vec::new(),
             unreviewed: Vec::new(),
+            flaky: Vec::new(),
             id,
         };
         self.save(&mut state)?;

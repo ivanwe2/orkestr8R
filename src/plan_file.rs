@@ -27,8 +27,9 @@ pub const DEFAULTS: [&str; 13] = [
 ];
 
 /// The keys of a plan file, in the order [`PlanFile::to_toml`] writes them.
-const ROOT_KEYS: [&str; 9] = [
-    "name", "notes", "base", "verify", "review", "recover", "checks", "context", "defaults",
+const ROOT_KEYS: [&str; 10] = [
+    "name", "notes", "assumed", "base", "verify", "review", "recover", "checks", "context",
+    "defaults",
 ];
 
 /// The keys of an order, in the order [`PlanFile::to_toml`] writes them.
@@ -98,6 +99,14 @@ impl PlanFile {
         (!text.is_empty()).then_some(text)
     }
 
+    /// What the drafter settled itself, where its notes could be read two ways or the code says
+    /// otherwise: for people to look over, nothing waits for it (v0.9.5 T02).
+    pub fn assumed(&self) -> Vec<&str> {
+        let given = self.0.get("assumed").and_then(Value::as_array);
+        let lines = given.into_iter().flatten().filter_map(Value::as_str);
+        lines.map(str::trim).filter(|l| !l.is_empty()).collect()
+    }
+
     /// The shared context, trimmed at the end; `None` when it's missing or blank.
     pub fn context(&self) -> Option<&str> {
         let text = self.0.get("context")?.as_str()?.trim_end();
@@ -159,12 +168,13 @@ impl PlanFile {
         Value::Object(fields)
     }
 
-    /// The plan as it runs: no `context`, `defaults` or `notes`, each order folded.
+    /// The plan as it runs: no `context`, `defaults`, `notes` or `assumed`, each order folded.
     pub fn resolved(&self) -> Value {
         let mut out = self.0.clone();
         out.remove("context");
         out.remove("defaults");
         out.remove("notes");
+        out.remove("assumed");
         if let Some(Value::Array(orders)) = out.get("orders").cloned() {
             let folded = orders.into_iter().map(|order| self.fold(order)).collect();
             out.insert("orders".to_string(), Value::Array(folded));
@@ -186,6 +196,11 @@ impl PlanFile {
         match self.0.get("notes") {
             None | Some(Value::String(_)) => {}
             Some(_) => problems.push("notes: must be a string".to_string()),
+        }
+        match self.0.get("assumed") {
+            None => {}
+            Some(Value::Array(lines)) if lines.iter().all(Value::is_string) => {}
+            Some(_) => problems.push("assumed: must be a list of strings".to_string()),
         }
         if let Some(Value::Object(defaults)) = self.0.get("defaults") {
             for key in defaults.keys() {
