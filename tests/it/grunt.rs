@@ -1030,3 +1030,29 @@ async fn three_refused_tool_calls_in_a_row_give_up() {
     assert_eq!(run.outcome.reason.as_deref(), Some("malformed_tool_calls"));
     assert_eq!(run.server.requests().len(), 3);
 }
+
+/// A write under another harness's name is a write, and what was ignored is said with the result.
+#[tokio::test]
+async fn another_harnesss_names_work_in_the_loop() {
+    let script = Script::new()
+        .tool_call("search", json!({ "query": "one", "max_results": 20 }))
+        .tool_call(
+            "create_file",
+            json!({ "file_path": "new.txt", "text": "hello\n" }),
+        )
+        .tool_call("finish", finish("done"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let found = run.messages(1).last().unwrap()["content"].to_string();
+    assert!(
+        found.contains("no max_results") && found.contains("calc.rs"),
+        "{found}"
+    );
+    let wrote = run.messages(2).last().unwrap()["content"].to_string();
+    assert!(
+        wrote.contains("new.txt") && !wrote.contains("ignored"),
+        "{wrote}"
+    );
+}

@@ -686,7 +686,7 @@ async fn bad_calls_come_back_with_the_expected_schema() {
         &broken,
         r#"Expected arguments: {"properties":{"end":{"type":"integer"}"#,
     );
-    let missing = s.call("read_file", json!({ "file": "a.txt" })).await;
+    let missing = s.call("read_file", json!({ "where": "a.txt" })).await;
     assert_refused(&missing, "`path` is required");
 }
 
@@ -1142,4 +1142,65 @@ async fn grep_isnt_fooled_by_a_colon_in_a_directory_name() {
         "{}",
         found.output
     );
+}
+
+/// What gpt-oss-20b sent on a real order: other harnesses' names. It got the file's first 400 lines instead of the
+/// ones it asked for, and "unknown tool" until the job gave up.
+#[test]
+fn another_harnesss_names_are_taken_for_ours() {
+    let tools = ToolRegistry::for_mode(OrderMode::Write);
+    let cases = [
+        (
+            "read_file",
+            json!({ "file_path": "a.rs", "line_start": 560, "end_line": "620" }),
+            "read_file",
+            json!({ "path": "a.rs", "start": 560, "end": 620 }),
+        ),
+        (
+            "search",
+            json!({ "path": "src", "query": "sendJson" }),
+            "grep",
+            json!({ "path": "src", "pattern": "sendJson" }),
+        ),
+        (
+            "str_replace",
+            json!({ "path": "a.rs", "old_str": "x", "new_str": "y" }),
+            "edit_file",
+            json!({ "path": "a.rs", "old": "x", "new": "y" }),
+        ),
+        // Ours wins when both are there; the other one is said to be ignored.
+        (
+            "read_file",
+            json!({ "path": "a.rs", "start": 5, "from": 9 }),
+            "read_file",
+            json!({ "path": "a.rs", "start": 5, "from": 9 }),
+        ),
+    ];
+    for (name, sent, tool, args) in cases {
+        let (found, taken) = tools.prepare(name, &sent.to_string()).unwrap();
+        assert_eq!((found.name(), &taken), (tool, &args), "{name} {sent}");
+    }
+}
+
+/// Another name opens no door: a read-only job has no write_file under any of them.
+#[test]
+fn another_name_gives_no_tool_the_job_does_not_have() {
+    let tools = ToolRegistry::for_mode(OrderMode::Readonly);
+    for name in ["write", "create_file", "edit", "str_replace", "bash"] {
+        let args = json!({ "path": "a.rs", "content": "x", "old": "x", "new": "y", "cmd": "ls" });
+        let said = tools.prepare(name, &args.to_string()).unwrap_err();
+        assert!(said.contains("unknown tool"), "{name}: {said}");
+    }
+}
+
+#[test]
+fn an_argument_nobody_reads_is_said() {
+    let schema = json!({ "properties": { "path": {}, "pattern": {} } });
+    let sent = json!({ "path": "src", "pattern": "x", "max_results": 20 });
+    let said = args::ignored(&sent, &schema).unwrap();
+    assert!(
+        said.contains("max_results") && said.contains("path, pattern"),
+        "{said}"
+    );
+    assert_eq!(args::ignored(&json!({ "path": "src" }), &schema), None);
 }

@@ -309,7 +309,8 @@ impl ToolRegistry {
     }
 
     pub fn get(&self, name: &str) -> Option<Tool> {
-        self.tools.iter().copied().find(|tool| tool.name() == name)
+        let named = |name: &str| self.tools.iter().copied().find(|tool| tool.name() == name);
+        named(name).or_else(|| named(other_name(name)?))
     }
 
     /// What the model is offered.
@@ -372,6 +373,19 @@ impl ToolRegistry {
         let args = args::validate(args_json, &schema.parameters)?;
         Ok((tool, args))
     }
+}
+
+/// Our tool for a name that other harnesses use, which small models keep to. Only for what works the same.
+fn other_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "search" | "search_files" | "ripgrep" => "grep",
+        "read" | "open_file" | "view_file" => "read_file",
+        "ls" | "list_files" | "list_directory" => "list_dir",
+        "write" | "create_file" => "write_file",
+        "edit" | "str_replace" | "replace_in_file" => "edit_file",
+        "bash" | "shell" | "run_command" => "run",
+        _ => return None,
+    })
 }
 
 /// A string argument (validated already), or `default`.

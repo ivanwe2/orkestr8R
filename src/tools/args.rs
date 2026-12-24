@@ -9,9 +9,10 @@ use serde_json::{Map, Value};
 /// The arguments as a JSON object, or what's wrong with them (for the model to read).
 ///
 /// Supports the subset the tools use: `type: object`, `properties`, `required`, and the types
-/// `string`, `integer`, `boolean` and `array` of strings. Two lenient fixes, because local models
-/// make them often and the meaning is plain: an empty string is `{}`, and an integer or boolean
-/// sent as a string (`"10"`, `"true"`) is converted. Unknown keys are ignored.
+/// `string`, `integer`, `boolean` and `array` of strings. Three lenient fixes, because local models
+/// make them often and the meaning is plain: an empty string is `{}`, an integer or boolean
+/// sent as a string (`"10"`, `"true"`) is converted, and a name another harness uses is taken for ours
+/// ([`OTHER_NAMES`]). Other unknown keys stay, unused: [`ignored`] says which.
 pub fn validate(args_json: &str, schema: &Value) -> Result<Value, String> {
     let expected = || format!("Expected arguments: {}", compact(schema));
 
@@ -28,6 +29,7 @@ pub fn validate(args_json: &str, schema: &Value) -> Result<Value, String> {
         ));
     };
 
+    rename(&mut args, schema);
     let mut problems = Vec::new();
     let required = schema["required"]
         .as_array()
@@ -63,6 +65,55 @@ pub fn validate(args_json: &str, schema: &Value) -> Result<Value, String> {
             expected()
         ))
     }
+}
+
+/// What other harnesses call our arguments. Small models were trained on those and keep to them: gpt-oss asked for
+/// `line_start` 560 and got the file's first 400 lines, since nobody told it that the name was wrong.
+const OTHER_NAMES: [(&str, &[&str]); 8] = [
+    ("path", &["file_path", "filepath", "file", "filename"]),
+    ("start", &["line_start", "start_line", "from"]),
+    ("end", &["line_end", "end_line", "to"]),
+    ("pattern", &["query", "regex"]),
+    ("old", &["old_string", "old_str", "old_text"]),
+    ("new", &["new_string", "new_str", "new_text"]),
+    ("content", &["contents", "text", "file_text"]),
+    ("cmd", &["command"]),
+];
+
+/// Gives arguments under another harness's name ours, when the tool has it and the call didn't use it too.
+fn rename(args: &mut Map<String, Value>, schema: &Value) {
+    let has = |name: &str| schema["properties"].get(name).is_some();
+    for (ours, others) in OTHER_NAMES {
+        if !has(ours) || args.contains_key(ours) {
+            continue;
+        }
+        let other = others
+            .iter()
+            .find(|other| !has(other) && args.contains_key(**other));
+        if let Some(value) = other.and_then(|other| args.remove(*other)) {
+            args.insert(ours.to_string(), value);
+        }
+    }
+}
+
+/// What to tell the model about arguments the tool doesn't have, if there were any: otherwise it takes the
+/// result for what it asked for.
+pub fn ignored(args: &Value, schema: &Value) -> Option<String> {
+    let known = schema["properties"].as_object()?;
+    let unknown = args.as_object()?.keys();
+    let unknown: Vec<&str> = unknown
+        .filter(|name| !known.contains_key(*name))
+        .map(String::as_str)
+        .collect();
+    if unknown.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = known.keys().map(String::as_str).collect();
+    Some(format!(
+        "note: this tool has no {}, so it was ignored; it takes {}",
+        crate::text::ellipsize(&unknown.join(", "), 80),
+        names.join(", ")
+    ))
 }
 
 /// Checks (and where it's plain, converts) one value.
