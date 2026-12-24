@@ -596,7 +596,7 @@ impl Setup<'_> {
             let program = running.map_or(model::Program::Other, |window| window.program);
             let title = format!("It keeps only {tokens} tokens of a conversation. What now?");
             let need = format!(
-                "A job needs {}: with less it loses the start of its own work.",
+                "A job needs {}. With less, its requests are refused or cut short.",
                 model::LEAST_CONTEXT_TOKENS
             );
             let rows = vec![

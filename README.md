@@ -76,7 +76,7 @@ none, several pieces at once. That we haven't measured yet, and one run each is 
 ## Start here
 
 You need git, and one of two things: an API key, or a model on your own machine. The key is the faster way to try
-it, with no GPU.
+it, with no GPU. No model yet? [Your first local model](docs/local-model.md) says what your graphics card can do.
 
 **1. Get `ork`.** One line, on Linux and macOS:
 
@@ -291,6 +291,7 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 | | |
 |---|---|
 | [docs/vision.md](docs/vision.md) | why, principles, vocabulary, what's borrowed from localdub, roadmap |
+| [docs/local-model.md](docs/local-model.md) | your first local model: which one your graphics card can run, step by step |
 | [docs/cli.md](docs/cli.md) | the `ork` CLI and MCP contract: commands, orders, reports, events, exit codes |
 | [docs/agent-loop.md](docs/agent-loop.md) | what an agent loop is, one turn on the wire, how the grunt's loop works, a learning path |
 | [docs/dogfood/](docs/dogfood/) | how each version did on real work, with the numbers and the failures |

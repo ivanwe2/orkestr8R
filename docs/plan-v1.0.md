@@ -59,6 +59,9 @@ answers on your machine" and leaves someone who has none alone with it.
   one setting that changes it.
 - `ork init` that finds nothing on the machine says where to begin.
 
+**Built 2026-12-24,** but for the last line: nobody has followed it yet. What came out: below 24 GB of graphics memory no model we tried was good enough
+for ork (docs/dogfood/v1.0.md), so the page sends those people to an API key first.
+
 **Acceptance:** the page followed on a computer that had none of it, by someone who hadn't done it before.
 
 ### T02 · Strangers try it
