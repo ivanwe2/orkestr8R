@@ -54,14 +54,15 @@ pub const NUDGE_CIRCLING: &str = "You're going round in circles: you keep making
 /// How many turns that hand nothing in don't count once only finish is left.
 const MAX_LATE: u32 = 4;
 /// What a read-only job is told when `finish` is the only tool left (`finish_only_after`).
-pub const FINISH_ONLY: &str =
-    "finish is the only tool left now: your turns are nearly gone. Call it with what you have.";
+pub const FINISH_ONLY: &str = "finish is the only tool left now: this job is nearly at its limit. Don't think long: call it with what you have.";
 /// The user message once a read-only job has used 80% of its turns: one that never calls `finish`
 /// leaves nothing at all. A write order gets [`NUDGE_TURNS_WRITE`].
 pub const NUDGE_TURNS: &str = "You have used 80% of this job's turns, and only finish hands anything in. Stop reading and call finish now with what you know; put what you couldn't check in open_questions.";
 /// The user message once a write order has used 80% of its turns: its changes are kept either way,
 /// so the nudge is to finish if done, else to get the checks to pass with the smallest change.
 pub const NUDGE_TURNS_WRITE: &str = "You have used 80% of this job's turns. Finish now if you are done; if not, make the smallest change that gets the checks to pass, then call finish.";
+/// The same for its time: a model that thinks long gets there before its turns are used.
+pub const NUDGE_TIME_WRITE: &str = "80% of this job's time is gone. Finish now if you are done; if not, make the smallest change that gets the checks to pass, then call finish.";
 /// Turns without a write before NUDGE_WRITE, in an order that can write.
 pub const WRITE_NUDGE_AFTER: u32 = 12;
 
@@ -157,7 +158,7 @@ const LEAST_REPLY: f64 = 500.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopSettings {
     pub max_turns: u32,
-    pub max_minutes: u32,
+    pub max_time: Duration,
     pub temperature: f64,
     /// The cap on one reply's output (`RoleConfig::reply_tokens`).
     pub max_tokens: u32,
@@ -191,7 +192,9 @@ impl LoopSettings {
         let writes = order.mode == crate::orders::OrderMode::Write;
         Self {
             max_turns,
-            max_minutes: order.max_minutes.unwrap_or(config.defaults.max_minutes),
+            max_time: Duration::from_secs(
+                60 * u64::from(order.max_minutes.unwrap_or(config.defaults.max_minutes)),
+            ),
             temperature: role.temperature,
             max_tokens: role.reply_tokens(),
             context_tokens: role.context_tokens,
@@ -285,8 +288,8 @@ impl<'a> GruntLoop<'a> {
         ctx: &ToolContext,
         on_finish: &mut impl FinishHandler,
     ) -> LoopOutcome {
-        let deadline =
-            Instant::now() + Duration::from_secs(u64::from(self.settings.max_minutes) * 60);
+        let max_time = self.settings.max_time;
+        let mut deadline = Instant::now() + max_time;
         let mut messages = Vec::new();
         let mut tally = Tally::default();
         let mut first_turn = 1;
@@ -355,6 +358,7 @@ impl<'a> GruntLoop<'a> {
         // The circling nudge goes out as the next turn's first message, like the others.
         let mut circling_now = false;
         let mut told_finish_only = false;
+        let mut time_nudged = false;
 
         // Not a `for` over a range: that's fixed when the loop starts, and the limit may grow.
         let mut turn = first_turn.saturating_sub(1);
@@ -400,10 +404,33 @@ impl<'a> GruntLoop<'a> {
                 .reading(scale.size(&messages))
                 .zip(self.settings.cost_budget)
                 .is_some_and(|(next, budget)| tally.cost > 0.0 && tally.cost + 2.0 * next > budget);
+            // Nor may it run out of time with nothing handed in (#267: a draft's checker thought for its whole
+            // 10 minutes, and the plan went on unchecked).
+            let left = deadline.saturating_duration_since(Instant::now());
+            let late_by_clock = left < max_time * 3 / 10;
             let finish_only = self
                 .settings
                 .finish_only_after
-                .is_some_and(|n| turn > n || last_paid);
+                .is_some_and(|n| turn > n || last_paid || late_by_clock);
+            let writes = self.settings.write_nudge_after.is_some();
+            if !time_nudged && (finish_only && late_by_clock || writes && left < max_time / 5) {
+                time_nudged = true;
+                self.events.emit(&OrkEvent::Warning {
+                    code: "time_budget".into(),
+                    message: format!(
+                        "{:.0}% of its time is used: {}",
+                        100.0 - 100.0 * left.as_secs_f64() / max_time.as_secs_f64().max(1.0),
+                        if finish_only {
+                            "only finish is left"
+                        } else {
+                            "the grunt is told to finish"
+                        }
+                    ),
+                });
+                if writes {
+                    self.push(&mut messages, turn, WireMessage::user(NUDGE_TIME_WRITE));
+                }
+            }
             if !finish_only {
                 told_finish_only = false; // extra turns moved the end: say it again then
             } else if !told_finish_only {
@@ -591,6 +618,7 @@ impl<'a> GruntLoop<'a> {
                         turn,
                         summary: finish.summary.clone(),
                     });
+                    let handed_in = Instant::now();
                     let verdict = tokio::select! {
                         biased;
                         _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
@@ -603,6 +631,8 @@ impl<'a> GruntLoop<'a> {
                         }
                         FinishVerdict::RejectWithExtra(feedback, extra) => {
                             self.add_turns(extra);
+                            // The time a second model took to read it isn't this one's.
+                            deadline += handed_in.elapsed();
                             self.push(&mut messages, turn, WireMessage::user(feedback));
                         }
                     }
@@ -654,6 +684,7 @@ impl<'a> GruntLoop<'a> {
                         turn,
                         summary: finish.summary.clone(),
                     });
+                    let handed_in = Instant::now();
                     let verdict = tokio::select! {
                         biased;
                         _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
@@ -669,6 +700,8 @@ impl<'a> GruntLoop<'a> {
                         }
                         FinishVerdict::RejectWithExtra(feedback, extra) => {
                             self.add_turns(extra);
+                            // The time a second model took to read it isn't this one's.
+                            deadline += handed_in.elapsed();
                             self.push(&mut messages, turn, WireMessage::tool(&call.id, feedback));
                         }
                     }
