@@ -241,7 +241,8 @@ impl ModelClient {
     /// Sends a request, retrying what might pass on a second try, and returns the body and how
     /// long the successful attempt took.
     ///
-    /// - Retried: network errors, 429 (rate limited, or llama-swap still loading a model) and 5xx.
+    /// - Retried: network errors, 429 (rate limited, or llama-swap still loading a model) and 5xx, also
+    ///   when they come inside a `200 OK` ([`error_inside`]).
     /// - Not retried: other 4xx (our request is wrong; it won't get better), timeouts (the model is
     ///   just slow; a retry would double a long wait), and a 5xx that says the server couldn't
     ///   parse the model's own tool call: that's the model's failure, a [`BadToolCall`].
@@ -258,6 +259,10 @@ impl ModelClient {
                 Ok(response) => {
                     let status = response.status();
                     let text = response.text().await;
+                    let status = match &text {
+                        Ok(text) if status.is_success() => error_inside(text).unwrap_or(status),
+                        _ => status,
+                    };
                     match text {
                         Ok(text) if status.is_success() => {
                             return Ok((text, started.elapsed().as_secs_f64()));
@@ -320,6 +325,20 @@ impl std::error::Error for BadToolCall {}
 fn is_bad_tool_call(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     text.contains("pars") && (text.contains("tool call") || text.contains("tool_call"))
+}
+
+/// The error a service sent inside a `200 OK`. OpenRouter starts to answer before the model does, so
+/// a timeout further along can only go into the body: `{"error": {"code": 504, …}}`, no `choices`.
+fn error_inside(text: &str) -> Option<StatusCode> {
+    // Nearly every reply ends here, without being parsed twice.
+    if text.contains("\"choices\"") {
+        return None;
+    }
+    let body: Value = serde_json::from_str(text).ok()?;
+    let code = u16::try_from(body["error"]["code"].as_u64()?).ok()?;
+    StatusCode::from_u16(code)
+        .ok()
+        .filter(|status| !status.is_success())
 }
 
 fn retryable(status: StatusCode) -> bool {

@@ -353,6 +353,41 @@ async fn an_unreachable_server_is_an_error() {
     assert!(message.contains("can't reach"), "{message}");
 }
 
+/// What OpenRouter sent when a model took too long: a review was lost over it (localdub#54).
+#[tokio::test]
+async fn an_upstream_timeout_inside_a_200_is_retried() {
+    let server = FakeModelServer::start(
+        Script::new()
+            .raw(r#"{"id":"gen-1","error":{"message":"The operation was aborted","code":504,"metadata":{"error_type":"timeout"}}}"#)
+            .text("ok"),
+    )
+    .await;
+
+    let reply = server.client().chat(&request(false)).await.unwrap();
+
+    assert_eq!(reply.content.as_deref(), Some("ok"));
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_error_of_ours_inside_a_200_fails_at_once() {
+    let server = FakeModelServer::start(
+        Script::new()
+            .raw(r#"{"error":{"message":"Insufficient credits","code":402}}"#)
+            .text("never"),
+    )
+    .await;
+
+    let err = server.client().chat(&request(false)).await.unwrap_err();
+
+    assert_eq!(server.requests().len(), 1, "a 4xx is not retried");
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("402") && message.contains("Insufficient credits"),
+        "{message}"
+    );
+}
+
 #[tokio::test]
 async fn a_reply_without_choices_is_an_error() {
     let server =
