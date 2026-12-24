@@ -34,8 +34,8 @@ that keeps a newcomer from their first change, gets in.
 
 ## Progress
 
-- [ ] T01 Does it pay? The same feature without ork · measure
-- [ ] T02 Fewer steps for the chief after a plan
+- [x] T01 Does it pay? The same feature without ork · measure
+- [ ] T02 The chief reads less and steps less
 - [x] T03 One line to install
 - [ ] T04 A key without a variable (#240) · explain
 - [ ] T05 `ork init` asks (#240)
@@ -55,8 +55,8 @@ flowchart LR
 
 1. **The README says what ork saves, with a number from the same feature done with and without it**, whichever way it
    comes out, and says when not to use it.
-2. **Reading a plan's changes and looking at how things stand takes the chief at most 8 steps** on the next real plan
-   (it was 19).
+2. **localdub#54 once more, with this version, costs at most $4.20 in all and 25 steps.** It was $5.39 and 51 with v0.9.0's
+   ork, $5.56 and 35 without any (T01). Ivan says when: it takes one more session of his plan.
 3. **One line installs it** on every system the README names, tried in CI from an empty home folder.
 4. **From `ork init` to a green `ork doctor` without opening a file or setting a variable**, for OpenRouter and for a
    local server.
@@ -99,13 +99,24 @@ same decisions, model (Opus 5.6) and effort. It isn't merged.
 - v0.9's cost mark, $0.18 an order, goes: a session's own tools and skills cost more than that before it does anything.
   The new mark is this comparison.
 
-### T02 · Fewer steps for the chief after a plan
+**Result (2026-12-24, docs/dogfood/v0.9.5.md): it didn't pay on this feature.** $5.39 with ork and $5.56 without, 35.5
+minutes against 19.5, the same quality in a blind review, twice the tests. ork takes over the writing, which was 30% of the
+bill, and running ork cost as much as the writing it saved. So T02 is bigger now, and nothing is announced before it.
+
+### T02 · The chief reads less and steps less
 
 **Branch** `feat/fewer-steps` · **Depends on** T01 · **Who** frontier
 
 The first run took 140 steps and the second 51, where 20 were wanted. The waits are fixed (#244), and so are the fixes'
 roles (#245), the lost review and the draft that dropped the budget (#248). What's left, by what it took in the second run:
 
+- **Reading the code before writing the notes: 12 steps, $1.87**, a third of the bill, and then the drafter reads it again. The
+  guide says to write down what's decided and to put what you don't know as a question; the drafter reads the code and
+  answers with places. Two plans of this version were drafted that way (T04, T06), and the second model found the mistakes in
+  them, some of them the chief's own. **Reading isn't wrong, reading everything first is:** T06's better design came from
+  the 300 lines the chief read after the first draft had shown where to look.
+- **From the draft to the run: 8 steps, $0.51.** `ork plan draft --run` starts a draft that was checked and has no open question.
+  Nothing says so where the chief looks. And `--revise` takes no notes file.
 - **Reading the changes: 11 steps, $1.26.** The chief read the merged work in pieces, twice. `ork diff PLAN` gives it at
   once; see why it wasn't used, then change the guide or the command.
 - **Looking at how things stand: 8 steps, $0.68.** What a plan prints when it's done should be all there is to know: the
@@ -116,7 +127,7 @@ roles (#245), the lost review and the draft that dropped the budget (#248). What
 - **`ork guide` says what changed in the last version**, in a few lines. In the second run the chief wrote its fixes by hand,
   since a note it had kept from the night before was out of date.
 
-T01 may add one more; five is enough.
+That's enough for one task: the first two are the guide's words and small fixes, and they're worth the most.
 
 ### T03 · One line to install
 
@@ -151,6 +162,8 @@ the key itself, so nobody has to know what a variable is.
 - Never in a repo's `ork.json`, never printed, never in a log or a report; the guard for secret files knows it.
 - `ork key set SERVER` takes it as dots or from stdin, `ork key remove SERVER` forgets it, `ork doctor` says where a key
   comes from, not what it is.
+- **What the key has left** (#255), where the provider says it (OpenRouter does): beside the server in `ork doctor` and `ork
+  models`, and as a warning when a plan may cost more than that. A plan was started on a key with $0.27 left.
 
 **Acceptance:** `cargo test --all-features --test it -- keys::`, one of them a job's command that tries to read the key.
 
