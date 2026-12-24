@@ -221,7 +221,7 @@ examples below leave `ts` out after the first two.
    OpenRouter's own address without asking.
 3. **Which model:** the service's list, searched by typing; for OpenRouter with price and strength, a recommended one on top, and
    without the models that can't call tools. Yours is tried: it has to call one. On your own machine it also has to keep 32,768
-   tokens of a conversation (v1.0); else ork says which setting to change, and looks again.
+   tokens of a conversation (v0.9.6); else ork says which setting to change, and looks again.
 4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
    than what ork finds by itself.
 5. **Which agents you use,** as `ork init --agent` does it.
@@ -260,7 +260,7 @@ way round, when `context_tokens` is at most half of what the server reports (cou
 131,072), the check passes with a hint saying the model has room for N tokens and the config uses
 M, and to set `roles.<role>.context_tokens`.
 
-**`context`** (v1.0): how much of a conversation the server really keeps with the model it has loaded, when it says so (Ollama's `/api/ps`, LM Studio's
+**`context`** (v0.9.6): how much of a conversation the server really keeps with the model it has loaded, when it says so (Ollama's `/api/ps`, LM Studio's
 `/api/v1/models`; only servers on your own machines are asked). The check fails when that's less than the role's `context_tokens`, with the
 setting that changes it. It's asked after the try, once the model is loaded, and there's no such line when the server doesn't say.
 
