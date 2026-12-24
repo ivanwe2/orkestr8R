@@ -883,7 +883,7 @@ and after a restart, until `ork drain SERVER --off`.
   with the two ways out. A job that hasn't begun goes to another role from `routing.pool` by itself, within its `max_cost`, also
   while it stands in line: a plan's order, its review, a proof, a fix. A `drained` event says so. With nothing else in the pool it
   ends as `error`, reason `drained: …`, and a plan holds the order.
-- **What runs there finishes**, or with `--now` moves: `ork move` for each, in every repo that ork ran in on this machine
+- **What runs there finishes**, or with `--now` moves, all at the same time: `ork move` for each, in every repo that ork ran in on this machine
   (but none whose `.ork/` came with a commit), each under its repo's own config. A job that
   was started with another config than it would go on with (`ORK_CONFIG`) stays, and is named: its sandbox could differ. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
 - `ork status`, `ork doctor` and `ork models` name a drained server, and don't send it anything.
@@ -956,6 +956,8 @@ as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a
 The user file (`%APPDATA%\orkestr8r\ork.json` on Windows, else `$XDG_CONFIG_HOME/orkestr8r/ork.json`
 or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overriding the one before
 (`ORK_CONFIG` replaces both). `ork init` writes one; every key is optional except a `grunt` role.
+In a job's folder (`.ork/worktrees/ID`, where you finish one by hand) or a plan's (`.ork/plans/ID/merge`), the `ork.json` of the repo itself counts, not
+that folder's: the job could have written it.
 
 ```json
 {

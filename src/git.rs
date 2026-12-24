@@ -936,16 +936,21 @@ fn combined(stdout: &[u8], stderr: &[u8]) -> String {
 
 /// Inside a job's worktree, `<repo>/.ork/worktrees/<id>`, git's top level is the worktree; the
 /// jobs live in the repo three levels up. Only when that repo really has the job (`.ork/jobs/<id>`):
-/// any other layout is taken as it is.
-fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
-    let id = top.file_name()?;
-    let worktrees = top.parent()?;
-    let ork = worktrees.parent()?;
-    let repo = ork.parent()?;
-    let is_job = worktrees.file_name()? == "worktrees"
-        && ork.file_name()? == ".ork"
-        && ork.join("jobs").join(id).is_dir();
-    is_job.then(|| repo.to_path_buf())
+/// any other layout is taken as it is. The same for `<repo>/.ork/plans/<id>/merge`, where a plan's jobs come
+/// together.
+pub(crate) fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
+    let (kind, id) = match top.file_name()? {
+        merge if merge == "merge" => ("plans", top.parent()?),
+        _ => ("worktrees", top),
+    };
+    let ork = id.parent()?.parent()?;
+    let record = match kind {
+        "plans" => id.join("state.json"),
+        _ => ork.join("jobs").join(id.file_name()?),
+    };
+    let is_orks =
+        id.parent()?.file_name()? == kind && ork.file_name()? == ".ork" && record.exists();
+    is_orks.then(|| ork.parent().map(Path::to_path_buf))?
 }
 
 /// Held (the file `lock`) while git adds or removes one of a repo's worktrees, so only one ork process does at a time.

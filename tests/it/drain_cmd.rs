@@ -6,7 +6,8 @@ use serde_json::json;
 use crate::drain_move::{at_work, finishes, writes_then_hangs};
 use crate::drain_start::{ork, result, run_args, two_servers};
 use crate::plans::{order, writes};
-use crate::support::fake_server::Script;
+use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::workspace::{Workspace, json_lines};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn it_marks_the_server_and_off_takes_it_back() {
@@ -103,6 +104,63 @@ async fn a_plan_finishes_with_its_server_drained_in_the_middle() {
         asked_before,
         "nothing new there"
     );
+}
+
+/// Whoever wants the card back wants it from every job at once: one after another, the last goes on asking the
+/// server while the others are moved (seen on 2026-12-24: 12 seconds more).
+#[tokio::test(flavor = "multi_thread")]
+async fn every_job_is_told_to_stop_before_the_first_has_moved() {
+    // Each writes its file and then waits for an answer.
+    let work = json!({ "path": "src/a.txt", "content": "AAA\n" });
+    let writes_and_waits = || {
+        let writes = Script::new().tool_call("write_file", work.clone());
+        writes.delay(30_000)
+    };
+    let first = FakeModelServer::with_models(
+        writes_and_waits().then(writes_and_waits()).then(finishes()),
+        &["m0"],
+    )
+    .await;
+    let second = FakeModelServer::with_models(finishes().then(finishes()), &["m1"]).await;
+    let ws = Workspace::with_config(json!({
+        "servers": {
+            "box": { "url": first.base_url(), "max_concurrent": 2 },
+            "other": { "url": second.base_url(), "max_concurrent": 2 },
+        },
+        "roles": {
+            "grunt": { "server": "box", "model": "m0" },
+            "b": { "server": "other", "model": "m1" },
+        },
+        "routing": { "pool": ["grunt", "b"] },
+        "allow_commands": ["git grep"],
+    }));
+    ws.write("src/base.txt", "base\n");
+    ws.commit("initial");
+    for asked in [2, 4] {
+        result(&ws, &run_args("grunt", &["--detach"])).await;
+        let what = "a job with work to keep";
+        crate::background::wait_until(30, what, || first.requests().len() == asked).await;
+    }
+    let store = JobStore::new(&ws.repo);
+
+    let drained = result(&ws, &["drain", "box", "--now"]).await;
+
+    let moved = drained["data"]["moved"].as_array().unwrap();
+    assert_eq!(moved.len(), 2, "{drained:#}");
+    // A job is told to stop right after its next one is made.
+    let made = moved.iter().map(|one| {
+        let next = store.load(one["to"].as_str().unwrap()).unwrap();
+        next.created_at
+    });
+    let gone = moved.iter().map(|one| {
+        let log = store.paths(one["from"].as_str().unwrap()).events;
+        let log = json_lines(&std::fs::read_to_string(log).unwrap());
+        let event = log.iter().find(|line| line["event"] == "moved").unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339(event["ts"].as_str().unwrap()).unwrap();
+        at.with_timezone(&chrono::Utc)
+    });
+    let (made, gone) = (made.max().unwrap(), gone.min().unwrap());
+    assert!(made < gone, "{made} {gone}");
 }
 
 /// `ORK_CONFIG` belongs to the repo it was set for: another repo's job isn't restarted under it (its
