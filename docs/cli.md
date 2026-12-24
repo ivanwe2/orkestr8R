@@ -664,7 +664,7 @@ end, the conflicted files, the plan check that broke and its tail) and what you 
   `ork plan status` (their text, the goals of the orders they're about, those orders' scopes and
   checks; the note goes in as its own line). With no numbers, `--note "…"` alone is the whole goal.
   It works on a plan that's `done`: the plan goes on, and the fix is merged, checked and reviewed
-  like any order. A finding that has a fix already is refused, unless that one was dropped. ork leaves a
+  like any order, on the role its orders were given. A finding that has a fix already is refused, unless that one was dropped. ork leaves a
   finding alone that you're having fixed.
 - `ork plan cancel ID`: stops the plan and its running jobs (`error`, reason `cancelled`); their
   work stays, and `ork plan run --resume ID` carries on.

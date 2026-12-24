@@ -1793,6 +1793,9 @@ pub fn build_fix_order(
         true => plan.checks.clone(),
         false => union(|o| &o.checks),
     };
+    // The role their orders were given, when it's the same one: routing may pick a weaker model.
+    let role = about.first().and_then(|o| o.order.role.clone());
+    let role = role.filter(|role| about.iter().all(|o| o.order.role.as_ref() == Some(role)));
     Ok(PlanOrder {
         id: plans::next_fix_id(plan),
         needs: found.iter().fold(Vec::new(), |mut needs, found| {
@@ -1809,6 +1812,9 @@ pub fn build_fix_order(
             write_scope: union(|o| &o.write_scope),
             checks,
             kind: Some("fix".into()),
+            role,
+            max_turns: about.iter().filter_map(|o| o.order.max_turns).max(),
+            max_minutes: about.iter().filter_map(|o| o.order.max_minutes).max(),
             max_cost: about
                 .iter()
                 .filter_map(|o| o.order.max_cost)

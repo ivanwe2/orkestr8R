@@ -46,6 +46,7 @@ From the work, the same night:
 | Idea | Assessment | Where |
 |---|---|---|
 | **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
+| **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | open |
 
 ### 2026-12-23
 

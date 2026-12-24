@@ -3478,6 +3478,7 @@ async fn a_proved_finding_is_fixed_once_and_its_test_lands_with_it() {
     // What the fixer was told: the finding, and that the test stays.
     let told = job_order(&ws, &fix["jobs"][0]);
     assert!(told.goal.contains("test_no_darn") && told.goal.contains("Don't weaken"));
+    assert_eq!(told.role.as_deref(), Some("grunt"), "the role of its order");
 
     let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
     let says = "proved by test_no_darn: \"It has no bad words.\" (order) · fixed by fix-1 (";
@@ -3871,4 +3872,34 @@ fn a_dropped_fix_leaves_its_finding_not_fixed() {
     state.fix_dropped("fix-2", "dropped");
 
     assert_eq!(outcomes(&state), [Some("not_fixed"), Some("fixed")]);
+}
+
+/// A fix goes to the model you named for the orders it's about, with their limits; when they had
+/// different ones, ork picks.
+#[test]
+fn a_fix_keeps_the_role_and_the_limits_of_its_orders() {
+    let source = |id: &str, role: &str, turns: u32| {
+        let mut order = fix_source(id, "Do it", None, &[], &["src/**"], &["check"]);
+        order.order.role = Some(role.into());
+        order.order.max_turns = Some(turns);
+        order
+    };
+    let plan = Plan {
+        orders: vec![
+            source("a", "b", 40),
+            source("c", "b", 120),
+            source("d", "other", 40),
+        ],
+        ..Plan::default()
+    };
+    let found = |order: &str| fix_finding(order, "src/a.rs", 1, "wrong", "shows");
+    let state = fix_state(vec![found("a"), found("c"), found("d")]);
+
+    let same = build_fix_order(&plan, &state, &[1, 2], None).unwrap().order;
+    assert_eq!(
+        (same.role.as_deref(), same.max_turns),
+        (Some("b"), Some(120))
+    );
+    let mixed = build_fix_order(&plan, &state, &[1, 3], None).unwrap().order;
+    assert_eq!(mixed.role, None);
 }
