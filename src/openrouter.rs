@@ -90,6 +90,13 @@ pub struct RoleFacts {
     pub benchmark: Option<String>,
 }
 
+/// In dollars, without the discount for what the provider has seen before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TokenPrice {
+    pub read: f64,
+    pub written: f64,
+}
+
 /// A catalog, and the warnings from fetching it (`openrouter_stale`).
 #[derive(Debug, Default)]
 pub struct Loaded {
@@ -187,6 +194,15 @@ impl Catalog {
     pub fn typical_price(&self, id: &str) -> Option<f64> {
         let model = self.price_entry(id)?;
         Some(TYPICAL_TOKENS_IN * model.prompt? + TYPICAL_TOKENS_OUT * model.completion?)
+    }
+
+    /// What a token costs on the model `id`, read and written.
+    pub fn token_price(&self, id: &str) -> Option<TokenPrice> {
+        let model = self.price_entry(id)?;
+        Some(TokenPrice {
+            read: model.prompt?,
+            written: model.completion?,
+        })
     }
 
     fn price_entry(&self, id: &str) -> Option<&ModelPrice> {

@@ -47,6 +47,18 @@ pub struct RunService<'a> {
 }
 
 impl RunService<'_> {
+    /// What the role's model costs per token, for a job with a budget on OpenRouter; its price list is asked
+    /// for once a day.
+    async fn token_price(&self, settings: &LoopSettings) -> Option<crate::openrouter::TokenPrice> {
+        settings.cost_budget?;
+        let server = self.config.servers.get(&self.role.server)?;
+        if !crate::openrouter::is_openrouter(&server.url) {
+            return None;
+        }
+        let loaded = crate::openrouter::Catalog::load(self.env, self.config, false).await;
+        loaded.catalog.token_price(&self.role.model)
+    }
+
     /// Runs `order` as `job`, whose worktree must exist. Writes the report and the final status
     /// to the job store and returns the report. An error means the job couldn't run at all.
     pub async fn run(
@@ -141,7 +153,8 @@ impl RunService<'_> {
             },
         };
 
-        let settings = LoopSettings::new(order, self.config, self.role);
+        let mut settings = LoopSettings::new(order, self.config, self.role);
+        settings.price = self.token_price(&settings).await;
         let transcript = Transcript::new(store.paths(&job.id).transcript);
         let mut tools = ToolRegistry::for_mode(order.mode);
         // `ask` (v0.6): a write order's grunt may stop and ask, unless the order says no one

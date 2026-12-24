@@ -455,7 +455,9 @@ examples below leave `ts` out after the first two.
 - **`max_cost`** (`--max-cost`): the job's budget in US dollars, from the cost the server reports per
   request (OpenRouter does; a local server reports none, so it never stops a local job). The order's
   wins over the role's `max_cost`. At 80% the grunt gets one message telling it to finish (a
-  `cost_budget` warning); at the budget the run stops: `gave_up`, reason `max_cost`, exit 4.
+  `cost_budget` warning); at the budget the run stops: `gave_up`, reason `max_cost`, exit 4. On OpenRouter ork knows the
+  price (v0.9.5), so no request goes out that could end over the budget: a reply may only be as long as what's left pays for,
+  the last request that fits is for the answer in a read-only job, and one that doesn't fit isn't sent.
 - **`escalate`** (`--escalate`): when the job ends `failed_checks` or `gave_up`, ork starts the same
   order again from the same base, on the role's `escalate_to`, up to `defaults.max_escalations` times
   (default 1). Never on `error` (infrastructure). The next job's context says how the attempt

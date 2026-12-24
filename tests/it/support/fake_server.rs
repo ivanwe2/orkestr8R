@@ -104,6 +104,16 @@ impl Script {
         self
     }
 
+    /// Every reply in the script says its prompt was `tokens` big.
+    pub fn prompt_tokens(mut self, tokens: u64) -> Self {
+        for step in &mut self.steps {
+            if let Step::Json(value) = step {
+                value["usage"]["prompt_tokens"] = json!(tokens);
+            }
+        }
+        self
+    }
+
     /// Every reply in the script reports `usage.cost` = `dollars`, as OpenRouter does.
     pub fn cost(mut self, dollars: f64) -> Self {
         for step in &mut self.steps {
