@@ -8,6 +8,7 @@
 #
 #   $env:ORK_INSTALL_DIR = 'D:\tools'   put it there instead
 #   $env:ORK_VERSION = 'v0.9.0'         that release instead of the latest
+#   $env:GITHUB_TOKEN = '...'           ask GitHub with it (without one it answers 60 times an hour per network)
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # with its progress bar, Windows PowerShell downloads many times slower
@@ -15,7 +16,14 @@
 
     $file = 'ork-x86_64-windows.zip'
     $which = if ($env:ORK_VERSION) { 'tags/v' + $env:ORK_VERSION.TrimStart('v') } else { 'latest' }
-    $release = Invoke-RestMethod "https://api.github.com/repos/ivanwe2/orkestr8R/releases/$which"
+    $headers = if ($env:GITHUB_TOKEN) { @{ Authorization = "Bearer $env:GITHUB_TOKEN" } } else { @{} }
+    try {
+        $release = Invoke-RestMethod "https://api.github.com/repos/ivanwe2/orkestr8R/releases/$which" -Headers $headers
+    } catch {
+        throw "ork wasn't installed: GitHub didn't give the release ($which): $($_.Exception.Message) " +
+            'A 403 or 429 means that your network has asked too often: try again in an hour, or download ' +
+            "$file from https://github.com/ivanwe2/orkestr8R/releases"
+    }
     $tag = $release.tag_name
     $digest = ($release.assets | Where-Object { $_.name -eq $file }).digest
     if (-not $digest) { throw "ork wasn't installed: release $tag has no $file, or no checksum for it" }
