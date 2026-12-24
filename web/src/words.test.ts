@@ -1,5 +1,5 @@
 import { held, passed, running } from "./sample";
-import { countPieces, progressText, reasonText, standing, word } from "./words";
+import { countPieces, findingOutcome, progressText, reasonText, standing, word } from "./words";
 
 describe("word", () => {
   test("a job that passed and a piece that merged read the same", () => {
@@ -49,6 +49,22 @@ describe("reasonText", () => {
     expect(reasonText("the server answered 500")).toBe("the server answered 500");
     expect(reasonText(null)).toBeNull();
     expect(reasonText("")).toBeNull();
+  });
+});
+
+describe("findingOutcome", () => {
+  test("each outcome has its plain words", () => {
+    expect(findingOutcome("fixed")).toBe("Fixed, with a test");
+    expect(findingOutcome("proving")).toBe("A test for it is being tried.");
+    expect(findingOutcome("fixing")).toBe("A test shows it. Being fixed.");
+    expect(findingOutcome("not_fixed")).toBe("A test shows it, but the fix didn't work.");
+    expect(findingOutcome("unproved")).toBe("Couldn't be proved");
+  });
+
+  test("no outcome, or an unknown one, is none", () => {
+    expect(findingOutcome(null)).toBeNull();
+    expect(findingOutcome("")).toBeNull();
+    expect(findingOutcome("something new")).toBeNull();
   });
 });
 

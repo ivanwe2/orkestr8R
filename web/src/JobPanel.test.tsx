@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { JobPanel, jobSentence } from "./JobPanel";
 import { askingDetail, held, jobDetail, passed, running } from "./sample";
-import type { JobDetail, JobRow } from "./types";
+import type { JobDetail, JobRow, ReviewFinding } from "./types";
 
 function renderPanel(detail: JobDetail = jobDetail, onAct = vi.fn(async () => {})) {
   const onOpenPlan = vi.fn();
@@ -21,6 +21,53 @@ function renderPanel(detail: JobDetail = jobDetail, onAct = vi.fn(async () => {}
 function withJob(detail: JobDetail, patch: Partial<JobDetail["job"]>): JobDetail {
   return { ...detail, job: { ...detail.job, ...patch } };
 }
+
+const reviewFinding: ReviewFinding = {
+  path: "docs/cli.md",
+  line: 12,
+  what: "The example uses a flag that no longer exists.",
+  case: "Running the example as written fails with an unknown flag.",
+};
+
+describe("JobPanel second model", () => {
+  test("shows each finding with what and the case behind a tap", async () => {
+    const user = userEvent.setup();
+    renderPanel({ ...jobDetail, review: [reviewFinding] });
+    expect(screen.getByRole("heading", { name: "What a second model found" })).toBeInTheDocument();
+    expect(screen.getByText("The example uses a flag that no longer exists.")).toBeInTheDocument();
+    const details = screen.getByText("The case").closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toHaveTextContent("Running the example as written");
+    await user.click(screen.getByText("The case"));
+    expect(details).toHaveAttribute("open");
+  });
+
+  test("no findings but no answer says a second model gave no answer", () => {
+    renderPanel({ ...jobDetail, review: [], review_no_answer: "the report can't be read" });
+    expect(screen.getByRole("heading", { name: "What a second model found" })).toBeInTheDocument();
+    expect(screen.getByText("A second model gave no answer.")).toBeInTheDocument();
+  });
+
+  test("no findings and no no-answer shows no section", () => {
+    renderPanel({ ...jobDetail, review: [], review_no_answer: null });
+    expect(screen.queryByRole("heading", { name: "What a second model found" })).toBeNull();
+  });
+
+  test("a job that ran out with its checks passing says so", () => {
+    renderPanel({ ...jobDetail, checks_pass: true });
+    expect(
+      screen.getByText("It ran out before it was finished, but its checks pass."),
+    ).toBeInTheDocument();
+  });
+
+  test("no checks-pass sentence when checks do not pass", () => {
+    renderPanel({ ...jobDetail, checks_pass: false });
+    expect(
+      screen.queryByText("It ran out before it was finished, but its checks pass."),
+    ).toBeNull();
+  });
+});
 
 describe("jobSentence", () => {
   test("a passed job whose piece is stuck says why, not that it's done", () => {

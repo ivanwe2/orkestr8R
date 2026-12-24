@@ -79,16 +79,27 @@ impl Live {
             return Ok(None);
         };
         let row = job_row(&app, job, now);
+        // The job view in hand only carries a trimmed `ReportView`, so the full report (findings,
+        // review, checks_pass) always comes from the store.
         let report = JobStore::new(&self.root).load_report(id).ok().flatten();
-        let (summary, open_questions, files, checks) = match &report {
-            Some(report) => (
-                report.summary.clone(),
-                report.open_questions.clone(),
-                report.files_changed.clone(),
-                report.checks.clone(),
-            ),
-            None => (String::new(), Vec::new(), Vec::new(), Vec::new()),
-        };
+        let report = report.as_ref();
+        let review_no_answer = report
+            .and_then(|r| r.review.as_ref())
+            .and_then(|review| review.no_answer.clone());
+        let found = report.map(|r| r.found()).unwrap_or_default();
+        let review = found.iter().map(|finding| ReviewFinding {
+            path: finding.path.clone(),
+            line: finding.line,
+            what: finding.what.clone(),
+            case: finding.case.clone(),
+        });
+        let review = review.collect();
+        let summary = report.map(|r| r.summary.clone()).unwrap_or_default();
+        let open_questions = report.map(|r| r.open_questions.clone());
+        let open_questions = open_questions.unwrap_or_default();
+        let files = report.map(|r| r.files_changed.clone()).unwrap_or_default();
+        let checks = report.map(|r| r.checks.clone()).unwrap_or_default();
+        let checks_pass = report.is_some_and(|r| r.checks_pass);
         let context_tokens = job
             .state
             .role
@@ -113,6 +124,9 @@ impl Live {
             context: job.stats.context.clone(),
             context_tokens,
             lines,
+            review,
+            review_no_answer,
+            checks_pass,
         }))
     }
 
@@ -161,12 +175,31 @@ impl Live {
                 refused_writes,
             });
         }
+        let findings = state
+            .findings
+            .iter()
+            .enumerate()
+            .map(|(i, found)| PlanFindingView {
+                number: i + 1,
+                order: found.order.clone(),
+                path: found.finding.path.clone(),
+                line: found.finding.line,
+                what: found.finding.what.clone(),
+                case: found.finding.case.clone(),
+                outcome: found.outcome().map(str::to_string),
+            })
+            .collect();
+        let reviewed = state.orders.iter().any(|order| !order.reviews.is_empty())
+            && state.orders.iter().all(|order| order.review.is_none());
         Ok(Some(PlanDetail {
             plan: plan_row(&self.root, &state),
             branch: state.branch.clone(),
             checks: plan.checks.clone(),
             orders,
             width: state.width,
+            findings,
+            unreviewed: state.unreviewed.clone(),
+            reviewed,
         }))
     }
 }
@@ -346,6 +379,17 @@ pub struct JobDetail {
     pub context: Vec<u64>,
     pub context_tokens: Option<u32>,
     pub lines: Vec<String>,
+    pub review: Vec<ReviewFinding>,
+    pub review_no_answer: Option<String>,
+    pub checks_pass: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewFinding {
+    pub path: String,
+    pub line: usize,
+    pub what: String,
+    pub case: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -375,6 +419,20 @@ pub struct PlanDetail {
     pub checks: Vec<String>,
     pub orders: Vec<OrderNode>,
     pub width: Option<PlanWidth>,
+    pub findings: Vec<PlanFindingView>,
+    pub unreviewed: Vec<String>,
+    pub reviewed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanFindingView {
+    pub number: usize,
+    pub order: String,
+    pub path: String,
+    pub line: usize,
+    pub what: String,
+    pub case: String,
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

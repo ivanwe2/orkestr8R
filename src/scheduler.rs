@@ -1017,6 +1017,7 @@ fn apply_requests(
                         let _ = jobs.request_cancel(&last);
                     }
                     s.status = OrderStatus::Dropped;
+                    state.fix_dropped(&dropped, "dropped");
                     emit_order(events, state, &dropped);
                 }
             }
@@ -1618,26 +1619,22 @@ async fn start_proof(
 /// A fix nobody asked for doesn't make the plan wait when it fails: it's dropped, and its finding says
 /// so. The finding is still proved, and it's yours again. Whether one was.
 fn let_failed_fixes_go(state: &mut PlanState, events: &dyn EventSink) -> bool {
+    let proofs = state.findings.iter().filter_map(|f| f.proof.as_ref());
+    let fixes: Vec<String> = proofs.filter_map(|proof| proof.fix.clone()).collect();
     let mut gone = Vec::new();
-    for found in &mut state.findings {
-        let Some(proof) = &mut found.proof else {
-            continue;
-        };
-        let fix = proof.fix.as_deref();
+    for fix in fixes {
         let held = state
-            .orders
-            .iter_mut()
-            .find(|o| Some(o.id.as_str()) == fix && o.status == OrderStatus::Held);
+            .order_mut(&fix)
+            .filter(|o| o.status == OrderStatus::Held);
         if let Some(order) = held {
             let why = order.reason.clone().unwrap_or_default();
-            proof.reason = Some(
-                match order.detail.as_deref().and_then(|d| d.lines().next()) {
-                    Some(detail) => format!("{why}: {detail}"),
-                    None => why,
-                },
-            );
+            let why = match order.detail.as_deref().and_then(|d| d.lines().next()) {
+                Some(detail) => format!("{why}: {detail}"),
+                None => why,
+            };
             order.status = OrderStatus::Dropped;
-            gone.push(order.id.clone());
+            state.fix_dropped(&fix, &why);
+            gone.push(fix);
         }
     }
     for order in &gone {

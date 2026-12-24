@@ -88,6 +88,16 @@ export interface JobDetail {
   context_tokens: number | null;
   /** Its last events as text, the newest last; at most 200. */
   lines: string[];
+  review: ReviewFinding[];
+  review_no_answer: string | null;
+  checks_pass: boolean;
+}
+
+export interface ReviewFinding {
+  path: string;
+  line: number;
+  what: string;
+  case: string;
 }
 
 export interface FileChange {
@@ -136,6 +146,19 @@ export interface PlanDetail {
   orders: OrderNode[];
   /** Once it ended. */
   width: PlanWidth | null;
+  findings: PlanFindingView[];
+  unreviewed: string[];
+  reviewed: boolean;
+}
+
+export interface PlanFindingView {
+  number: number;
+  order: string;
+  path: string;
+  line: number;
+  what: string;
+  case: string;
+  outcome: string | null;
 }
 
 export interface OrderNode {

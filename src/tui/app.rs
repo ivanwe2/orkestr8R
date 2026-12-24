@@ -91,6 +91,10 @@ pub struct ReportView {
     pub open_questions: Vec<String>,
     /// Files the job tried to change outside its scope (#203).
     pub refused_writes: Vec<String>,
+    /// What a reviewer made of the change (`ork review`, v0.9).
+    pub findings: Vec<crate::review::Finding>,
+    /// A gave-up job whose leftovers passed the checks.
+    pub checks_pass: bool,
     /// The job's tokens of work, in + out: what an applied job did instead of the chief (#81).
     pub work_tokens: u64,
 }
@@ -312,6 +316,8 @@ struct Cached {
     readonly: bool,
     draft: bool,
     report: Option<ReportView>,
+    /// When the report's file was last written: a review adds to it after the job has ended.
+    report_at: Option<std::time::SystemTime>,
 }
 
 pub struct App {
@@ -457,6 +463,17 @@ impl App {
             return Some(InPlan {
                 order: o.id.clone(),
                 note: Some("reviewer".into()),
+                stuck: false,
+            });
+        }
+        if let Some(o) = plan
+            .orders
+            .iter()
+            .find(|o| o.proofs.iter().any(|p| p == id))
+        {
+            return Some(InPlan {
+                order: o.id.clone(),
+                note: Some("tries a finding".into()),
                 stuck: false,
             });
         }
@@ -734,23 +751,30 @@ impl App {
                 readonly,
                 draft,
                 report: None,
+                report_at: None,
             };
             self.cache.insert(state.id.clone(), cached);
         }
         let cached = self.cache.get_mut(&state.id).expect("just cached");
-        // The report comes once, when the run ends.
-        if cached.report.is_none() && !state.status.is_live() {
+        // The report comes when the run ends, and again when a review has added to it.
+        let written = std::fs::metadata(self.store.paths(&state.id).report)
+            .and_then(|file| file.modified())
+            .ok();
+        if !state.status.is_live() && (cached.report.is_none() || cached.report_at != written) {
+            cached.report_at = written;
             cached.report = self
                 .store
                 .load_report(&state.id)
                 .ok()
                 .flatten()
                 .map(|report| ReportView {
+                    findings: report.found().to_vec(),
                     work_tokens: report.tokens.input + report.tokens.output,
                     files: report.files_changed.len(),
                     summary: report.summary,
                     open_questions: report.open_questions,
                     refused_writes: report.refused_writes,
+                    checks_pass: report.checks_pass,
                 });
         }
         cached

@@ -83,7 +83,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T08 A stuck order: its checks run, and you can finish it yourself (#218)
 - [x] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [x] T10 Setup and README for someone new
-- [ ] T11 Guide, skill, MCP, dashboard, war room
+- [x] T11 Guide, skill, MCP, dashboard, war room
 - [ ] T12 The test in another project, and v0.9.0
 
 ```mermaid
@@ -430,6 +430,9 @@ a finding that doesn't exist; a done plan goes on; the report of a plan with a r
   reading them", becomes "ask where it is, read what comes back".
 - The dashboard and the war room show findings on a job and a plan, and "checks pass" on a job that ran out.
   Words in `web/src/words.ts`; look at pictures, phone and wide.
+- **Over MCP a plan is a brief** (added while building): the whole state of T06's plan was 16 KB and T07's 19, 13 of
+  it findings, on every call and every turn after. Now one line per finding, and `ork_result` with `findings: true`
+  has them in full. What a passed check printed is left out too.
 
 ### T12 · The test in another project, and v0.9.0
 

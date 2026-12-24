@@ -1827,3 +1827,173 @@ fn the_selected_job_panel_lists_the_files_it_wanted() {
         "{s}"
     );
 }
+
+#[test]
+fn a_plan_with_findings_shows_the_count_on_its_row() {
+    use orkestr8r::plans::{OrderStatus, Plan, PlanFinding, PlanStatus, PlanStore};
+    use orkestr8r::review::Finding;
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let plans = PlanStore::new(&repo.path);
+    let plan: Plan = serde_json::from_value(json!({
+        "name": "pagination",
+        "orders": [
+            { "id": "query", "goal": "Add the query", "write_scope": ["a"], "checks": ["x"] },
+        ],
+    }))
+    .unwrap();
+    let mut state = plans.create(&plan, "head", "abc123").unwrap();
+    let id = store
+        .create(
+            &Order {
+                goal: "Add the query".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store.set_plan(&id, &state.id, "query").unwrap();
+    store.set_status(&id, JobStatus::Passed, None).unwrap();
+    let order = state.order_mut("query").unwrap();
+    order.job = Some(id.clone());
+    order.jobs.push(id);
+    order.status = OrderStatus::Merged;
+    state.status = PlanStatus::Done;
+    state.findings = (0..3)
+        .map(|i| PlanFinding {
+            order: "query".into(),
+            job: "review".into(),
+            finding: Finding {
+                path: format!("src/{i}.rs"),
+                line: i + 1,
+                what: format!("problem {i}"),
+                case: String::new(),
+            },
+            proof: None,
+        })
+        .collect();
+    plans.save(&mut state).unwrap();
+
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    let s = screen(&app, 300, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let plan_row = line(&format!("plan {}", state.id));
+    assert!(
+        s.lines().nth(plan_row).unwrap().contains("· 3 findings"),
+        "\n{s}"
+    );
+
+    state.findings.truncate(1);
+    plans.save(&mut state).unwrap();
+    app.refresh(Utc::now());
+    let s = screen(&app, 300, 30);
+    assert!(
+        s.contains("· 1 finding ") && !s.contains("1 findings"),
+        "\n{s}"
+    );
+}
+
+#[test]
+fn a_gave_up_job_panel_shows_its_findings_and_that_checks_pass() {
+    use orkestr8r::review::Finding;
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let id = store
+        .create(
+            &Order {
+                goal: "Add the stats".into(),
+                ..Default::default()
+            },
+            "abc123",
+        )
+        .unwrap()
+        .id;
+    store
+        .set_status(&id, JobStatus::GaveUp, Some("gave up".into()))
+        .unwrap();
+    let mut done = report(&id, JobStatus::GaveUp, 1);
+    done.checks_pass = true;
+    done.findings = vec![
+        Finding {
+            path: "src/stats.rs".into(),
+            line: 12,
+            what: "off by one\nsecond line".into(),
+            case: String::new(),
+        },
+        Finding {
+            path: "src/lib.rs".into(),
+            line: 3,
+            what: "missing guard".into(),
+            case: String::new(),
+        },
+    ];
+    store.write_report(&id, &done).unwrap();
+
+    let mut app = App::new(store, setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    assert_eq!(app.selected_job().unwrap().state.id, id);
+    let s = screen(&app, 200, 30);
+    let line = |text: &str| {
+        s.lines()
+            .position(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} not on the screen:\n{s}"))
+    };
+    let first = line("FINDING   src/stats.rs:12 off by one");
+    let second = line("FINDING   src/lib.rs:3 missing guard");
+    assert!(first < second, "findings in order, one per line:\n{s}");
+    assert!(
+        !s.lines().nth(first).unwrap().contains("second line"),
+        "only the first line of what:\n{s}"
+    );
+    let title = s
+        .lines()
+        .position(|l| l.contains("GAVE UP") && l.contains("TURN"))
+        .unwrap_or_else(|| panic!("detail title not on the screen:\n{s}"));
+    assert!(
+        s.lines().nth(title).unwrap().contains("checks pass"),
+        "checks pass beside GAVE UP:\n{s}"
+    );
+}
+
+/// A review adds to a job's report after the job has ended, and the panel shows it.
+#[test]
+fn findings_about_a_job_show_up_when_its_review_ends() {
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let order = Order {
+        goal: "Add the stats".into(),
+        ..Default::default()
+    };
+    let id = store.create(&order, "abc123").unwrap().id;
+    store.set_status(&id, JobStatus::Passed, None).unwrap();
+    let mut done = report(&id, JobStatus::Passed, 1);
+    store.write_report(&id, &done).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(store.paths(&id).report)
+        .unwrap();
+    // Written a minute ago: the review's write is later whatever the file system's clock does.
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    file.set_modified(before).unwrap();
+    let mut app = App::new(store.clone(), setup(), ThemeName::Dark);
+    app.refresh(Utc::now());
+    assert!(!screen(&app, 200, 30).contains("FINDING"));
+
+    done.review = serde_json::from_value(json!({
+        "job": "efgh",
+        "findings": [{ "path": "src/a.rs", "line": 3, "what": "missing guard", "case": "x" }],
+        "checked": "All of it.",
+    }))
+    .unwrap();
+    store.write_report(&id, &done).unwrap();
+    app.refresh(Utc::now());
+
+    let s = screen(&app, 200, 30);
+    assert!(s.contains("FINDING   src/a.rs:3 missing guard"), "\n{s}");
+}

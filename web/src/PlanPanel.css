@@ -346,3 +346,74 @@
   color: var(--accent);
   overflow-wrap: anywhere;
 }
+
+.plan-panel-findings {
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.plan-panel-findings h2 {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-findings-empty {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-panel-finding {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.plan-panel-finding-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-finding-where {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-finding-outcome {
+  margin-top: 6px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.plan-panel-finding-case {
+  margin-top: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.plan-panel-finding-case-text {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

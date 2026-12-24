@@ -2,8 +2,15 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ActButton, Pill } from "./kit";
 import { duration, money, shortModel, tokens } from "./format";
-import type { ApplyMode, JobAction, JobDetail, JobRow } from "./types";
-import { reasonText, standing } from "./words";
+import type { ApplyMode, JobAction, JobDetail, JobRow, ReviewFinding } from "./types";
+import {
+  CHECKS_PASS_SENTENCE,
+  FINDING_CASE_SUMMARY,
+  SECOND_MODEL_HEADING,
+  SECOND_MODEL_NO_ANSWER,
+  reasonText,
+  standing,
+} from "./words";
 import "./JobPanel.css";
 
 /** One sentence on how the job stands, in plain words. */
@@ -52,6 +59,24 @@ function useDetailsOpen(initial: boolean, resetKey: string) {
     setOpen(initial);
   }, [resetKey]);
   return [open, setOpen] as const;
+}
+
+function FindingItem({ finding }: { finding: ReviewFinding }) {
+  return (
+    <li className="job-panel-finding">
+      <p className="job-panel-finding-text">{finding.what}</p>
+      <p className="job-panel-finding-where">
+        {finding.path}
+        {finding.line > 0 ? `:${finding.line}` : ""}
+      </p>
+      {finding.case !== "" && (
+        <details className="job-panel-finding-case">
+          <summary>{FINDING_CASE_SUMMARY}</summary>
+          <p className="job-panel-finding-case-text">{finding.case}</p>
+        </details>
+      )}
+    </li>
+  );
 }
 
 export function JobPanel({
@@ -221,6 +246,24 @@ export function JobPanel({
         <section className="job-panel-summary">
           <h2>What it did</h2>
           <p>{detail.summary}</p>
+        </section>
+      )}
+
+      {detail.checks_pass && <p className="job-panel-checks-pass">{CHECKS_PASS_SENTENCE}</p>}
+
+      {(detail.review.length > 0 || detail.review_no_answer !== null) && (
+        <section className="job-panel-findings">
+          <h2>{SECOND_MODEL_HEADING}</h2>
+          {detail.review_no_answer !== null && (
+            <p className="job-panel-findings-empty">{SECOND_MODEL_NO_ANSWER}</p>
+          )}
+          {detail.review.length > 0 && (
+            <ul className="job-panel-findings-list">
+              {detail.review.map((finding, i) => (
+                <FindingItem key={`${finding.path}:${finding.line}:${i}`} finding={finding} />
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

@@ -408,6 +408,11 @@ fn plan_row<'a>(t: &Theme, plan: &PlanState) -> Row<'a> {
             t.fg(t.muted),
         ));
     }
+    match plan.findings.len() {
+        0 => {}
+        1 => goal.push(Span::styled(" · 1 finding", t.fg(t.muted))),
+        n => goal.push(Span::styled(format!(" · {n} findings"), t.fg(t.muted))),
+    }
     Row::new(vec![
         Cell::from(Span::styled("▾", t.fg(t.amber))),
         Cell::from(""),
@@ -793,6 +798,9 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
             _ => t.pill(color),
         },
     )];
+    if status == JobStatus::GaveUp && job.report.as_ref().is_some_and(|report| report.checks_pass) {
+        title.push(Span::styled(" checks pass ", t.pill(t.green)));
+    }
     title.push(Span::styled(
         format!(
             " TURN {}/{} · REPAIRS {}/{} ",
@@ -883,6 +891,20 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
                     format!(
                         "wanted to change, outside its scope: {}",
                         crate::text::clean(&report.refused_writes.join(", "))
+                    ),
+                    t.fg(t.amber),
+                ),
+            ]));
+        }
+        for finding in &report.findings {
+            head.push(Line::from(vec![
+                Span::styled("FINDING   ", t.kicker()),
+                Span::styled(
+                    format!(
+                        "{}:{} {}",
+                        crate::text::clean(&finding.path),
+                        finding.line,
+                        crate::text::clean(finding.what.lines().next().unwrap_or_default())
                     ),
                     t.fg(t.amber),
                 ),

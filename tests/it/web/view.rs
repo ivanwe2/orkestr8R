@@ -5,7 +5,10 @@ use orkestr8r::config::OrkConfig;
 use orkestr8r::events::OrkEvent;
 use orkestr8r::jobs::{Base, JobStore};
 use orkestr8r::orders::{CheckResult, FileChange, JobStatus, Order, Report, TokenCount};
-use orkestr8r::plans::{OrderStatus, Plan, PlanOrder, PlanStatus, PlanStore};
+use orkestr8r::plans::{
+    FindingProof, OrderStatus, Plan, PlanFinding, PlanOrder, PlanStatus, PlanStore, ProofStatus,
+};
+use orkestr8r::review::{Finding, Review};
 use orkestr8r::web::view::Live;
 use serde_json::{Value, json};
 
@@ -566,6 +569,9 @@ fn the_json_keys_match_types_ts() {
             "context",
             "context_tokens",
             "lines",
+            "review",
+            "review_no_answer",
+            "checks_pass",
         ])
     );
     let track = detail_json["track"].as_array().unwrap();
@@ -583,7 +589,16 @@ fn the_json_keys_match_types_ts() {
     let plan_json = serde_json::to_value(&plan_detail).unwrap();
     assert_eq!(
         keys(&plan_json),
-        sorted(&["plan", "branch", "checks", "orders", "width"])
+        sorted(&[
+            "plan",
+            "branch",
+            "checks",
+            "orders",
+            "width",
+            "findings",
+            "unreviewed",
+            "reviewed",
+        ])
     );
     assert!(plan_json["width"].is_null());
     assert_eq!(
@@ -646,6 +661,130 @@ fn bad_ids_are_none() {
     }
     assert!(live.job("zzzz", Utc::now()).unwrap().is_none());
     assert!(live.plan("p-zzzz").unwrap().is_none());
+}
+
+fn plan_finding(order: &str, path: &str, line: usize, proof: Option<FindingProof>) -> PlanFinding {
+    PlanFinding {
+        order: order.into(),
+        job: "review-job".into(),
+        finding: Finding {
+            path: path.into(),
+            line,
+            what: "off by one".into(),
+            case: "empty input".into(),
+        },
+        proof,
+    }
+}
+
+#[test]
+fn a_plan_detail_carries_findings_unreviewed_and_reviewed() {
+    let repo = TempRepo::new();
+    let cfg = config();
+    let plans = PlanStore::new(&repo.path);
+    let created = plans
+        .create(
+            &Plan {
+                orders: vec![
+                    plan_order("types", "The record types", &[]),
+                    plan_order("import", "Use the parser", &["types"]),
+                ],
+                ..Default::default()
+            },
+            "head",
+            "abc123",
+        )
+        .unwrap();
+    let mut state = plans.load(&created.id).unwrap();
+    state.orders[0].reviews = vec!["rev1".into()];
+    state.orders[1].reviews = vec!["rev2".into()];
+    state.unreviewed = vec!["import".into()];
+    let mut fixed = FindingProof::of(ProofStatus::Proved, Some("proof1"));
+    fixed.commit = Some("abc1234".into());
+    let mut failed = FindingProof::of(ProofStatus::Proved, Some("proof2"));
+    failed.reason = Some("the fix broke a test".into());
+    state.findings = vec![
+        plan_finding("types", "src/text.rs", 12, Some(fixed)),
+        plan_finding("import", "src/import.rs", 3, Some(failed)),
+        plan_finding(
+            "import",
+            "src/import.rs",
+            9,
+            Some(FindingProof::of(ProofStatus::Proved, Some("proof3"))),
+        ),
+        plan_finding(
+            "types",
+            "src/text.rs",
+            20,
+            Some(FindingProof::unproved(
+                Some("proof4"),
+                "no test showed it".into(),
+            )),
+        ),
+        plan_finding("types", "src/text.rs", 30, None),
+    ];
+    plans.save(&mut state).unwrap();
+
+    let live = Live::new(&repo.path, &cfg);
+    let detail = live.plan(&created.id).unwrap().unwrap();
+    assert_eq!(detail.unreviewed, vec!["import".to_string()]);
+    assert!(detail.reviewed);
+    assert_eq!(detail.findings.len(), 5);
+    let first = &detail.findings[0];
+    assert_eq!(first.number, 1);
+    assert_eq!(first.order, "types");
+    assert_eq!(first.path, "src/text.rs");
+    assert_eq!(first.line, 12);
+    assert_eq!(first.what, "off by one");
+    assert_eq!(first.case, "empty input");
+    assert_eq!(first.outcome.as_deref(), Some("fixed"));
+    assert_eq!(detail.findings[1].number, 2);
+    assert_eq!(detail.findings[1].outcome.as_deref(), Some("not_fixed"));
+    assert_eq!(detail.findings[2].outcome.as_deref(), Some("fixing"));
+    assert_eq!(detail.findings[3].outcome.as_deref(), Some("unproved"));
+    assert_eq!(detail.findings[4].outcome, None);
+}
+
+#[test]
+fn a_job_detail_carries_review_findings_and_checks_pass() {
+    let repo = TempRepo::new();
+    let store = JobStore::new(&repo.path);
+    let job = make_job(&store, "Review the change", "grunt", "qwen-27b", "box");
+    store
+        .set_status(&job, JobStatus::GaveUp, Some("max_turns".into()))
+        .unwrap();
+    let mut rep = report(&job, JobStatus::GaveUp, "Gave up", &[]);
+    rep.checks_pass = true;
+    rep.findings = vec![Finding {
+        path: "src/text.rs".into(),
+        line: 42,
+        what: "off by one".into(),
+        case: "empty input".into(),
+    }];
+    rep.review = Some(Review {
+        job: "reviewer".into(),
+        findings: vec![Finding {
+            path: "src/other.rs".into(),
+            line: 1,
+            what: "from the review".into(),
+            case: "other case".into(),
+        }],
+        no_answer: Some("gave_up: max_turns".into()),
+    });
+    store.write_report(&job, &rep).unwrap();
+
+    let live = Live::new(&repo.path, &config());
+    let detail = live.job(&job, Utc::now()).unwrap().unwrap();
+    assert!(detail.checks_pass);
+    assert_eq!(detail.review.len(), 1);
+    assert_eq!(detail.review[0].path, "src/text.rs");
+    assert_eq!(detail.review[0].line, 42);
+    assert_eq!(detail.review[0].what, "off by one");
+    assert_eq!(detail.review[0].case, "empty input");
+    assert_eq!(
+        detail.review_no_answer.as_deref(),
+        Some("gave_up: max_turns")
+    );
 }
 
 #[test]

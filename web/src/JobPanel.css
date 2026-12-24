@@ -259,3 +259,74 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.job-panel-checks-pass {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.job-panel-findings {
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.job-panel-findings h2 {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-findings-empty {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.job-panel-finding {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.job-panel-finding-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.job-panel-finding-where {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.job-panel-finding-case {
+  margin-top: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.job-panel-finding-case-text {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
