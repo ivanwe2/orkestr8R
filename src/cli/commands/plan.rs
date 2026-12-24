@@ -934,7 +934,7 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
             let commands: Vec<String> = (1..=all)
                 .map(|n| format!("ork diff {} --part {n}", state.id))
                 .collect();
-            let files: usize = split.parts.iter().map(|part| part.files.len()).sum();
+            let files = split.files();
             ctx.say(&format!(
                 "read it{}: {} · {files} file{}{}",
                 if all == 1 { "" } else { ", all at once" },

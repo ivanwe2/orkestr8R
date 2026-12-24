@@ -39,6 +39,16 @@ pub struct Parts {
     pub left_out: Vec<String>,
 }
 
+impl Parts {
+    /// How many files the parts show; one that goes on in the next part counts once.
+    pub fn files(&self) -> usize {
+        let mut names: Vec<&String> = self.parts.iter().flat_map(|part| &part.files).collect();
+        names.sort();
+        names.dedup();
+        names.len()
+    }
+}
+
 /// `diff` (git's own format) in parts of at most `limit` bytes. `generated`: paths to leave out beside
 /// the lock files.
 pub fn split(diff: &str, limit: usize, generated: &[String]) -> Parts {

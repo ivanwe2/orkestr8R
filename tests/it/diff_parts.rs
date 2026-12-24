@@ -76,6 +76,7 @@ fn a_long_file_is_cut_between_hunks_with_its_name_on_every_piece() {
     let parts = split(&long, long.len() / 2, &[]);
 
     assert!(parts.parts.len() >= 3, "{}", parts.parts.len());
+    assert_eq!(parts.files(), 1, "one file, however many parts");
     for (i, part) in parts.parts.iter().enumerate() {
         assert!(part.text.len() <= long.len() / 2, "part {i}");
         assert!(
