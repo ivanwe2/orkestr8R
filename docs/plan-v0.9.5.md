@@ -1,13 +1,17 @@
-# Plan: v0.9.5, what ork saves, and one line to install it
+# Plan: v0.9.5, easy to start, and a number for what it saves
 
 Drafted 2026-12-24, the day v0.9.0 came out. It's the first half of what was one plan for v1.0; Ivan: "we could do a
 0.9.5 and then 1.0 if that would make more sense?" It does. What we can do ourselves is here. What needs other people,
 and what can't be taken back afterwards, is in [plan-v1.0.md](plan-v1.0.md).
 
+He found the first version of it short ("can we like add something from the ideas?"). So all of docs/ideas.md and the open
+issues were gone through again, and two of his own came in: the setup menu (T04, T05) and giving a server back (T06).
+
 **v0.9.5 is meaningful when this works:**
 
-> We can say what ork saved on one real feature, with a number from both ways of building it. And whoever wants to try
-> it needs one line to have `ork` on their computer.
+> One line puts `ork` on someone's computer, and a few questions set it up: no file to edit, no variable to set. We can
+> say what it saved on one real feature, with a number from both ways of building it. And whoever wants their graphics card
+> back gets it with one command, while the work goes on elsewhere.
 
 ## Why these tasks
 
@@ -16,29 +20,35 @@ and what can't be taken back afterwards, is in [plan-v1.0.md](plan-v1.0.md).
 | The two outside tests (docs/dogfood/v0.9.md): the agents cost $0.56 and $0.22, **the chief around them $14.41 and $5.17** | Nobody has measured what the same features cost without ork, and it's the first thing a reader will ask (T01) |
 | 19 of the second run's 51 steps were reading the changes and looking at how things stand | ork has all of that and gives it in pieces (T02) |
 | macOS refuses an unsigned program that a browser downloaded, and Windows warns about one | Neither happens to a file fetched by a script (T03) |
-| The README doesn't say what ork saves; CONTRIBUTING.md sends people to v0.1's plan; SECURITY.md says "pre-1.0" | Someone new reads these first (T04) |
+| Setting ork up is a line of options to type, after setting a variable. Ivan: "not sure everyone will be happy typing things into config files" | It's the first thing a newcomer meets. **And where a key is kept has to be settled before 1.0 promises what `ork.json` looks like** (T04, T05) |
+| Ivan had to switch the local model off in a hurry: three commands a job, and new jobs kept starting there | One switch for the server, one command for a job (T06) |
+| The README doesn't say what ork saves; CONTRIBUTING.md sends people to v0.1's plan; SECURITY.md says "pre-1.0" | Someone new reads these first (T07) |
 
 ## How to work from this file (agents: read this first)
 
 The rules of docs/plan-v0.7.md, "How to work from this file", hold here too, and v0.9's: build it with ork where a
 check can judge the work, review first and then read ork's review.
 
-**A new idea goes to docs/ideas.md, not into this plan.** Only a bug, or something that keeps a newcomer from their
-first change, gets in.
+**From here on a new idea goes to docs/ideas.md, not into this plan.** Only a bug, or something
+that keeps a newcomer from their first change, gets in.
 
 ## Progress
 
 - [ ] T01 Does it pay? The same feature without ork · measure
 - [ ] T02 Fewer steps for the chief after a plan
 - [ ] T03 One line to install
-- [ ] T04 The first page
-- [ ] T05 v0.9.5
+- [ ] T04 A key without a variable (#240) · explain
+- [ ] T05 `ork init` asks (#240)
+- [ ] T06 Give a server back while jobs run (#236)
+- [ ] T07 The first page
+- [ ] T08 v0.9.5
 
 ```mermaid
 flowchart LR
-  T01 --> T02 --> T05
-  T01 --> T04
-  T03 --> T04 --> T05
+  T01 --> T02 --> T08
+  T04 --> T05 --> T07
+  T01 & T03 --> T07 --> T08
+  T06 --> T08
 ```
 
 ## Done when
@@ -48,12 +58,22 @@ flowchart LR
 2. **Reading a plan's changes and looking at how things stand takes the chief at most 8 steps** on the next real plan
    (it was 19).
 3. **One line installs it** on every system the README names, tried in CI from an empty home folder.
+4. **From `ork init` to a green `ork doctor` without opening a file or setting a variable**, for OpenRouter and for a
+   local server.
+5. **One command clears a server while a plan runs on it:** nothing new starts there, what ran there goes on elsewhere from
+   the work it had, and the plan finishes. Tried on Ivan's box, with his word.
 
 ## Not in v0.9.5
 
-- **The setup menu** (#240: pick a service, paste a key, pick a model). Ivan's call, 2026-12-24: later. **If his friend on
-  Antigravity gets stuck on the config with v0.9.0, it comes in here**, since that's what would stop the others too.
-- Everything in plan-v1.0.md, "Not in v1.0".
+- **Vendors' own programs as workers** (#235: `agy -p`, `claude -p`). The most tempting one, since people could use the
+  subscriptions they have. But ork's limits on files, secrets and commands are in its own tools, which such a program
+  doesn't use, and only Google's rules clearly allow it. It needs a trial of its own first.
+- **Agents that start agents** (#186): measured, nothing needs it now.
+- **A sandbox of macOS's own** (#143): CI has Macs since v0.9.0, so it could be tested now. Still nobody of ours has one.
+- **More for the war room** (starting work from the page, several repos, a light theme), **a picture as a check**: neither
+  keeps anyone from starting.
+- The menu inside the dashboard: first the one in `ork init`.
+- Everything else in plan-v1.0.md, "Not in v1.0".
 
 ## Tasks
 
@@ -93,8 +113,10 @@ roles (#245), the lost review and the draft that dropped the budget (#248). What
 - **A check that fails once and passes the next time** held an order in the first run, and the chief ran the tests four times
   to see it. When a plan's check fails after a merge, ork runs it once more before it holds the order, and says so
   when it passes.
+- **`ork guide` says what changed in the last version**, in a few lines. In the second run the chief wrote its fixes by hand,
+  since a note it had kept from the night before was out of date.
 
-T01 may add one more; four is enough.
+T01 may add one more; five is enough.
 
 ### T03 · One line to install
 
@@ -108,19 +130,65 @@ T01 may add one more; four is enough.
 
 **Acceptance:** both run in CI on Linux, macOS and Windows, from an empty home folder to `ork --version`.
 
-### T04 · The first page
+### T04 · A key without a variable (#240)
 
-**Branch** `docs/first-page` · **Depends on** T01, T03 · **Who** frontier
+**Branch** `feat/keys` · **Depends on** nothing · **Who** frontier
 
-- The README's first screen: what it's for, T01's number, one line to install. What it costs, and when not to use it,
-  comes before the feature list.
+Today ork stores only the name of a variable, never a key. That stays, and a variable that's set wins. New: ork can keep
+the key itself, so nobody has to know what a variable is.
+
+- **Where:** a file of its own in the user's config folder that only they can read, as other command-line tools do. It
+  works the same on every system and needs no new library.
+- **Tried first, before it's built:** can a job's command read that file, in each sandbox? On Windows the sandbox limits
+  writing, not reading. If it can, the key goes into the system's own store there (Windows Credential Manager).
+- Never in a repo's `ork.json`, never printed, never in a log or a report; the guard for secret files knows it.
+- `ork key set SERVER` takes it as dots or from stdin, `ork key remove SERVER` forgets it, `ork doctor` says where a key
+  comes from, not what it is.
+
+**Acceptance:** `cargo test --all-features --test it -- keys::`, one of them a job's command that tries to read the key.
+
+### T05 · `ork init` asks (#240)
+
+**Branch** `feat/setup-menu` · **Depends on** T04 · **Who** frontier the flow, any the screens
+
+`ork init` in a terminal, without options, asks one thing per screen: where the models run (what answers on this machine,
+OpenRouter, another service), the key, which model (price and strength beside it, a recommended one on top, checked that
+it can call tools), what may run here, and which agents you use. Then the doctor, and a first order to try. Run again, it
+shows what's set and changes one thing.
+
+- **With options, or without a terminal, nothing changes:** agents and scripts use that.
+- Most parts exist: the skill picker, the doctor, the list of `ork models`, the commands guessed from the project.
+- What Ivan's friend stumbles over with v0.9.0 is the first thing to try it against.
+
+**Acceptance:** the marks' two ways through (OpenRouter, a local server) as tests against a fake server; pictures of each
+screen at 80 columns looked at.
+
+### T06 · Give a server back while jobs run (#236)
+
+**Branch** `feat/drain` · **Depends on** nothing · **Who** any, by a plan of ork's
+
+- `ork drain SERVER`: nothing new starts there, from routing, plans, reviews, proofs or fixes. What runs there finishes,
+  and ork says when it's empty. `--now` moves it to another model with its work kept. `--off` takes the server back.
+- `ork move JOB --role X`: the same for one job, in a plan or not.
+- In the war room, a button on the server's card: whoever wants to play a game looks there.
+- Moving to a paid model keeps to its `max_cost`, and says what it moved where.
+
+**Acceptance:** `cargo test --all-features --test it -- drain::`, one of them a plan that finishes with its server drained in
+the middle.
+
+### T07 · The first page
+
+**Branch** `docs/first-page` · **Depends on** T01, T03, T05 · **Who** frontier
+
+- The README's first screen: what it's for, T01's number, one line to install, `ork init`. What it costs, and when
+  not to use it, comes before the feature list.
 - CONTRIBUTING and SECURITY are true again.
 
 **Acceptance:** every command in the README is run as it's written, on a clean system.
 
-### T05 · v0.9.5
+### T08 · v0.9.5
 
-**Branch** `release/v0.9.5` · **Depends on** T02, T04 · **Who** frontier, on Ivan's word
+**Branch** `release/v0.9.5` · **Depends on** T02, T06, T07 · **Who** frontier, on Ivan's word
 
 The marks measured and written down in docs/dogfood/v0.9.5.md, the missed ones too, then the release.
 
@@ -129,5 +197,7 @@ The marks measured and written down in docs/dogfood/v0.9.5.md, the missed ones t
 | Risk | What we do |
 |---|---|
 | The measurement comes out against ork | It's done first, and it decides what the README says and how big T02 is |
-| "Nothing new" is hard to keep | Ideas go to docs/ideas.md. What gets in has to stop a newcomer |
+| It keeps growing | It grew once, on purpose. From here on ideas go to docs/ideas.md. T06 is the one to move to a v0.9.6 if it takes too long |
+| A key in a file is read by something that shouldn't | T04 tries that first, and the variable stays as the other way |
+| The menu grows into a program of its own | One question a screen, six at most. What it can't do, the options can |
 | An install script is a program people run unread | It's short, it's in the repo, it checks the digest, and the download by hand stays |

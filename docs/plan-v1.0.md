@@ -37,9 +37,7 @@ flowchart LR
 
 ## Not in v1.0
 
-- **The setup menu** (#240), unless the config is what stops people (T02, or before that in v0.9.5).
-- **Vendors' own programs as workers** (#235), **giving a server back while jobs run** (#236), **agents that start
-  agents** (#186), a sandbox of macOS's own (#143; docker mode is the answer on a Mac until then).
+- **Vendors' own programs as workers** (#235), **agents that start agents** (#186), a sandbox of macOS's own (#143; docker mode is the answer on a Mac until then).
 - **Package managers** (Homebrew, winget, crates.io): each is one more thing to keep up to date per release. When
   someone asks.
 - **Signed programs** for Windows and macOS: certificates cost money every year. The install line avoids most of it.
