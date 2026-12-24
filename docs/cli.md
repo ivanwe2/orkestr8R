@@ -704,6 +704,8 @@ third draft that still has some ends the job `gave_up` (exit 4).
   and that its part is what can be looked up: names and signatures, line numbers, every file a change
   touches, the tests to add and what they expect, the checks. Where the code contradicts a decision,
   it keeps the decision and says so in `open_questions`, with `path:line`. Empty notes are an error.
+  Who does the work, what it may cost and who reviews it go into the plan's `defaults` when the notes say so;
+  a draft that leaves out a role they name is reminded once.
   The file's `notes` keeps what the draft was asked for: the goal, and after an empty line the notes
   (or the context, for a plain draft), so whoever takes the plan over sees what was decided.
 - **A second model reads it** (v0.9), once it validates and when the pool has another model: names and

@@ -227,6 +227,81 @@ async fn from_notes_tell_the_model_what_stands_and_the_file_keeps_them() {
         told.contains("Don't add pieces nobody asked for."),
         "{told}"
     );
+    // A role or a budget the notes name isn't a field the drafter knows of otherwise.
+    assert!(told.contains("who does the work"), "{told}");
+}
+
+/// `ork plan draft --from -` with `notes`: what it wrote, and the requests the model got.
+async fn draft_from(notes: &str, script: Script) -> (String, Vec<Value>) {
+    let (ws, server) = drafting(script).await;
+    let out = run_cli_stdin(
+        &["plan", "draft", "--from", "-", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+        notes,
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let lines = json_lines(&out.stdout);
+    let file = lines.last().unwrap()["data"]["file"].as_str().unwrap();
+    let written = std::fs::read_to_string(ws.repo.join(file)).unwrap();
+    (written, server.requests())
+}
+
+const WHO: &str = "Use the role grunt, at most $0.50 an order, reviewed by grunt.";
+
+/// A model leaves the role out now and then, though its brief says to keep it: ork reminds it.
+#[tokio::test]
+async fn a_draft_that_leaves_out_the_role_is_reminded() {
+    let mut plan = good_plan();
+    plan["defaults"] =
+        json!({ "role": "grunt", "max_cost": 0.5, "review": { "role": "grunt", "prove": false } });
+    let answer = json!({ "summary": "Two small orders.", "answer": plan });
+    let script = hands_in(&good_plan()).tool_call("finish", answer);
+
+    let (written, requests) = draft_from(WHO, script).await;
+
+    for kept in ["role = \"grunt\"", "max_cost = 0.5", "prove = false"] {
+        assert!(written.contains(kept), "{kept}: {written}");
+    }
+    assert_eq!(requests.len(), 2);
+    let told = requests[1]["messages"].to_string();
+    assert!(told.contains("what's decided names `grunt`"), "{told}");
+}
+
+/// Once: the name may have been about something else, and the plan is valid as it is.
+#[tokio::test]
+async fn a_draft_is_reminded_once() {
+    let answer = json!({ "summary": "Two small orders.", "answer": good_plan() });
+    let script = hands_in(&good_plan()).tool_call("finish", answer);
+
+    let (written, requests) = draft_from("Rename the grunt's log.", script).await;
+
+    assert!(!written.contains("role"), "{written}");
+    assert_eq!(requests.len(), 2);
+}
+
+/// A valid plan on the last try is taken, reminder or not.
+#[tokio::test]
+async fn a_reminder_never_costs_a_valid_plan() {
+    let mut bad = good_plan();
+    bad["orders"][0]["needs"] = json!(["nobody"]);
+    let hand_in = |plan: &Value| json!({ "summary": "Two small orders.", "answer": plan });
+    let script = hands_in(&bad)
+        .tool_call("finish", hand_in(&bad))
+        .tool_call("finish", hand_in(&good_plan()));
+
+    let (written, requests) = draft_from(WHO, script).await;
+
+    assert!(written.contains("src/one.txt"), "{written}");
+    assert_eq!(requests.len(), 3);
+}
+
+#[tokio::test]
+async fn a_longer_name_is_no_reminder() {
+    let (_, requests) = draft_from("Rename grunt-log.", hands_in(&good_plan())).await;
+
+    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]
