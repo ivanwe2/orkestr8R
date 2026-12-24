@@ -477,6 +477,8 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   when neither does). At 80% the grunt gets one message telling it to finish (a `token_budget`
   warning); at the budget the run stops before that reply's calls run: `gave_up`, reason
   `max_tokens`, exit 4.
+- **`max_minutes`** (`--max-minutes`): the job's time, with its checks. A read-only job has only `finish` for the last third of it, one
+  that writes is told once at 80% (v0.9.5, a `time_budget` warning); at the end the run stops: `gave_up`, reason `max_minutes`.
 - **`max_cost`** (`--max-cost`): the job's budget in US dollars, from the cost the server reports per
   request (OpenRouter does; a local server reports none, so it never stops a local job). The order's
   wins over the role's `max_cost`. At 80% the grunt gets one message telling it to finish (a

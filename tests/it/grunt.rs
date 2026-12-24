@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
 use orkestr8r::events::OrkEvent;
@@ -57,6 +59,7 @@ struct Options {
     finish_only_after: Option<u32>,
     max_tokens: u32,
     price: Option<TokenPrice>,
+    max_time: Duration,
 }
 
 impl Default for Options {
@@ -71,6 +74,7 @@ impl Default for Options {
             finish_only_after: None,
             max_tokens: 512,
             price: None,
+            max_time: Duration::from_secs(300),
         }
     }
 }
@@ -94,7 +98,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
     let sink = CollectSink::default();
     let settings = LoopSettings {
         max_turns: options.order.max_turns.unwrap_or(10),
-        max_minutes: 5,
+        max_time: options.max_time,
         temperature: 0.2,
         max_tokens: options.max_tokens,
         context_tokens: options.context_tokens,
@@ -848,6 +852,57 @@ async fn the_last_request_that_fits_is_for_the_answer() {
     };
     assert!(tools(1) > 1);
     assert_eq!(tools(2), 1, "only finish is left");
+}
+
+/// #267: a draft's checker thought for its whole ten minutes and handed in nothing. In the last third of its
+/// time a read-only job has only `finish`, as in its last turns.
+#[tokio::test]
+async fn a_readonly_jobs_last_minutes_are_for_the_answer() {
+    let script = Script::new()
+        .delay(7_500)
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("finish", finish("what I know"));
+    let options = Options {
+        max_time: Duration::from_secs(10),
+        finish_only_after: Some(9),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let requests = run.server.requests();
+    let tools = |request: usize| requests[request]["tools"].as_array().unwrap().len();
+    assert!(tools(0) > 1);
+    assert_eq!(tools(1), 1, "only finish is left");
+    let last = run.messages(1).last().unwrap().clone();
+    assert_eq!(last["content"], grunt::FINISH_ONLY);
+}
+
+/// A job that writes keeps its tools, and is told once.
+#[tokio::test]
+async fn a_job_that_writes_is_told_when_its_time_is_nearly_gone() {
+    let read = |path: &str| Script::new().tool_call("read_file", json!({ "path": path }));
+    let script = Script::new()
+        .delay(8_200)
+        .then(read("src/calc.rs"))
+        .then(read("README.md"))
+        .tool_call("finish", finish("done"));
+    let options = Options {
+        max_time: Duration::from_secs(10),
+        write_nudge_after: Some(12),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let told = run.messages(2);
+    let told = told
+        .iter()
+        .filter(|m| m["content"] == grunt::NUDGE_TIME_WRITE);
+    assert_eq!(told.count(), 1);
+    assert!(run.server.requests()[2]["tools"].as_array().unwrap().len() > 1);
 }
 
 #[test]
