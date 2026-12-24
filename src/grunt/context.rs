@@ -7,6 +7,11 @@
 //! - a tool output → a one-line note saying how to get it back (call the tool again);
 //! - a long string argument of an old call → `[N chars removed from the history to save context]`.
 //!
+//! **Rarely, and a lot at once** (#256). Providers charge a fraction for a beginning they have seen before, and a
+//! stub changes the beginning: the request after one is paid in full. Trimming a little at every turn paid in
+//! full at every turn, 2 to 6 times as much per token. So it goes down to half the window, and waits when
+//! there's little to gain.
+//!
 //! Nothing is removed, only rewritten: the calls stay, with their ids, each paired with its result
 //! (servers reject a tool message whose call is gone), so the model still knows what it did.
 
@@ -18,8 +23,12 @@ use crate::model::WireMessage;
 
 /// Start stubbing when the prompt is past this share of the window...
 const START_AT: f64 = 0.75;
-/// ...and stop once the estimate is under this.
-const STOP_AT: f64 = 0.60;
+/// ...and stop once it's under this.
+const STOP_AT: f64 = 0.50;
+/// Not for less than this share of the window: the next request would be paid in full for nothing...
+const WORTH_IT: f64 = 0.10;
+/// ...unless it's past this: then every bit counts.
+const NEARLY_FULL: f64 = 0.90;
 /// Never stub the newest tool outputs, nor the newest calls: the model is likely working with them.
 const KEEP_NEWEST: usize = 4;
 /// A string argument longer than this is stubbed (paths and short edits stay).
@@ -57,16 +66,22 @@ impl ContextKeeper {
         Self { context_tokens }
     }
 
-    /// Stubs old tool outputs and old long arguments, oldest first, when `prompt_tokens` (from the
-    /// last reply's usage) says the window is filling up, until the estimate is under 60%. Never
+    /// Stubs old tool outputs and old long arguments, oldest first, when the conversation, `tokens` big
+    /// as the server counts them ([`Scale`]), fills the window, until it's under half of it. Never
     /// touches the system message, the first user message (the order), the newest 4 tool outputs or
     /// the newest 4 messages with calls.
-    pub fn shrink(&self, messages: &mut [WireMessage], prompt_tokens: u64) -> Shrunk {
+    pub fn shrink(&self, messages: &mut [WireMessage], tokens: u64) -> Shrunk {
         let window = f64::from(self.context_tokens);
         let mut done = Shrunk::default();
-        if (prompt_tokens as f64) <= window * START_AT {
+        let tokens = tokens as f64;
+        if tokens <= window * START_AT {
             return done;
         }
+        // What the server counts for one of ours: its tokenizer, and the tools' schemas.
+        let before = estimate(messages).max(1.0);
+        let size = |messages: &[WireMessage]| estimate(messages) * tokens / before;
+        // On a copy: whether it's worth it shows at the end.
+        let mut after = messages.to_vec();
 
         // Which tool each result came from, for the stub's text.
         let names: HashMap<String, String> = messages
@@ -91,11 +106,11 @@ impl ContextKeeper {
             m.role == "assistant" && m.tool_calls.as_ref().is_some_and(|c| !c.is_empty())
         });
 
-        for i in 0..messages.len() {
-            if estimate(messages) < window * STOP_AT {
+        for i in 0..after.len() {
+            if size(&after) < window * STOP_AT {
                 break;
             }
-            let message = &mut messages[i];
+            let message = &mut after[i];
             if outputs.candidates.contains(&i) {
                 if message.content.as_deref().is_some_and(is_stub) {
                     continue;
@@ -124,7 +139,31 @@ impl ContextKeeper {
                 }
             }
         }
+        let gained = tokens - size(&after);
+        if gained < window * WORTH_IT && tokens <= window * NEARLY_FULL {
+            return Shrunk::default();
+        }
+        messages.clone_from_slice(&after);
         done
+    }
+}
+
+/// How big a conversation is in the server's tokens: our rough count, set right by what the last reply
+/// said of its prompt.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Scale(Option<f64>);
+
+impl Scale {
+    /// `sent` was `tokens` big, says the server (0: it didn't say).
+    pub fn learn(&mut self, sent: &[WireMessage], tokens: u64) {
+        if tokens > 0 {
+            self.0 = Some(tokens as f64 / estimate(sent).max(1.0));
+        }
+    }
+
+    /// Before the first reply, the rough count.
+    pub fn size(&self, messages: &[WireMessage]) -> u64 {
+        (estimate(messages) * self.0.unwrap_or(1.0)) as u64
     }
 }
 

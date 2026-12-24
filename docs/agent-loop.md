@@ -148,6 +148,7 @@ Two findings from that study worth keeping in mind:
 | Says "done" without testing | `finish` doesn't end the job; the checks do |
 | Huge outputs (a test run, a big file) blow the context | head + tail truncation, capped reads, stubs for old outputs |
 | A written file sits in the history twice (the call's arguments and later reads) and is resent every turn | old `write_file` / `edit_file` arguments over 200 characters stubbed past 75% of the window (JSON kept valid, ids paired); a write that copies a stub is refused |
+| Trimming a little at every turn changed the beginning of the conversation each time, and a provider's discount is for a beginning it has seen: such a request cost 2 to 6 times as much per token | trim rarely and a lot (v0.9.5): from 75% of the window down to half, by the server's own count, and not for less than a tenth of it. On 55 real jobs: 77 trims instead of 133 |
 | Wanders outside the task | `write_scope`, a turn limit, and a plain prompt that names the goal and the checks |
 
 ## Learning path

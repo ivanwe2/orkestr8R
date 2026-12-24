@@ -6,6 +6,7 @@ use orkestr8r::grunt::{
     self as grunt, AcceptAll, FinishCall, FinishHandler, FinishVerdict, GruntLoop, LoopEnd,
     LoopOutcome, LoopSettings, Transcript, prompts,
 };
+use orkestr8r::openrouter::TokenPrice;
 use orkestr8r::orders::{Form, Order, OrderMode};
 use orkestr8r::tools::{ToolContext, ToolRegistry};
 use serde_json::{Value, json};
@@ -54,6 +55,8 @@ struct Options {
     write_nudge_after: Option<u32>,
     turn_nudge_after: Option<u32>,
     finish_only_after: Option<u32>,
+    max_tokens: u32,
+    price: Option<TokenPrice>,
 }
 
 impl Default for Options {
@@ -66,6 +69,8 @@ impl Default for Options {
             write_nudge_after: None,
             turn_nudge_after: None,
             finish_only_after: None,
+            max_tokens: 512,
+            price: None,
         }
     }
 }
@@ -91,10 +96,11 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         max_turns: options.order.max_turns.unwrap_or(10),
         max_minutes: 5,
         temperature: 0.2,
-        max_tokens: 512,
+        max_tokens: options.max_tokens,
         context_tokens: options.context_tokens,
         token_budget: options.order.max_tokens,
         cost_budget: options.order.max_cost,
+        price: options.price,
         write_nudge_after: options.write_nudge_after,
         turn_nudge_after: options.turn_nudge_after,
         finish_only_after: options.finish_only_after,
@@ -752,6 +758,96 @@ async fn the_cost_budget_nudges_at_80_percent_then_stops() {
         .filter(|e| matches!(e, OrkEvent::Tool { .. }))
         .count();
     assert_eq!(tools_run, 2, "the third reply's call didn't run");
+}
+
+fn price(read: f64, written: f64) -> Option<TokenPrice> {
+    Some(TokenPrice { read, written })
+}
+
+/// #256: at $0.58 of $0.60 a review was told to finish, and that request cost $0.25. With the price known, a
+/// request that could go over isn't sent, and a reply can't be longer than what's left pays for.
+#[tokio::test]
+async fn no_request_is_sent_that_could_go_over_the_budget() {
+    // 100,000 tokens to read are $0.10; each reply says it cost that.
+    let script = |last: Script| {
+        Script::new()
+            .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+            .tool_call("read_file", json!({ "path": "README.md" }))
+            .then(last)
+            .cost(0.10)
+            .prompt_tokens(100_000)
+    };
+    let options = |budget: f64| Options {
+        order: Order {
+            max_cost: Some(budget),
+            ..order()
+        },
+        price: price(0.000_001, 0.000_1),
+        context_tokens: 1_000_000,
+        max_tokens: 10_000,
+        ..Default::default()
+    };
+    let done = || Script::new().tool_call("finish", finish("done"));
+
+    let run = run_loop(script(done()), &mut AcceptAll, options(0.29)).await;
+
+    assert_eq!(run.outcome.reason.as_deref(), Some("max_cost"));
+    assert_eq!(
+        run.server.requests().len(),
+        2,
+        "the third could cost $0.30 in all"
+    );
+    let said = run.events.iter().any(|e| {
+        matches!(e, OrkEvent::Warning { code, message }
+            if code == "cost_budget" && message.contains("not sent"))
+    });
+    assert!(said);
+
+    // With more, it's sent, and each reply may only be as long as what's left pays for.
+    let run = run_loop(script(done()), &mut AcceptAll, options(0.40)).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    let caps: Vec<u64> = run
+        .server
+        .requests()
+        .iter()
+        .map(|r| r["max_tokens"].as_u64().unwrap())
+        .collect();
+    assert!((3_900..4_000).contains(&caps[0]), "{caps:?}");
+    assert!((500..=1_000).contains(&caps[2]), "{caps:?}");
+}
+
+/// What a review found out isn't lost with its budget: the last request it can pay for is for the answer.
+#[tokio::test]
+async fn the_last_request_that_fits_is_for_the_answer() {
+    let script = Script::new()
+        .tool_call("read_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "path": "README.md" }))
+        .tool_call("finish", finish("what I know"))
+        .cost(0.10)
+        .prompt_tokens(100_000);
+    let options = Options {
+        order: Order {
+            max_cost: Some(0.38),
+            ..order()
+        },
+        price: price(0.000_001, 0.000_001),
+        context_tokens: 1_000_000,
+        finish_only_after: Some(9),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    let tools = |request: usize| {
+        run.server.requests()[request]["tools"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert!(tools(1) > 1);
+    assert_eq!(tools(2), 1, "only finish is left");
 }
 
 #[test]

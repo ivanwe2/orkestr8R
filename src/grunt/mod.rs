@@ -26,13 +26,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-pub use context::ContextKeeper;
+pub use context::{ContextKeeper, Scale};
 pub use guards::{Circle, LoopGuards, REPEAT_NOTE, Repeat};
 pub use transcript::Transcript;
 
 use crate::config::{OrkConfig, RoleConfig};
 use crate::events::{EventSink, OrkEvent};
 use crate::model::{BadToolCall, ChatRequest, ModelClient, ModelReply, WireMessage};
+use crate::openrouter::TokenPrice;
 use crate::orders::Order;
 use crate::process::{HEAD_TAIL_MAX, head_tail};
 use crate::tools::{Tool, ToolContext, ToolRegistry, args};
@@ -150,6 +151,9 @@ pub struct LoopOutcome {
     pub tokens_out: u64,
 }
 
+/// A reply shorter than this, in tokens, is no use: not even a `finish` fits.
+const LEAST_REPLY: f64 = 500.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopSettings {
     pub max_turns: u32,
@@ -162,6 +166,9 @@ pub struct LoopSettings {
     pub token_budget: Option<u64>,
     /// The whole job's budget in US dollars, from the cost the server reports; `None` = none.
     pub cost_budget: Option<f64>,
+    /// What the model's tokens cost, when that's known: then no request is sent that could go over the budget
+    /// (#256: a job with a budget of $0.60 spent $0.83, the last $0.25 on one request).
+    pub price: Option<TokenPrice>,
     /// Turns without a write_file or edit_file call before the one NUDGE_WRITE; `None`: never, as
     /// in a read-only order.
     pub write_nudge_after: Option<u32>,
@@ -190,12 +197,33 @@ impl LoopSettings {
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
+            price: None,
             write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
             turn_nudge_after: Some(max_turns * 4 / 5),
             // Three turns: a first try, and two to put right what ork sends back.
             finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
             extra_turns: 0,
         }
+    }
+
+    /// What sending `tokens` costs at the full price; `None` without a budget or a price.
+    fn reading(&self, tokens: u64) -> Option<f64> {
+        self.cost_budget?;
+        Some(tokens as f64 * self.price?.read)
+    }
+
+    /// How long the next reply may be so that the job stays within its budget, whatever the request
+    /// costs: `Ok` with the cap, `Err` with what reading alone would cost when nothing useful fits.
+    fn affordable(&self, spent: f64, tokens: u64) -> Result<u32, f64> {
+        let (Some(budget), Some(price)) = (self.cost_budget, self.price) else {
+            return Ok(self.max_tokens);
+        };
+        let reading = tokens as f64 * price.read;
+        let fits = (budget - spent - reading) / price.written.max(f64::MIN_POSITIVE);
+        if fits < LEAST_REPLY {
+            return Err(reading);
+        }
+        Ok(self.max_tokens.min(fits as u32)) // `as` stops at the largest u32
     }
 
     /// The turn limit as it stands now, with the extra turns a handler added.
@@ -314,7 +342,7 @@ impl<'a> GruntLoop<'a> {
         }
         let mut guards = LoopGuards::default();
         let keeper = ContextKeeper::new(self.settings.context_tokens);
-        let mut last_prompt_tokens = 0;
+        let mut scale = Scale::default();
         // The token budget's nudge goes out once, at the start of the turn after it's earned.
         let (mut budget_nudged, mut nudge_now) = (false, false);
         // The reread nudge works the same way: once per job, after the second reread of a file
@@ -366,7 +394,16 @@ impl<'a> GruntLoop<'a> {
                 };
                 self.push(&mut messages, turn, WireMessage::user(nudge));
             }
-            let finish_only = self.settings.finish_only_after.is_some_and(|n| turn > n);
+            // The last request it can pay for goes to the answer, not to more reading.
+            let last_paid = self
+                .settings
+                .reading(scale.size(&messages))
+                .zip(self.settings.cost_budget)
+                .is_some_and(|(next, budget)| tally.cost > 0.0 && tally.cost + 2.0 * next > budget);
+            let finish_only = self
+                .settings
+                .finish_only_after
+                .is_some_and(|n| turn > n || last_paid);
             if !finish_only {
                 told_finish_only = false; // extra turns moved the end: say it again then
             } else if !told_finish_only {
@@ -394,8 +431,9 @@ impl<'a> GruntLoop<'a> {
                     self.push(&mut messages, turn, WireMessage::user(NUDGE_WRITE));
                 }
             }
-            // The last reply said how big the prompt was; make room before sending more.
-            let shrunk = keeper.shrink(&mut messages, last_prompt_tokens);
+            // The last reply said how big its prompt was; make room before sending more.
+            let size = scale.size(&messages);
+            let shrunk = keeper.shrink(&mut messages, size);
             stubbed_paths.extend(shrunk.stubbed_reads.iter().cloned());
             if shrunk.any() {
                 self.events.emit(&OrkEvent::Warning {
@@ -406,6 +444,21 @@ impl<'a> GruntLoop<'a> {
                     ),
                 });
             }
+            let max_tokens = match self.settings.affordable(tally.cost, scale.size(&messages)) {
+                Ok(max_tokens) => max_tokens,
+                Err(reading) => {
+                    self.events.emit(&OrkEvent::Warning {
+                        code: "cost_budget".into(),
+                        message: format!(
+                            "${:.4} of ${} spent, and the next request could cost ${reading:.4} before the \
+                             model writes a word: not sent",
+                            tally.cost,
+                            self.settings.cost_budget.unwrap_or_default()
+                        ),
+                    });
+                    return tally.end(LoopEnd::GaveUp, "max_cost");
+                }
+            };
             let request = ChatRequest {
                 messages: messages.clone(),
                 tools: if finish_only {
@@ -414,7 +467,7 @@ impl<'a> GruntLoop<'a> {
                     self.tools.schemas()
                 },
                 temperature: self.settings.temperature,
-                max_tokens: self.settings.max_tokens,
+                max_tokens,
             };
             // `biased`: check Ctrl+C first, then the deadline, then the work.
             let reply = tokio::select! {
@@ -454,7 +507,7 @@ impl<'a> GruntLoop<'a> {
                 Err(err) => return tally.end(LoopEnd::Error, format!("{err:#}")),
             };
             self.record_reply(turn, &reply, &mut tally);
-            last_prompt_tokens = reply.tokens_in;
+            scale.learn(&request.messages, reply.tokens_in);
             // The token budget: every request resends the whole history, so the total grows faster
             // than it looks. At 80% the grunt is told to wrap up; at the budget the run stops before
             // this reply's calls run (the work so far is still committed and reported).
@@ -481,7 +534,10 @@ impl<'a> GruntLoop<'a> {
                     self.push(&mut messages, turn, reply.to_message());
                     return tally.end(LoopEnd::GaveUp, "max_cost");
                 }
-                if !budget_nudged && tally.cost * 5.0 >= budget * 4.0 {
+                // Or when three more requests like this one would be all of it.
+                let next = self.settings.reading(reply.tokens_in + reply.tokens_out);
+                let soon = next.is_some_and(|next| tally.cost + 3.0 * next >= budget);
+                if !budget_nudged && (soon || tally.cost * 5.0 >= budget * 4.0) {
                     (budget_nudged, nudge_now) = (true, true);
                     self.events.emit(&OrkEvent::Warning {
                         code: "cost_budget".into(),
@@ -494,7 +550,7 @@ impl<'a> GruntLoop<'a> {
             }
             // Some servers say `tool_calls` when the limit cut the call itself, and hand over what's
             // left of it (`{}`): the tokens tell.
-            let limit = self.settings.max_tokens;
+            let limit = max_tokens;
             let cut_off = reply.finish_reason.as_deref() == Some("length")
                 || reply.tokens_out >= u64::from(limit);
             if cut_off {

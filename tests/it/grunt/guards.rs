@@ -283,9 +283,9 @@ async fn old_tool_outputs_are_stubbed_when_the_context_fills() {
         script = script.tool_call("read_file", args);
     }
     let script = script.tool_call("finish", finish("done"));
-    // every fake reply says the prompt was 100 tokens: past 75% of 120
+    // every fake reply says the prompt was 100 tokens: past 90% of 105, where every bit counts
     let options = Options {
-        context_tokens: 120,
+        context_tokens: 105,
         ..Default::default()
     };
 
@@ -327,7 +327,7 @@ async fn rereading_stubbed_files_gets_one_nudge() {
     }
     let script = script.tool_call("finish", finish("done"));
     let options = Options {
-        context_tokens: 120,
+        context_tokens: 105,
         ..Default::default()
     };
 
@@ -477,7 +477,7 @@ async fn a_readonly_order_gets_no_write_nudge() {
 }
 
 mod context_keeper {
-    use orkestr8r::grunt::ContextKeeper;
+    use orkestr8r::grunt::{ContextKeeper, Scale};
     use orkestr8r::model::{WireFunctionCall, WireMessage, WireToolCall};
 
     fn conversation(outputs: &[usize]) -> Vec<WireMessage> {
@@ -542,8 +542,60 @@ mod context_keeper {
         );
     }
 
+    /// The server's count is what matters: here it's nearly three times our rough one (code with many short
+    /// words, and the tools' schemas). Going by the rough one, a full window had looked half empty, and
+    /// nothing went.
     #[test]
-    fn it_stops_once_the_estimate_is_under_60_percent() {
+    fn the_servers_count_decides_not_ours() {
+        let mut messages = conversation(&[1000; 12]);
+
+        let shrunk = ContextKeeper::new(10_000).shrink(&mut messages, 9000);
+
+        assert_eq!(shrunk.outputs, 6, "from 9,000 to under 5,000");
+    }
+
+    /// Each time the beginning changes, the whole request is paid in full: not for a little.
+    #[test]
+    fn a_little_isnt_worth_it_until_the_window_is_nearly_full() {
+        // One small old output, and four big ones that stay.
+        let mut messages = conversation(&[300, 3000, 3000, 3000, 3000]);
+        let before = messages.clone();
+
+        assert!(!ContextKeeper::new(10_000).shrink(&mut messages, 8000).any());
+        assert_eq!(messages, before);
+
+        assert_eq!(
+            ContextKeeper::new(10_000)
+                .shrink(&mut messages, 9100)
+                .outputs,
+            1
+        );
+    }
+
+    /// After one trim there's room for many turns: over 40 turns of a file each, a handful of trims.
+    #[test]
+    fn it_trims_rarely() {
+        let mut messages = conversation(&[]);
+        let more = conversation(&[3500; 40]);
+        let mut scale = Scale::default();
+        let mut trims = 0;
+        for turn in more[2..].chunks(2) {
+            messages.extend_from_slice(turn);
+            let size = scale.size(&messages);
+            let shrunk = ContextKeeper::new(40_000).shrink(&mut messages, size);
+            trims += usize::from(shrunk.any());
+            let chars: usize = messages
+                .iter()
+                .map(|m| m.content.as_ref().map_or(0, String::len))
+                .sum();
+            assert!(chars < 2 * 40_000, "never over the window: {chars}");
+            scale.learn(&messages, chars as u64 / 2);
+        }
+        assert!((2..=5).contains(&trims), "{trims}");
+    }
+
+    #[test]
+    fn it_stops_once_its_under_half() {
         // one huge old output and small ones: stubbing the huge one is enough
         let mut messages = conversation(&[10_000, 100, 100, 100, 100, 100]);
 
