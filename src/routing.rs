@@ -400,14 +400,11 @@ pub async fn known_records(
     records
 }
 
-/// Whether git tracks files under `.ork/` in `repo`, in any case (on Windows and macOS a committed
-/// `.ORK/` is read as `.ork/`), or can't say: its job records could have come with a commit.
+/// Whether git tracks something in `repo`'s `.ork/` (`Git::shipped_ork_file`), or can't say: its job
+/// records could have come with a commit.
 pub async fn ships_ork_files(env: &Env, repo: &std::path::Path) -> bool {
     let git = crate::git::Git::new(crate::process::ProcessRunner::new(env.clone()));
-    !matches!(
-        git.run(repo, &["ls-files", "--", ":(icase).ork"]).await,
-        Ok(tracked) if tracked.trim().is_empty()
-    )
+    !matches!(git.shipped_ork_file(repo).await, Ok(None))
 }
 
 /// Marks the role's server as taken by job `id` until its worker holds the claim (`queue`).

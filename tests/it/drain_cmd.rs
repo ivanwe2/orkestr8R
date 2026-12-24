@@ -240,13 +240,36 @@ async fn a_job_whose_files_are_in_git_isnt_moved() {
     let (ws, _servers) = two_servers(writes_then_hangs("src/a.txt", "AAA\n"), Script::new()).await;
     result(&ws, &run_args("grunt", &["--detach"])).await;
     let job = at_work(&ws, "src/a.txt").await;
-    let order = format!(".ork/jobs/{job}/order.json");
-    crate::support::temp_repo::git(&ws.repo, &["add", "-f", &order]);
-
-    let moved = result(&ws, &["move", &job, "--role", "b"]).await;
-
-    let error = moved["error"].as_str().unwrap();
-    assert!(error.contains(".ork files in git"), "{error}");
+    let git = |args: &[&str]| crate::support::temp_repo::git(&ws.repo, args);
+    let refused = async || {
+        let moved = result(&ws, &["move", &job, "--role", "b"]).await;
+        let error = moved["error"].as_str().unwrap();
+        assert!(error.contains(".ork files in git"), "{error}");
+    };
+    // Under a name that Windows takes for `.ork`, too: the rule that `ork run` has.
+    let blob = git(&["hash-object", "-w", "src/base.txt"]);
+    let entry = format!("100644,{},ORK~1/jobs/x", blob.trim());
+    let protect = "core.protectNTFS=false";
+    git(&[
+        "-c",
+        protect,
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &entry,
+    ]);
+    git(&[
+        "-c",
+        protect,
+        "commit",
+        "-qm",
+        "a folder under another name",
+    ]);
+    refused().await;
+    git(&["reset", "-q", "--soft", "HEAD~1"]);
+    git(&["rm", "-q", "--cached", "ORK~1/jobs/x"]);
+    git(&["add", "-f", &format!(".ork/jobs/{job}/order.json")]);
+    refused().await;
     let state = JobStore::new(&ws.repo).load(&job).unwrap();
     assert_eq!(state.escalated_to, None);
     ork(&ws, &["cancel", &job]).await;
