@@ -40,8 +40,8 @@ that keeps a newcomer from their first change, gets in.
 - [x] T04 A key without a variable (#240) · explain
 - [x] T05 `ork init` asks (#240)
 - [x] T06 Give a server back while jobs run (#236)
-- [ ] T07 The first page
-- [ ] T08 v0.9.5
+- [x] T07 The first page
+- [x] T08 v0.9.5
 
 ```mermaid
 flowchart LR

@@ -270,6 +270,14 @@ async fn check_git(ctx: &CliContext) -> Check {
     }
 }
 
+/// `1 model`, `5 models`.
+pub(super) fn listed(models: usize) -> String {
+    match models {
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    }
+}
+
 /// Where the servers' keys come from, and what's left on them: the checked role's server first. Only that
 /// one fails for want of a key; another may be there for later.
 async fn check_keys(ctx: &CliContext, config: &config::OrkConfig, first: &str) -> Vec<Check> {
@@ -345,16 +353,16 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
                 Check::pass(
                     "server",
                     format!(
-                        "{} · {} models, {} among them",
+                        "{} · {}, {} among them",
                         client.base_url(),
-                        ids.len(),
+                        listed(ids.len()),
                         client.model()
                     ),
                 )
             } else {
                 Check::pass(
                     "server",
-                    format!("{} · {} models", client.base_url(), ids.len()),
+                    format!("{} · {}", client.base_url(), listed(ids.len())),
                 )
                 .with_hint(format!(
                     "{} isn't in the server's list ({}); the request may still work, e.g. through an alias",

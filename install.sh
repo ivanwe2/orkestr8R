@@ -116,7 +116,7 @@ $file from https://github.com/ivanwe2/orkestr8R/releases"
       echo "  $(path_line)"
       ;;
   esac
-  echo "Next: https://github.com/ivanwe2/orkestr8R#start-here (step 2)"
+  echo "Next, in the repo you want to work on: ork init"
 }
 
 # On the last line, so half a download does nothing.

@@ -308,7 +308,7 @@ impl Setup<'_> {
         let mut rows = Vec::new();
         for ((name, label, url), tried) in self.places.local.clone().into_iter().zip(tried) {
             let (note, models) = match tried {
-                Tried::Models(models) => (count(models.len()), Some(models)),
+                Tried::Models(models) => (doctor::listed(models.len()), Some(models)),
                 Tried::Refused => ("wants a key".to_string(), None),
                 Tried::No(_) => continue,
             };
@@ -894,13 +894,6 @@ fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
     match taken(wanted) {
         true => names.find(|name| !taken(name)).unwrap_or_default(),
         false => wanted.to_string(),
-    }
-}
-
-fn count(models: usize) -> String {
-    match models {
-        1 => "1 model".to_string(),
-        n => format!("{n} models"),
     }
 }
 
