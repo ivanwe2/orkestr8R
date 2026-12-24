@@ -52,7 +52,9 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   That includes reading the secret files the tools refuse: the guard covers the model's tools, not
   the commands it runs.
 - **Confine reads or the network on Windows, natively.** The low integrity level stops writes
-  only; use `docker` mode for the rest. Sandboxed jobs on Windows aren't kept apart from each
+  only; use `docker` mode for the rest. **That includes your API key if you set it with `setx`:** Windows
+  keeps such a variable in the registry (`HKCU\Environment`), where any command that runs as you can
+  read it, a job's too. ork doesn't pass it on, but it can't hide it there. Sandboxed jobs on Windows aren't kept apart from each
   other while they run. `worktree.setup` runs outside the native sandbox (its commands are your
   config's).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s
