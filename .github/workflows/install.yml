@@ -1,0 +1,64 @@
+name: install
+
+# The README's one line, run as a newcomer would: an empty home folder, then `ork --version` in a new shell.
+# When a script changes, and on each new release once all its files are there.
+on:
+  pull_request:
+    paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # GitHub's machines share their addresses, and its API answers each only 60 times an hour without a token.
+  GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install into an empty home
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          mkdir "$HOME"
+          sh < install.sh
+          echo "== a new shell, with the line it gives"
+          PATH="$HOME/.local/bin:$PATH" sh -c 'command -v ork && ork --version'
+
+  # Without curl, and with another C library: Alpine's wget.
+  alpine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -e GITHUB_TOKEN -v "$PWD/install.sh:/install.sh:ro" alpine:3 sh -c 'sh < /install.sh && ~/.local/bin/ork --version'
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install, as the README says
+        run: |
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          ork --version
+      - name: A new terminal finds it on the PATH
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          (Get-Command ork).Source
+          ork --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
