@@ -1,11 +1,27 @@
 # The `ork` CLI and MCP contract
 
-Draft, 2026-11-23. This is a contract: agents, scripts, the MCP server and the web UI all depend on
-it. Change it in the same PR as the code.
+This is a contract: agents, scripts, the MCP server and the web UI all depend on it. It changes in the same PR as the
+code, and `tests/it/contract.rs` fails when a command, an option or a field goes away. `(v0.9)` says since when something is there.
+
+- [Commands](#commands)
+- [`--json`](#--json)
+- [Exit codes](#exit-codes)
+- [Setting up](#setting-up)
+- [A job](#a-job)
+- [The order](#the-order)
+- [The report](#the-report)
+- [Plans](#plans)
+- [Giving a server back](#giving-a-server-back)
+- [Notifications](#notifications)
+- [The dashboard and the war room](#the-dashboard-and-the-war-room)
+- [Config: ork.json](#config-orkjson)
+- [MCP tools](#mcp-tools)
+- [For agents: the skill](#for-agents-the-skill)
+- [The eval](#the-eval)
 
 ## Commands
 
-### v0.1
+### Setting up
 
 ```
 ork init                                   alone, in a terminal: it asks (v0.9.5): where the models run, the key, which model, what may run in
@@ -33,12 +49,51 @@ ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (
                                            next start); --check only says whether a newer one exists. Linux and macOS
                                            (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
                                            result.data: current, latest, newer (--check) or updated, path
+ork route [--kind KIND]                    where an order with no role would go now (routing.pool), and why;
+                                           creates nothing
+ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, antigravity, other, all
+ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
+```
+
+### A job
+
+```
 ork ask "QUESTION" [--path FILE]… [--role NAME] [--lines N]
                                            a one-shot, read-only answer from the local model; without --path, ork finds the code itself
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
+ork jobs                                   every job, newest first
+ork status [JOB]                           one job: how far it is while it runs, how it ended after; without a job, everything that's open
+ork watch JOB                              follow a job's events live until it ends
+ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
+ork diff JOB|PLAN [--stat | --part N]      the job's changes; all a plan has merged so far; --part: a long diff in parts that fit an agent's shell
+ork logs JOB                               the transcript: every message to and from the model
+ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
+                                           land the job (a merge, one commit, or uncommitted changes), then clean up;
+                                           several jobs land one at a time through the merge queue, each checked after its merge
+ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
+                                           several ids go together, all checked before any is dropped
+ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
+ork move JOB [--role NAME]                 stop a job, keep its work, and go on from it with another model (v0.9.5): the role, or whichever the pool offers
+ork answer JOB "ANSWER" [--scope GLOB]…     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer;
+                                            --scope adds each glob to what it may write from here on (a plan's order too)
+ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
+                                           (found, exit 4), or none (held_up, exit 0)
+ork review JOB [--role R] [--max-cost USD] another model reads a finished job's change and says what's wrong with it
+                                           (findings, exit 0; no answer, exit 1)
+ork review --since REF [--goal "…"] [--role R] [--max-cost USD]
+                                           the same, for your own branch: the change from where HEAD left REF to HEAD
+ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
+                                         the report and status follow, marked `rechecked`
+ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
+                                         in its worktree, then run its checks again; a conflict changes nothing
+```
+
+### A plan
+
+```
 ork plan draft ["GOAL"] [--from FILE] [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--no-check | --check-role NAME] [--out FILE | --detach | --run]
 ork plan draft --revise DRAFT ["what to change"] [--from FILE] [--role NAME] [--max-cost USD] [--out FILE | --detach | --run]
                                             go on in a draft's own conversation (v0.9): the plan file as it is now, your edits included
@@ -56,7 +111,11 @@ ork plan add ID ORDER.json · ork plan fix ID [N]… [--note "…"] · ork plan 
 ork plan apply ID [--squash | --patch] [--force] · ork plan discard ID · ork plan list
                                            land a done plan's branch on yours (as a job lands); drop a plan; every plan
 ork plan report ID                         the plan as Markdown for a pull request: what it does, what the reviews found and what came of it, what it took by model (v0.9)
-ork jobs                                   every job, newest first
+```
+
+### Models and servers
+
+```
 ork stats [--by model|role] [--kind KIND] [--all]
                                            the scoreboard: per model (or role) and kind, how often its jobs pass and land, and the
                                            minutes its jobs and their checks took;
@@ -65,42 +124,17 @@ ork stats [--by model|role] [--kind KIND] [--all]
                                            and what delegating saved the chief (an estimate: the applied jobs' tokens against
                                            its orders and reports, in dollars with the chief's prices). JSON: `data.rows` (the
                                            scoreboard), `data.tokens` (`rows`, `total`, `places`), `data.saved`
-ork status [JOB]                           one job: how far it is while it runs, how it ended after; without a job, everything that's open
-ork watch JOB                              follow a job's events live until it ends
-ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
-ork diff JOB|PLAN [--stat | --part N]      the job's changes; all a plan has merged so far; --part: a long diff in parts that fit an agent's shell
-ork logs JOB                               the transcript: every message to and from the model
-ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
-                                           land the job (a merge, one commit, or uncommitted changes), then clean up;
-                                           several jobs land one at a time through the merge queue, each checked after its merge
-ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
-                                           several ids go together, all checked before any is dropped
-ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
-ork move JOB [--role NAME]                 stop a job, keep its work, and go on from it with another model (v0.9.5): the role, or whichever the pool offers
 ork drain [SERVER [--now] [--wait] | SERVER --off]
                                            give a server back while jobs run (v0.9.5): nothing new starts there until --off; --now moves what runs there,
                                            --wait returns once nothing does; without a server, which are drained
-ork answer JOB "ANSWER" [--scope GLOB]…     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer;
-                                            --scope adds each glob to what it may write from here on (a plan's order too)
-ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
-                                           (found, exit 4), or none (held_up, exit 0)
-ork review JOB [--role R] [--max-cost USD] another model reads a finished job's change and says what's wrong with it
-                                           (findings, exit 0; no answer, exit 1)
-ork review --since REF [--goal "…"] [--role R] [--max-cost USD]
-                                           the same, for your own branch: the change from where HEAD left REF to HEAD
-ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
-                                         the report and status follow, marked `rechecked`
-ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
-                                         in its worktree, then run its checks again; a conflict changes nothing
-ork route [--kind KIND]                    where an order with no role would go now (routing.pool), and why;
-                                           creates nothing
-ork guide                                  the guide for AI agents (this file is the one for people)
-ork mcp                                    the MCP server over stdio: agents start it to delegate through tools (MCP tools below)
 ork eval [--suite DIR] --role A [--role B…] [--task NAME…] [--keep]
                                            a suite of tasks on several roles, each in a throwaway repo, judged by hidden
                                            checks; a table (a row per task, a column per role) and a results file (The eval below)
-ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, antigravity, other, all
-ork skill list [--repo]                    each agent: on this machine?, the skill missing, current or outdated, its path
+```
+
+### For people: the dashboard and the war room
+
+```
 ork tui                                    a live view for people: jobs, the models' tokens, speed and cost (local or cloud),
                                            the turn-by-turn track; diff, logs, apply and discard on keys; / commands
 ork serve [--port N] [--phone]             the war room, for people: a web page on this repo's jobs and plans, on this machine
@@ -108,274 +142,12 @@ ork serve [--port N] [--phone]             the war room, for people: a web page 
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
-**`ork init` alone, in a terminal, asks (v0.9.5).** One question at a time, under the prompt; Esc stops.
-
-1. **Where the models run:** what answers on this machine (Ollama 11434, LM Studio 1234, llama.cpp or llama-swap 8080, vLLM 8000),
-   OpenRouter, or an address you type.
-2. **The key,** when the service wants one. It's tried at once, then kept (`ork key`). `OPENROUTER_API_KEY`, when it's set, is used for
-   OpenRouter's own address without asking.
-3. **Which model:** the service's list, searched by typing; for OpenRouter with price and strength, a recommended one on top, and
-   without the models that can't call tools. Yours is tried: it has to call one.
-4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
-   than what ork finds by itself.
-5. **Which agents you use,** as `ork init --agent` does it.
-
-It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
-changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
-commands, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
-
-**`ork key`: where the API keys are (v0.9.5).** One line per server of the config: its name, its address, and
-`key: NAME (set)` (a variable), `key: kept by ork`, `key: NAME (NOT set)` or `no key`; never the key or a part of it. JSON:
-`data.servers` (`server`, `url`, `key`).
-
-- `ork key set SERVER` asks for it in a terminal, with a star per character. Otherwise it reads one line from stdin. There's no
-  option that takes the key: it would stay in the shell's history. An empty line, or one with a space in it, is refused.
-- **Where it's kept:** `keys.json` beside your user file (`~/.config/orkestr8r`, on Windows `%APPDATA%\orkestr8r`), readable only by
-  you: mode 0600, on Windows a label that a sandboxed job's commands can't read past. A file that can't be read is an error,
-  never "no keys", so nothing is written over it.
-- **A key belongs to an address**, scheme included, and goes nowhere else. A server whose address comes from a repo's `ork.json`
-  gets none, and `set` refuses it.
-- **A variable that's set wins** over a kept key (`servers.<name>.key_env`); `set` says so.
-
-**`ork doctor`** also says where each server's key comes from (the checked role's server first; only that one fails without
-one), and what's left on it where the provider tells (OpenRouter: `$0.27 left of $10.00 this month`; `ork models` too). When the key
-variable isn't set in this environment it says so, and on Windows whether it's set for your user (then a new terminal sees it), or
-that a sandboxed job's commands can read it in the registry.
-It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) and whether
-`ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
-reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
-`max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
-carries a hint naming both numbers: the role asks for more context than one slot has. The other
-way round, when `context_tokens` is at most half of what the server reports (counting at most
-131,072), the check passes with a hint saying the model has room for N tokens and the config uses
-M, and to set `roles.<role>.context_tokens`.
-
-**`ork doctor --notify`** sends one test notification to `notify.url` and reports it as a `notify`
-check (last in the list); plain `ork doctor` sends nothing. With no `notify.url` the check fails
-and nothing is sent; a failed send fails only that check, never the others. The test message is
-`ork test notification` / `ork doctor --notify: notifications are on`.
-
-**Notifications (v0.7).** One message when a plan that runs in the background waits for you, is done or
-stops with an error, and when a background job that isn't a plan's ends or asks. What runs in the
-foreground sends none, nor does what you cancel. `notify` goes in the user file only: a repo's `ork.json` can't set it, so a
-cloned repo can't choose where your messages go. `url` is the ntfy-style endpoint, `key_env` (optional)
-names the variable holding the bearer token, and `on` lists which kinds to send (`waiting`, `done`,
-`error`); `on` defaults to all three. Sends go only to `https`, or to `http` on a private or local
-address (loopback, private or link-local IPs, `localhost`, `.local`/`.lan`/`.home`/`.internal`); a
-plain `http` to a public host is a config error. No redirects are followed (the token would go with
-them), and a send waits at most 5 s. A failed send is a warning (`notify_failed`), never the plan's
-or the job's failure. The `notify` event carries only `on` and `ok` — never the URL or the token.
-A message contains only the plan's or job's name and id, counts and order ids (e.g.
-`p-243j · held: store · 3 of 4 merged · 14 min`) — never a goal, a path, code or output.
-
-**`ork doctor --role R --parallel N`** probes what a local server can take, instead of the checks
-above. After one small warmup request (not measured, so a server that loads models on demand
-loads this one first), it sends levels of 1, 2, 4, … requests at once, doubling up to N (plus N
-itself when N isn't a power of two). Each request has a different ~4,000-token prompt and one
-`probe` tool to call. It prints a row per level: seconds, tokens per second per request and in
-total, and how many called the tool correctly. Then it advises a `servers.<name>.max_concurrent`
-for the user config: it goes up a level when that one's total tokens/sec is at least a fifth more
-than at the level advised so far. A level that loses a request is never advised, and is the last one
-tried. Run it while the server has nothing else to do. A cloud server is refused (exit 1, no
-requests sent): it has no slots to measure and costs money. With `--json`, `result.data.parallel` has `role`,
-`server`, `levels` (each with `n`, `seconds`, `tokens_per_second`, `total_tokens_per_second`,
-`tool_calls_ok`, `requests`, `failed`), `advice` and `config`. N is 1 to 64.
-
-**What ork needs from a server** (any OpenAI-compatible one):
-
-| Need | Why |
-|---|---|
-| `GET /v1/models` answers within 2 s and lists the model's id | routing decides from it whether the server is up |
-| `POST /v1/chat/completions`, not streamed, with `tools` and `tool_choice: "auto"`, answering with `tool_calls` | the loop is tool calls. On vLLM that's a start option (`--enable-auto-tool-choice` with the model's `--tool-call-parser`) |
-| `usage.prompt_tokens` and `usage.completion_tokens` | context trimming and token budgets read them |
-| `chat_template_kwargs` accepted | only when a role sets `thinking` |
-| `reasoning_content` or `reasoning`, if it splits thinking out | either works |
-
-Context per slot: 128K is plenty (p90 of past jobs: 51k). A role's `context_tokens` must fit in
-one slot; `servers.<name>.max_concurrent` in the user config is the number of slots.
-
-**`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
-events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
-gives; Ctrl+C stops the watching, not the job (exit 0). **`ork wait JOB…`** blocks until the job
-has ended and returns that same result, exit code included. For several jobs it returns when all
-have ended, status `ok`, `data.jobs: [{job, status, exit_code, report}]` and the worst exit code
-(1 before 4 before 0); `--any` returns the first to end, with `data.waiting` (the ids still
-going). `--timeout SECONDS` (or Ctrl+C) returns the state so far with `data.timed_out: true`, exit
-0: wait again. An agent with a time limit on its shell runs `ork wait JOB --timeout 540 --json`
-in a loop instead of polling `ork status`. **`ork recheck JOB`** runs a finished job's checks
-again in its worktree (the order's, or the corrected ones given with `--check`), updates its
-report and status, and marks the report `rechecked`, so the scoreboard doesn't count it as the
-model's first try.
-
-**`ork status` without a job** (v0.9) lists everything in this repo that's open, a line each with its next
-command: `data.open[]` with `kind`, `id`, `detail` and `next`. The kinds, in this order: `asks` (a question),
-`stuck` (a held order, a job that failed, a plan whose process is gone), `apply` (a plan or a job that's
-done), `draft` (a valid one nobody ran), `running`, and `left_behind` (it failed over a week ago and its
-worktree is still there). A plan speaks for its jobs. It's what an agent asks first in a new session.
-
-`ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
-order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,
-hidden, cut off from the terminal, its output in `.ork/jobs/<id>/worker.log`) and ends with a
-`result` whose status is `queued` (exit 0) and whose `job` is the id. The worker runs the job exactly
-as `ork run` would, writing its events to `events.jsonl`. Poll `ork status JOB --json`: its `result`
-has the job's status (`queued`, then `running`) and, once it has ended, the same report and exit
-code `ork run` gives. While it runs, `data.progress` has `turn`, `max_turns`, `elapsed_s`,
-`max_minutes`, `context_pct`, `tokens_per_second`, `files_changed` and `steps`, its last five in words;
-`ork plan status ID` says the first line of it under each running order. A job is `queued` from when it's made until it starts (a background worker
-starting, a server with no free slot: v0.2), then `running`. `ork cancel JOB` asks it to stop (a
-`cancel` file in its job directory, checked every second) and waits up to 30 s: it ends as `error`,
-reason `cancelled`, with its work committed on its branch and a report. A running job keeps a heartbeat (`.ork/jobs/<id>/heartbeat`, rewritten
-every 10 s); one quiet for 90 s is reported as `error`, reason `ork stopped: …`, by `status`, `jobs`
-and the TUI. That's computed, not written: if the run was only asleep, its final status still lands.
-
-**Where a job starts, and how it lands.** With uncommitted changes in your checkout, a job starts
-from **your working tree**: a snapshot of it (modified, deleted, staged and untracked files; not
-ignored ones, nor `.ork/`) committed on top of HEAD through a temporary index, so your files and
-your index are never written. A clean checkout starts from HEAD; an untracked `ork.json` in the
-root alone doesn't count as uncommitted changes. `--base head` (or the order's
-`base`) starts from HEAD anyway, with the `dirty_checkout` warning; more than 1,000 untracked
-files or 100 MB of them are refused (add them to `.gitignore`, or `--base head`). `start.base`
-says which, and the human line ends `· from your working tree`. The job's diff is only its own
-work. `ork apply` lands it the way it started:
-
-| The job started from | `ork apply` | `--squash` | `--patch` |
-|---|---|---|---|
-| HEAD | a merge commit | one commit | its changes in your working tree, uncommitted |
-| your working tree | its changes in your working tree, uncommitted | refused | the same as plain |
-
-- **A merge or one commit** works onto a dirty checkout, as long as nothing is staged and none of
-  your uncommitted files are ones the job changed (refused, naming them; `--patch` is the way
-  then). If the commit the job started from is no longer in your branch's history (you rebased,
-  or the job it built on was squashed), only its own commits are applied (`cherry-pick
-  --no-commit`), as one commit, with a note.
-- **Uncommitted changes:** every file the job changed must be as the job found it, or it's
-  refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
-  laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
-  kept. Review them, then commit.
-- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `landed` (`commit` or `uncommitted`),
-  `branch`, `commit` (the new commit; `null` when it landed uncommitted), `job_tip` (the job's own
-  last commit, on ork's branch), `squash`, `files`.
-
-**Several jobs: `ork apply A B C [--check CMD]…`.** Several finished jobs land one at a time
-through the merge queue (as a plan's orders do): each is merged onto a temporary branch from your
-branch's tip, and its own checks and every `--check` run after its merge, on the merged result.
-The first job that conflicts or breaks a check stops it; what merged before lands on your branch
-as one merge (`--squash`: one commit). The rest are reported: `result.data` has `applied` (ids),
-`stopped` (`job` and `why`, or `null`), `not_tried` (ids), `branch` and `commit`. Exit 4 when not
-all landed. `--patch` is for one job; a job that started from your working tree or another job, a
-read-only one, or a plan's order is refused (apply it alone, or with its plan).
-
-**Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
-new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
-`running`), not be read-only, and still have its branch (not applied or discarded); one that
-didn't pass gives the `base_not_passed` warning. `start.base` is its id; the state has
-`base: job`, `base_job`. Applying a passed job applies the unapplied jobs it builds on first, the
-oldest first, failed ones included, since its checks ran on all of their work; then the child
-lands: after a merged parent it merges, after a squashed one its own changes go in as one commit;
-a chain that starts from your working tree lands as uncommitted changes. A child that didn't pass
-(failed its checks or gave up) still needs its parent applied first: `ork apply CHILD --force` is
-refused (`apply PARENT first: CHILD starts from its work`). A discarded parent: `discard` warns
-(`base_discarded`), and the child can
-only be applied with `--patch` (its own changes alone; `--patch` never needs the parent applied).
-
-At apply, other open jobs that change files this one changed (their branch so far, or, while
-queued or running, their `write_scope`) give a `scope_overlap` warning naming them and the files;
-the apply goes on. Its parent and the jobs built on it are left out. A job that changed files
-that configure git hooks (`.husky/**`, `.githooks/**`, `.pre-commit-config.yaml`,
-`lefthook.yml`) gives a `hook_files_changed` warning: apply runs in your checkout with your hooks,
-and they would run what the job wrote.
-
-**Git in a job's worktree.** ork's own git calls there (committing the job's work, `ork
-refresh`'s merge, listing files for the model) name the worktree's git dir and work tree
-themselves (`GIT_DIR`, `GIT_WORK_TREE`, from git's record in the repo's `.git`), never by the
-worktree's `.git` file, and run no hooks and no fsmonitor. The job's commands can write that file;
-if one changed it, ork puts it back before committing or removing the worktree, with a
-`git_file_changed` warning.
-
-`ork run -` reads the order JSON from stdin (no quoting trouble with long goals). `--path`, for
-`run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to
-the root. `--scope` globs and an order file's `paths` are always relative to the root.
-
-`ork tui` takes no `--json` (it refuses it, as `ork serve` does): it's for people, and needs a terminal
-(stdin and stdout). `ork` alone opens it too. It reads the same job files as `ork jobs` and
-`ork status`, and its actions run the same commands as typed:
-
-- keys: `d` diff, `l` logs, `a`/`s` apply or squash, `x` discard (on a job still going: cancel and
-  discard), `c` cancel (changes ask y/n first). A job from your working tree has no squash: it
-  lands as uncommitted changes;
-- jobs waiting for a slot show as `QUEUED` (`◌ n QUEUED` in the header) with `WAITING for a slot
-  on SERVER · n ahead`; a job's clock runs from when it started, not while it waited;
-- a plan (v0.6) has a row of its own above its jobs: its status (`PLAN` while it runs, `WAITS` when
-  it waits for you, `DONE`), orders merged out of all, its id and name. Its jobs come right under
-  it, in the plan's order, each with its order's id, and `merged`, `held: REASON` (in red),
-  `asks` or `verifying` when that's how the order stands; a verifier's job says `verifier`;
-- `≈ 4.2M saved` in the header: the tokens of work the applied jobs did instead of you, the
-  chief (`ork stats` has the estimate in full, against your own tokens on them);
-- `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/cancel`, `/diff`,
-  `/logs` (a job id or the start of one, else the selected job), `/stats` (the scoreboard),
-  `/plan ID` (only that plan's jobs, and its orders and events in the pager; `/plan` alone: every
-  job), `/skill`, `/doctor`, `/models`, `/guide`,
-  `/theme [dark|light]`, `/help`, `/quit`. Tab completes; Enter runs the highlighted one;
-- the first time, when no agent has the skill, it asks which agents you use and runs
-  `ork skill install` for the ones you pick (`/skill` asks again).
-
-**A plan and your key (v0.9.5).** `ork plan check`, `draft` and `run` ask OpenRouter what the key has left: the first two say it, and
-all three warn (`low_budget`) when it's less than the plan's jobs usually cost (each known role's typical job, `ork models`), not when
-it's less than their `max_cost` allows, which it nearly always is. A provider that refuses for lack of money (402, or 403 for a key at
-its limit) ends the job as `error` with `no money left on this key`.
-
-**`ork drain SERVER`: give a server back (v0.9.5).** For whoever wants their graphics card, now. The server is named
-as in the config; the switch is a file in ork's state folder, by the server's address, so it holds for every repo of this machine
-and after a restart, until `ork drain SERVER --off`.
-
-- **Nothing new starts there.** Routing skips it (`drained` in `ork route`). A command that names a role on it is refused,
-  with the two ways out. A job that hasn't begun goes to another role from `routing.pool` by itself, within its `max_cost`, also
-  while it stands in line: a plan's order, its review, a proof, a fix. A `drained` event says so. With nothing else in the pool it
-  ends as `error`, reason `drained: …`, and a plan holds the order.
-- **What runs there finishes**, or with `--now` moves: `ork move` for each, in every repo that ork ran in on this machine
-  (but none whose `.ork/` came with a commit), each under its repo's own config. A job that
-  was started with another config than it would go on with (`ORK_CONFIG`) stays, and is named: its sandbox could differ. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
-- `ork status`, `ork doctor` and `ork models` name a drained server, and don't send it anything.
-- ork doesn't unload the model from the card: that's up to the server (llama-swap and Ollama do it after a while).
-
-**`ork move JOB [--role NAME]` (v0.9.5)** stops a job and goes on with another model **from its work**. The next job is told what the
-last one changed. The old one ends as `error`, reason `moved`: it isn't on the scoreboard, and it's no climb. The two are linked as a
-climb is (`escalated_to`), so `ork wait`, `ork status` and a running plan follow by themselves. A job that ended by itself in the
-meantime stays as it is.
-
-**`ork serve`: the war room (v0.8).** A web page with what `ork tui` shows, for a browser: what needs you,
-the jobs, a plan as a graph, the models' live speed, tokens and cost. Its buttons run the same commands
-as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a plan's `retry`, `drop`,
-`apply`, `discard` and `cancel`. It starts no new work and takes no command to run (no `add`, no
-`--plan-check`).
-
-- It has plain words of its own for what the commands say: a plan's pieces (its orders) are waiting, working,
-  checking, done (`merged`), stuck (`held`) or need you (`waiting`).
-- It serves the repo you start it in, until Ctrl+C. Jobs and plans don't need it: it can stop and start
-  while they run.
-- It listens on 127.0.0.1 only. **From your phone:** run `ork serve --phone`, run the `tailscale serve`
-  command it names, and scan the code it prints. It needs Tailscale on both, with MagicDNS on.
-- **The link is a key**: whoever has it can put a job's work on your branch. It's new at every start, so
-  an old link says so and shows nothing. The page keeps it for its tab only and takes it out of the
-  address bar.
-- What it serves, and who gets in: docs/plan-v0.8.md.
-
-### Planned
+### For agents
 
 ```
-ork models --set ROLE=SERVER/MODEL         (later) change a role's model
-ork models --server NAME --url URL [--key-env VAR] [--remove]
-                                           (later) add, change or remove a server
+ork guide                                  the guide for AI agents (this file is the one for people)
+ork mcp                                    the MCP server over stdio: agents start it to delegate through tools (MCP tools below)
 ```
-
-## Exit codes
-
-| Code | Means |
-|---|---|
-| 0 | done (for `run`: checks passed) |
-| 1 | error (bad order, server down, git trouble) |
-| 3 | waiting for a human: a job whose grunt asked a question (`waiting`, v0.6), or a plan that waits for you |
-| 4 | finished, but the checks failed or the grunt gave up; the report says which |
 
 ## `--json`
 
@@ -427,6 +199,259 @@ examples below leave `ts` out after the first two.
 | `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
 `call` events add up to the token ledger: what each job cost on which model.
+
+## Exit codes
+
+| Code | Means |
+|---|---|
+| 0 | done (for `run`: checks passed) |
+| 1 | error (bad order, server down, git trouble) |
+| 3 | waiting for a human: a job whose grunt asked a question (`waiting`, v0.6), or a plan that waits for you |
+| 4 | finished, but the checks failed or the grunt gave up; the report says which |
+
+## Setting up
+
+### `ork init` asks
+
+**`ork init` alone, in a terminal, asks (v0.9.5).** One question at a time, under the prompt; Esc stops.
+
+1. **Where the models run:** what answers on this machine (Ollama 11434, LM Studio 1234, llama.cpp or llama-swap 8080, vLLM 8000),
+   OpenRouter, or an address you type.
+2. **The key,** when the service wants one. It's tried at once, then kept (`ork key`). `OPENROUTER_API_KEY`, when it's set, is used for
+   OpenRouter's own address without asking.
+3. **Which model:** the service's list, searched by typing; for OpenRouter with price and strength, a recommended one on top, and
+   without the models that can't call tools. Yours is tried: it has to call one.
+4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
+   than what ork finds by itself.
+5. **Which agents you use,** as `ork init --agent` does it.
+
+It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
+changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
+commands, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
+
+### API keys
+
+**`ork key`: where the API keys are (v0.9.5).** One line per server of the config: its name, its address, and
+`key: NAME (set)` (a variable), `key: kept by ork`, `key: NAME (NOT set)` or `no key`; never the key or a part of it. JSON:
+`data.servers` (`server`, `url`, `key`).
+
+- `ork key set SERVER` asks for it in a terminal, with a star per character. Otherwise it reads one line from stdin. There's no
+  option that takes the key: it would stay in the shell's history. An empty line, or one with a space in it, is refused.
+- **Where it's kept:** `keys.json` beside your user file (`~/.config/orkestr8r`, on Windows `%APPDATA%\orkestr8r`), readable only by
+  you: mode 0600, on Windows a label that a sandboxed job's commands can't read past. A file that can't be read is an error,
+  never "no keys", so nothing is written over it.
+- **A key belongs to an address**, scheme included, and goes nowhere else. A server whose address comes from a repo's `ork.json`
+  gets none, and `set` refuses it.
+- **A variable that's set wins** over a kept key (`servers.<name>.key_env`); `set` says so.
+
+### Is everything in place?
+
+**`ork doctor`** also says where each server's key comes from (the checked role's server first; only that one fails without
+one), and what's left on it where the provider tells (OpenRouter: `$0.27 left of $10.00 this month`; `ork models` too). When the key
+variable isn't set in this environment it says so, and on Windows whether it's set for your user (then a new terminal sees it), or
+that a sandboxed job's commands can read it in the registry.
+It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) and whether
+`ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
+reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
+`max_model_len`) and the role's `context_tokens` exceeds it, the `server` check still passes but
+carries a hint naming both numbers: the role asks for more context than one slot has. The other
+way round, when `context_tokens` is at most half of what the server reports (counting at most
+131,072), the check passes with a hint saying the model has room for N tokens and the config uses
+M, and to set `roles.<role>.context_tokens`.
+
+**`ork doctor --notify`** sends one test notification to `notify.url` and reports it as a `notify`
+check (last in the list); plain `ork doctor` sends nothing. With no `notify.url` the check fails
+and nothing is sent; a failed send fails only that check, never the others. The test message is
+`ork test notification` / `ork doctor --notify: notifications are on`.
+
+### What a local server can take
+
+**`ork doctor --role R --parallel N`** probes what a local server can take, instead of the checks
+above. After one small warmup request (not measured, so a server that loads models on demand
+loads this one first), it sends levels of 1, 2, 4, … requests at once, doubling up to N (plus N
+itself when N isn't a power of two). Each request has a different ~4,000-token prompt and one
+`probe` tool to call. It prints a row per level: seconds, tokens per second per request and in
+total, and how many called the tool correctly. Then it advises a `servers.<name>.max_concurrent`
+for the user config: it goes up a level when that one's total tokens/sec is at least a fifth more
+than at the level advised so far. A level that loses a request is never advised, and is the last one
+tried. Run it while the server has nothing else to do. A cloud server is refused (exit 1, no
+requests sent): it has no slots to measure and costs money. With `--json`, `result.data.parallel` has `role`,
+`server`, `levels` (each with `n`, `seconds`, `tokens_per_second`, `total_tokens_per_second`,
+`tool_calls_ok`, `requests`, `failed`), `advice` and `config`. N is 1 to 64.
+
+### What ork needs from a server
+
+**What ork needs from a server** (any OpenAI-compatible one):
+
+| Need | Why |
+|---|---|
+| `GET /v1/models` answers within 2 s and lists the model's id | routing decides from it whether the server is up |
+| `POST /v1/chat/completions`, not streamed, with `tools` and `tool_choice: "auto"`, answering with `tool_calls` | the loop is tool calls. On vLLM that's a start option (`--enable-auto-tool-choice` with the model's `--tool-call-parser`) |
+| `usage.prompt_tokens` and `usage.completion_tokens` | context trimming and token budgets read them |
+| `chat_template_kwargs` accepted | only when a role sets `thinking` |
+| `reasoning_content` or `reasoning`, if it splits thinking out | either works |
+
+Context per slot: 128K is plenty (p90 of past jobs: 51k). A role's `context_tokens` must fit in
+one slot; `servers.<name>.max_concurrent` in the user config is the number of slots.
+
+## A job
+
+### Where it starts, and how it lands
+
+**Where a job starts, and how it lands.** With uncommitted changes in your checkout, a job starts
+from **your working tree**: a snapshot of it (modified, deleted, staged and untracked files; not
+ignored ones, nor `.ork/`) committed on top of HEAD through a temporary index, so your files and
+your index are never written. A clean checkout starts from HEAD; an untracked `ork.json` in the
+root alone doesn't count as uncommitted changes. `--base head` (or the order's
+`base`) starts from HEAD anyway, with the `dirty_checkout` warning; more than 1,000 untracked
+files or 100 MB of them are refused (add them to `.gitignore`, or `--base head`). `start.base`
+says which, and the human line ends `· from your working tree`. The job's diff is only its own
+work. `ork apply` lands it the way it started:
+
+| The job started from | `ork apply` | `--squash` | `--patch` |
+|---|---|---|---|
+| HEAD | a merge commit | one commit | its changes in your working tree, uncommitted |
+| your working tree | its changes in your working tree, uncommitted | refused | the same as plain |
+
+- **A merge or one commit** works onto a dirty checkout, as long as nothing is staged and none of
+  your uncommitted files are ones the job changed (refused, naming them; `--patch` is the way
+  then). If the commit the job started from is no longer in your branch's history (you rebased,
+  or the job it built on was squashed), only its own commits are applied (`cherry-pick
+  --no-commit`), as one commit, with a note.
+- **Uncommitted changes:** every file the job changed must be as the job found it, or it's
+  refused, naming them, and nothing is touched. Then its patch (`.ork/jobs/<id>/apply.patch`) is
+  laid onto your working tree with `git apply`: all or nothing, nothing staged, your own changes
+  kept. Review them, then commit.
+- `result.data`: `job`, `mode` (`merge`, `squash` or `patch`), `landed` (`commit` or `uncommitted`),
+  `branch`, `commit` (the new commit; `null` when it landed uncommitted), `job_tip` (the job's own
+  last commit, on ork's branch), `squash`, `files`.
+
+**Several jobs: `ork apply A B C [--check CMD]…`.** Several finished jobs land one at a time
+through the merge queue (as a plan's orders do): each is merged onto a temporary branch from your
+branch's tip, and its own checks and every `--check` run after its merge, on the merged result.
+The first job that conflicts or breaks a check stops it; what merged before lands on your branch
+as one merge (`--squash`: one commit). The rest are reported: `result.data` has `applied` (ids),
+`stopped` (`job` and `why`, or `null`), `not_tried` (ids), `branch` and `commit`. Exit 4 when not
+all landed. `--patch` is for one job; a job that started from your working tree or another job, a
+read-only one, or a plan's order is refused (apply it alone, or with its plan).
+
+### In the background, and following it
+
+`ork run` blocks until the job ends. **`ork run --detach`** returns at once instead: it validates the
+order, makes the job and its worktree, prints `start`, starts a background worker (`ork __work JOB`,
+hidden, cut off from the terminal, its output in `.ork/jobs/<id>/worker.log`) and ends with a
+`result` whose status is `queued` (exit 0) and whose `job` is the id. The worker runs the job exactly
+as `ork run` would, writing its events to `events.jsonl`. Poll `ork status JOB --json`: its `result`
+has the job's status (`queued`, then `running`) and, once it has ended, the same report and exit
+code `ork run` gives. While it runs, `data.progress` has `turn`, `max_turns`, `elapsed_s`,
+`max_minutes`, `context_pct`, `tokens_per_second`, `files_changed` and `steps`, its last five in words;
+`ork plan status ID` says the first line of it under each running order. A job is `queued` from when it's made until it starts (a background worker
+starting, a server with no free slot: v0.2), then `running`. `ork cancel JOB` asks it to stop (a
+`cancel` file in its job directory, checked every second) and waits up to 30 s: it ends as `error`,
+reason `cancelled`, with its work committed on its branch and a report. A running job keeps a heartbeat (`.ork/jobs/<id>/heartbeat`, rewritten
+every 10 s); one quiet for 90 s is reported as `error`, reason `ork stopped: …`, by `status`, `jobs`
+and the TUI. That's computed, not written: if the run was only asleep, its final status still lands.
+
+**`ork watch JOB`** prints the job's events as they come (from the first; with `--json`, its
+events.jsonl lines as they are) and ends, once the job has, with the same result `ork status`
+gives; Ctrl+C stops the watching, not the job (exit 0). **`ork wait JOB…`** blocks until the job
+has ended and returns that same result, exit code included. For several jobs it returns when all
+have ended, status `ok`, `data.jobs: [{job, status, exit_code, report}]` and the worst exit code
+(1 before 4 before 0); `--any` returns the first to end, with `data.waiting` (the ids still
+going). `--timeout SECONDS` (or Ctrl+C) returns the state so far with `data.timed_out: true`, exit
+0: wait again. An agent with a time limit on its shell runs `ork wait JOB --timeout 540 --json`
+in a loop instead of polling `ork status`. **`ork recheck JOB`** runs a finished job's checks
+again in its worktree (the order's, or the corrected ones given with `--check`), updates its
+report and status, and marks the report `rechecked`, so the scoreboard doesn't count it as the
+model's first try.
+
+**`ork status` without a job** (v0.9) lists everything in this repo that's open, a line each with its next
+command: `data.open[]` with `kind`, `id`, `detail` and `next`. The kinds, in this order: `asks` (a question),
+`stuck` (a held order, a job that failed, a plan whose process is gone), `apply` (a plan or a job that's
+done), `draft` (a valid one nobody ran), `running`, and `left_behind` (it failed over a week ago and its
+worktree is still there). A plan speaks for its jobs. It's what an agent asks first in a new session.
+
+### One that builds on another
+
+**Building on another job.** `--base JOB` (or `ork/JOB`) starts from that job's branch, so the
+new job sees its work; its own diff is only its own. The job must have ended (not `queued` or
+`running`), not be read-only, and still have its branch (not applied or discarded); one that
+didn't pass gives the `base_not_passed` warning. `start.base` is its id; the state has
+`base: job`, `base_job`. Applying a passed job applies the unapplied jobs it builds on first, the
+oldest first, failed ones included, since its checks ran on all of their work; then the child
+lands: after a merged parent it merges, after a squashed one its own changes go in as one commit;
+a chain that starts from your working tree lands as uncommitted changes. A child that didn't pass
+(failed its checks or gave up) still needs its parent applied first: `ork apply CHILD --force` is
+refused (`apply PARENT first: CHILD starts from its work`). A discarded parent: `discard` warns
+(`base_discarded`), and the child can
+only be applied with `--patch` (its own changes alone; `--patch` never needs the parent applied).
+
+At apply, other open jobs that change files this one changed (their branch so far, or, while
+queued or running, their `write_scope`) give a `scope_overlap` warning naming them and the files;
+the apply goes on. Its parent and the jobs built on it are left out. A job that changed files
+that configure git hooks (`.husky/**`, `.githooks/**`, `.pre-commit-config.yaml`,
+`lefthook.yml`) gives a `hook_files_changed` warning: apply runs in your checkout with your hooks,
+and they would run what the job wrote.
+
+### Reading the change
+
+**A long diff in parts (v0.9.5).** `ork diff JOB|PLAN --part N` prints part N, at most 28,000 bytes: an agent's shell
+shows about 30,000 characters of a command, so it can ask for all parts side by side and read a plan's whole
+change in one step. Whole files go together while they fit; a longer one is cut between hunks, its name on every
+piece. Lock files and those that `.gitattributes` calls `linguist-generated` are left out and named. `result.data`: `diff`,
+`part`, `parts`, `files`, `left_out`. Without `--part` the diff is whole, as git prints it.
+
+### A second model
+
+**Verifiers.** `ork verify JOB [--role R]`, or `verify` in a plan (`true` or `{ "role": NAME }`,
+for every order; an order's own `verify`, `false` included, wins): after a change passes,
+another model gets the order, the change (its diff) and the checks, and must write a test that
+fails because of the change, or say why it finds none. It's a job built on the verified one, with
+the order's scope and checks, no repairs (a repair would "fix" its own test), no climb and no
+`ask`. Its checks failing is a finding (`found`: exit 4, the verifier's job kept for its test);
+passing, `held_up` (exit 0, its job discarded); a verifier that gave up or failed gives no
+verdict (`none`). The role: `--role` (or the setting's), else the cheapest free role in the pool
+whose model isn't the verified job's, else the verified job's own. In a plan the order is
+`verifying` after its job passes; `found` holds it (reason `verifier`, the check and the test in
+`detail`), anything else lets it merge. The verifier's test isn't merged: add it as an order if
+you want it.
+
+**Reviews.** `ork review JOB [--role R]`: after a job has ended and its branch is still there,
+another model reads the change (the diff from its base to its tip, secret files left out) with the
+order it was made for, in a read-only job built on the reviewed one, and hands in at most six
+findings: where it is, what's wrong, and the case in which it shows. A finding is an opinion: it
+holds nothing up and changes nothing, so findings still exit 0. The findings go into the reviewed
+job's report (`review`), and the reviewer's job is discarded when it answered. "Nothing found"
+(exit 0) and "no answer" (exit 1, the reviewer's job kept) are two different things. The role:
+`--role`, else the cheapest free role in the pool whose model isn't the author's, else the author's
+own. `ork review --since REF [--goal "…"] [--role R]` reviews your own branch instead: the change
+from where HEAD left REF (`git merge-base`) to HEAD, told the `--goal` or the commits' messages
+(`REF..HEAD`); based on `head`, with any role in the pool. Exactly one of JOB and `--since`.
+
+### Asking instead of changing
+
+**Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
+that looks for the answer and hands in places: a file, first and last line, and why. ork checks
+each one: the file is there and isn't a secret one, the lines exist, at most 12 places. What's wrong
+goes back to the model, and it hands in again; after three tries ork keeps the places that are
+right. It then prints the lines itself from the disk, numbered, at most 80 of one place and
+`--lines N` (400) in all, so a model can point to the wrong place but can't misquote. With `--path` it stays a one-shot answer about those files. `--json`
+without paths has `data.answer` and `data.places[]` (`path`, `from`, `to`, `why`, `text`: the
+exact lines, numbered, or `null` when a place doesn't fit in `--lines`), plus `job`, `model`,
+`role`, `tokens_in`, `tokens_out`, `cost` and `seconds`.
+
+### Git in a job's worktree
+
+**Git in a job's worktree.** ork's own git calls there (committing the job's work, `ork
+refresh`'s merge, listing files for the model) name the worktree's git dir and work tree
+themselves (`GIT_DIR`, `GIT_WORK_TREE`, from git's record in the repo's `.git`), never by the
+worktree's `.git` file, and run no hooks and no fsmonitor. The job's commands can write that file;
+if one changed it, ork puts it back before committing or removing the worktree, with a
+`git_file_changed` warning.
+
+`ork run -` reads the order JSON from stdin (no quoting trouble with long goals). `--path`, for
+`run` and `ask`, is relative to where you are, else to the repo root; `run` stores it relative to
+the root. `--scope` globs and an order file's `paths` are always relative to the root.
 
 ## The order
 
@@ -559,7 +584,7 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 - A read-only job's worktree and branch are removed when it ends: `ork apply` and `ork diff`
   refuse it (it changed nothing), and the TUI shows it as answered, not waiting on you.
 
-## Plans (v0.6)
+## Plans
 
 A plan is an order file's shape plus `id` and `needs` per order, and checks for the whole plan:
 
@@ -638,6 +663,60 @@ write_scope = ["src/orders/query.rs"]
 checks = ["cargo test -- orders::query"]
 ```
 
+### Written by a model
+
+**Drafts (v0.7).** `ork plan draft "GOAL"` has a model write the plan. It's a read-only job (kind
+`investigate`, routed like any other) that starts from HEAD, as a plan does, reads the code and hands
+in a plan with `finish`, in its field `answer`. ork checks it as `ork plan check` does, and refuses a field nothing reads
+(`depends_on` for `needs`). Problems go back to the model, all at once, in the same conversation; the
+third draft that still has some ends the job `gave_up` (exit 4).
+- With `--from FILE` (`-` reads stdin), the goal is optional: the file is your notes on the pieces
+  and what's decided about each. The model is told the pieces, their ids and every decision stand,
+  and that its part is what can be looked up: names and signatures, line numbers, every file a change
+  touches, the tests to add and what they expect, the checks. Where the code contradicts a decision,
+  it keeps the decision and says so in `assumed`, with `path:line`. Empty notes are an error.
+  Who does the work, what it may cost and who reviews it go into the plan's `defaults` when the notes say so;
+  a draft that leaves out a role they name is reminded once.
+  The file's `notes` keeps what the draft was asked for: the goal, and after an empty line the notes
+  (or the context, for a plain draft), so whoever takes the plan over sees what was decided.
+- **What it settled itself is in the plan's `assumed`** (v0.9.5), a line each: where the notes could be read two ways, or
+  the code contradicts them. `ork plan draft` prints them (`~ assumed: …`, `data.assumed`), `ork plan show` and
+  `ork plan report` too, and nothing waits for them. `open_questions` is for what it couldn't choose: those keep
+  `--run` from starting. (Before, both were questions: 18 of 20 good drafts had some.)
+- **A second model reads it** (v0.9), once it validates and when the pool has another model: names and
+  lines that aren't so, files missing from a scope, orders that contradict each other or are too much
+  for one go, checks that prove nothing. What it finds goes back to the drafter once, which fixes what's
+  right and says what it left. If no valid plan comes after that, the one from before is kept and
+  `open_questions` says so. `data.checked` (in the report, `draft.checked`) has `job`, `model`,
+  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it. `--no-check` leaves it out; `--check-role NAME` says who reads it,
+  else ork picks another model from the pool.
+- It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
+  `ork wait JOB`, whose report says where the plan is.
+- The plan is written to `.ork/drafts/JOB.toml`, valid or not, and with `--out` to that file too
+  (JSON when it ends in `.json`). A draft that isn't a plan file is kept as it came, at
+  `.ork/drafts/JOB.json`.
+- `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side, and how wide
+  the plan is), `problems`
+  (empty when it's valid). The job's report has `draft`: `file` and `problems`.
+- It never starts the plan. A plan that validates has sound ids, commands and paths; whether the
+  split and the tests are right is for whoever reads it. Then `ork plan run FILE`. `--run` is the
+  exception: when the draft passed, was checked by a second model (its findings sent back to the
+  drafter), and has no open questions, it starts at once, in the background, and `data.started` is
+  the plan's id. Otherwise it says what's in the way (the questions,
+  that nobody checked it) and what to do: read it, edit it, `ork plan run FILE`. Nothing lands
+  before `ork plan apply` either way.
+- `--revise DRAFT "what to change"` (or `--from FILE`, or both) goes on in the drafter's own conversation, with the plan file
+  as it is now, your edits included. `DRAFT` is a draft's job id, or its file under `.ork/drafts`.
+  The draft's job must have ended and still have its transcript, else an error says so. The new job
+  is a draft order with the old one's context, the old one's role unless `--role` is given, and a
+  fresh budget; its goal is what to change. It takes no `--from`, `--context` or `--path`, and the goal argument is what
+  to change. The new draft is a file of its own (`.ork/drafts/<new job>.toml`); the old one stays
+  as it was, and the new one's `notes` get the change on a line of its own at the end
+  (`Then: <the text>`). The new job's transcript starts with the messages it took over, so it can
+  be revised again.
+
+### Checking and running it
+
 `ork plan show FILE|ID` prints a plan as text to read before it runs: its name and checks, the
 shared context once, then each order in running order with what it needs, its role and kind, what
 it may change, what it reads, its checks when they aren't the default ones, its goal and its own
@@ -651,6 +730,11 @@ never run side by side). A file in `paths` that isn't there yet is fine when an 
 directly or through others, may write it. It ends with how wide the plan is, `at most 3 side by
 side` (`result.data.width`): the most orders that would run at once if every job took the same time.
 When orders have a `max_cost`, it also says the most those can spend, recoveries and verifiers included.
+
+**A plan and your key (v0.9.5).** `ork plan check`, `draft` and `run` ask OpenRouter what the key has left: the first two say it, and
+all three warn (`low_budget`) when it's less than the plan's jobs usually cost (each known role's typical job, `ork models`), not when
+it's less than their `max_cost` allows, which it nearly always is. A provider that refuses for lack of money (402, or 403 for a key at
+its limit) ends the job as `error` with `no money left on this key`.
 
 `ork plan run PLAN.json` checks the plan the same way, then runs it. It waits, like `ork run`, or
 with `--detach` it starts the plan's own process (`ork __plan ID`) and returns at once:
@@ -702,6 +786,8 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   jobs that landed asked) and `## What it took` (a table by model: jobs, work, orders at the first try,
   tokens, cost; reviews, proofs and jobs that didn't land count too). `--json` has the same as `data`; over
   MCP it's `ork_result` with `report: true`.
+
+### When it waits for you
 
 **Your moves.** When a plan waits (exit 3), `ork plan status ID` says what's held, why (the job's
 end, the conflicted files, the plan check that broke and its tail) and what you can do:
@@ -757,96 +843,7 @@ code). `data.changes` has everything since the cursor: `kind` (`merged`, `held`,
 `--since`, so nothing between two waits is missed; without one, the changes since the plan started.
 Also `data.merged` and `data.orders` (how many of how many) and `data.next`, the next command.
 
-**Asking without paths (v0.9).** `ork ask "QUESTION"` with no `--path` starts a read-only job
-that looks for the answer and hands in places: a file, first and last line, and why. ork checks
-each one: the file is there and isn't a secret one, the lines exist, at most 12 places. What's wrong
-goes back to the model, and it hands in again; after three tries ork keeps the places that are
-right. It then prints the lines itself from the disk, numbered, at most 80 of one place and
-`--lines N` (400) in all, so a model can point to the wrong place but can't misquote. With `--path` it stays a one-shot answer about those files. `--json`
-without paths has `data.answer` and `data.places[]` (`path`, `from`, `to`, `why`, `text`: the
-exact lines, numbered, or `null` when a place doesn't fit in `--lines`), plus `job`, `model`,
-`role`, `tokens_in`, `tokens_out`, `cost` and `seconds`.
-
-**A long diff in parts (v0.9.5).** `ork diff JOB|PLAN --part N` prints part N, at most 28,000 bytes: an agent's shell
-shows about 30,000 characters of a command, so it can ask for all parts side by side and read a plan's whole
-change in one step. Whole files go together while they fit; a longer one is cut between hunks, its name on every
-piece. Lock files and those that `.gitattributes` calls `linguist-generated` are left out and named. `result.data`: `diff`,
-`part`, `parts`, `files`, `left_out`. Without `--part` the diff is whole, as git prints it.
-
-**Drafts (v0.7).** `ork plan draft "GOAL"` has a model write the plan. It's a read-only job (kind
-`investigate`, routed like any other) that starts from HEAD, as a plan does, reads the code and hands
-in a plan with `finish`, in its field `answer`. ork checks it as `ork plan check` does, and refuses a field nothing reads
-(`depends_on` for `needs`). Problems go back to the model, all at once, in the same conversation; the
-third draft that still has some ends the job `gave_up` (exit 4).
-- With `--from FILE` (`-` reads stdin), the goal is optional: the file is your notes on the pieces
-  and what's decided about each. The model is told the pieces, their ids and every decision stand,
-  and that its part is what can be looked up: names and signatures, line numbers, every file a change
-  touches, the tests to add and what they expect, the checks. Where the code contradicts a decision,
-  it keeps the decision and says so in `assumed`, with `path:line`. Empty notes are an error.
-  Who does the work, what it may cost and who reviews it go into the plan's `defaults` when the notes say so;
-  a draft that leaves out a role they name is reminded once.
-  The file's `notes` keeps what the draft was asked for: the goal, and after an empty line the notes
-  (or the context, for a plain draft), so whoever takes the plan over sees what was decided.
-- **What it settled itself is in the plan's `assumed`** (v0.9.5), a line each: where the notes could be read two ways, or
-  the code contradicts them. `ork plan draft` prints them (`~ assumed: …`, `data.assumed`), `ork plan show` and
-  `ork plan report` too, and nothing waits for them. `open_questions` is for what it couldn't choose: those keep
-  `--run` from starting. (Before, both were questions: 18 of 20 good drafts had some.)
-- **A second model reads it** (v0.9), once it validates and when the pool has another model: names and
-  lines that aren't so, files missing from a scope, orders that contradict each other or are too much
-  for one go, checks that prove nothing. What it finds goes back to the drafter once, which fixes what's
-  right and says what it left. If no valid plan comes after that, the one from before is kept and
-  `open_questions` says so. `data.checked` (in the report, `draft.checked`) has `job`, `model`,
-  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it. `--no-check` leaves it out; `--check-role NAME` says who reads it,
-  else ork picks another model from the pool.
-- It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
-  `ork wait JOB`, whose report says where the plan is.
-- The plan is written to `.ork/drafts/JOB.toml`, valid or not, and with `--out` to that file too
-  (JSON when it ends in `.json`). A draft that isn't a plan file is kept as it came, at
-  `.ork/drafts/JOB.json`.
-- `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side, and how wide
-  the plan is), `problems`
-  (empty when it's valid). The job's report has `draft`: `file` and `problems`.
-- It never starts the plan. A plan that validates has sound ids, commands and paths; whether the
-  split and the tests are right is for whoever reads it. Then `ork plan run FILE`. `--run` is the
-  exception: when the draft passed, was checked by a second model (its findings sent back to the
-  drafter), and has no open questions, it starts at once, in the background, and `data.started` is
-  the plan's id. Otherwise it says what's in the way (the questions,
-  that nobody checked it) and what to do: read it, edit it, `ork plan run FILE`. Nothing lands
-  before `ork plan apply` either way.
-- `--revise DRAFT "what to change"` (or `--from FILE`, or both) goes on in the drafter's own conversation, with the plan file
-  as it is now, your edits included. `DRAFT` is a draft's job id, or its file under `.ork/drafts`.
-  The draft's job must have ended and still have its transcript, else an error says so. The new job
-  is a draft order with the old one's context, the old one's role unless `--role` is given, and a
-  fresh budget; its goal is what to change. It takes no `--from`, `--context` or `--path`, and the goal argument is what
-  to change. The new draft is a file of its own (`.ork/drafts/<new job>.toml`); the old one stays
-  as it was, and the new one's `notes` get the change on a line of its own at the end
-  (`Then: <the text>`). The new job's transcript starts with the messages it took over, so it can
-  be revised again.
-
-**Verifiers.** `ork verify JOB [--role R]`, or `verify` in a plan (`true` or `{ "role": NAME }`,
-for every order; an order's own `verify`, `false` included, wins): after a change passes,
-another model gets the order, the change (its diff) and the checks, and must write a test that
-fails because of the change, or say why it finds none. It's a job built on the verified one, with
-the order's scope and checks, no repairs (a repair would "fix" its own test), no climb and no
-`ask`. Its checks failing is a finding (`found`: exit 4, the verifier's job kept for its test);
-passing, `held_up` (exit 0, its job discarded); a verifier that gave up or failed gives no
-verdict (`none`). The role: `--role` (or the setting's), else the cheapest free role in the pool
-whose model isn't the verified job's, else the verified job's own. In a plan the order is
-`verifying` after its job passes; `found` holds it (reason `verifier`, the check and the test in
-`detail`), anything else lets it merge. The verifier's test isn't merged: add it as an order if
-you want it.
-
-**Reviews.** `ork review JOB [--role R]`: after a job has ended and its branch is still there,
-another model reads the change (the diff from its base to its tip, secret files left out) with the
-order it was made for, in a read-only job built on the reviewed one, and hands in at most six
-findings: where it is, what's wrong, and the case in which it shows. A finding is an opinion: it
-holds nothing up and changes nothing, so findings still exit 0. The findings go into the reviewed
-job's report (`review`), and the reviewer's job is discarded when it answered. "Nothing found"
-(exit 0) and "no answer" (exit 1, the reviewer's job kept) are two different things. The role:
-`--role`, else the cheapest free role in the pool whose model isn't the author's, else the author's
-own. `ork review --since REF [--goal "…"] [--role R]` reviews your own branch instead: the change
-from where HEAD left REF (`git merge-base`) to HEAD, told the `--goal` or the commits' messages
-(`REF..HEAD`); based on `head`, with any role in the pool. Exactly one of JOB and `--since`.
+### Landing it
 
 **Landing it.** `ork plan apply ID` lands a `done` plan's branch on your branch the way `ork
 apply` lands a job: a merge (`ork plan <id>: <name>`), one commit with `--squash`, or uncommitted
@@ -868,6 +865,84 @@ A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. 
 `running`, `verifying`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
 `ork answer JOB` lets it go on, and the plan with it), `dropped`. A waiting order's write scope
 stays taken: no other order writes there meanwhile. `ork answer JOB --scope GLOB` widens it.
+
+## Giving a server back
+
+**`ork drain SERVER`: give a server back (v0.9.5).** For whoever wants their graphics card, now. The server is named
+as in the config; the switch is a file in ork's state folder, by the server's address, so it holds for every repo of this machine
+and after a restart, until `ork drain SERVER --off`.
+
+- **Nothing new starts there.** Routing skips it (`drained` in `ork route`). A command that names a role on it is refused,
+  with the two ways out. A job that hasn't begun goes to another role from `routing.pool` by itself, within its `max_cost`, also
+  while it stands in line: a plan's order, its review, a proof, a fix. A `drained` event says so. With nothing else in the pool it
+  ends as `error`, reason `drained: …`, and a plan holds the order.
+- **What runs there finishes**, or with `--now` moves: `ork move` for each, in every repo that ork ran in on this machine
+  (but none whose `.ork/` came with a commit), each under its repo's own config. A job that
+  was started with another config than it would go on with (`ORK_CONFIG`) stays, and is named: its sandbox could differ. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
+- `ork status`, `ork doctor` and `ork models` name a drained server, and don't send it anything.
+- ork doesn't unload the model from the card: that's up to the server (llama-swap and Ollama do it after a while).
+
+**`ork move JOB [--role NAME]` (v0.9.5)** stops a job and goes on with another model **from its work**. The next job is told what the
+last one changed. The old one ends as `error`, reason `moved`: it isn't on the scoreboard, and it's no climb. The two are linked as a
+climb is (`escalated_to`), so `ork wait`, `ork status` and a running plan follow by themselves. A job that ended by itself in the
+meantime stays as it is.
+
+## Notifications
+
+**Notifications (v0.7).** One message when a plan that runs in the background waits for you, is done or
+stops with an error, and when a background job that isn't a plan's ends or asks. What runs in the
+foreground sends none, nor does what you cancel. `notify` goes in the user file only: a repo's `ork.json` can't set it, so a
+cloned repo can't choose where your messages go. `url` is the ntfy-style endpoint, `key_env` (optional)
+names the variable holding the bearer token, and `on` lists which kinds to send (`waiting`, `done`,
+`error`); `on` defaults to all three. Sends go only to `https`, or to `http` on a private or local
+address (loopback, private or link-local IPs, `localhost`, `.local`/`.lan`/`.home`/`.internal`); a
+plain `http` to a public host is a config error. No redirects are followed (the token would go with
+them), and a send waits at most 5 s. A failed send is a warning (`notify_failed`), never the plan's
+or the job's failure. The `notify` event carries only `on` and `ok` — never the URL or the token.
+A message contains only the plan's or job's name and id, counts and order ids (e.g.
+`p-243j · held: store · 3 of 4 merged · 14 min`) — never a goal, a path, code or output.
+
+## The dashboard and the war room
+
+`ork tui` takes no `--json` (it refuses it, as `ork serve` does): it's for people, and needs a terminal
+(stdin and stdout). `ork` alone opens it too. It reads the same job files as `ork jobs` and
+`ork status`, and its actions run the same commands as typed:
+
+- keys: `d` diff, `l` logs, `a`/`s` apply or squash, `x` discard (on a job still going: cancel and
+  discard), `c` cancel (changes ask y/n first). A job from your working tree has no squash: it
+  lands as uncommitted changes;
+- jobs waiting for a slot show as `QUEUED` (`◌ n QUEUED` in the header) with `WAITING for a slot
+  on SERVER · n ahead`; a job's clock runs from when it started, not while it waited;
+- a plan (v0.6) has a row of its own above its jobs: its status (`PLAN` while it runs, `WAITS` when
+  it waits for you, `DONE`), orders merged out of all, its id and name. Its jobs come right under
+  it, in the plan's order, each with its order's id, and `merged`, `held: REASON` (in red),
+  `asks` or `verifying` when that's how the order stands; a verifier's job says `verifier`;
+- `≈ 4.2M saved` in the header: the tokens of work the applied jobs did instead of you, the
+  chief (`ork stats` has the estimate in full, against your own tokens on them);
+- `/` opens a command line with suggestions: `/apply [job]`, `/squash`, `/discard`, `/cancel`, `/diff`,
+  `/logs` (a job id or the start of one, else the selected job), `/stats` (the scoreboard),
+  `/plan ID` (only that plan's jobs, and its orders and events in the pager; `/plan` alone: every
+  job), `/skill`, `/doctor`, `/models`, `/guide`,
+  `/theme [dark|light]`, `/help`, `/quit`. Tab completes; Enter runs the highlighted one;
+- the first time, when no agent has the skill, it asks which agents you use and runs
+  `ork skill install` for the ones you pick (`/skill` asks again).
+
+**`ork serve`: the war room (v0.8).** A web page with what `ork tui` shows, for a browser: what needs you,
+the jobs, a plan as a graph, the models' live speed, tokens and cost. Its buttons run the same commands
+as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a plan's `retry`, `drop`,
+`apply`, `discard` and `cancel`. It starts no new work and takes no command to run (no `add`, no
+`--plan-check`).
+
+- It has plain words of its own for what the commands say: a plan's pieces (its orders) are waiting, working,
+  checking, done (`merged`), stuck (`held`) or need you (`waiting`).
+- It serves the repo you start it in, until Ctrl+C. Jobs and plans don't need it: it can stop and start
+  while they run.
+- It listens on 127.0.0.1 only. **From your phone:** run `ork serve --phone`, run the `tailscale serve`
+  command it names, and scan the code it prints. It needs Tailscale on both, with MagicDNS on.
+- **The link is a key**: whoever has it can put a job's work on your branch. It's new at every start, so
+  an old link says so and shows nothing. The page keeps it for its tab only and takes it out of the
+  address bar.
+- What it serves, and who gets in: docs/plan-v0.8.md.
 
 ## Config: ork.json
 
@@ -1138,35 +1213,6 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   full path (a typo like `max_cots` would otherwise mean no budget). Keys under
   `roles.<name>.extra_body` are free-form and never warned about.
 
-## The eval
-
-`ork eval` runs a suite of tasks on several roles and judges them by checks the models never see:
-the scoreboard's controlled experiment (`ork stats` counts real work, where every order differs).
-
-```
-eval/                  (the suite; --suite DIR for another)
-  <task>/
-    task.json          { "name", "kind", "requires": ["cargo"], "order": { … }, "verify": ["cargo test --test hidden"] }
-    repo/              the fixture project
-    hidden/            copied into each job's worktree after the job ended, before `verify`
-  results/             one JSON file per run (git-ignored)
-```
-
-- Each task gets a throwaway git repo: `repo/` copied, one commit. The order runs on every role
-  side by side (a comparison group) from that commit, with the same budget. Its config is yours
-  (the user file, or `ORK_CONFIG`; nothing from the repo you're in), with exactly the task's
-  `checks` and `verify` allowed.
-- When every job has ended, `hidden/` goes into each finished worktree and `verify` runs there with
-  the job's own runner. `verified`: every hidden check passed (no `verify`: the job passed).
-- A task whose `requires` aren't on PATH is skipped, and the table says why.
-- The cells: `✓ 3.1m $0.01` (verified), `✗ verify` (passed its checks, not the hidden ones), or the
-  job's status. The total row: verified out of the tasks that ran, and the summed cost.
-- `result.data`: `tasks[]` (`task`, `kind`, `skipped`, `cells[]`: `role`, `job`, `status`,
-  `verified`, `turns`, `minutes`, `tokens_in`, `tokens_out`, `cost`), `totals[]`, `results_file`.
-- The throwaway repos (and the jobs' build caches) are removed at the end, unless `--keep`. Their
-  jobs never reach `ork stats`. Ctrl+C cancels the jobs still going and writes what there is.
-- What it can't tell: one run per cell is noise, and a small suite ranks roughly.
-
 ## MCP tools
 
 `ork mcp` serves the same commands as twelve MCP tools, over stdio (JSON-RPC 2.0: `initialize`,
@@ -1257,3 +1303,32 @@ the ones found (their program on PATH, or their config folder). `result.data`:
 
 - install: `{"installed": [{"agent", "path", "change": "installed" | "updated" | "unchanged"}]}`;
 - list: `{"agents": [{"agent", "name", "found", "skill": "missing" | "current" | "outdated", "path"}]}`.
+
+## The eval
+
+`ork eval` runs a suite of tasks on several roles and judges them by checks the models never see:
+the scoreboard's controlled experiment (`ork stats` counts real work, where every order differs).
+
+```
+eval/                  (the suite; --suite DIR for another)
+  <task>/
+    task.json          { "name", "kind", "requires": ["cargo"], "order": { … }, "verify": ["cargo test --test hidden"] }
+    repo/              the fixture project
+    hidden/            copied into each job's worktree after the job ended, before `verify`
+  results/             one JSON file per run (git-ignored)
+```
+
+- Each task gets a throwaway git repo: `repo/` copied, one commit. The order runs on every role
+  side by side (a comparison group) from that commit, with the same budget. Its config is yours
+  (the user file, or `ORK_CONFIG`; nothing from the repo you're in), with exactly the task's
+  `checks` and `verify` allowed.
+- When every job has ended, `hidden/` goes into each finished worktree and `verify` runs there with
+  the job's own runner. `verified`: every hidden check passed (no `verify`: the job passed).
+- A task whose `requires` aren't on PATH is skipped, and the table says why.
+- The cells: `✓ 3.1m $0.01` (verified), `✗ verify` (passed its checks, not the hidden ones), or the
+  job's status. The total row: verified out of the tasks that ran, and the summed cost.
+- `result.data`: `tasks[]` (`task`, `kind`, `skipped`, `cells[]`: `role`, `job`, `status`,
+  `verified`, `turns`, `minutes`, `tokens_in`, `tokens_out`, `cost`), `totals[]`, `results_file`.
+- The throwaway repos (and the jobs' build caches) are removed at the end, unless `--keep`. Their
+  jobs never reach `ork stats`. Ctrl+C cancels the jobs still going and writes what there is.
+- What it can't tell: one run per cell is noise, and a small suite ranks roughly.
