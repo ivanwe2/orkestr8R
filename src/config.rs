@@ -224,7 +224,7 @@ impl Default for RoleConfig {
         Self {
             server: String::new(),
             model: String::new(),
-            context_tokens: 32_768,
+            context_tokens: crate::model::LEAST_CONTEXT_TOKENS,
             temperature: 0.2,
             max_output_tokens: None,
             thinking: None,

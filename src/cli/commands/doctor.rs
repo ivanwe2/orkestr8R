@@ -10,7 +10,7 @@ use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
 use crate::config::KeySource;
 use crate::config::{self, LoadedConfig, RoleConfig};
-use crate::model::{ChatRequest, ModelClient, ToolSchema, WireMessage};
+use crate::model::{ChatRequest, LEAST_CONTEXT_TOKENS, ModelClient, ToolSchema, WireMessage};
 use crate::notify::NotifyKind;
 use crate::process;
 use crate::stats::Place;
@@ -107,6 +107,8 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
                 checks.extend(check_keys(ctx, config, &role.server).await);
             }
             checks.push(check_tool_calling(&client, role.temperature, role.reply_tokens()).await);
+            // After the try: the model is loaded now, so the server can say what with.
+            checks.extend(check_context(&client, &args.role, role.context_tokens).await);
         }
         Some(Err(err)) => {
             checks.push(Check::fail(
@@ -404,6 +406,42 @@ async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> 
             "is the server running, and is the url right (it ends in /v1)?",
         ),
     }
+}
+
+/// Whether the server keeps as much of a conversation as the role counts on. `None`: it doesn't say.
+async fn check_context(client: &ModelClient, role: &str, context_tokens: u32) -> Option<Check> {
+    let window = client.running_window().await?;
+    let keeps = format!(
+        "{} keeps {} tokens of a conversation",
+        client.model(),
+        window.tokens
+    );
+    if window.tokens < u64::from(context_tokens) {
+        return Some(Check::fail(
+            "context",
+            format!(
+                "{keeps}, and roles.{role}.context_tokens is {context_tokens}: what's over it is cut off or refused, \
+                 and the job fails"
+            ),
+            window.program.how(),
+        ));
+    }
+    let check = Check::pass("context", keeps);
+    let room = window
+        .tokens
+        .min(u64::from(crate::model::MOST_CONTEXT_TOKENS));
+    Some(if window.tokens < u64::from(LEAST_CONTEXT_TOKENS) {
+        check.with_hint(format!(
+            "a job does better with {LEAST_CONTEXT_TOKENS}. {}",
+            window.program.how()
+        ))
+    } else if u64::from(context_tokens) * 2 <= room {
+        check.with_hint(format!(
+            "the config uses {context_tokens} of them: set roles.{role}.context_tokens"
+        ))
+    } else {
+        check
+    })
 }
 
 /// `ork doctor --parallel N`: what the role's local server can take. Levels of 1, 2, 4, …

@@ -10,14 +10,14 @@
 //! let client = server.client();
 //! ```
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use orkestr8r::config::{RoleConfig, ServerConfig};
@@ -161,6 +161,8 @@ struct Shared {
     steps: Mutex<VecDeque<Step>>,
     models: Vec<Value>,
     recorded: Mutex<Vec<Recorded>>,
+    /// Pages of its own beside `/v1` (Ollama's `/api/ps`), each with what it says, one after another.
+    pages: Mutex<HashMap<String, VecDeque<Value>>>,
     /// Every chat request sleeps this long before answering (0: no delay).
     delay_ms: u64,
     /// When true, the delay holds a gate across the sleep, so N requests take ~N*delay.
@@ -239,6 +241,7 @@ impl FakeModelServer {
             steps: Mutex::new(script.steps.into()),
             models,
             recorded: Mutex::new(Vec::new()),
+            pages: Mutex::default(),
             delay_ms,
             serial,
             gate: tokio::sync::Mutex::new(()),
@@ -246,6 +249,7 @@ impl FakeModelServer {
         let app = Router::new()
             .route("/v1/chat/completions", post(chat))
             .route("/v1/models", get(list_models))
+            .fallback(page)
             .with_state(shared.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -257,6 +261,13 @@ impl FakeModelServer {
             shared,
             task,
         }
+    }
+
+    /// Has a page at `path`: each time it's asked it says the next of these, and the last one from then on.
+    pub fn page(self, path: &str, says: &[Value]) -> Self {
+        let says = says.iter().cloned().collect();
+        self.shared.pages.lock().unwrap().insert(path.into(), says);
+        self
     }
 
     /// `http://127.0.0.1:{port}/v1`
@@ -353,6 +364,18 @@ async fn chat(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes
             (status, body).into_response()
         }
         None => (StatusCode::INTERNAL_SERVER_ERROR, "script exhausted").into_response(),
+    }
+}
+
+async fn page(State(shared): State<Arc<Shared>>, uri: Uri) -> Response {
+    let mut pages = shared.pages.lock().unwrap();
+    let says = pages.get_mut(uri.path()).and_then(|says| match says.len() {
+        0 | 1 => says.front().cloned(),
+        _ => says.pop_front(),
+    });
+    match says {
+        Some(says) => axum::Json(says).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 

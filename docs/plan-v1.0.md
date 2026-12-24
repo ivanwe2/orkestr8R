@@ -17,14 +17,15 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.**
 
 ## Progress
 
-- [ ] T01 Strangers try v0.9.5
-- [ ] T02 What stopped them
-- [ ] T03 What 1.0 promises: the contract, and a test that holds it · explain
-- [ ] T04 The announcement, and v1.0.0
+- [ ] T01 A first local model (#268)
+- [ ] T02 Strangers try it
+- [ ] T03 What stopped them
+- [ ] T04 What 1.0 promises: the contract, and a test that holds it · explain
+- [ ] T05 The announcement, and v1.0.0
 
 ```mermaid
 flowchart LR
-  T01 --> T02 --> T03 --> T04
+  T01 --> T02 --> T03 --> T04 --> T05
 ```
 
 ## Done when
@@ -44,23 +45,42 @@ flowchart LR
 
 ## Tasks
 
-### T01 · Strangers try v0.9.5
+### T01 · A first local model (#268)
 
-**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** v0.9.5 · **Who** Ivan finds them, frontier writes it down
+**Branch** `docs/first-local-model` · **Depends on** v0.9.5 · **Who** frontier
+
+Ivan, 2026-12-24: his friends have no local model yet, and he'd like to introduce them to that first. The README says "a server that
+answers on your machine" and leaves someone who has none alone with it.
+
+- **A page, docs/local-model.md:** what fits on which graphics card, said honestly, also when an API key is the better start;
+  one program to begin with, step by step on Windows; how to see that it's fast enough.
+- **`ork init` and `ork doctor` notice a server that cuts the conversation short.** Ollama's own documentation gives a model 4,096
+  tokens on a card under 24 GB, and ork needs 32,768: the setup's small try passes, and the first job fails. Say it, with the
+  one setting that changes it.
+- `ork init` that finds nothing on the machine says where to begin.
+
+**Built 2026-12-24,** but for the last line: nobody has followed it yet. What came out: below 24 GB of graphics memory no model we tried was good enough
+for ork (docs/dogfood/v1.0.md), so the page sends those people to an API key first.
+
+**Acceptance:** the page followed on a computer that had none of it, by someone who hadn't done it before.
+
+### T02 · Strangers try it
+
+**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T01 · **Who** Ivan finds them, frontier writes it down
 
 Three people, two systems, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend on
 Antigravity starts earlier, with v0.9.0, and counts as one of the three if it went without help.
 
-### T02 · What stopped them
+### T03 · What stopped them
 
-**Branch** one per fix · **Depends on** T01 · **Who** frontier
+**Branch** one per fix · **Depends on** T02 · **Who** frontier
 
 Only what stopped someone, or nearly did. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
 released as v0.9.6 and tried by someone new.
 
-### T03 · What 1.0 promises
+### T04 · What 1.0 promises
 
-**Branch** `feat/contract` · **Depends on** T02 · **Who** any, the promise itself frontier
+**Branch** `feat/contract` · **Depends on** T03 · **Who** any, the promise itself frontier
 
 - docs/cli.md stops being a draft (its second line says "Draft, 2026-11-23"). A section on top says what holds until 2.0:
   the commands and their options, exit codes, the JSON of `result` and the events, the fields of an order, a plan and a
@@ -73,15 +93,15 @@ released as v0.9.6 and tried by someone new.
 - docs/cli.md is in the order someone looks things up, not by the version that brought them.
 
 **Already there (2026-12-24, while v0.9.5 waits for its release):** the test and the old repo, `tests/it/contract.rs`. It holds what's
-recorded today; what 1.0 promises is recorded again after T02, once strangers have shown what has to change. Until then a
+recorded today; what 1.0 promises is recorded again after T03, once strangers have shown what has to change. Until then a
 change is allowed, but nobody makes one without seeing it. docs/cli.md is in its new order, too. Still to do: the section on
 top of it that says what holds until 2.0.
 
 **Acceptance:** `cargo test --all-features --test it -- contract::`.
 
-### T04 · The announcement, and v1.0.0
+### T05 · The announcement, and v1.0.0
 
-**Branch** `release/v1.0.0` · **Depends on** T03 · **Who** Ivan posts, frontier drafts
+**Branch** `release/v1.0.0` · **Depends on** T04 · **Who** Ivan posts, frontier drafts
 
 - One post: the problem, what ork does, v0.9.5's number with its limits, how to try it in 15 minutes, what it can't do.
 - For whoever follows the link: a recording of a plan at work (under a minute), a picture for links, a description that
@@ -95,6 +115,6 @@ top of it that says what holds until 2.0.
 | Risk | What we do |
 |---|---|
 | Three people don't turn up | Ivan's friend and one more, on two systems, and the post says how many tried it |
-| Nobody of ours has a Mac | CI runs every test on one. T01 looks for one person who has one; until then the README says it's untried by people |
-| A promise that's too wide ties our hands | T03 says what isn't promised, in the same place |
+| Nobody of ours has a Mac | CI runs every test on one. T02 looks for one person who has one; until then the README says it's untried by people |
+| A promise that's too wide ties our hands | T04 says what isn't promised, in the same place |
 | Many people at once, one maintainer | Issue forms that ask for `ork doctor --json`, and a week without other plans |

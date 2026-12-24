@@ -871,3 +871,60 @@ async fn models_test_sends_a_tiny_request() {
         "Reply with OK."
     );
 }
+
+/// What a loaded model really keeps, in the words of the program that runs it (#268).
+#[tokio::test]
+async fn doctor_says_when_the_server_keeps_less_than_the_role_counts_on() {
+    let ollama = |tokens: u64| {
+        let one = json!({ "name": "fake-model:latest", "context_length": tokens });
+        ("/api/ps", json!({ "models": [one] }))
+    };
+    let lm_studio = |tokens: u64| {
+        let instance = json!({ "id": "fake-model", "config": { "context_length": tokens } });
+        let one = json!({ "key": "acme/fake", "loaded_instances": [instance] });
+        ("/api/v1/models", json!({ "models": [one] }))
+    };
+    let cases = [
+        (ollama(4_096), exit::ERROR, "Ollama's app"),
+        (lm_studio(4_096), exit::ERROR, "lms load"),
+        (ollama(32_768), exit::OK, ""),
+        (lm_studio(131_072), exit::OK, "roles.grunt.context_tokens"),
+    ];
+    for ((path, says), code, hint) in cases {
+        let script = Script::new().tool_call("ping", json!({ "value": "pong" }));
+        let server = FakeModelServer::start(script).await.page(path, &[says]);
+        let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+        let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, code, "{}", out.stdout);
+        let found = checks(&out.stdout);
+        let context = check(&found, "context");
+        assert_eq!(context["ok"], code == exit::OK, "{context}");
+        let said = context["hint"].as_str().unwrap_or_default();
+        assert!(
+            said.contains(hint) && said.is_empty() == hint.is_empty(),
+            "{context}"
+        );
+    }
+}
+
+/// A server that doesn't say gets no line about it.
+#[tokio::test]
+async fn doctor_says_nothing_about_a_window_it_does_not_know() {
+    let script = Script::new().tool_call("ping", json!({ "value": "pong" }));
+    let other = json!({ "models": [{ "name": "another", "context_length": 4_096 }] });
+    let server = FakeModelServer::start(script)
+        .await
+        .page("/api/ps", &[other]);
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    let found = checks(&out.stdout);
+    assert!(
+        found.iter().all(|check| check["name"] != "context"),
+        "{found:#?}"
+    );
+}

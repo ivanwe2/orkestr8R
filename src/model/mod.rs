@@ -8,6 +8,7 @@
 
 pub mod fallback;
 pub mod think;
+pub mod window;
 pub mod wire;
 
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use anyhow::{Context, anyhow, bail};
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
+pub use window::{LEAST_CONTEXT_TOKENS, Program, Window};
 pub use wire::{
     ChatRequest, ModelReply, ToolCall, ToolSchema, WireFunctionCall, WireMessage, WireToolCall,
 };
