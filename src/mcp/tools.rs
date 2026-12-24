@@ -80,7 +80,8 @@ impl OrkServer {
     }
 
     /// How long a wait takes when nothing says, and at most.
-    fn wait_s(&self) -> (u64, u64) {
+    /// How long `ork_wait` waits for the client that called last, unless told otherwise, and at most.
+    pub fn wait_s(&self) -> (u64, u64) {
         wait_s(self.client_name.get().map(String::as_str))
     }
 
@@ -196,6 +197,8 @@ pub struct PlanDraftArgs {
     pub paths: Vec<String>,
     /// The role that writes it (default: picked from routing.pool)
     pub role: Option<String>,
+    /// The role that reads the draft against the code (default: another model from routing.pool)
+    pub check_role: Option<String>,
     /// The draft's budget in US dollars (paid roles)
     pub max_cost: Option<f64>,
 }
@@ -436,6 +439,7 @@ impl OrkServer {
                 let report = plan::report(&ctx, plan::ReportArgs { plan: job });
                 return tool_result(settle(&ctx, report).await);
             }
+            let plan = job.clone();
             let status = plan::status(
                 &ctx,
                 plan::StatusArgs {
@@ -444,10 +448,22 @@ impl OrkServer {
                 },
             );
             let status = settle(&ctx, status).await;
-            return tool_result(match args.findings {
+            let mut result = match args.findings {
                 true => findings_result(status),
                 false => brief_result(status),
-            });
+            };
+            if args.include_diff && result.status != "error" {
+                let diff = jobs::DiffArgs {
+                    job: plan,
+                    stat: false,
+                };
+                let diff = settle(&ctx, jobs::diff(&ctx, diff)).await;
+                let text = diff.data.as_ref().and_then(|data| data["diff"].as_str());
+                let max = args.max_diff_lines.unwrap_or(DEFAULT_DIFF_LINES);
+                let data = result.data.get_or_insert_with(|| json!({}));
+                add_diff(data, text.unwrap_or_default(), max);
+            }
+            return tool_result(result);
         }
         let result = settle(&ctx, async {
             let mut result = jobs::status(
@@ -781,6 +797,7 @@ impl OrkServer {
             out: None,
             detach: true,
             no_check: false,
+            check_role: args.check_role,
             run: false,
         };
         let ctx = self.context(args.from.as_deref());
@@ -982,13 +999,10 @@ impl ServerHandler for OrkServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        // The initialize handshake's client name, for `ork_wait`'s cap.
-        if let Some(name) = context
-            .peer
-            .peer_info()
-            .map(|info| info.client_info.name.to_string())
-        {
-            let _ = self.client_name.set(name);
+        // Who's calling, for `ork_wait`'s cap: from the handshake, or with each request since protocol
+        // 2026-07-28, which has no handshake.
+        if let Some(client) = context.client_info() {
+            let _ = self.client_name.set(client.name.to_string());
         }
         let tasks = context
             .client_capabilities()

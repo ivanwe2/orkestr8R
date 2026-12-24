@@ -825,12 +825,13 @@ impl PlanJudge<'_> {
             return Err("--no-check".into());
         }
         let root = self.store.root();
-        let role = crate::verify::pick_role(self.config, &self.env, None, &self.job, root).await;
+        let named = self.order.critic_role.as_deref();
+        let role = crate::verify::pick_role(self.config, &self.env, named, &self.job, root).await;
         let client = crate::model::ModelClient::for_role(self.config, &role, &self.env)
             .map_err(|err| format!("no second model: {err:#}"))?
             .0;
         checked.model = client.model().to_string();
-        if self.job.model.as_deref() == Some(client.model()) {
+        if named.is_none() && self.job.model.as_deref() == Some(client.model()) {
             return Err("no other model in the pool".into());
         }
         let not_started = |err: anyhow::Error| format!("couldn't start a second model: {err:#}");

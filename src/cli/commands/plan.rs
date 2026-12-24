@@ -97,6 +97,9 @@ pub struct DraftArgs {
     /// Don't have a second model read the draft against the code
     #[arg(long)]
     pub no_check: bool,
+    /// The role that reads the draft against the code (default: another model from routing.pool)
+    #[arg(long, value_name = "NAME", conflicts_with = "no_check")]
+    pub check_role: Option<String>,
     /// Start the draft at once, in the background, when it passed, was checked by a second model
     /// (its findings sent back to the drafter), and has no open questions. Otherwise it says what's
     /// in the way. Nothing lands before `ork plan apply` either way.
@@ -333,6 +336,12 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
     if args.revise.is_some() && args.from.is_some() {
         bail!("revise a draft, or start one from notes, not both");
     }
+    // Said now: when the draft is done and paid for, it would only be a warning.
+    if let Some(role) = &args.check_role {
+        let config = config::load(&ctx.cwd, &ctx.env)?.config;
+        crate::model::ModelClient::for_role(&config, role, &ctx.env)
+            .with_context(|| format!("--check-role {role}"))?;
+    }
     let mut continues = None;
     let mut old_role = None;
     let mut old_context = None;
@@ -407,6 +416,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         continues,
         detach: args.detach,
         no_check: args.no_check,
+        check_role: args.check_role,
         ..Default::default()
     };
     let mut result = super::run::run(ctx, run_args).await?;
@@ -1203,7 +1213,7 @@ pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> Strin
         return format!("ork plan run --resume {}", state.id);
     }
     match state.status {
-        PlanStatus::Running => format!("ork plan wait {} --change", state.id),
+        PlanStatus::Running => format!("ork plan wait {}", state.id),
         PlanStatus::Waiting => {
             let held = state.orders.iter().find(|o| o.status == OrderStatus::Held);
             match (asks, held) {

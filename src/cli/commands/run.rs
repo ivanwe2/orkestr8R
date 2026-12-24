@@ -89,6 +89,9 @@ pub struct RunArgs {
     /// `ork plan draft --no-check`: no second model reads the draft.
     #[arg(skip)]
     pub no_check: bool,
+    /// `ork plan draft --check-role`: the role that reads the draft.
+    #[arg(skip)]
+    pub check_role: Option<String>,
     /// `ork plan draft --revise`: the draft job whose conversation this one goes on in.
     #[arg(skip)]
     pub continues: Option<String>,
@@ -571,6 +574,9 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     }
     if args.no_check {
         order.critic = Some(false);
+    }
+    if args.check_role.is_some() {
+        order.critic_role = args.check_role.clone();
     }
     if let [role] = args.roles.as_slice() {
         order.role = Some(role.clone());

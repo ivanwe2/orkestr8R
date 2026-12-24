@@ -2652,10 +2652,7 @@ fn next_state(status: &str, orders: Value) -> PlanState {
 #[test]
 fn next_command_points_at_the_one_move() {
     let running = next_state("running", json!([{ "id": "a", "status": "running" }]));
-    assert_eq!(
-        next_command(&running, false, None),
-        "ork plan wait p-test --change"
-    );
+    assert_eq!(next_command(&running, false, None), "ork plan wait p-test");
 
     let held = next_state(
         "waiting",
@@ -3829,6 +3826,14 @@ async fn a_done_plan_fixes_the_findings_you_pick() {
     assert!(told.goal.contains("1. src/a.txt:1: darn") && told.goal.ends_with("Be kind."));
     let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
     assert_eq!(landed.trim(), "good");
+    // All it has merged, in one diff.
+    let out = run_cli(&["diff", &id], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("+good") && !out.stdout.contains("darn"),
+        "{}",
+        out.stdout
+    );
     let out = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
     assert!(
         out.stdout.contains("      fixed by fix-1 ("),

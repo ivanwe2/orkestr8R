@@ -73,7 +73,7 @@ pub struct RefreshArgs {
 
 #[derive(Debug, Args)]
 pub struct DiffArgs {
-    /// The job id
+    /// The job id, or a plan's (p-…): all it has merged so far
     pub job: String,
     /// Only the summary: files and line counts
     #[arg(long)]
@@ -392,20 +392,34 @@ fn last_event(store: &JobStore, id: &str) -> Option<Value> {
 /// `ork diff JOB [--stat]`: what the job changed, from its base to its branch.
 pub async fn diff(ctx: &CliContext, args: DiffArgs) -> anyhow::Result<CommandResult> {
     let (git, root, store) = open(ctx).await?;
-    let state = store.load(job_id(&args.job))?;
-    if readonly(&store, &state) {
-        bail!("job {} was read-only: it changed nothing", state.id);
-    }
-    if matches!(state.status, JobStatus::Applied | JobStatus::Discarded) {
-        bail!(
-            "job {} was {}; its branch is gone",
-            state.id,
-            state.status.as_str()
-        );
-    }
-    let diff = git
-        .diff(&root, &state.base_sha, &state.branch, args.stat)
-        .await?;
+    let (base, branch) = if crate::plans::is_plan_id(&args.job) {
+        let plan = crate::plans::PlanStore::new(&root).load(&args.job)?;
+        if matches!(
+            plan.status,
+            crate::plans::PlanStatus::Applied | crate::plans::PlanStatus::Discarded
+        ) {
+            bail!(
+                "plan {} was {}; its branch is gone",
+                plan.id,
+                plan.status.as_str()
+            );
+        }
+        (plan.base_sha, plan.branch)
+    } else {
+        let state = store.load(job_id(&args.job))?;
+        if readonly(&store, &state) {
+            bail!("job {} was read-only: it changed nothing", state.id);
+        }
+        if matches!(state.status, JobStatus::Applied | JobStatus::Discarded) {
+            bail!(
+                "job {} was {}; its branch is gone",
+                state.id,
+                state.status.as_str()
+            );
+        }
+        (state.base_sha, state.branch)
+    };
+    let diff = git.diff(&root, &base, &branch, args.stat).await?;
     if !ctx.json {
         ctx.stdout.write_str(&text::clean(&diff));
     }

@@ -33,7 +33,7 @@ ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--sc
         [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
-ork plan draft ["GOAL"] [--from FILE] [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--no-check] [--out FILE | --detach | --run]
+ork plan draft ["GOAL"] [--from FILE] [--context "…"] [--path FILE]… [--role NAME] [--max-cost USD] [--no-check | --check-role NAME] [--out FILE | --detach | --run]
 ork plan draft --revise DRAFT "what to change" [--role NAME] [--max-cost USD] [--out FILE | --detach | --run]
                                             go on in a draft's own conversation (v0.9): the plan file as it is now, your edits included
                                            a model writes the plan (v0.7): a read-only job whose answer is a plan that validates
@@ -62,7 +62,7 @@ ork stats [--by model|role] [--kind KIND] [--all]
 ork status [JOB]                           one job: how far it is while it runs, how it ended after; without a job, everything that's open
 ork watch JOB                              follow a job's events live until it ends
 ork wait JOB… [--any] [--timeout SECONDS]  block until the job(s) end; the same result as ork run
-ork diff JOB [--stat]                      the job's changes
+ork diff JOB|PLAN [--stat]                 the job's changes; all a plan has merged so far
 ork logs JOB                               the transcript: every message to and from the model
 ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
                                            land the job (a merge, one commit, or uncommitted changes), then clean up;
@@ -711,7 +711,8 @@ third draft that still has some ends the job `gave_up` (exit 4).
   for one go, checks that prove nothing. What it finds goes back to the drafter once, which fixes what's
   right and says what it left. If no valid plan comes after that, the one from before is kept and
   `open_questions` says so. `data.checked` (in the report, `draft.checked`) has `job`, `model`,
-  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it. `--no-check` leaves it out.
+  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it. `--no-check` leaves it out; `--check-role NAME` says who reads it,
+  else ork picks another model from the pool.
 - It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
   `ork wait JOB`, whose report says where the plan is.
 - The plan is written to `.ork/drafts/JOB.toml`, valid or not, and with `--out` to that file too
@@ -1107,7 +1108,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
 | `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50; 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.changes` and `data.cursor` (pass the cursor back as `since`) |
-| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300), `report` (with a plan id: its report), `findings` (with a plan id: only its reviews' findings, in full: `data.findings[]` with `number`, `order`, `path`, `line`, `what`, `case`, `outcome`, `proof`) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
+| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false; with a plan id all it has merged), `max_diff_lines` (default 300), `report` (with a plan id: its report), `findings` (with a plan id: only its reviews' findings, in full: `data.findings[]` with `number`, `order`, `path`, `line`, `what`, `case`, `outcome`, `proof`) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
@@ -1115,7 +1116,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_plan` | `plan`: the plan file's JSON (`name`, `checks`, `base`, `orders[]` with `id` and `needs`), or `file`: a path in the repo that has it, JSON or TOML (one outside is refused) | `ork plan run … --detach` | `running`, `data.plan` (its id: `data.plan.id`) |
-| `ork_plan_draft` (v0.7) | `goal` (optional with `from` or `revise`), `from` (the decisions, as text, not a file name), `revise` (a draft's job id; `goal` says what to change), `context`, `paths[]`, `role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
+| `ork_plan_draft` (v0.7) | `goal` (optional with `from` or `revise`), `from` (the decisions, as text, not a file name), `revise` (a draft's job id; `goal` says what to change), `context`, `paths[]`, `role`, `check_role`, `max_cost` | `ork plan draft --detach` | `queued`, `job`: `ork_wait` it; the plan is the file in its report's `draft.file`, for `ork_plan` |
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `fix`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep`, `fixed` (retry), `new_order` (add), `findings[]`, `note` (fix) | `ork plan retry/drop/add/fix/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and

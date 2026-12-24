@@ -1453,3 +1453,44 @@ fn a_wait_is_as_long_as_the_client_allows() {
     assert_eq!(wait_s(Some("codex-mcp-client")), (45, 50));
     assert_eq!(wait_s(Some("claude-code")), (600, 600));
 }
+
+/// Since protocol 2026-07-28 there's no handshake: a client says who it is with each request. ork
+/// didn't look there, and Claude Code's waits ended after 50 s instead of ten minutes.
+#[tokio::test]
+async fn claude_code_is_recognised_with_and_without_a_handshake() {
+    use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion};
+    use rmcp::{ClientLifecycleMode, serve_client_with_lifecycle};
+    let model = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&model);
+    let modern = ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    };
+    for (name, lifecycle, waits) in [
+        ("claude-code", ClientLifecycleMode::Initialize, (600, 600)),
+        ("claude-code", modern.clone(), (600, 600)),
+        ("another", modern, orkestr8r::mcp::wait_s(None)),
+    ] {
+        let (server_end, client_end) = tokio::io::duplex(1 << 20);
+        let server = OrkServer::new(ws.repo.clone(), ws.env.clone(), CancellationToken::new());
+        let running = server.clone();
+        tokio::spawn(async move {
+            if let Ok(running) = running.serve(server_end).await {
+                let _ = running.waiting().await;
+            }
+        });
+        let info = ClientConfig::new(
+            ClientCapabilities::default(),
+            Implementation::new(name, "1.0.0"),
+        );
+        let client = serve_client_with_lifecycle(info, client_end, lifecycle)
+            .await
+            .expect("the client connects");
+
+        client
+            .call_tool(CallToolRequestParams::new("ork_result"))
+            .await
+            .expect("a result");
+
+        assert_eq!(server.wait_s(), waits, "{name}");
+    }
+}
