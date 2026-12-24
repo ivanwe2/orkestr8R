@@ -19,12 +19,13 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # The job names ("build (ubuntu-latest)", "build (windows-latest)") are required checks on main.
+  # The job names ("build (ubuntu-latest)", "build (windows-latest)") are required checks on main. The one
+  # for macOS isn't: those machines can take long to come free.
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
