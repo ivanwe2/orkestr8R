@@ -231,7 +231,11 @@ fn without_variant(id: &str) -> &str {
 pub fn is_openrouter(url: &str) -> bool {
     reqwest::Url::parse(url)
         .ok()
-        .and_then(|url| url.host_str().map(|host| host.ends_with("openrouter.ai")))
+        .and_then(|url| {
+            let host = url.host_str()?;
+            // Not `evilopenrouter.ai`.
+            Some(host == "openrouter.ai" || host.ends_with(".openrouter.ai"))
+        })
         .unwrap_or(false)
 }
 

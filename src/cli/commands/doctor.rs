@@ -599,7 +599,11 @@ fn probe_call_ok(reply: &crate::model::ModelReply) -> bool {
 }
 
 /// The one request that proves the model can drive the loop: given one tool, does it call it?
-async fn check_tool_calling(client: &ModelClient, temperature: f64, max_tokens: u32) -> Check {
+pub(super) async fn check_tool_calling(
+    client: &ModelClient,
+    temperature: f64,
+    max_tokens: u32,
+) -> Check {
     let request = ChatRequest {
         messages: vec![WireMessage::user("Call the ping tool with value \"pong\".")],
         tools: vec![ToolSchema {

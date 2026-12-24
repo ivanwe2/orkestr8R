@@ -47,7 +47,7 @@ impl FakeOpenRouter {
             .route("/api/v1/models", get(models))
             .route("/api/v1/benchmarks", get(benchmarks))
             .with_state((hits.clone(), fail))
-            .route("/api/v1/key", get(move || key(left)));
+            .route("/api/v1/key", get(move |headers| key(headers, left)));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -66,7 +66,12 @@ impl FakeOpenRouter {
     }
 }
 
-async fn key(left: Option<f64>) -> Response {
+/// Refuses the key `sk-wrong`.
+async fn key(headers: HeaderMap, left: Option<f64>) -> Response {
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
+    if auth.is_none_or(|auth| auth == "Bearer sk-wrong") {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let Some(left) = left else {
         return StatusCode::NOT_FOUND.into_response();
     };

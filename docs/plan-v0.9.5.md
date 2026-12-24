@@ -38,7 +38,7 @@ that keeps a newcomer from their first change, gets in.
 - [x] T02 The chief reads less and steps less
 - [x] T03 One line to install
 - [x] T04 A key without a variable (#240) · explain
-- [ ] T05 `ork init` asks (#240)
+- [x] T05 `ork init` asks (#240)
 - [x] T06 Give a server back while jobs run (#236)
 - [ ] T07 The first page
 - [ ] T08 v0.9.5
@@ -193,6 +193,10 @@ shows what's set and changes one thing.
 - **With options, or without a terminal, nothing changes:** agents and scripts use that.
 - Most parts exist: the skill picker, the doctor, the list of `ork models`, the commands guessed from the project.
 - What Ivan's friend stumbles over with v0.9.0 is the first thing to try it against.
+
+**As built (2026-12-24).** One place at a time, not several at once: `ork init` again adds the next one, and puts both in
+`routing.pool`. It writes the user file only; the commands go to the repo when they're not what ork finds anyway. The friend's try
+with v0.9.0 hasn't happened yet, so the first thing it was tried against is a terminal emulator with a fake Ollama.
 
 **Acceptance:** the marks' two ways through (OpenRouter, a local server) as tests against a fake server; pictures of each
 screen at 80 columns looked at.
