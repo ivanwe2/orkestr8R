@@ -12,6 +12,9 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
   22.04 or Debian 12. GitHub's Macs can be busy for long, so theirs are added to the release when they're done.
 - **v0.9.5 comes before v1.0** (Ivan's idea). First what we can do ourselves: the number, fewer steps, one line to install.
   Then other people try it, and only then does ork promise what stays the same: what they trip over may need to change.
+- **ork didn't pay on the feature we measured** (localdub#54: $5.39 with it, $5.56 without, nearly twice the time, the same quality).
+  It takes over the writing, and that's a third of the bill. So the next work is on what the chief reads and how often it
+  steps, and there's no announcement before it's measured again.
 - **The setup menu and giving a server back come into v0.9.5** (#240, #236; Ivan found the first plan short). Where a key
   is kept belongs before 1.0, since `ork.json` is part of what 1.0 promises.
 
