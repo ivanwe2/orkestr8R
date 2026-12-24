@@ -139,8 +139,15 @@ the key itself, so nobody has to know what a variable is.
 
 - **Where:** a file of its own in the user's config folder that only they can read, as other command-line tools do. It
   works the same on every system and needs no new library.
-- **Tried first, before it's built:** can a job's command read that file, in each sandbox? On Windows the sandbox limits
-  writing, not reading. If it can, the key goes into the system's own store there (Windows Credential Manager).
+- **Tried before building it (2026-12-24, Windows 11, a made-up key):** a program at the low integrity level, as in ork's
+  Windows sandbox, reads any file of yours. **But not one with a medium label that says "no read up"**
+  (`S:(ML;;NWNR;;;ME)`): reading, copying, hard-linking and relabeling it were all refused, and the user still reads it.
+  The label belongs to the file, so a new file renamed over it has none: ork labels it at every write, before the rename.
+  No Credential Manager needed. On Linux the sandbox doesn't let a command read your home, and docker doesn't mount it.
+- **The same trial read the variable that the README tells people to set:** `setx` keeps it in the registry, where a
+  sandboxed command sees it. So on Windows a key that ork keeps is the safer way, and the README says so once it's there.
+- A key belongs to the server's address, not its name: a server that moves to another address doesn't take it along, and a
+  repo's `ork.json` can't point it elsewhere.
 - Never in a repo's `ork.json`, never printed, never in a log or a report; the guard for secret files knows it.
 - `ork key set SERVER` takes it as dots or from stdin, `ork key remove SERVER` forgets it, `ork doctor` says where a key
   comes from, not what it is.
