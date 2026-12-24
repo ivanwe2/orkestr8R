@@ -10,6 +10,8 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
   tools and skills. What matters is what the same feature costs without ork, and nobody has measured that.
 - **The Linux files are static (musl), and the Mac ones hold nothing up** (#246): v0.8.0's file didn't start on Ubuntu
   22.04 or Debian 12. GitHub's Macs can be busy for long, so theirs are added to the release when they're done.
+- **v0.9.5 comes before v1.0** (Ivan's idea). First what we can do ourselves: the number, fewer steps, one line to install.
+  Then other people try it, and only then does ork promise what stays the same: what they trip over may need to change.
 - **The setup menu and easier keys come after v1.0** (#240; Ivan: "we have quite enough for v1.0").
 
 ## 2026-12-23
