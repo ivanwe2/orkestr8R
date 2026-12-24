@@ -147,6 +147,8 @@ pub fn fix_order(
         paths,
         write_scope: made_for.write_scope.clone(),
         checks: made_for.checks.clone(),
+        // The model you named for the order, if you did: routing may pick a weaker one.
+        role: made_for.role.clone(),
         kind: Some("fix".into()),
         // Nobody asked for this order, so nobody waits for its questions.
         ask: Some(false),
