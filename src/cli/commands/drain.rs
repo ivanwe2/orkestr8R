@@ -130,7 +130,8 @@ pub async fn drain_now(ctx: &CliContext, server: &str) -> anyhow::Result<Command
                     escalation::move_job(&store, id, None, config, &one.env, &ctx.cancel).await
                 }
                 None => Err(anyhow::anyhow!(
-                    "it was started with a config of its own (ORK_CONFIG), in {}: ork move {id} there",
+                    "{}'s own config doesn't name its server: ork move {id} there, with the ORK_CONFIG \
+                     it was started with",
                     one.root.display()
                 )),
             };

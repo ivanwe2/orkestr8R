@@ -89,6 +89,10 @@ pub struct JobState {
     /// The sandbox its commands ran in (v0.5): `native` or `docker`; `None` without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// The `ORK_CONFIG` it was started with (v0.9.5); `None` without one. Only ever compared, never loaded:
+    /// a file in a repo's folder doesn't get to say which config is trusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ork_config: Option<String>,
     /// The plan it runs an order of (v0.6), and that order's id: it lands with the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -226,6 +230,7 @@ impl JobStore {
             escalated_to: None,
             routed: None,
             sandbox: None,
+            ork_config: None,
             plan: None,
             plan_order: None,
             id,
@@ -451,6 +456,12 @@ impl JobStore {
     pub fn set_routed(&self, id: &str, reason: &str) -> anyhow::Result<()> {
         let mut state = self.load_raw(id)?;
         state.routed = Some(reason.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
+    }
+
+    pub fn set_ork_config(&self, id: &str, path: &str) -> anyhow::Result<()> {
+        let mut state = self.load_raw(id)?;
+        state.ork_config = Some(path.to_string());
         write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
     }
 

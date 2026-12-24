@@ -272,6 +272,18 @@ pub async fn move_job(
     if let Some(to) = &old.escalated_to {
         bail!("job {job} is being moved already, to {to}");
     }
+    // The next one would run under `env`'s config: its sandbox, its allowed commands. They have to be the
+    // ones it was started with, whoever asks and from wherever.
+    if old.status == JobStatus::Running && old.ork_config.as_deref() != env.get("ORK_CONFIG") {
+        bail!(match &old.ork_config {
+            Some(path) => format!(
+                "job {job} was started with a config of its own, in {}: move it from there with \
+                 ORK_CONFIG={path}",
+                store.root().display()
+            ),
+            None => format!("job {job} was started without ORK_CONFIG: move it without one"),
+        });
+    }
     let mut order = store.load_order(job)?;
     let now = order.role_name().to_string();
     let (role, routed) = match role {

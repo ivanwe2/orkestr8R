@@ -155,3 +155,40 @@ async fn another_repos_job_moves_under_its_own_config() {
     let done = result(&ws, &["wait", &job, "--timeout", "60"]).await;
     assert_eq!(done["status"], "passed", "{done:#}");
 }
+
+/// The same name in both configs isn't enough: the job was started with another file, which may sandbox
+/// it otherwise. Neither the drain nor `ork move` changes that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_isnt_moved_to_another_config_than_it_was_started_with() {
+    let (ws, _servers) = two_servers(writes_then_hangs("src/a.txt", "AAA\n"), Script::new()).await;
+    result(&ws, &run_args("grunt", &["--detach"])).await;
+    let job = at_work(&ws, "src/a.txt").await;
+    // The user's own file knows the same servers and roles.
+    let home = ws.dir().join("home");
+    std::fs::create_dir_all(home.join("orkestr8r")).unwrap();
+    std::fs::copy(&ws.config_path, home.join("orkestr8r/ork.json")).unwrap();
+    let home = home.display().to_string();
+    let env = ws.env.clone().without("ORK_CONFIG");
+    let env = env.with("APPDATA", &home).with("XDG_CONFIG_HOME", &home);
+    let elsewhere = crate::support::temp_repo::TempRepo::new();
+    let started_with = ws.config_path.display().to_string();
+    let last = |out: crate::support::cli::CliOutput| {
+        crate::support::workspace::json_lines(&out.stdout)
+            .pop()
+            .unwrap()
+    };
+
+    let args = ["drain", "box", "--now", "--json"];
+    let drained = last(crate::support::cli::run_cli(&args, &elsewhere.path, env.clone()).await);
+    let args = ["move", &job, "--role", "b", "--json"];
+    let moved = last(crate::support::cli::run_cli(&args, &ws.repo, env).await);
+
+    assert_eq!(drained["data"]["moved"], json!([]), "{drained:#}");
+    let why = drained["data"]["stayed"][0]["why"].as_str().unwrap();
+    assert!(why.contains(&started_with), "{why}");
+    let why = moved["error"].as_str().unwrap();
+    assert!(why.contains(&started_with), "{why}");
+    let store = JobStore::new(&ws.repo);
+    assert_eq!(store.load(&job).unwrap().escalated_to, None);
+    ork(&ws, &["cancel", &job]).await;
+}

@@ -76,6 +76,10 @@ async fn run(
     // Where its build cache goes, recorded before anything builds: whoever removes the worktree
     // later reads it, whatever their own CARGO_TARGET_DIR (#83).
     crate::worktree::record_cache(&store.paths(id).cache, env)?;
+    // Which config it runs under: a move must not change that (src/escalation.rs).
+    if let Some(path) = env.get("ORK_CONFIG") {
+        store.set_ork_config(id, path)?;
+    }
     // Until it has a place on a server that isn't drained: every job passes here before its model gets a
     // request (a plan's order, its review, a proof, a fix, an answered one), so nothing else has to know.
     let mut prepared = false;

@@ -292,8 +292,8 @@ and after a restart, until `ork drain SERVER --off`.
   while it stands in line: a plan's order, its review, a proof, a fix. A `drained` event says so. With nothing else in the pool it
   ends as `error`, reason `drained: …`, and a plan holds the order.
 - **What runs there finishes**, or with `--now` moves: `ork move` for each, in every repo that ork ran in on this machine
-  (but none whose `.ork/` came with a commit), each under its repo's own config: `ORK_CONFIG` counts for the repo you're in,
-  and a job elsewhere that was started with one stays, and is named. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
+  (but none whose `.ork/` came with a commit), each under its repo's own config. A job that
+  was started with another config than it would go on with (`ORK_CONFIG`) stays, and is named: its sandbox could differ. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
 - `ork status`, `ork doctor` and `ork models` name a drained server, and don't send it anything.
 - ork doesn't unload the model from the card: that's up to the server (llama-swap and Ollama do it after a while).
 
