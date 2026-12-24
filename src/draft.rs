@@ -53,7 +53,7 @@ pub fn schema() -> serde_json::Value {
             },
             "defaults": {
                 "type": "object",
-                "description": "Fields that are the same for the orders: kind, paths, checks"
+                "description": "Fields that are the same for the orders: kind, paths, checks; and role, max_cost and review, only when what's decided names them"
             },
             "orders": {
                 "type": "array",
@@ -193,6 +193,8 @@ pub struct Drafter<'a> {
     pub kept_summary: Option<String>,
     /// The draft's open questions as they were when the critic ran, kept with it.
     pub kept_questions: Vec<String>,
+    /// What it was told about a role it left out: once is enough, it may have a reason.
+    pub reminder: Option<String>,
 }
 
 impl Drafter<'_> {
@@ -206,6 +208,28 @@ impl Drafter<'_> {
             Ok(plan) => plans::validate(&plan, self.worktree, &self.policy, self.config, self.env),
             Err(problems) => problems,
         }
+    }
+
+    /// The reminder for a valid plan that left out a role its notes name; `None` when there's none, or
+    /// it had one. The brief alone isn't enough: one draft in three left it out (2026-12-24).
+    fn left_out(&mut self, text: &str) -> Option<String> {
+        if self.reminder.is_some() {
+            return None;
+        }
+        let roles: Vec<String> = (self.config.roles.keys())
+            .filter(|role| names(&self.asked, role) && !text.contains(&format!("\"{role}\"")))
+            .map(|role| format!("`{role}`"))
+            .collect();
+        if roles.is_empty() {
+            return None;
+        }
+        self.reminder = Some(format!(
+            "what's decided names {}, and the plan doesn't. If that's who does the work or reviews it, \
+             put it into `defaults` (`role`, `review`), with the cost it may have (`max_cost`) if one is \
+             given. If it's about something else, hand in the same plan again",
+            roles.join(" and ")
+        ));
+        self.reminder.clone()
     }
 
     /// Writes the draft, valid or not: a bad one may be a small edit away from a good one. A draft
@@ -252,7 +276,11 @@ impl AnswerForm for Drafter<'_> {
                     problems: problems.clone(),
                     checked: self.checked.clone(),
                 });
-                problems
+                // Not one of the plan's problems: it's valid, and stays so when it's handed in again.
+                match problems.is_empty().then(|| self.left_out(text)).flatten() {
+                    Some(reminder) => vec![reminder],
+                    None => problems,
+                }
             }
             None => {
                 let problems = vec![no_plan()];
@@ -283,6 +311,11 @@ impl AnswerForm for Drafter<'_> {
     fn gave_up(&self, tries: u32) -> String {
         format!("no valid plan in {tries} drafts")
     }
+
+    /// With no try left, a plan that only got the reminder is taken: it's valid.
+    fn settle(&mut self, problems: &[String]) -> bool {
+        self.reminder.as_slice() == problems
+    }
 }
 
 impl Drafter<'_> {
@@ -305,6 +338,16 @@ impl Drafter<'_> {
             checked: self.checked.clone(),
         });
     }
+}
+
+/// Whether `text` has `name` as a word of its own: `merc-qwen` isn't in `merc-qwen4`.
+fn names(text: &str, name: &str) -> bool {
+    let part_of_a_name = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    !name.is_empty()
+        && text.match_indices(name).any(|(at, _)| {
+            !text[..at].ends_with(part_of_a_name)
+                && !text[at + name.len()..].starts_with(part_of_a_name)
+        })
 }
 
 /// A `finish` summary taken apart: the words around the plan, and the plan's text. The plan is the

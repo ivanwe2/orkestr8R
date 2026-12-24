@@ -171,6 +171,7 @@ impl RunService<'_> {
                     kept: None,
                     kept_summary: None,
                     kept_questions: Vec::new(),
+                    reminder: None,
                 }),
                 order: order.clone(),
                 job: job.clone(),
