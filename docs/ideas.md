@@ -38,6 +38,8 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | **Antigravity as a chief**: someone who uses it wants to try ork | It reads AGENTS.md and takes MCP servers, only its settings are in other places than Gemini CLI's. Small. | #234, before v0.9's outside test |
 | **All your subscriptions in ork** (Antigravity, Claude, ChatGPT) | Not by taking their logins: Google suspends accounts for that. But ork can start the vendor's own program in a worktree and check what it did; Google's FAQ allows that by name, the others say less. ork's guards inside the loop don't reach there. | #235, after v0.9 |
 | **Re-assign jobs in the middle of their work**: the local model has to go off, now | Nearly there: a job stopped and given to another model with `--keep` went on from its work, the same night. But it took three commands a job, and new jobs kept starting on the same server. So: a switch for the server first, a move for one job second. | #236 |
+| **`ork init` as a menu**: options to choose from, as other programs have | Yes: it's the first thing a newcomer meets, and today it's a line of options to type. Most parts exist (the skill picker, the doctor, the price and strength list). With options it stays as it is, for agents and scripts. | #240, a next phase |
+| **Easier input for OpenRouter and other services**, not everyone wants to type into config files | The same menu: pick the service, paste the key, pick a model from its list. Open: where the key is kept, since ork has only ever stored the name of a variable. | #240, a next phase |
 
 From the work, the same night:
 
@@ -55,7 +57,7 @@ From the work, the same night:
 | **ork on a project that isn't ork, for someone who isn't Ivan** | 167 of the laptop's 238 jobs were on ork itself, the rest in repos made to try it. Before v1.0 is announced. | v0.9 T02, T10, T12 |
 | **The war room is "a bit confusing", "not too user friendly"** (after his first look on the phone) | One sentence on what's going on, plain words, finished work folded, details last. | v0.8 T06, #215 |
 | **Hand back a fix**: finish a stuck order's work yourself and let the plan take it (the scope plan: a two-minute fix went back as 500 pasted lines) | Two steps do it today, by the code: commit in the job's worktree and `ork recheck JOB`, then `ork plan retry … --same-job`. Make it one step that `ork plan status` and the guide offer, and that can't lose uncommitted work. | v0.9 T08, #218 |
-| **Announce v1.0** | Open: what v1.0 has to have, where to announce it and to whom. | with v1.0; not filed |
+| **Announce v1.0** | Ivan, 2026-12-24: there are enough features for it. Open: where to announce it and to whom. | with v1.0; not filed |
 
 ### 2026-12-21
 
@@ -144,7 +146,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | **Orders must name every file that builds a changed struct**, tests included, or the checks fail outside the scope (the v0.3 and v0.4 dogfoods) | ork could suggest them: grep the scope's types for struct literals and list the files outside `write_scope`. A hint, not a rule. Tried on all 145 old orders (2026-12-23): it flagged 45 of them to catch 3 of the 5 that had missed a file. A second model that checks the draft does better. | rejected; v0.9 T06 instead |
 | **A network allow-list for the sandbox** (a proxy that lets some hosts through, as Claude Code does) | Later: v0.5 has the network on or off. | not filed |
 | **A `SHA256SUMS` asset in each release**, for `ork update` to check | Small, in the release workflow (Ivan's file). | not filed |
-| Set up the server from the dashboard (an `ork init` screen in the TUI: url, model, key variable, then a doctor run) | Fits "setup inside the tool" like the skill picker. After the release. | not filed |
+| Set up the server from the dashboard (an `ork init` screen in the TUI: url, model, key variable, then a doctor run) | Fits "setup inside the tool" like the skill picker. | #240 |
 | `/run` in the TUI: write and start an order from the dashboard | Needs runs that don't block the TUI and survive quitting it (#27, #21). The chief starting orders is the main path. | not filed |
 | `ork allow CMD [--repo]` | Only if editing `ork.json` turns out to be a real hurdle. | not filed |
 | `ork refresh JOB`: merge your branch into a stale job branch, re-run its checks (a job that passed couldn't apply after `main` moved: a doc conflict, dogfooding v0.2) | Built (v0.3 T07): `ork refresh JOB [--onto REF]` merges in the worktree and re-runs the checks; a conflict changes nothing and points to `ork run --base JOB`. | #75 |
