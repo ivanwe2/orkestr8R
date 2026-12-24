@@ -1,0 +1,106 @@
+{
+  "servers": {
+    "box": {
+      "url": "http://gpu-box:9876/v1",
+      "max_concurrent": 3
+    },
+    "router": {
+      "url": "https://openrouter.ai/api/v1",
+      "key_env": "OPENROUTER_API_KEY",
+      "max_concurrent": 8
+    }
+  },
+  "roles": {
+    "grunt": {
+      "server": "box",
+      "model": "qwen3-coder",
+      "context_tokens": 65536,
+      "temperature": 0.1
+    },
+    "mercenary": {
+      "server": "router",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
+      "context_tokens": 131072,
+      "temperature": 0.3,
+      "max_output_tokens": 16384,
+      "thinking": true,
+      "extra_body": {
+        "provider": {
+          "sort": "price"
+        }
+      },
+      "max_cost": 0.5,
+      "escalate_to": "grunt",
+      "benchmark": "deepseek/deepseek-v4.1-flash-1214"
+    }
+  },
+  "allow_commands": [
+    "cargo test",
+    "npm test"
+  ],
+  "defaults": {
+    "max_turns": 50,
+    "max_repairs": 3,
+    "max_minutes": 25,
+    "tool_timeout_seconds": 200,
+    "check_timeout_seconds": 500,
+    "request_timeout_seconds": 400,
+    "max_tokens": 900000,
+    "max_concurrent_commands": 4,
+    "max_escalations": 2
+  },
+  "secrets": {
+    "deny": [
+      "*.secret"
+    ],
+    "allow": [
+      ".env.test"
+    ]
+  },
+  "worktree": {
+    "link": [
+      "node_modules"
+    ],
+    "setup": [
+      "npm ci"
+    ],
+    "warm": [
+      "cargo build --tests"
+    ]
+  },
+  "chief": {
+    "price_in": 5,
+    "price_out": 25
+  },
+  "routing": {
+    "pool": [
+      "grunt",
+      "mercenary"
+    ],
+    "min_jobs": 12,
+    "min_pass_rate": 0.6
+  },
+  "sandbox": {
+    "mode": "docker",
+    "network": false,
+    "read": [
+      "/opt/tools"
+    ],
+    "write": [
+      "/var/cache/x"
+    ],
+    "image": "rust:1.99.1",
+    "engine": "podman",
+    "cache": [
+      "/usr/local/cargo/registry"
+    ]
+  },
+  "notify": {
+    "url": "https://ntfy.sh/my-topic",
+    "key_env": "NTFY_TOKEN",
+    "on": [
+      "waiting",
+      "done"
+    ]
+  }
+}

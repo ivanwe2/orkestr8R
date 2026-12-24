@@ -1,0 +1,330 @@
+[
+  {
+    "event": "start",
+    "command": "run",
+    "job": "k7f2",
+    "branch": "ork/k7f2",
+    "worktree": ".ork/worktrees/k7f2",
+    "role": "grunt",
+    "model": "qwen3-coder",
+    "server": "box",
+    "base": "head"
+  },
+  {
+    "event": "call",
+    "turn": 1,
+    "model": "qwen3-coder",
+    "server": "box",
+    "tokens_in": 5800,
+    "tokens_out": 96,
+    "seconds": 2.1,
+    "tokens_per_second": 48.2,
+    "cost": 0.0004
+  },
+  {
+    "event": "tool",
+    "turn": 1,
+    "name": "read_file",
+    "args": {
+      "path": "src/time.rs"
+    },
+    "ok": false,
+    "ms": 2,
+    "error": "no such file"
+  },
+  {
+    "event": "finish",
+    "turn": 3,
+    "summary": "Added 6 tests."
+  },
+  {
+    "event": "check",
+    "cmd": "cargo test --test time",
+    "exit": 101,
+    "seconds": 9.4,
+    "tail": "test result: FAILED"
+  },
+  {
+    "event": "repair",
+    "attempt": 1
+  },
+  {
+    "event": "queued",
+    "server": "box",
+    "ahead": 2,
+    "max": 3
+  },
+  {
+    "event": "slot",
+    "server": "box",
+    "waited_s": 4.2
+  },
+  {
+    "event": "escalated",
+    "from": "k7f2",
+    "to": "m3nd",
+    "role": "mercenary",
+    "reason": "failed_checks"
+  },
+  {
+    "event": "drained",
+    "server": "box",
+    "role": "grunt",
+    "to": "mercenary"
+  },
+  {
+    "event": "moved",
+    "from": "k7f2",
+    "to": "m3nd",
+    "role": "mercenary"
+  },
+  {
+    "event": "routed",
+    "role": "grunt",
+    "reason": "no charge, idle",
+    "skipped": [
+      {
+        "role": "mercenary",
+        "why": "~$0.01/job"
+      }
+    ]
+  },
+  {
+    "event": "sandbox",
+    "mode": "native",
+    "enforced": "partial",
+    "missing": [
+      "network"
+    ],
+    "network": true
+  },
+  {
+    "event": "setup",
+    "cmd": "npm ci",
+    "exit": 0,
+    "seconds": 8.1,
+    "tail": "added 212 packages"
+  },
+  {
+    "event": "warm",
+    "key": "a1b2",
+    "status": "reused",
+    "seconds": 0.1
+  },
+  {
+    "event": "verify",
+    "job": "k7f2",
+    "verifier": "v3rf",
+    "verdict": "found",
+    "test": "tests/verify.rs"
+  },
+  {
+    "event": "review",
+    "job": "k7f2",
+    "review_job": "r3vw",
+    "findings": 2,
+    "no_answer": false
+  },
+  {
+    "event": "proof",
+    "job": "k7f2",
+    "proof_job": "pr0v",
+    "proved": true,
+    "test": "empty_text_is_an_error"
+  },
+  {
+    "event": "asked",
+    "question": "Are negative ones allowed?"
+  },
+  {
+    "event": "draft",
+    "job": "k7f2",
+    "ok": false,
+    "problems": [
+      "parse: no checks"
+    ]
+  },
+  {
+    "event": "draft_check",
+    "job": "k7f2",
+    "critic": "cr1t",
+    "findings": 1
+  },
+  {
+    "event": "plan",
+    "plan": "p-3hd8",
+    "name": "Durations",
+    "orders": [
+      "parse",
+      "docs"
+    ],
+    "branch": "ork/p-3hd8",
+    "base": "head"
+  },
+  {
+    "event": "order",
+    "plan": "p-3hd8",
+    "order": "parse",
+    "status": "held",
+    "job": "k7f2",
+    "reason": "failed_checks"
+  },
+  {
+    "event": "merge",
+    "plan": "p-3hd8",
+    "order": "parse",
+    "job": "k7f2",
+    "commit": "4c9f0c3",
+    "checks": [
+      {
+        "cmd": "cargo test --test time",
+        "exit": 101,
+        "seconds": 9.4,
+        "tail": "test result: FAILED"
+      }
+    ],
+    "ok": true
+  },
+  {
+    "event": "notify",
+    "on": "waiting",
+    "ok": true
+  },
+  {
+    "event": "warning",
+    "code": "low_budget",
+    "message": "$0.27 left of $10.00 this month"
+  },
+  {
+    "event": "result",
+    "status": "passed",
+    "exit_code": 0,
+    "job": "k7f2",
+    "report": {
+      "job": "k7f2",
+      "status": "failed_checks",
+      "summary": "Added 6 tests.",
+      "files_changed": [
+        {
+          "path": "tests/time.rs",
+          "added": 40,
+          "removed": 2
+        }
+      ],
+      "checks": [
+        {
+          "cmd": "cargo test --test time",
+          "exit": 101,
+          "seconds": 9.4,
+          "tail": "test result: FAILED"
+        }
+      ],
+      "repairs_used": 1,
+      "turns": 12,
+      "duration_s": 81.5,
+      "tool_calls": 14,
+      "failed_tool_calls": 1,
+      "files_read": [
+        "src/time.rs"
+      ],
+      "failing_before": [
+        "cargo test --test time"
+      ],
+      "failing_alike": true,
+      "refused_writes": [
+        "src/time.rs"
+      ],
+      "tokens": {
+        "in": 37100,
+        "out": 947
+      },
+      "model": "qwen3-coder",
+      "role": "grunt",
+      "cost": 0.0123,
+      "branch": "ork/k7f2",
+      "open_questions": [
+        "Are negative ones allowed?"
+      ],
+      "reason": "cargo test --test time exited 101",
+      "rechecked": true,
+      "checks_pass": true,
+      "verification": {
+        "verdict": "found",
+        "job": "v3rf",
+        "check": "cargo test (exit 101)",
+        "detail": "panicked",
+        "files": [
+          "tests/verify.rs"
+        ]
+      },
+      "draft": {
+        "file": ".ork/drafts/k7f2.toml",
+        "problems": [
+          "parse: no checks"
+        ],
+        "checked": {
+          "job": "cr1t",
+          "model": "mistral-5-flash",
+          "findings": [
+            {
+              "order": "parse",
+              "what": "It names a file that is not there.",
+              "fix": "src/time.rs"
+            }
+          ],
+          "unchecked": "no other model in the pool"
+        }
+      },
+      "places": [
+        {
+          "path": "src/time.rs",
+          "from": 1,
+          "to": 20,
+          "why": "the parser",
+          "text": "    1 │ pub fn parse_duration"
+        }
+      ],
+      "findings": [
+        {
+          "path": "src/time.rs",
+          "line": 12,
+          "what": "An empty text panics.",
+          "case": "parse_duration(\"\")"
+        }
+      ],
+      "criticism": [
+        {
+          "order": "plan",
+          "what": "Two orders write the same file.",
+          "fix": "Let docs need parse."
+        }
+      ],
+      "review": {
+        "job": "r3vw",
+        "findings": [
+          {
+            "path": "src/time.rs",
+            "line": 12,
+            "what": "An empty text panics.",
+            "case": "parse_duration(\"\")"
+          }
+        ],
+        "no_answer": "gave_up: max_turns"
+      },
+      "proof": {
+        "proved": true,
+        "test": "empty_text_is_an_error",
+        "message": "panicked",
+        "sentence": "An empty text is an error.",
+        "source": "docs/cli.md",
+        "reason": "the test fails"
+      }
+    },
+    "data": {
+      "state": {
+        "id": "k7f2"
+      }
+    },
+    "error": "none"
+  }
+]

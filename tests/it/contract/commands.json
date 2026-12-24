@@ -1,0 +1,238 @@
+{
+  "ork": {
+    "--json": "flag"
+  },
+  "ork answer": {
+    "--scope": "value",
+    "ANSWER": "value, required",
+    "JOB": "value, required"
+  },
+  "ork apply": {
+    "--check": "value",
+    "--force": "flag",
+    "--patch": "flag",
+    "--squash": "flag",
+    "JOBS": "value, required"
+  },
+  "ork ask": {
+    "--lines": "value",
+    "--path": "value",
+    "--role": "value",
+    "QUESTION": "value, required"
+  },
+  "ork cancel": {
+    "JOB": "value, required"
+  },
+  "ork diff": {
+    "--part": "value",
+    "--stat": "flag",
+    "JOB": "value, required"
+  },
+  "ork discard": {
+    "JOBS": "value, required"
+  },
+  "ork doctor": {
+    "--notify": "flag",
+    "--parallel": "value",
+    "--role": "value"
+  },
+  "ork drain": {
+    "--now": "flag",
+    "--off": "flag",
+    "--wait": "flag",
+    "SERVER": "value"
+  },
+  "ork eval": {
+    "--keep": "flag",
+    "--role": "value, required",
+    "--suite": "value",
+    "--task": "value"
+  },
+  "ork guide": {},
+  "ork init": {
+    "--agent": "value",
+    "--allow": "value",
+    "--context-tokens": "value",
+    "--force": "flag",
+    "--image": "value",
+    "--key-env": "value",
+    "--model": "value",
+    "--sandbox": "value",
+    "--url": "value",
+    "--user": "flag"
+  },
+  "ork jobs": {},
+  "ork key": {},
+  "ork key list": {},
+  "ork key remove": {
+    "SERVER": "value, required"
+  },
+  "ork key set": {
+    "SERVER": "value, required"
+  },
+  "ork logs": {
+    "JOB": "value, required"
+  },
+  "ork mcp": {},
+  "ork models": {
+    "--refresh": "flag",
+    "--test": "flag"
+  },
+  "ork move": {
+    "--role": "value",
+    "JOB": "value, required"
+  },
+  "ork plan": {},
+  "ork plan add": {
+    "FILE": "value, required",
+    "PLAN": "value, required"
+  },
+  "ork plan apply": {
+    "--force": "flag",
+    "--patch": "flag",
+    "--squash": "flag",
+    "PLAN": "value, required"
+  },
+  "ork plan cancel": {
+    "PLAN": "value, required"
+  },
+  "ork plan check": {
+    "FILE": "value, required"
+  },
+  "ork plan discard": {
+    "PLAN": "value, required"
+  },
+  "ork plan draft": {
+    "--check-role": "value",
+    "--context": "value",
+    "--detach": "flag",
+    "--from": "value",
+    "--max-cost": "value",
+    "--no-check": "flag",
+    "--out": "value",
+    "--path": "value",
+    "--revise": "value",
+    "--role": "value",
+    "--run": "flag",
+    "GOAL": "value"
+  },
+  "ork plan drop": {
+    "ORDER": "value, required",
+    "PLAN": "value, required"
+  },
+  "ork plan fix": {
+    "--note": "value",
+    "FINDINGS": "value",
+    "PLAN": "value, required"
+  },
+  "ork plan list": {},
+  "ork plan report": {
+    "PLAN": "value, required"
+  },
+  "ork plan retry": {
+    "--context": "value",
+    "--fixed": "flag",
+    "--keep": "flag",
+    "--needs": "value",
+    "--plan-check": "value",
+    "--role": "value",
+    "--same-job": "flag",
+    "--scope": "value",
+    "ORDER": "value",
+    "PLAN": "value, required"
+  },
+  "ork plan run": {
+    "--detach": "flag",
+    "--recover": "value",
+    "--resume": "value",
+    "FILE": "value"
+  },
+  "ork plan show": {
+    "TARGET": "value, required"
+  },
+  "ork plan status": {
+    "--findings": "flag",
+    "PLAN": "value, required"
+  },
+  "ork plan wait": {
+    "--change": "flag",
+    "--since": "value",
+    "--timeout": "value",
+    "PLAN": "value, required"
+  },
+  "ork recheck": {
+    "--check": "value",
+    "JOB": "value, required"
+  },
+  "ork refresh": {
+    "--onto": "value",
+    "JOB": "value, required"
+  },
+  "ork review": {
+    "--goal": "value",
+    "--max-cost": "value",
+    "--role": "value",
+    "--since": "value",
+    "JOB": "value"
+  },
+  "ork route": {
+    "--kind": "value"
+  },
+  "ork run": {
+    "--base": "value",
+    "--check": "value",
+    "--context": "value",
+    "--detach": "flag",
+    "--escalate": "flag",
+    "--goal": "value",
+    "--kind": "value",
+    "--max-cost": "value",
+    "--max-minutes": "value",
+    "--max-repairs": "value",
+    "--max-tokens": "value",
+    "--max-turns": "value",
+    "--path": "value",
+    "--readonly": "flag",
+    "--role": "value",
+    "--scope": "value",
+    "--timeout": "value",
+    "--wait": "flag",
+    "ORDER": "value"
+  },
+  "ork serve": {
+    "--phone": "flag",
+    "--port": "value"
+  },
+  "ork skill": {},
+  "ork skill install": {
+    "--repo": "flag",
+    "AGENTS": "value"
+  },
+  "ork skill list": {
+    "--repo": "flag"
+  },
+  "ork stats": {
+    "--all": "flag",
+    "--by": "value",
+    "--kind": "value"
+  },
+  "ork status": {
+    "JOB": "value"
+  },
+  "ork tui": {},
+  "ork update": {
+    "--check": "flag"
+  },
+  "ork verify": {
+    "--role": "value",
+    "JOB": "value, required"
+  },
+  "ork wait": {
+    "--any": "flag",
+    "--timeout": "value",
+    "JOBS": "value, required"
+  },
+  "ork watch": {
+    "JOB": "value, required"
+  }
+}

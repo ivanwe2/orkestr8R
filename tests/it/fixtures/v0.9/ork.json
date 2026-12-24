@@ -1,0 +1,6 @@
+{
+  "servers": { "box": { "url": "http://127.0.0.1:11434/v1", "max_concurrent": 1 } },
+  "roles": { "grunt": { "server": "box", "model": "fake-model", "context_tokens": 65536 } },
+  "allow_commands": ["git grep"],
+  "defaults": { "max_turns": 20, "max_repairs": 0 }
+}

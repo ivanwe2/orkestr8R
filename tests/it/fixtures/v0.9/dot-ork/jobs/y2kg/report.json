@@ -1,0 +1,33 @@
+{
+  "job": "y2kg",
+  "status": "passed",
+  "summary": "Wrote it.",
+  "files_changed": [
+    {
+      "path": "src/e.txt",
+      "added": 1,
+      "removed": 0
+    }
+  ],
+  "checks": [
+    {
+      "cmd": "git grep -q --untracked EEE -- src/e.txt",
+      "exit": 0,
+      "seconds": 0.004968669,
+      "tail": ""
+    }
+  ],
+  "repairs_used": 0,
+  "turns": 2,
+  "duration_s": 0.0,
+  "tool_calls": 1,
+  "failed_tool_calls": 0,
+  "tokens": {
+    "in": 1800,
+    "out": 120
+  },
+  "model": "fake-model",
+  "role": "grunt",
+  "branch": "ork/y2kg",
+  "open_questions": []
+}

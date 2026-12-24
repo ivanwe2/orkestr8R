@@ -72,6 +72,10 @@ released as v0.9.6 and tried by someone new.
 - A repo with v0.9's `.ork/` and `ork.json` works with 1.0: old jobs are listed, an old plan can be read and applied.
 - docs/cli.md is in the order someone looks things up, not by the version that brought them.
 
+**Already there (2026-12-24, while v0.9.5 waits for its release):** the test and the old repo, `tests/it/contract.rs`. It holds what's
+recorded today; what 1.0 promises is recorded again after T02, once strangers have shown what has to change. Until then a
+change is allowed, but nobody makes one without seeing it. Still to do: the section on top of docs/cli.md, and its order.
+
 **Acceptance:** `cargo test --all-features --test it -- contract::`.
 
 ### T04 · The announcement, and v1.0.0

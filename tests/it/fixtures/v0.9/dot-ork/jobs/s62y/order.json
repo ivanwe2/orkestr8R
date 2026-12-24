@@ -1,0 +1,12 @@
+{
+  "goal": "Write src/a.txt",
+  "paths": [],
+  "write_scope": [
+    "src/a.txt"
+  ],
+  "checks": [
+    "git grep -q --untracked AAA -- src/a.txt"
+  ],
+  "mode": "write",
+  "base": "head"
+}

@@ -1,0 +1,93 @@
+{
+  "ork_answer": {
+    "answer": "required",
+    "job": "required",
+    "scope": "optional"
+  },
+  "ork_apply": {
+    "force": "optional",
+    "job": "required",
+    "mode": "optional"
+  },
+  "ork_ask": {
+    "lines": "optional",
+    "paths": "optional",
+    "question": "required",
+    "role": "optional"
+  },
+  "ork_delegate": {
+    "base": "optional",
+    "checks": "optional",
+    "context": "optional",
+    "escalate": "optional",
+    "goal": "required",
+    "kind": "optional",
+    "max_cost": "optional",
+    "max_minutes": "optional",
+    "max_turns": "optional",
+    "mode": "optional",
+    "paths": "optional",
+    "role": "optional",
+    "roles": "optional",
+    "write_scope": "optional"
+  },
+  "ork_discard": {
+    "jobs": "required"
+  },
+  "ork_plan": {
+    "file": "optional",
+    "plan": "optional"
+  },
+  "ork_plan_act": {
+    "action": "required",
+    "context": "optional",
+    "findings": "optional",
+    "fixed": "optional",
+    "keep": "optional",
+    "needs": "optional",
+    "new_order": "optional",
+    "note": "optional",
+    "order": "optional",
+    "plan": "required",
+    "plan_checks": "optional",
+    "role": "optional",
+    "same_job": "optional",
+    "scope": "optional"
+  },
+  "ork_plan_draft": {
+    "check_role": "optional",
+    "context": "optional",
+    "from": "optional",
+    "goal": "optional",
+    "max_cost": "optional",
+    "paths": "optional",
+    "revise": "optional",
+    "role": "optional"
+  },
+  "ork_result": {
+    "diff_part": "optional",
+    "findings": "optional",
+    "include_diff": "optional",
+    "job": "optional",
+    "max_diff_lines": "optional",
+    "report": "optional"
+  },
+  "ork_review": {
+    "goal": "optional",
+    "job": "optional",
+    "max_cost": "optional",
+    "role": "optional",
+    "since": "optional"
+  },
+  "ork_verify": {
+    "job": "required",
+    "role": "optional"
+  },
+  "ork_wait": {
+    "any": "optional",
+    "jobs": "required",
+    "since": "optional",
+    "timeout_s": "optional",
+    "until": "optional"
+  }
+}

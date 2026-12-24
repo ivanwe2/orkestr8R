@@ -1,0 +1,1526 @@
+{
+  "ork answer": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "queued",
+    "ts": "string"
+  },
+  "ork apply": {
+    "data": {
+      "branch": "string",
+      "commit": "string",
+      "files": [
+        "string"
+      ],
+      "job": "string",
+      "job_tip": "string",
+      "landed": "string",
+      "mode": "string",
+      "squash": "bool"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork ask": {
+    "data": {
+      "answer": "string",
+      "cost": "null",
+      "job": "string",
+      "model": "string",
+      "places": [
+        {
+          "from": "number",
+          "path": "string",
+          "text": "string",
+          "to": "number",
+          "why": "string"
+        }
+      ],
+      "role": "string",
+      "seconds": "number",
+      "tokens_in": "number",
+      "tokens_out": "number"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork ask --path": {
+    "data": {
+      "answer": "string",
+      "model": "string",
+      "role": "string",
+      "routed": "null",
+      "seconds": "number",
+      "tokens_in": "number",
+      "tokens_out": "number"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork cancel": {
+    "data": {
+      "job": "string",
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "reason": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork diff": {
+    "data": {
+      "diff": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork diff --part": {
+    "data": {
+      "diff": "string",
+      "files": [
+        "string"
+      ],
+      "left_out": [],
+      "part": "number",
+      "parts": "number"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork discard": {
+    "data": {
+      "job": "string",
+      "jobs": [
+        "string"
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork doctor": {
+    "data": {
+      "checks": [
+        {
+          "detail": "string",
+          "name": "string",
+          "ok": "bool"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork drain": {
+    "data": {
+      "drained": "bool",
+      "running": [],
+      "server": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork drain --now": {
+    "data": {
+      "drained": "bool",
+      "moved": [
+        {
+          "from": "string",
+          "role": "string",
+          "to": "string"
+        }
+      ],
+      "running": [],
+      "server": "string",
+      "stayed": []
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork drain --off": {
+    "data": {
+      "drained": "bool",
+      "server": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork drain, the list": {
+    "data": {
+      "servers": [
+        {
+          "running": [],
+          "server": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork guide": {
+    "data": {
+      "guide": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork init": {
+    "data": {
+      "path": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork init --agent": {
+    "data": {
+      "agents": [
+        {
+          "agent": "string",
+          "mcp": {
+            "change": "string",
+            "path": "string"
+          },
+          "rules": {
+            "change": "string",
+            "path": "string"
+          },
+          "skill": {
+            "change": "string",
+            "path": "string"
+          }
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork init --allow": {
+    "data": {
+      "allow": {
+        "allow_commands": [
+          "string"
+        ],
+        "changed": "bool",
+        "file": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork init --sandbox": {
+    "data": {
+      "sandbox": {
+        "changed": "bool",
+        "file": "string",
+        "mode": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork jobs": {
+    "data": {
+      "jobs": [
+        {
+          "base": "string",
+          "base_sha": "string",
+          "branch": "string",
+          "created_at": "string",
+          "finished_at": "string",
+          "goal": "string",
+          "id": "string",
+          "model": "string",
+          "ork_config": "string",
+          "role": "string",
+          "server": "string",
+          "started_at": "string",
+          "status": "string",
+          "updated_at": "string",
+          "worktree": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork key": {
+    "data": {
+      "servers": [
+        {
+          "key": "string",
+          "server": "string",
+          "url": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork key list": {
+    "data": {
+      "servers": [
+        {
+          "key": "string",
+          "server": "string",
+          "url": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork key remove": {
+    "data": {
+      "removed": "bool",
+      "server": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork key set": {
+    "data": {
+      "server": "string",
+      "url": "string",
+      "variable_wins": "null"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork logs": {
+    "data": {
+      "lines": [
+        {
+          "role": "string",
+          "turn": "number"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork models": {
+    "data": {
+      "benchmarks": "null",
+      "roles": [
+        {
+          "default": "bool",
+          "key_set": "bool",
+          "model": "string",
+          "price": "number",
+          "role": "string",
+          "server": "string",
+          "url": "string"
+        }
+      ],
+      "servers": [
+        {
+          "default": "bool",
+          "drained": "bool",
+          "left": "null",
+          "max_concurrent": "number",
+          "name": "string",
+          "place": "string",
+          "url": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork move": {
+    "data": {
+      "from": "string",
+      "role": "string",
+      "to": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan add": {
+    "data": {
+      "order": "string",
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan apply": {
+    "data": {
+      "branch": "string",
+      "commit": "string",
+      "files": [
+        "string"
+      ],
+      "landed": "string",
+      "mode": "string",
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan check": {
+    "data": {
+      "orders": [
+        {
+          "id": "string",
+          "may_overlap": [],
+          "needs": [
+            "string"
+          ]
+        }
+      ],
+      "width": "number"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan discard": {
+    "data": {
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan draft": {
+    "data": {
+      "assumed": [],
+      "checked": {
+        "job": "string",
+        "model": "string",
+        "unchecked": "string"
+      },
+      "file": "string",
+      "job": "string",
+      "notes": [
+        "string"
+      ],
+      "plan": {
+        "notes": "string",
+        "orders": [
+          {
+            "checks": [
+              "string"
+            ],
+            "goal": "string",
+            "id": "string",
+            "write_scope": [
+              "string"
+            ]
+          }
+        ]
+      },
+      "problems": [],
+      "started": "null"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [],
+      "draft": {
+        "checked": {
+          "job": "string",
+          "model": "string",
+          "unchecked": "string"
+        },
+        "file": "string"
+      },
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork plan drop": {
+    "data": {
+      "dropped": [
+        "string"
+      ],
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan list": {
+    "data": {
+      "plans": [
+        {
+          "cost": "number",
+          "created_at": "string",
+          "id": "string",
+          "merged": "number",
+          "name": "string",
+          "orders": "number",
+          "status": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan report": {
+    "data": {
+      "branch": "string",
+      "by_model": [
+        {
+          "cost": "null",
+          "first_try": "number",
+          "jobs": "number",
+          "model": "string",
+          "orders": "number",
+          "tokens": {
+            "in": "number",
+            "out": "number"
+          },
+          "work_s": "number"
+        }
+      ],
+      "findings": [],
+      "name": "string",
+      "open_questions": [],
+      "orders": [
+        {
+          "first_try": "bool",
+          "goal": "string",
+          "id": "string",
+          "job": "null or string",
+          "model": "null or string",
+          "status": "string",
+          "summary": "string"
+        }
+      ],
+      "plan": "string",
+      "status": "string",
+      "unreviewed": [],
+      "width": {
+        "average": "number",
+        "job_s": "number",
+        "share_3": "number",
+        "wall_s": "number"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan retry": {
+    "data": {
+      "order": "string",
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan run": {
+    "data": {
+      "next": "string",
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "id": "string",
+        "name": "string",
+        "orders": [
+          {
+            "detail": "string",
+            "id": "string",
+            "job": "string",
+            "jobs": [
+              "string"
+            ],
+            "reason": "string",
+            "status": "string"
+          }
+        ],
+        "reason": "string",
+        "status": "string",
+        "updated_at": "string",
+        "width": {
+          "average": "number",
+          "job_s": "number",
+          "share_3": "number",
+          "wall_s": "number"
+        }
+      }
+    },
+    "event": "string",
+    "exit_code": 3,
+    "status": "waiting",
+    "ts": "string"
+  },
+  "ork plan run --detach": {
+    "data": {
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "id": "string",
+        "orders": [
+          {
+            "id": "string",
+            "status": "string"
+          }
+        ],
+        "status": "string",
+        "updated_at": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "running",
+    "ts": "string"
+  },
+  "ork plan show": {
+    "data": {
+      "plan": {
+        "base": "null",
+        "checks": [],
+        "name": "string",
+        "orders": [
+          {
+            "checks": [
+              "string"
+            ],
+            "goal": "string",
+            "id": "string",
+            "max_repairs": "number",
+            "mode": "string",
+            "needs": [
+              "string"
+            ],
+            "paths": [],
+            "role": "string",
+            "write_scope": [
+              "string"
+            ]
+          }
+        ]
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork plan status": {
+    "data": {
+      "next": "string",
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "id": "string",
+        "name": "string",
+        "orders": [
+          {
+            "detail": "string",
+            "id": "string",
+            "job": "string",
+            "jobs": [
+              "string"
+            ],
+            "reason": "string",
+            "status": "string"
+          }
+        ],
+        "reason": "string",
+        "status": "string",
+        "updated_at": "string",
+        "width": {
+          "average": "number",
+          "job_s": "number",
+          "share_3": "number",
+          "wall_s": "number"
+        }
+      },
+      "stale": "bool"
+    },
+    "event": "string",
+    "exit_code": 3,
+    "status": "waiting",
+    "ts": "string"
+  },
+  "ork plan wait": {
+    "data": {
+      "next": "string",
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "id": "string",
+        "name": "string",
+        "orders": [
+          {
+            "detail": "string",
+            "id": "string",
+            "job": "string",
+            "jobs": [
+              "string"
+            ],
+            "reason": "string",
+            "status": "string"
+          }
+        ],
+        "reason": "string",
+        "status": "string",
+        "updated_at": "string",
+        "width": {
+          "average": "number",
+          "job_s": "number",
+          "share_3": "number",
+          "wall_s": "number"
+        }
+      }
+    },
+    "event": "string",
+    "exit_code": 3,
+    "status": "waiting",
+    "ts": "string"
+  },
+  "ork plan wait --change": {
+    "data": {
+      "changes": [
+        {
+          "detail": "string",
+          "job": "string",
+          "kind": "string",
+          "order": "string"
+        }
+      ],
+      "cursor": "number",
+      "merged": "number",
+      "next": "string",
+      "orders": "number",
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 3,
+    "status": "waiting",
+    "ts": "string"
+  },
+  "ork plan wait, done": {
+    "data": {
+      "diff_parts": "number",
+      "next": "string",
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "id": "string",
+        "name": "string",
+        "orders": [
+          {
+            "commit": "string",
+            "id": "string",
+            "job": "string",
+            "jobs": [
+              "string"
+            ],
+            "status": "string"
+          }
+        ],
+        "status": "string",
+        "updated_at": "string",
+        "width": {
+          "average": "number",
+          "job_s": "number",
+          "share_3": "number",
+          "wall_s": "number"
+        }
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "done",
+    "ts": "string"
+  },
+  "ork recheck": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "rechecked": "bool",
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork refresh": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork review": {
+    "data": {
+      "checked": "string",
+      "review": {
+        "findings": [
+          {
+            "case": "string",
+            "line": "number",
+            "path": "string",
+            "what": "string"
+          }
+        ],
+        "job": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork route": {
+    "data": {
+      "pick": "string",
+      "reason": "string",
+      "roles": [
+        {
+          "detail": "string",
+          "price": "number",
+          "queue": {
+            "free": "bool",
+            "running": "number",
+            "waiting": "number"
+          },
+          "role": "string",
+          "skipped": "string",
+          "up": "bool"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork run": {
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork run --detach": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "role": "string",
+        "server": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "queued",
+    "ts": "string"
+  },
+  "ork run, checks failed": {
+    "event": "string",
+    "exit_code": 4,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "failing_alike": "bool",
+      "failing_before": [
+        "string"
+      ],
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "reason": "string",
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "failed_checks",
+    "ts": "string"
+  },
+  "ork run, it asked": {
+    "event": "string",
+    "exit_code": 3,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [],
+      "job": "string",
+      "model": "string",
+      "open_questions": [
+        "string"
+      ],
+      "reason": "string",
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "waiting",
+    "ts": "string"
+  },
+  "ork run, two roles": {
+    "data": {
+      "jobs": [
+        {
+          "exit_code": "number",
+          "job": "string",
+          "report": {
+            "branch": "string",
+            "checks": [
+              {
+                "cmd": "string",
+                "exit": "number",
+                "seconds": "number",
+                "tail": "string"
+              }
+            ],
+            "duration_s": "number",
+            "failed_tool_calls": "number",
+            "files_changed": [
+              {
+                "added": "number",
+                "path": "string",
+                "removed": "number"
+              }
+            ],
+            "job": "string",
+            "model": "string",
+            "open_questions": [],
+            "repairs_used": "number",
+            "role": "string",
+            "status": "string",
+            "summary": "string",
+            "tokens": {
+              "in": "number",
+              "out": "number"
+            },
+            "tool_calls": "number",
+            "turns": "number"
+          },
+          "status": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork skill list": {
+    "data": {
+      "agents": [
+        {
+          "agent": "string",
+          "found": "bool",
+          "name": "string",
+          "path": "string",
+          "skill": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork stats": {
+    "data": {
+      "by": "string",
+      "kind": "null",
+      "repos": "number",
+      "rows": [
+        {
+          "applied": "number",
+          "avg_check_minutes": "number",
+          "avg_minutes": "number",
+          "avg_tokens": "number",
+          "cost": "null",
+          "errors": "number",
+          "few": "bool",
+          "first_try": "number",
+          "key": "string",
+          "kind": "null or string",
+          "n": "number",
+          "passed": "number"
+        }
+      ],
+      "saved": {
+        "chief_tokens": "number",
+        "dollars": "null",
+        "jobs": "number",
+        "tokens_in": "number",
+        "tokens_out": "number"
+      },
+      "tokens": {
+        "places": [
+          {
+            "asks": "number",
+            "cost": "null",
+            "input": "number",
+            "jobs": "number",
+            "key": "string",
+            "output": "number"
+          }
+        ],
+        "rows": [
+          {
+            "asks": "number",
+            "cost": "null",
+            "input": "number",
+            "jobs": "number",
+            "key": "string",
+            "output": "number",
+            "place": "string",
+            "server": "string"
+          }
+        ],
+        "total": {
+          "asks": "number",
+          "cost": "null",
+          "input": "number",
+          "jobs": "number",
+          "key": "string",
+          "output": "number"
+        }
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork status": {
+    "data": {
+      "drained": [],
+      "open": [
+        {
+          "detail": "string",
+          "id": "string",
+          "kind": "string",
+          "next": "string"
+        }
+      ]
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
+  "ork status JOB": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork verify": {
+    "data": {
+      "verification": {
+        "job": "string",
+        "verdict": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "held_up",
+    "ts": "string"
+  },
+  "ork wait": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  },
+  "ork wait --timeout": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      },
+      "timed_out": "bool"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "status": "running",
+    "ts": "string"
+  },
+  "ork watch": {
+    "data": {
+      "state": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "goal": "string",
+        "id": "string",
+        "model": "string",
+        "ork_config": "string",
+        "role": "string",
+        "server": "string",
+        "started_at": "string",
+        "status": "string",
+        "updated_at": "string",
+        "worktree": "string"
+      }
+    },
+    "event": "string",
+    "exit_code": 0,
+    "job": "string",
+    "report": {
+      "branch": "string",
+      "checks": [
+        {
+          "cmd": "string",
+          "exit": "number",
+          "seconds": "number",
+          "tail": "string"
+        }
+      ],
+      "duration_s": "number",
+      "failed_tool_calls": "number",
+      "files_changed": [
+        {
+          "added": "number",
+          "path": "string",
+          "removed": "number"
+        }
+      ],
+      "job": "string",
+      "model": "string",
+      "open_questions": [],
+      "repairs_used": "number",
+      "role": "string",
+      "status": "string",
+      "summary": "string",
+      "tokens": {
+        "in": "number",
+        "out": "number"
+      },
+      "tool_calls": "number",
+      "turns": "number"
+    },
+    "status": "passed",
+    "ts": "string"
+  }
+}

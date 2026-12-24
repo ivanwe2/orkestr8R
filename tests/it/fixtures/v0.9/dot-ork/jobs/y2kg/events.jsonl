@@ -1,0 +1,7 @@
+{"event":"start","ts":"2026-12-24T16:41:06.079Z","command":"run","job":"y2kg","branch":"ork/y2kg","worktree":".ork/worktrees/y2kg","role":"grunt","model":"fake-model","server":"box","base":"head"}
+{"event":"call","ts":"2026-12-24T16:41:06.103Z","turn":1,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001633367,"tokens_per_second":36733.93670865152}
+{"event":"tool","ts":"2026-12-24T16:41:06.105Z","turn":1,"name":"write_file","args":{"content":"EEE\n","path":"src/e.txt"},"ok":true,"ms":0}
+{"event":"call","ts":"2026-12-24T16:41:06.107Z","turn":2,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001765806,"tokens_per_second":33978.81760510498}
+{"event":"finish","ts":"2026-12-24T16:41:06.108Z","turn":2,"summary":"Wrote it."}
+{"event":"check","ts":"2026-12-24T16:41:06.113Z","cmd":"git grep -q --untracked EEE -- src/e.txt","exit":0,"seconds":0.004968669,"tail":""}
+{"event":"result","ts":"2026-12-24T16:41:06.131Z","status":"passed","exit_code":0,"job":"y2kg","report":{"job":"y2kg","status":"passed","summary":"Wrote it.","files_changed":[{"path":"src/e.txt","added":1,"removed":0}],"checks":[{"cmd":"git grep -q --untracked EEE -- src/e.txt","exit":0,"seconds":0.004968669,"tail":""}],"repairs_used":0,"turns":2,"duration_s":0.0,"tool_calls":1,"failed_tool_calls":0,"tokens":{"in":1800,"out":120},"model":"fake-model","role":"grunt","branch":"ork/y2kg","open_questions":[]}}

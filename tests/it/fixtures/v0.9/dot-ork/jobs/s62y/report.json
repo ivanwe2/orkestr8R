@@ -1,0 +1,33 @@
+{
+  "job": "s62y",
+  "status": "passed",
+  "summary": "Wrote it.",
+  "files_changed": [
+    {
+      "path": "src/a.txt",
+      "added": 1,
+      "removed": 0
+    }
+  ],
+  "checks": [
+    {
+      "cmd": "git grep -q --untracked AAA -- src/a.txt",
+      "exit": 0,
+      "seconds": 0.004249826,
+      "tail": ""
+    }
+  ],
+  "repairs_used": 0,
+  "turns": 2,
+  "duration_s": 0.0,
+  "tool_calls": 1,
+  "failed_tool_calls": 0,
+  "tokens": {
+    "in": 1800,
+    "out": 120
+  },
+  "model": "fake-model",
+  "role": "grunt",
+  "branch": "ork/s62y",
+  "open_questions": []
+}

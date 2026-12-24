@@ -1,0 +1,38 @@
+{
+  "job": "axed",
+  "status": "failed_checks",
+  "summary": "Wrote it.",
+  "files_changed": [
+    {
+      "path": "src/c.txt",
+      "added": 1,
+      "removed": 0
+    }
+  ],
+  "checks": [
+    {
+      "cmd": "git grep -q --untracked CCC -- src/c.txt",
+      "exit": 1,
+      "seconds": 0.003536691,
+      "tail": ""
+    }
+  ],
+  "repairs_used": 0,
+  "turns": 2,
+  "duration_s": 0.1,
+  "tool_calls": 1,
+  "failed_tool_calls": 0,
+  "failing_before": [
+    "git grep -q --untracked CCC -- src/c.txt"
+  ],
+  "failing_alike": true,
+  "tokens": {
+    "in": 1800,
+    "out": 120
+  },
+  "model": "fake-model",
+  "role": "grunt",
+  "branch": "ork/axed",
+  "open_questions": [],
+  "reason": "git grep -q --untracked CCC -- src/c.txt exited 1"
+}

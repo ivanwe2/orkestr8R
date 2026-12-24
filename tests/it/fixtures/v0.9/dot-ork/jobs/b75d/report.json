@@ -1,0 +1,33 @@
+{
+  "job": "b75d",
+  "status": "passed",
+  "summary": "Wrote it.",
+  "files_changed": [
+    {
+      "path": "src/b.txt",
+      "added": 1,
+      "removed": 0
+    }
+  ],
+  "checks": [
+    {
+      "cmd": "git grep -q --untracked BBB -- src/b.txt",
+      "exit": 0,
+      "seconds": 0.003878343,
+      "tail": ""
+    }
+  ],
+  "repairs_used": 0,
+  "turns": 2,
+  "duration_s": 0.0,
+  "tool_calls": 1,
+  "failed_tool_calls": 0,
+  "tokens": {
+    "in": 1800,
+    "out": 120
+  },
+  "model": "fake-model",
+  "role": "grunt",
+  "branch": "ork/b75d",
+  "open_questions": []
+}

@@ -1,0 +1,37 @@
+{
+  "name": "two files",
+  "checks": [
+    "git grep -q base"
+  ],
+  "base": null,
+  "orders": [
+    {
+      "id": "d",
+      "needs": [],
+      "goal": "Write src/d.txt",
+      "paths": [],
+      "write_scope": [
+        "src/d.txt"
+      ],
+      "checks": [
+        "git grep -q --untracked DDD -- src/d.txt"
+      ],
+      "mode": "write"
+    },
+    {
+      "id": "e",
+      "needs": [
+        "d"
+      ],
+      "goal": "Write src/e.txt",
+      "paths": [],
+      "write_scope": [
+        "src/e.txt"
+      ],
+      "checks": [
+        "git grep -q --untracked EEE -- src/e.txt"
+      ],
+      "mode": "write"
+    }
+  ]
+}

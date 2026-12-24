@@ -1,0 +1,11 @@
+{
+  "goal": "Write src/d.txt",
+  "paths": [],
+  "write_scope": [
+    "src/d.txt"
+  ],
+  "checks": [
+    "git grep -q --untracked DDD -- src/d.txt"
+  ],
+  "mode": "write"
+}

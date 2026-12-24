@@ -1,0 +1,18 @@
+{
+  "id": "uww9",
+  "status": "passed",
+  "goal": "Write src/d.txt",
+  "base_sha": "b22c9f27a00ee14ab4240f82eb3d1249bf727fc7",
+  "branch": "ork/uww9",
+  "worktree": ".ork/worktrees/uww9",
+  "created_at": "2026-12-24T16:41:05.486760468Z",
+  "updated_at": "2026-12-24T16:41:05.546421872Z",
+  "finished_at": "2026-12-24T16:41:05.546421872Z",
+  "role": "grunt",
+  "model": "fake-model",
+  "server": "box",
+  "started_at": "2026-12-24T16:41:05.516517835Z",
+  "base": "head",
+  "plan": "p-pddx",
+  "plan_order": "d"
+}
