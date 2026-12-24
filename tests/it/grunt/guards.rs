@@ -65,7 +65,7 @@ async fn a_tool_call_resets_the_text_counter() {
 async fn three_malformed_calls_in_a_row_give_up() {
     let script = Script::new()
         .malformed_args("read_file", r#"{"path": "src/calc.rs""#)
-        .tool_call("read_file", json!({ "file": "src/calc.rs" }))
+        .tool_call("read_file", json!({ "where": "src/calc.rs" }))
         .tool_call("delete_file", json!({ "path": "src/calc.rs" }))
         .tool_call("finish", finish("never"));
 

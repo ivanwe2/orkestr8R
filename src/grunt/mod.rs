@@ -746,8 +746,10 @@ impl<'a> GruntLoop<'a> {
                         continue;
                     }
                 };
-                let repeat = guards.good_call(&call.name, &args);
-                let circle = guards.circle(&call.name, &args);
+                // The tool by our name: the model may have used another harness's.
+                let name = tool.name();
+                let repeat = guards.good_call(name, &args);
+                let circle = guards.circle(name, &args);
                 if circle == Circle::Nudge {
                     circling_now = true;
                     self.events.emit(&OrkEvent::Warning {
@@ -758,11 +760,11 @@ impl<'a> GruntLoop<'a> {
                         ),
                     });
                 }
-                if call.name == "write_file" || call.name == "edit_file" {
+                if name == "write_file" || name == "edit_file" {
                     wrote = true;
                 }
                 // A read of a file whose output was stubbed: after the second one, nudge once.
-                if call.name == "read_file"
+                if name == "read_file"
                     && let Some(path) = args["path"].as_str()
                     && stubbed_paths.contains(path)
                 {
@@ -787,16 +789,12 @@ impl<'a> GruntLoop<'a> {
                     result = tool.run(&args, ctx) => result,
                 };
                 let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                self.emit_tool(
-                    turn,
-                    &call.name,
-                    &call.arguments,
-                    result.ok,
-                    ms,
-                    &result.output,
-                );
+                self.emit_tool(turn, name, &args.to_string(), result.ok, ms, &result.output);
                 // Long outputs (a test run) would flood the context: keep the head and the tail.
                 let mut content = head_tail(&result.output, HEAD_TAIL_MAX);
+                if let Some(note) = args::ignored(&args, &tool.schema().parameters) {
+                    content = format!("{note}\n{content}");
+                }
                 if repeat != Repeat::New {
                     content = format!("{REPEAT_NOTE}\n{content}");
                 }
@@ -805,10 +803,10 @@ impl<'a> GruntLoop<'a> {
                     return tally.end(LoopEnd::GaveUp, "repeating");
                 }
                 if circle == Circle::GiveUp {
-                    let ident = guards::circle_ident(&call.name, &args);
+                    let ident = guards::circle_ident(name, &args);
                     return tally.end(LoopEnd::GaveUp, format!("circling: {ident}"));
                 }
-                if (call.name == "write_file" || call.name == "edit_file") && result.ok {
+                if (name == "write_file" || name == "edit_file") && result.ok {
                     guards.reset_circles();
                     circling_now = false;
                 }
