@@ -7,6 +7,7 @@ use serde_json::json;
 
 use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
+use crate::config::KeySource;
 use crate::events::OrkEvent;
 use crate::model::{ChatRequest, ModelClient, WireMessage};
 use crate::openrouter::{Catalog, RoleFacts};
@@ -79,17 +80,11 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             None
         };
 
-        let key = match config
-            .servers
-            .get(&role.server)
-            .and_then(|s| s.key_env.as_deref())
-        {
-            Some(var) if client.has_key() => format!("key: {var} (set)"),
-            Some(var) if crate::user_env::user_has_var(var) => {
+        let key = match crate::config::key_source(&config.servers[&role.server], &ctx.env)? {
+            KeySource::Unset(var) if crate::user_env::user_has_var(&var) => {
                 format!("key: {var} (NOT set here, but set for your user: open a new terminal)")
             }
-            Some(var) => format!("key: {var} (NOT set)"),
-            None => "no key".to_string(),
+            source => source.words(),
         };
         let default = name == crate::orders::DEFAULT_ROLE;
         let mut human = format!(
@@ -164,7 +159,8 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
         .iter()
         .filter(|line| line.test.as_ref().is_some_and(|t| !t.ok))
         .count();
-    // The servers, and how many jobs each runs at once (the rest wait their turn).
+    // The servers, how many jobs each runs at once (the rest wait their turn), what its key has left.
+    let left = crate::key_left::by_server(config, &ctx.env).await;
     let mut servers = Vec::new();
     for (name, server) in &config.servers {
         let place = crate::stats::Place::of_url(&server.url).map(|p| p.as_str());
@@ -173,7 +169,7 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
         let drained = crate::queue::state_dir(&ctx.env)
             .is_some_and(|dir| crate::drain::is_drained(&dir, &server.url));
         ctx.say(&format!(
-            "server {name}  {}  {}  {}{}{}",
+            "server {name}  {}  {}  {}{}{}{}",
             server.url,
             place.unwrap_or("?"),
             max.map_or("no limit".to_string(), |m| format!("max {m}")),
@@ -181,7 +177,10 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             match drained {
                 true => format!("  drained: ork drain {name} --off uses it again"),
                 false => String::new(),
-            }
+            },
+            left.get(name)
+                .map(|left| format!("  {}", left.words()))
+                .unwrap_or_default()
         ));
         servers.push(json!({
             "name": name,
@@ -190,6 +189,7 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             "max_concurrent": max,
             "default": default,
             "drained": drained,
+            "left": left.get(name),
         }));
     }
     // The scores' source, as OpenRouter's terms ask.

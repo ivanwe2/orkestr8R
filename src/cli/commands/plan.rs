@@ -487,6 +487,8 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
             say_order(ctx, o);
         }
         notes = plans::notes(plan);
+        // With `--run` the start says it.
+        notes.extend(ask_the_keys(ctx, plan, !args.run).await);
         for note in &notes {
             ctx.say(note);
         }
@@ -574,6 +576,22 @@ fn why_not_started(drafted: &crate::draft::Draft, questions: &[String]) -> Optio
     }
 }
 
+/// What the keys that a plan spends from have left (src/key_left.rs): lines for whoever reads the plan,
+/// and with `warn` a warning when it's less than such jobs usually cost.
+async fn ask_the_keys(ctx: &CliContext, plan: &Plan, warn: bool) -> Vec<String> {
+    let Ok(loaded) = config::load(&ctx.cwd, &ctx.env) else {
+        return Vec::new();
+    };
+    let found = crate::key_left::for_plan(plan, &loaded.config, &ctx.env).await;
+    for message in found.warnings.into_iter().filter(|_| warn) {
+        ctx.emit(OrkEvent::Warning {
+            code: "low_budget".into(),
+            message,
+        });
+    }
+    found.notes
+}
+
 /// The second model's check, after the orders: nothing found, the findings (they went back to the
 /// drafter), or why there was no check.
 fn say_checked(ctx: &CliContext, drafted: &crate::draft::Draft) {
@@ -621,8 +639,10 @@ async fn check(ctx: &CliContext, args: CheckArgs) -> anyhow::Result<CommandResul
             ctx.say(&format!("  needs {}", o.needs.join(", ")));
         }
     }
-    for note in plans::notes(&plan) {
-        ctx.say(&note);
+    let mut notes = plans::notes(&plan);
+    notes.extend(ask_the_keys(ctx, &plan, true).await);
+    for note in &notes {
+        ctx.say(note);
     }
     let mut may_overlap: Vec<Vec<String>> = vec![Vec::new(); orders.len()];
     for (i, j) in plans::overlaps(&orders) {
@@ -794,6 +814,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                     message,
                 });
             }
+            ask_the_keys(ctx, &plan, true).await;
             if let Some(recover) = args.recover {
                 plan.recover = recover;
             }

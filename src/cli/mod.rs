@@ -45,6 +45,8 @@ pub enum Commands {
     Init(commands::init::InitArgs),
     /// Is everything in place? Config, git, server, tool calling, allow-listed commands
     Doctor(commands::doctor::DoctorArgs),
+    /// Where each server's API key comes from; keep one (set SERVER) or forget it (remove SERVER)
+    Key(commands::key::KeyArgs),
     /// Which model does each role, on which server; --test sends a tiny request
     Models(commands::models::ModelsArgs),
     /// A one-shot, read-only answer about files from the local model
@@ -227,6 +229,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
     match command {
         Commands::Init(args) => Box::pin(commands::init::run(ctx, args)),
         Commands::Doctor(args) => Box::pin(commands::doctor::run(ctx, args)),
+        Commands::Key(args) => Box::pin(commands::key::run(ctx, args)),
         Commands::Models(args) => Box::pin(commands::models::run(ctx, args)),
         Commands::Ask(args) => Box::pin(commands::ask::run(ctx, args)),
         Commands::Run(args) => Box::pin(commands::run::run(ctx, args)),

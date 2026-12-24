@@ -52,6 +52,8 @@ const GROUP_INTEGRITY: u32 = 0x20;
 const LOW_LABEL: &str = "S:(ML;OICI;NW;;;LW)";
 /// The medium label, as files have by default: what a finished job's folders go back to.
 const MEDIUM_LABEL: &str = "S:(ML;OICI;NW;;;ME)";
+/// Medium, for one file: no write up and no read up.
+const SECRET_LABEL: &str = "S:(ML;;NWNR;;;ME)";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -117,6 +119,12 @@ pub fn label_low(path: &Path) -> anyhow::Result<()> {
 /// medium, the default, there: less writable, never more.)
 pub fn label_medium(path: &Path) -> anyhow::Result<()> {
     label(path, MEDIUM_LABEL, true)
+}
+
+/// Labels the file `path` so that no low process may read it, nor write it: the API keys that ork keeps.
+/// (The usual label only stops writing: a low process reads any other file of yours.)
+pub fn label_secret(path: &Path) -> anyhow::Result<()> {
+    label(path, SECRET_LABEL, false)
 }
 
 /// The tree reset's callback, called for an object it failed on: keeps the error in `args`, so

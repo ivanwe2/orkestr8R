@@ -472,18 +472,19 @@ pub async fn probe_all(config: &OrkConfig, roles: &[String], env: &Env) -> BTree
             out.insert(name.clone(), Up::no(format!("no server {}", role.server)));
             continue;
         };
-        if let Some(var) = server.key_env.as_deref()
-            && env.get(var).is_none_or(str::is_empty)
-        {
-            out.insert(name.clone(), Up::no(format!("{var} isn't set")));
+        let has_key = crate::config::api_key(server, env).is_some();
+        let missing = match server.key_env.as_deref() {
+            _ if has_key => None,
+            Some(var) => Some(format!("{var} isn't set")),
+            None => crate::openrouter::is_openrouter(&server.url)
+                .then(|| format!("no key (ork key set {})", role.server)),
+        };
+        if let Some(missing) = missing {
+            out.insert(name.clone(), Up::no(missing));
             continue;
         }
         if Place::of_url(&server.url) != Some(Place::Local) {
-            let detail = if server.key_env.is_some() {
-                "cloud, key set"
-            } else {
-                "cloud"
-            };
+            let detail = if has_key { "cloud, key set" } else { "cloud" };
             out.insert(name.clone(), Up::yes(detail));
             continue;
         }
@@ -517,7 +518,7 @@ async fn list_models(server: &ServerConfig, env: &Env) -> Result<Vec<String>, St
         .build()
         .map_err(|err| err.to_string())?;
     let mut request = client.get(format!("{}/models", server.url.trim_end_matches('/')));
-    if let Some(key) = server.key_env.as_deref().and_then(|var| env.get(var)) {
+    if let Some(key) = crate::config::api_key(server, env) {
         request = request.bearer_auth(key);
     }
     let response = request.send().await.map_err(|err| {

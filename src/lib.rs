@@ -20,6 +20,8 @@ pub mod git;
 pub mod grunt;
 pub mod io;
 pub mod jobs;
+pub mod key_left;
+pub mod keys;
 pub mod mcp;
 pub mod merge;
 pub mod model;

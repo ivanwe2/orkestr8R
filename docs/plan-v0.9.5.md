@@ -37,7 +37,7 @@ that keeps a newcomer from their first change, gets in.
 - [x] T01 Does it pay? The same feature without ork · measure
 - [x] T02 The chief reads less and steps less
 - [x] T03 One line to install
-- [ ] T04 A key without a variable (#240) · explain
+- [x] T04 A key without a variable (#240) · explain
 - [ ] T05 `ork init` asks (#240)
 - [x] T06 Give a server back while jobs run (#236)
 - [ ] T07 The first page
