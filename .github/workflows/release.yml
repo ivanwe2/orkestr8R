@@ -78,7 +78,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" "${{ matrix.archive }}" --clobber
+        run: |
+          # Its checksum beside it, so the install scripts can check it without GitHub's API.
+          sha256sum "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
+          gh release upload "$GITHUB_REF_NAME" "${{ matrix.archive }}" "${{ matrix.archive }}.sha256" --clobber
 
   publish:
     needs: binaries
@@ -104,7 +107,8 @@ jobs:
           release() {
             cargo build --release --locked --target "$1"
             tar -czf "$2" -C "target/$1/release" ork -C "$GITHUB_WORKSPACE" README.md LICENSE
-            gh release upload "$GITHUB_REF_NAME" "$2" --clobber
+            shasum -a 256 "$2" > "$2.sha256"
+            gh release upload "$GITHUB_REF_NAME" "$2" "$2.sha256" --clobber
           }
           release aarch64-apple-darwin ork-aarch64-macos.tar.gz
           release x86_64-apple-darwin ork-x86_64-macos.tar.gz
