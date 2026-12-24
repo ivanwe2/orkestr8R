@@ -85,6 +85,11 @@ fn probe(args: &[String]) -> Option<bool> {
     let result = match command.as_str() {
         "write" => std::fs::write(value, "x").map(|_| ()),
         "read" => std::fs::read(value).map(|_| ()),
+        // A check that fails once: the first run makes the file.
+        "second-time" => match std::fs::exists(value) {
+            Ok(true) => Ok(()),
+            _ => std::fs::write(value, "x").and(Err(std::io::Error::other("the first time"))),
+        },
         #[cfg(unix)]
         "connect-unix" => std::os::unix::net::UnixStream::connect(value).map(|_| ()),
         #[cfg(unix)]

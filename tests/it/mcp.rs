@@ -1085,6 +1085,7 @@ fn hand_plan(ws: &Workspace, id: &str) -> String {
         width: None,
         findings: Vec::new(),
         unreviewed: Vec::new(),
+        flaky: Vec::new(),
     };
     let dir = ws.repo.join(".ork").join("plans").join(id);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1217,7 +1218,7 @@ async fn ork_plan_draft_says_what_is_missing_or_too_much() {
         (json!({}), "what should the plan do?"),
         (
             json!({ "goal": "x", "revise": "abcd", "from": "notes" }),
-            "not both",
+            "no draft abcd",
         ),
     ] {
         let (error, result) = call(&client, "ork_plan_draft", args).await;
@@ -1273,6 +1274,7 @@ fn a_plan_with_20_findings_briefs_to_under_6_kb() {
         width: None,
         findings,
         unreviewed: vec!["two".to_string()],
+        flaky: Vec::new(),
     };
     let brief = brief(&state);
     assert_eq!(brief["id"], "p-abcd1234");
@@ -1345,6 +1347,7 @@ async fn ork_result_with_findings_returns_full_findings_and_nothing_else() {
             },
         ],
         unreviewed: Vec::new(),
+        flaky: Vec::new(),
     };
     let dir = ws.repo.join(".ork").join("plans").join(id);
     std::fs::create_dir_all(&dir).unwrap();

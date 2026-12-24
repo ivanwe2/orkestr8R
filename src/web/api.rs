@@ -256,6 +256,7 @@ async fn job_diff(State(api): State<Arc<Api>>, JobId(id): JobId) -> Response {
             jobs::DiffArgs {
                 job: id,
                 stat: false,
+                part: None,
             },
         ),
     )

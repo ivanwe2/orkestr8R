@@ -5,22 +5,24 @@ order: a goal, the files it may change, and the commands that prove it's done. A
 work in its own git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to
 fix failures, and reports back. Nothing reaches your branch until you run `ork apply`.
 
+## What changed
+
+Notes you kept about ork may be older than it is. In 0.9.5:
+- `ork plan draft --from notes.md --run` goes from your notes to a running plan: what the drafter settled
+  itself is said (`~ assumed`) and doesn't stop it. `--revise DRAFT --from FILE` works too.
+- `ork plan wait` ends with all you need next: what an order asks or why it's held, the findings in full, and
+  the diff in parts (`ork diff ID --part 1`). A plan check that fails once and then passes holds nothing.
+- In 0.9: `ork plan fix` runs on the role of the orders it's about.
+
 ## When to delegate
 
-Delegate with `ork run` when the work is mechanical and checkable:
-- tests for existing code
-- boilerplate and CRUD
-- renames and multi-file refactors that follow a pattern
-- DTOs and mapping code
-- docs
+Delegate with `ork run` when the work is mechanical and checkable: tests for existing code, boilerplate and
+CRUD, renames and multi-file refactors that follow a pattern, DTOs and mapping code, docs.
 
 Ask where something is with `ork ask` (no `--path`): you get the exact lines. Read what comes back instead of whole files.
 
-Don't delegate:
-- architecture decisions
-- unclear requirements
-- security-sensitive code
-- anything without a check command
+Don't delegate architecture decisions, unclear requirements, security-sensitive code, or anything without a
+check command.
 
 One goal per order, an explicit scope, at least one check. Small orders pass far more often than big
 ones: split a feature into orders the way you'd split it into commits.
@@ -253,18 +255,28 @@ needs another's work. ork runs each order as a job once what it `needs` is merge
 job into the plan's own branch one at a time with the plan's checks after each merge, and gives you
 one branch to apply. Two jobs that each pass alone can break together: the checks catch it.
 
-1. Write down what you decided: the pieces, one line or a few each, with what you decided about
-   each and why, and in full what two pieces have to agree on (an API, a file's format). Don't read
-   the code for it: every step after that reads it again. `ork ask` for what a decision hangs on.
-   Then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`): the model reads the code and
-   looks up the rest, a second one (`--check-role`) checks the draft, and the first fixes what it
-   found. Read the questions; change a detail in the file, or have it changed with `--revise`: don't
-   write it again. Never run a draft unread: look for a test
-   that expects the wrong thing, a helper written twice, a check that proves nothing. `needs` only
-   where an order uses another's code, under about 8 files per order. When you change what an order
-   has to do, change its `goal`, not only its `context`: a model follows the goal. `--run` starts a
-   clean draft at once.
-2. `ork plan show FILE|ID` prints it as text to read; `ork plan check FILE` finds every problem.
+**A feature whose shape is decided takes five steps of yours.** Every step reads your whole conversation
+again: fewer steps, and less code read before them, is what makes a plan cheaper than doing it yourself.
+
+1. Write down what's decided, a line or a few for each piece. When someone told you, their words are the
+   notes, as they are. In full only what two pieces have to agree on (an API, a file's format), and who
+   does the work, reviews it and what it may cost, when that's decided. **Don't read the code first**: the
+   drafter does, and a second model checks the draft against it. What you don't know is a question in the notes.
+   `ork ask` for what a decision hangs on.
+2. `ork plan draft --from notes.md --run` (in the background, if your shell tells you when a command ends): the plan is
+   drafted, checked (`--check-role`), corrected and started. Read what it prints while it works: the orders, and what
+   the drafter `assumed`. Stopping a wrong one costs cents: `ork cancel JOB`, then `ork plan retry ID ORDER --context "…"`.
+   Leave `--run` out when a wrong start would be dear, and read the draft before: a test that expects the wrong thing,
+   a helper written twice, a check that proves nothing. Change a detail in the file, or `--revise`; don't rewrite it.
+3. `ork plan wait ID`, once, in the background too. Not piece by piece: they're checked without you.
+4. Read the parts of the diff it names **side by side, in one step**, and check the findings in the code: they're
+   opinions, but for those a test proved, which ork fixed by itself (look at the sentence that test goes by).
+   `ork plan fix ID 1 3` has the ones you pick fixed (`--note "…"` adds your words). Wait again.
+5. `ork plan apply ID` lands its one branch, the way a job lands (`--squash`, `--patch`, `--force`), and
+   `ork plan report ID` is Markdown for the pull request.
+
+Over MCP: `ork_plan_draft` with `from`, `ork_plan`, `ork_wait`, `ork_result` with `diff_part`, `ork_plan_act`, `ork_apply`.
+A plan you write yourself (`ork plan check FILE` finds every problem, `ork plan show FILE|ID` prints one to read):
 
 ```json
 { "name": "orders-pagination", "checks": ["cargo test -- orders::"],
@@ -285,20 +297,8 @@ one branch to apply. Two jobs that each pass alone can break together: the check
 - Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
   fields an order leaves out (an order's own value wins). A plan file may be TOML too.
 
-3. Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
-   you), or `ork plan run PLAN.json --detach`. Then wait once: `ork plan wait ID` returns when it's
-   done or needs you (in the background, if your shell tells you when a command ends). Not piece by
-   piece: each look costs you a step, and they're checked without you. (`ork plan wait ID --change`
-   returns at each merge, for when you have something to do there.)
-4. Read the whole diff once, `ork diff ID`, then the findings: `ork plan status ID --findings` (`ork_result` with
-   `findings: true`), each with the case in which it shows. What a test proves, ork fixes by itself,
-   up to three; look at the test and the sentence it goes by, since it can ask for the wrong thing.
-   The rest are opinions: check them in the code, and `ork plan fix ID 1 3` has the ones you pick
-   fixed (`--note "…"` adds your words), on a `done` plan too.
-5. `ork plan apply ID` (`ork_apply` the plan id) lands its one branch, the way a job lands
-   (`--squash`, `--patch`, `--force`).
-6. `ork plan report ID` is Markdown for a pull request: what it does, what the reviews found and what
-   came of it, what's still open, what it took by model.
+Then `ork plan run PLAN.json --detach`, and on from step 3. `ork plan wait ID --change` returns at each merge, for when you
+have something to do there; `ork plan status ID --findings` says the findings again.
 
 Also: `ork plan add ID ORDER.json`, `ork plan drop ID ORDER`, `ork plan cancel ID`, `ork plan discard
 ID`, `ork plan list`.

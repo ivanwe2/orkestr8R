@@ -38,12 +38,18 @@ Several orders that land together, or one that needs another: a plan (`ork_plan`
 run`): ork merges each passed order into one branch with your checks after each merge. A job
 that's `waiting` asked you a question: `ork answer JOB "…"`.
 
-For a plan, decide and let ork read: don't go through the code first, don't write its draft again,
-wait once until it's done (`ork plan wait ID`), and read one diff at the end (`ork diff ID`). Every step
-of yours reads your whole conversation again. `ork guide`, "Plans", has the steps.
-
-Start a plan from decisions: write the pieces with what you decided about each, then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`); read the questions and the findings, edit the file or `--revise` it, and never run a draft unread.
+A feature whose shape is decided takes five steps of yours. Each one reads your whole conversation again, so take
+no more, and don't read the code first: the drafter does.
+1. Write what's decided to a file. When the user told you, their words are the notes, as they are: the pieces, who does
+   the work, who reviews it, what it may cost.
+2. `ork plan draft --from notes.md --run`, in the background: drafted, checked by a second model, started. Read the orders
+   and what it assumed while they run. (Without `--run` when a wrong start would be dear.)
+3. `ork plan wait ID`, once, in the background. It ends with a question or a held order and the command for it, or with
+   the findings in full and the diff's parts.
+4. Read all the parts side by side in one step (`ork diff ID --part 1`, `--part 2`, …), check the findings, and have those you
+   agree with fixed: `ork plan fix ID 1 3`. Wait again.
+5. `ork plan apply ID`; `ork plan report ID` is the pull request's text.
 
 `ork_review` has another model read a finished change and say what's wrong: read the diff first, then check each finding in the code.
 
-Run `ork guide` for the commands, the order fields, long runs and how to read the report.
+`ork guide` has the rest: the order fields, long runs, a stuck plan. Not needed for the steps above.

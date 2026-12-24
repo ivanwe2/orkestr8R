@@ -454,6 +454,43 @@ async fn run_starts_a_clean_checked_draft_and_gives_the_plan_id() {
     }
 }
 
+/// What the drafter settled itself is said, kept with the plan, and stops nothing: 18 of 20 real drafts had
+/// such lines among their questions, and none of them could be started at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn run_starts_a_draft_that_only_assumed_something() {
+    let mut plan = runnable_plan();
+    plan["assumed"] = json!(["the files end with a newline, as the others do"]);
+    let (ws, _servers) = drafting_with_critic(
+        drafts_in(&plan)
+            .then(writes("src/one.txt", "x\n"))
+            .then(writes("src/two.txt", "x\n")),
+        criticises(&criticism(json!([]))),
+    )
+    .await;
+
+    let (code, stdout, stderr) = draft_plain(&ws, &["--run"]).await;
+
+    assert_eq!(code, exit::OK, "{stdout}\n{stderr}");
+    let said = "~ assumed: the files end with a newline, as the others do";
+    assert!(stdout.contains(said), "{stdout}");
+    assert!(!stdout.contains("not started"), "{stdout}");
+    let plans = std::fs::read_dir(ws.repo.join(".ork/plans")).unwrap();
+    let id = plans.flatten().next().unwrap().file_name();
+    let id = id.to_str().unwrap();
+    let run = async |args: &[&str]| run_cli(args, &ws.repo, ws.env.clone()).await;
+    let waited = run(&["plan", "wait", id, "--timeout", "90"]).await;
+    assert_eq!(waited.code, exit::OK, "{}{}", waited.stdout, waited.stderr);
+    for args in [["plan", "show", id], ["plan", "report", id]] {
+        let out = run(&args).await;
+        assert!(
+            out.stdout.contains("the files end with a newline"),
+            "{args:?}: {}{}",
+            out.stdout,
+            out.stderr
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn run_does_not_start_a_draft_with_open_questions() {
     let (ws, servers) = drafting_with_critic(

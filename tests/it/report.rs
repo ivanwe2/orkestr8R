@@ -114,6 +114,7 @@ fn plan() -> PlanReport {
             found("d is wrong", None),
         ],
         unreviewed: vec!["twice".to_string()],
+        flaky: Vec::new(),
     };
     let reports = [
         report("aaaa", "local", JobStatus::Passed, 1.0),

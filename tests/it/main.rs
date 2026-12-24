@@ -12,6 +12,7 @@ mod checks;
 mod compare;
 mod config;
 mod critic;
+mod diff_parts;
 mod doctor;
 mod draft;
 mod escalation;

@@ -78,6 +78,10 @@ pub struct DiffArgs {
     /// Only the summary: files and line counts
     #[arg(long)]
     pub stat: bool,
+    /// Only this part (1, 2, …) of a long diff: each fits what an agent's shell shows of one command.
+    /// Lock files and generated ones are left out
+    #[arg(long, value_name = "N", conflicts_with = "stat")]
+    pub part: Option<usize>,
 }
 
 #[derive(Debug, Args)]
@@ -419,11 +423,57 @@ pub async fn diff(ctx: &CliContext, args: DiffArgs) -> anyhow::Result<CommandRes
         }
         (state.base_sha, state.branch)
     };
+    if let Some(n) = args.part {
+        let split = diff_parts(&git, &root, &base, &branch).await?;
+        let all = split.parts.len();
+        let Some(part) = n.checked_sub(1).and_then(|i| split.parts.get(i)) else {
+            bail!(
+                "--part {n}: this diff has {all} part{}",
+                if all == 1 { "" } else { "s" }
+            );
+        };
+        if !ctx.json {
+            ctx.stdout.write_str(&text::clean(&part.text));
+        }
+        ctx.say(&format!("part {n} of {all}{}", left_out(&split)));
+        return Ok(CommandResult::ok_with(json!({
+            "diff": part.text,
+            "part": n,
+            "parts": all,
+            "files": part.files,
+            "left_out": split.left_out,
+        })));
+    }
     let diff = git.diff(&root, &base, &branch, args.stat).await?;
     if !ctx.json {
         ctx.stdout.write_str(&text::clean(&diff));
     }
     Ok(CommandResult::ok_with(json!({ "diff": diff })))
+}
+
+/// `base..branch` in parts that fit an agent's shell.
+pub async fn diff_parts(
+    git: &Git,
+    root: &Path,
+    base: &str,
+    branch: &str,
+) -> anyhow::Result<crate::diff_parts::Parts> {
+    let diff = git.diff(root, base, branch, false).await?;
+    let changed = git.num_stat(root, base, branch).await?;
+    let paths: Vec<String> = changed.into_iter().map(|file| file.path).collect();
+    let generated = git.generated(root, &paths).await?;
+    let limit = crate::diff_parts::PART_BYTES;
+    Ok(crate::diff_parts::split(&diff, limit, &generated))
+}
+
+/// ` · left out: Cargo.lock`; nothing when nothing was.
+pub fn left_out(split: &crate::diff_parts::Parts) -> String {
+    match split.left_out.as_slice() {
+        [] => String::new(),
+        [one] => format!(" · left out: {one}"),
+        [one, two] => format!(" · left out: {one}, {two}"),
+        [one, two, rest @ ..] => format!(" · left out: {one}, {two} and {} more", rest.len()),
+    }
 }
 
 /// `ork logs JOB`: the transcript, every message to and from the model.

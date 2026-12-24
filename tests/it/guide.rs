@@ -121,14 +121,17 @@ fn the_plans_section_reads_in_the_order_one_works() {
     let section = section.split("\n## ").next().unwrap();
     let mut at = 0;
     for needle in [
-        "ork plan draft --from",
+        "ork plan draft --from notes.md --run",
+        "ork plan wait ID",
+        "ork plan fix ID",
+        "ork plan apply ID",
+        "ork plan report ID",
+        // One you write yourself.
+        "ork plan check",
         "ork plan show",
         "ork plan run",
         "ork plan wait ID --change",
         "ork plan status ID --findings",
-        "ork plan fix",
-        "ork plan apply",
-        "ork plan report",
     ] {
         let found = section[at..].find(needle).unwrap_or_else(|| {
             panic!("the Plans section doesn't mention `{needle}` after the last one")
@@ -178,4 +181,22 @@ async fn ork_guide_prints_the_guide() {
     assert_eq!(out.code, exit::OK);
     assert_eq!(out.stdout, GUIDE);
     assert!(out.stdout.starts_with("# ork: the guide for AI agents"));
+}
+
+/// An agent keeps notes about a tool, and they go out of date with it (localdub#54: a fix written by hand, for a bug that
+/// was gone). So the guide says what changed, and a release that forgets to is caught here.
+#[test]
+fn the_guide_says_what_changed_in_this_version() {
+    let section = GUIDE.split("## What changed").nth(1).expect("the section");
+    let section = section.split("\n## ").next().unwrap();
+    let named = section
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_ascii_digit()))
+        .find(|word| word.split('.').count() == 3)
+        .expect("a version");
+    let current = env!("CARGO_PKG_VERSION");
+    assert!(
+        !orkestr8r::cli::commands::update::is_newer(current, named),
+        "ork is {current}, and the guide's news are of {named}"
+    );
 }

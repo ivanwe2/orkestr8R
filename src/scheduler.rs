@@ -507,7 +507,16 @@ pub async fn run(
                 .merge(&job.branch, &message, &plan.checks, &runner, events, &stop)
                 .await;
             let (ok, commit, checks) = match merged {
-                Ok(Merge::Merged { commit, checks }) => {
+                Ok(Merge::Merged {
+                    commit,
+                    checks,
+                    flaky,
+                }) => {
+                    for check in flaky {
+                        if !state.flaky.contains(&check) {
+                            state.flaky.push(check);
+                        }
+                    }
                     if let Some(o) = state.order_mut(&order_id) {
                         o.status = OrderStatus::Merged;
                         o.commit = Some(commit.clone());
