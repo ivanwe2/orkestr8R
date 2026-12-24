@@ -319,6 +319,9 @@ impl MergeQueue {
     /// same commit doesn't say that the change is wrong (v0.9.5 T02: one such test held an order, and the
     /// chief ran it four times to find out). Those are named beside the run, since the unsteady test may be
     /// one that the change brought.
+    ///
+    /// Again from the commit as it is: a check that writes files (a snapshot on its first run, say) mustn't
+    /// pass the second time on what it wrote itself.
     async fn run_checks_twice(
         &self,
         at: &str,
@@ -355,6 +358,7 @@ impl MergeQueue {
             }
             next += passed;
             again = true;
+            self.reset(at).await?;
         }
     }
 

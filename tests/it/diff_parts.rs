@@ -115,3 +115,35 @@ fn a_diff_inside_a_diff_is_text() {
     assert_eq!(files(&parts), [vec!["notes.md"]]);
     assert_eq!(parts.parts[0].text, diff);
 }
+
+/// A name that ends like a file that's left out is shown: only a sure name leaves one out.
+#[test]
+fn a_name_that_looks_like_a_generated_file_is_shown() {
+    let generated = ["assets/web/index.js".to_string()];
+    let odd = file("src/evil b/assets/web/index.js", 1, 2);
+    let renamed = "diff --git a/old.js b/assets/web/index.js\nsimilarity index 90%\nrename from old.js\nrename to assets/web/index.js\n@@ -1 +1 @@\n+x\n";
+    let unsure = "diff --git a/one b/two b/assets/web/index.js\n@@ -1 +1 @@\n+y\n";
+    let quoted = file("caf\\303\\251.rs", 1, 1).replacen(
+        "a/caf\\303\\251.rs b/caf\\303\\251.rs",
+        "\"a/caf\\303\\251.rs\" \"b/caf\\303\\251.rs\"",
+        1,
+    );
+    let diff = format!("{odd}{renamed}{unsure}{quoted}");
+
+    let parts = split(&diff, 10_000, &generated);
+
+    assert_eq!(
+        parts.left_out,
+        ["assets/web/index.js"],
+        "the renamed one, by its new name"
+    );
+    let shown = &parts.parts[0];
+    assert_eq!(shown.files[0], "src/evil b/assets/web/index.js");
+    assert!(
+        shown.files[1].starts_with("diff --git a/one b/two"),
+        "{:?}",
+        shown.files
+    );
+    assert_eq!(shown.files[2], "caf\\303\\251.rs");
+    assert!(shown.text.contains("+y\n"));
+}

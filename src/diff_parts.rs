@@ -54,12 +54,18 @@ impl Parts {
 pub fn split(diff: &str, limit: usize, generated: &[String]) -> Parts {
     let mut out = Parts::default();
     for file in files(diff) {
-        let path = path_of(file);
-        let name = path.rsplit('/').next().unwrap_or(&path);
-        if LOCK_FILES.contains(&name) || generated.contains(&path) {
+        let known = path_of(file);
+        let quiet = |path: &String| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            LOCK_FILES.contains(&name) || generated.contains(path)
+        };
+        // Only a file that's named for certain is left out; any other is shown.
+        if let Some(path) = known.clone().filter(quiet) {
             out.left_out.push(path);
             continue;
         }
+        let first = file.lines().next().unwrap_or_default();
+        let path = known.unwrap_or_else(|| first.to_string());
         for piece in pieces(file, limit) {
             // A file that doesn't fit beside the ones before it starts the next part.
             let fits = |part: &&mut Part| part.text.len() + piece.len() <= limit;
@@ -92,15 +98,27 @@ fn files(diff: &str) -> Vec<&str> {
     starts.windows(2).map(|w| &diff[w[0]..w[1]]).collect()
 }
 
-/// The file's path after the change, from its `diff --git a/… b/…` line.
-fn path_of(file: &str) -> String {
-    let line = file.lines().next().unwrap_or_default();
-    // Git puts a name with unusual characters in quotes.
-    let after = line
-        .rsplit_once(" b/")
-        .or_else(|| line.rsplit_once(" \"b/"));
-    let path = after.map(|(_, path)| path).unwrap_or(line);
-    path.trim_end_matches('"').to_string()
+/// The file's path after the change; `None` when the diff doesn't say it for certain. A name may have
+/// ` b/` in it, so where the first line's two paths meet is only sure when they're the same; a rename says
+/// its new name on a line of its own.
+fn path_of(file: &str) -> Option<String> {
+    let header = file.lines().take_while(|line| !line.starts_with("@@"));
+    if let Some(to) = header
+        .clone()
+        .find_map(|line| line.strip_prefix("rename to "))
+    {
+        return Some(to.trim_matches('"').to_string());
+    }
+    let line = header.clone().next()?.strip_prefix("diff --git ")?;
+    // `a/P b/P`, or `"a/P" "b/P"` for a name with unusual characters.
+    let half = line.len().checked_sub(1)? / 2;
+    let (old, new) = (line.get(..half)?, line.get(half + 1..)?);
+    let bare = |path: &str, side: &str| {
+        let path = path.trim_matches('"');
+        path.strip_prefix(side).map(String::from)
+    };
+    let (old, new) = (bare(old, "a/")?, bare(new, "b/")?);
+    (old == new && line.as_bytes()[half] == b' ').then_some(new)
 }
 
 /// One file's diff in pieces of at most `limit`: whole hunks where they fit, else whole lines. Each
