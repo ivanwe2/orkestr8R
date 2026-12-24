@@ -3,6 +3,28 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.0: your agent decides, ork does the legwork
+
+The expensive agent used to write half of what the cheap ones wrote: orders, status checks, reviews. Now it
+writes down what it decided, and reads what comes back.
+
+- **A plan from your decisions.** `ork plan draft --from notes.md`: a model reads the code and writes the plan, a
+  second one reads the plan against the code, and what it finds is fixed before you see it. Plan files can be
+  TOML and say a thing once.
+- **A second pair of eyes.** `ork review`, or `"review": true` in a plan: another model reads each change and
+  says what's wrong, each with the case in which it shows.
+- **What a test can prove gets fixed by itself.** The test lands with the fix. The rest is an opinion:
+  `ork plan fix ID 1 3` has the ones you pick fixed.
+- **A stuck order costs less.** Finish it by hand and `ork plan retry ID ORDER --fixed` checks and merges it. An agent that
+  goes round in circles is told, then stopped. One that ran out says whether its checks pass.
+- **`ork status`** lists everything that's open, each with its next command; `ork plan wait --change` returns
+  as soon as something happened; `ork plan report` writes the pull request.
+- **`ork ask` finds the code itself** and prints the exact lines.
+- **Setup:** ork finds the commands your project needs (Rust, Node, Python, Go, .NET) and says how to allow another; a new
+  README.
+- **Antigravity** can use ork: `ork init --agent antigravity`.
+- How it went: [docs/dogfood/v0.9.md](docs/dogfood/v0.9.md).
+
 ## v0.8.0 (2026-12-23): the war room
 
 - **`ork serve`: a web page on the repo's agents.** One line says whether anything needs you; each plan as a
