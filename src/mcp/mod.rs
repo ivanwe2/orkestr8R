@@ -8,6 +8,7 @@
 //! function the CLI does (see [`tools`]). There's no logic here that `ork run`, `ork wait` and
 //! the rest don't have, so the CLI and the tools can't drift apart.
 
+pub mod brief;
 mod tools;
 pub use tools::wait_s;
 

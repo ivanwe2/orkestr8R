@@ -131,6 +131,9 @@ export const jobDetail: JobDetail = {
   context: [6_000, 14_000, 21_000],
   context_tokens: 131_072,
   lines: ["#1 read_file docs/cli.md", "#2 edit_file docs/cli.md", "check cargo fmt --check passed"],
+  review: [],
+  review_no_answer: null,
+  checks_pass: false,
 };
 
 export const askingDetail: JobDetail = {
@@ -185,6 +188,9 @@ export const planDetail: PlanDetail = {
     },
   ],
   width: null,
+  findings: [],
+  unreviewed: [],
+  reviewed: false,
 };
 
 export const scoreboard: Scoreboard = {

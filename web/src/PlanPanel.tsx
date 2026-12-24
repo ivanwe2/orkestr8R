@@ -4,8 +4,17 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ActButton, Pill, Progress } from "./kit";
 import { percent, plural } from "./format";
-import { countPieces, progressText, reasonText } from "./words";
-import type { ApplyMode, OrderNode, PlanAction, PlanDetail, PlanStatus } from "./types";
+import {
+  FINDING_CASE_SUMMARY,
+  SECOND_MODEL_EMPTY,
+  SECOND_MODEL_HEADING,
+  countPieces,
+  findingOutcome,
+  progressText,
+  reasonText,
+  unreadPieces,
+} from "./words";
+import type { ApplyMode, OrderNode, PlanAction, PlanDetail, PlanFindingView, PlanStatus } from "./types";
 import "./PlanPanel.css";
 
 const MODES: { value: ApplyMode; label: string }[] = [
@@ -41,6 +50,7 @@ export function PlanPanel({
   onOpenJob: (id: string) => void;
 }) {
   const { plan } = detail;
+  const unread = unreadPieces(detail.unreviewed.length);
   const [mode, setMode] = useState<ApplyMode>("merge");
   const live = LIVE.includes(plan.status);
   // Its own checks fail before any merge: no order is held, the plan waits as a whole.
@@ -135,6 +145,22 @@ export function PlanPanel({
         <section className="plan-panel-orders plan-panel-picked">{belowGraph.map(card)}</section>
       )}
 
+      {(detail.findings.length > 0 || detail.reviewed || unread !== null) && (
+        <section className="plan-panel-findings">
+          <h2>{SECOND_MODEL_HEADING}</h2>
+          {unread !== null && <p className="plan-panel-findings-empty">{unread}</p>}
+          {detail.findings.length === 0 && unread === null ? (
+            <p className="plan-panel-findings-empty">{SECOND_MODEL_EMPTY}</p>
+          ) : (
+            <ul className="plan-panel-findings-list">
+              {detail.findings.map((finding) => (
+                <FindingItem key={finding.number} finding={finding} />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {(live || DISCARDABLE.includes(plan.status)) && (
         <div className="plan-panel-moves plan-panel-end">
           {live && (
@@ -176,6 +202,26 @@ export function PlanPanel({
         </div>
       </details>
     </section>
+  );
+}
+
+function FindingItem({ finding }: { finding: PlanFindingView }) {
+  const outcome = findingOutcome(finding.outcome);
+  return (
+    <li className="plan-panel-finding">
+      <p className="plan-panel-finding-text">{finding.what}</p>
+      <p className="plan-panel-finding-where">
+        {finding.order} · {finding.path}
+        {finding.line > 0 ? `:${finding.line}` : ""}
+      </p>
+      {outcome !== null && <p className="plan-panel-finding-outcome">{outcome}</p>}
+      {finding.case !== "" && (
+        <details className="plan-panel-finding-case">
+          <summary>{FINDING_CASE_SUMMARY}</summary>
+          <p className="plan-panel-finding-case-text">{finding.case}</p>
+        </details>
+      )}
+    </li>
   );
 }
 

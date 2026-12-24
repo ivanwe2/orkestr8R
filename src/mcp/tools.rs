@@ -35,6 +35,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::brief::{brief_result, findings_result};
 use crate::cli::commands::{ask, follow, jobs, plan, review, run, verify};
 use crate::cli::{CliContext, CliIo, CommandResult, settle};
 use crate::env::Env;
@@ -104,12 +105,25 @@ impl OrkServer {
 /// error the agent reads (`isError`), never a protocol error, which clients hide.
 fn tool_result(result: CommandResult) -> CallToolResult {
     let error = result.status == "error";
+    let result = without_passed_tails(result);
     let value = serde_json::to_value(result.into_event()).unwrap_or(Value::Null);
     if error {
         CallToolResult::structured_error(value)
     } else {
         CallToolResult::structured(value)
     }
+}
+
+/// A job's result without what its passed checks printed: that's noise to the agent. A failing check
+/// keeps its output.
+fn without_passed_tails(mut result: CommandResult) -> CommandResult {
+    let report = result.report.as_mut();
+    for check in report.into_iter().flat_map(|report| &mut report.checks) {
+        if check.exit == 0 {
+            check.tail.clear();
+        }
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -275,6 +289,10 @@ pub struct ResultArgs {
     /// With a plan id: its report (what each order did, the findings, the numbers by model)
     #[serde(default)]
     pub report: bool,
+    /// With a plan id: its reviews' findings in full, each with the case in which it shows and
+    /// its proof, and nothing else (no brief)
+    #[serde(default)]
+    pub findings: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -392,7 +410,7 @@ impl OrkServer {
                 .await
             })
             .await;
-            return tool_result(result);
+            return tool_result(brief_result(result));
         }
         let wait_args = follow::WaitArgs {
             jobs: args.jobs,
@@ -425,7 +443,11 @@ impl OrkServer {
                     findings: false,
                 },
             );
-            return tool_result(settle(&ctx, status).await);
+            let status = settle(&ctx, status).await;
+            return tool_result(match args.findings {
+                true => findings_result(status),
+                false => brief_result(status),
+            });
         }
         let result = settle(&ctx, async {
             let mut result = jobs::status(
@@ -464,7 +486,9 @@ impl OrkServer {
                 force: args.force,
             };
             let ctx = self.context(None);
-            return tool_result(settle(&ctx, plan::apply(&ctx, apply_args)).await);
+            return tool_result(brief_result(
+                settle(&ctx, plan::apply(&ctx, apply_args)).await,
+            ));
         }
         let apply_args = jobs::ApplyArgs {
             jobs: vec![args.job],
@@ -508,7 +532,7 @@ impl OrkServer {
     /// says why, ork_plan_act moves). Then ork_apply the plan id.
     #[tool]
     async fn ork_plan(&self, Parameters(args): Parameters<PlanArgs>) -> CallToolResult {
-        tool_result(self.start_plan(args).await)
+        tool_result(brief_result(self.start_plan(args).await))
     }
 
     /// Have a model write the plan: write down the pieces and what you decided about each (`from`),
@@ -600,7 +624,7 @@ impl OrkServer {
             }
         })
         .await;
-        tool_result(result)
+        tool_result(brief_result(result))
     }
 
     /// Answer a job whose grunt asked a question (status waiting): it goes on from where it stopped
@@ -767,7 +791,7 @@ impl OrkServer {
     /// `ork plan wait`'s result when it's done or waits for you (or failed); `tasks/cancel` cancels
     /// the plan.
     async fn plan_as_task(&self, args: PlanArgs) -> CallToolResponse {
-        let started = self.start_plan(args).await;
+        let started = brief_result(self.start_plan(args).await);
         if started.status == "error" {
             return tool_result(started).into();
         }
@@ -796,7 +820,9 @@ impl OrkServer {
                         settle(&ctx, plan::cancel(&ctx, plan::PlanIdArg { plan: id })).await;
                         Err(TaskExit::Cancelled)
                     }
-                    result = settle(&ctx, plan::wait(&ctx, wait)) => Ok(tool_result(result)),
+                    result = settle(&ctx, plan::wait(&ctx, wait)) => {
+                        Ok(tool_result(brief_result(result)))
+                    }
                 }
             })
         });

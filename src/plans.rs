@@ -1202,6 +1202,15 @@ pub struct PlanState {
 }
 
 impl PlanState {
+    /// The order that was to fix a finding is dropped: the finding says so, and why.
+    pub fn fix_dropped(&mut self, fix: &str, why: &str) {
+        for proof in self.findings.iter_mut().filter_map(|f| f.proof.as_mut()) {
+            if proof.fix.as_deref() == Some(fix) && proof.commit.is_none() {
+                proof.reason = Some(why.to_string());
+            }
+        }
+    }
+
     /// The plan check that fails on the plan's branch as it is, whatever the orders do.
     pub fn failing_check(&self) -> Option<&CheckResult> {
         self.start_checks

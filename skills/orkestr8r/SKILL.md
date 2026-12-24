@@ -5,6 +5,8 @@ description: Delegate mechanical, checkable coding work to a local or cheaper mo
 
 # orkestr8r
 
+In a new session, run `ork status` first: it lists everything that's open, each with its next command.
+
 orkestr8R hands a coding task to a local or cheaper model. It works in its own git worktree,
 orkestr8R runs your checks on the result, and you get a short report. You review it and apply it,
 or discard it.

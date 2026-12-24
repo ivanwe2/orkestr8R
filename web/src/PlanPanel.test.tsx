@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PlanPanel } from "./PlanPanel";
 import { planDetail } from "./sample";
-import type { OrderNode, PlanAction, PlanDetail, PlanStatus } from "./types";
+import type { OrderNode, PlanAction, PlanDetail, PlanFindingView, PlanStatus } from "./types";
 
 function withPlan(patch: Partial<PlanDetail["plan"]>, rest: Partial<PlanDetail> = {}): PlanDetail {
   return { ...planDetail, ...rest, plan: { ...planDetail.plan, ...patch } };
@@ -40,6 +40,71 @@ function setup(detail: PlanDetail, selected: string | null = null) {
   );
   return { acts, opened, view };
 }
+
+const finding: PlanFindingView = {
+  number: 1,
+  order: "parser",
+  path: "src/parser.rs",
+  line: 42,
+  what: "A quoted field can swallow the rest of the file.",
+  case: "The input \"a,\"b\" parses as one field, then the next line is lost.",
+  outcome: "fixing",
+};
+
+describe("PlanPanel findings", () => {
+  test("shows each finding with its piece, where it is, and the case behind a tap", async () => {
+    const user = userEvent.setup();
+    setup({ ...planDetail, findings: [finding] });
+    expect(screen.getByRole("heading", { name: "What a second model found" })).toBeInTheDocument();
+    expect(screen.getByText("parser · src/parser.rs:42")).toBeInTheDocument();
+    expect(screen.getByText("A quoted field can swallow the rest of the file.")).toBeInTheDocument();
+    const details = screen.getByText("The case").closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toHaveTextContent("The input");
+    await user.click(screen.getByText("The case"));
+    expect(details).toHaveAttribute("open");
+  });
+
+  test("shows the outcome words, and none when there is no outcome", () => {
+    setup({
+      ...planDetail,
+      findings: [
+        { ...finding, number: 1, outcome: "fixed" },
+        { ...finding, number: 2, outcome: "not_fixed" },
+        { ...finding, number: 3, outcome: "unproved" },
+        { ...finding, number: 4, outcome: null },
+      ],
+    });
+    expect(screen.getByText("Fixed, with a test")).toBeInTheDocument();
+    expect(screen.getByText("A test shows it, but the fix didn't work.")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't be proved")).toBeInTheDocument();
+    expect(screen.queryByText("A test shows it. Being fixed.")).toBeNull();
+  });
+
+  test("no findings and reviewed says a second model found nothing", () => {
+    setup({ ...planDetail, findings: [], reviewed: true });
+    expect(screen.getByRole("heading", { name: "What a second model found" })).toBeInTheDocument();
+    expect(screen.getByText("A second model read it and found nothing.")).toBeInTheDocument();
+  });
+
+  test("no findings and not reviewed shows no section at all", () => {
+    setup({ ...planDetail, findings: [], reviewed: false });
+    expect(screen.queryByRole("heading", { name: "What a second model found" })).toBeNull();
+    expect(screen.queryByText("A second model read it and found nothing.")).toBeNull();
+  });
+
+  test("pieces no second model read are counted, and it doesn't say nothing was found", () => {
+    setup({ ...planDetail, findings: [], reviewed: false, unreviewed: ["parser", "writer"] });
+    expect(screen.getByText("2 pieces weren't read by a second model.")).toBeInTheDocument();
+    expect(screen.queryByText("A second model read it and found nothing.")).toBeNull();
+  });
+
+  test("a finding for an unknown piece still shows its what", () => {
+    setup({ ...planDetail, findings: [{ ...finding, order: "ghost" }] });
+    expect(screen.getByText("A quoted field can swallow the rest of the file.")).toBeInTheDocument();
+  });
+});
 
 describe("PlanPanel as a whole", () => {
   test("a plan that waits for itself, with no order held, is tried again without one", async () => {

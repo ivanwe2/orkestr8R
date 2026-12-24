@@ -74,6 +74,39 @@ export function reasonText(reason: string | null): string | null {
   return REASONS[reason] ?? reason;
 }
 
+/** The heading of the section that shows what a second model found. */
+export const SECOND_MODEL_HEADING = "What a second model found";
+
+/** Shown when a second model read the work and found nothing. */
+export const SECOND_MODEL_EMPTY = "A second model read it and found nothing.";
+
+/** The tap that opens a finding's case. */
+export const FINDING_CASE_SUMMARY = "The case";
+
+/** Shown when a second model gave no answer at all. */
+export const SECOND_MODEL_NO_ANSWER = "A second model gave no answer.";
+
+/** Shown when a job ran out before it was finished, but its checks pass. */
+export const CHECKS_PASS_SENTENCE = "It ran out before it was finished, but its checks pass.";
+
+/** What became of a finding, in plain words; null when there is no outcome yet. */
+export function findingOutcome(outcome: string | null): string | null {
+  switch (outcome) {
+    case "fixed":
+      return "Fixed, with a test";
+    case "proving":
+      return "A test for it is being tried.";
+    case "fixing":
+      return "A test shows it. Being fixed.";
+    case "not_fixed":
+      return "A test shows it, but the fix didn't work.";
+    case "unproved":
+      return "Couldn't be proved";
+    default:
+      return null;
+  }
+}
+
 /** How the pieces of a plan stand, by the page's words. */
 export interface Counts {
   done: number;
@@ -112,4 +145,14 @@ export function countPieces(statuses: OrderStatus[]): Counts {
     stuck: of("held"),
     asking: of("waiting"),
   };
+}
+
+/** Pieces nobody has read: how many, in plain words; null when there are none. */
+export function unreadPieces(count: number): string | null {
+  if (count === 0) {
+    return null;
+  }
+  return count === 1
+    ? "One piece wasn't read by a second model."
+    : `${count} pieces weren't read by a second model.`;
 }

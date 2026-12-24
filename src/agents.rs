@@ -191,6 +191,7 @@ pub const SERVER: &str = "ork";
 pub const RULES: &str = "\
 ## Delegating with orkestr8R
 
+- In a new session, run `ork status` first: everything that's open, each with its next command.
 - Delegate mechanical, checkable work (tests for existing code, boilerplate, refactors that follow
   a pattern, docs) to a cheaper model: `ork_delegate`, then `ork_wait` (again while
   `data.timed_out`), read the report, then `ork_apply` or `ork_discard`. Without the tools, the

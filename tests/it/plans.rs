@@ -3839,3 +3839,31 @@ async fn a_done_plan_fixes_the_findings_you_pick() {
     let (code, result, _) = ork(&ws, &["plan", "fix", &id, "1"]).await;
     assert_eq!(code, 1, "{result:#}");
 }
+
+/// A fix that's dropped leaves its finding open, not "being fixed" for ever; one that landed stays fixed.
+#[test]
+fn a_dropped_fix_leaves_its_finding_not_fixed() {
+    let proved = |fix: &str, commit: Option<&str>| {
+        let mut found = fix_finding("a", "src/a.rs", 1, "wrong", "shows");
+        found.proof = Some(orkestr8r::plans::FindingProof {
+            fix: Some(fix.into()),
+            commit: commit.map(str::to_string),
+            ..orkestr8r::plans::FindingProof::of(ProofStatus::Proved, Some("ef01"))
+        });
+        found
+    };
+    let mut state = fix_state(vec![
+        proved("fix-1", None),
+        proved("fix-2", Some("abc1234")),
+    ]);
+    let outcomes = |state: &orkestr8r::plans::PlanState| {
+        let all = state.findings.iter().map(|f| f.outcome());
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(outcomes(&state), [Some("fixing"), Some("fixed")]);
+
+    state.fix_dropped("fix-1", "dropped");
+    state.fix_dropped("fix-2", "dropped");
+
+    assert_eq!(outcomes(&state), [Some("not_fixed"), Some("fixed")]);
+}

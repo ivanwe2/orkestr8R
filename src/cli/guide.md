@@ -2,8 +2,8 @@
 
 orkestr8R (`ork`) runs coding work on a local or a cheaper cloud model. You, the chief, write an
 order: a goal, the files it may change, and the commands that prove it's done. A "grunt" does the
-work in its own git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to fix failures, and
-reports back. Nothing reaches your branch until you run `ork apply`.
+work in its own git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to
+fix failures, and reports back. Nothing reaches your branch until you run `ork apply`.
 
 ## When to delegate
 
@@ -50,8 +50,9 @@ has another model read a finished job's change (`job`, or `since` for your own b
 what's wrong, with the exact case: opinions, not a gate. Read the diff first, then the findings,
 and check each one in the code before you act on it.
 
-`ork_ask` answers a question about files, read-only; with no paths it finds the code itself and returns the exact lines. Everything else (`ork stats`, `ork refresh`,
-`ork recheck`, `ork cancel`, `ork logs`) is the CLI below.
+`ork_ask` answers a question about files, read-only; with no paths it finds the code itself and
+returns the exact lines. Everything else (`ork stats`, `ork refresh`, `ork recheck`, `ork cancel`,
+`ork logs`) is the CLI below.
 
 ## Which model
 
@@ -109,14 +110,12 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
 - `--role NAME`: which model runs it, a role from `ork models`, or `auto`: with a `routing.pool` in
-  the config, an order with no role is routed to the cheapest role that is up and free (the local
-  model when it's idle), and the `routed` event says why; `ork route` shows where one would go now. Use a bigger or
-  paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows how each
-  model has done on that kind of order here (first-try and pass rates, how often you applied it).
-  Repeat it (`--role grunt --role mercenary`) to run the same order on each, side by side in the
-  background: `ork wait` them (or add `--wait`), read each diff, apply the best and discard the
-  rest. It's how to find out which model to trust with what; passing checks alike can still differ
-  in quality.
+  the config, an order with no role goes to the cheapest role that is up and free (the local model
+  when it's idle), and the `routed` event says why; `ork route` shows where one would go now. Use a
+  bigger or paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows
+  how each model has done on that kind of order here. Repeat it (`--role grunt --role mercenary`) to
+  run the same order on each, side by side in the background: `ork wait` them (or add `--wait`),
+  read each diff, apply the best and discard the rest.
 - `--kind KIND`: `test`, `fix`, `feature`, `refactor`, `docs`, `chore` or `investigate`; it feeds
   the scoreboard that compares models per kind, so set it.
 - `--base JOB`: build on another job's work (the next step of a change, before the first is
@@ -178,7 +177,7 @@ The `result` line carries the `report`:
 - `status`: `passed`, `failed_checks`, `gave_up`, `error`, or `waiting` (exit 3): the grunt asked
   you a question
 - `summary`: what the grunt says it did (the checks are what count)
-- `files_changed`, `checks` (each with its exit code and last lines), `repairs_used`, `turns`,
+- `files_changed`, `checks` (each with its exit code and last lines; over MCP only a failed one's), `repairs_used`, `turns`,
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
   read-only orders
 - `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the
@@ -208,12 +207,12 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork diff JOB [--stat]`: the job's changes.
 - `ork apply JOB`: land the job the way it started. From a clean checkout (HEAD) it's a merge
   (`--squash`: one commit; `--patch`: uncommitted changes instead). Started from your uncommitted
-  work (the default when your checkout is dirty: the job sees what you haven't committed yet), its
-  changes land as uncommitted changes in your working tree, yours kept, for you to review and
-  commit. It refuses, naming the files, when they've changed since the job started.
-  `--force` applies a `failed_checks` or `gave_up` job. `ork apply A B C` lands several finished
-  jobs through the merge queue: one at a time, each job's checks (and every `--check CMD`) after
-  its merge; the first that conflicts or breaks stops it, and what merged before lands.
+  work (the default when your checkout is dirty), its changes land as uncommitted changes in your
+  working tree, yours kept, for you to review and commit. It refuses, naming the files, when they've
+  changed since the job started. `--force` applies a `failed_checks` or `gave_up` job. `ork apply A
+  B C` lands several finished jobs through the merge queue: one at a time, each job's checks (and
+  every `--check CMD`) after its merge; the first that conflicts or breaks stops it, and what merged
+  before lands.
 - `ork discard JOB…`: drop the job's worktree and branch (a job still going is cancelled first).
   It takes several ids: the losers of a comparison go in one go. Every id is checked first, so a
   bad one drops nothing.
@@ -243,118 +242,121 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   pass rates, applied, time, tokens, cost); `~` marks too few jobs to trust. Below it, the tokens
   each model has used in all, asks included, local and cloud apart.
 - `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
-  `ork status JOB --json` instead.
-- `ork serve [--port N]`: the war room, the same as a web page, for people too. Tell yours about it when
-  they want to watch a plan or act on it from a phone. Its link is a key: never put it in a file or a
-  message to anyone else.
+  `ork status JOB --json` instead. `ork serve [--port N]`: the war room, the same as a web page, for
+  people too. Tell yours about it when they want to watch a plan or act on it from a phone. Its link
+  is a key: never put it in a file or a message to anyone else.
 
 ## Plans
 
 Send a plan instead of orders when two or more orders land together (a feature in pieces), or one
-needs another's work. ork runs each order as a job once what it `needs` is merged, merges each
-passed job into the plan's own branch one at a time, runs the plan's checks on the result after
-each merge, and gives you one branch to apply. Two jobs that each pass alone can break together:
-the plan's checks catch it before it lands.
+needs another's work. ork runs each order as a job once what it `needs` is merged, merges each passed
+job into the plan's own branch one at a time with the plan's checks after each merge, and gives you
+one branch to apply. Two jobs that each pass alone can break together: the checks catch it.
 
-Start from decisions, not a goal: write the pieces, one line or a few each, with what you decided
-and why, then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`). The model reads the
-code and looks up the rest, and a second model checks the draft. Read the questions and the
-findings, edit the file, or `--revise` it. Never run a draft unread: look for a test that expects
-the wrong thing, a helper written twice, and a check that proves nothing. Check the split too:
-`needs` only where an order uses another's code, under about 8 files per order, every file that
-builds a changed struct or matches on a changed enum in the scope, and a formatter check where the
-project has one. When you change what an order has to do, change its `goal`, not only its
-`context`: a model follows the goal. Then `ork plan check` it and `ork plan run` it; `--run` starts
-a clean draft at once, for when you'd rather read the diffs.
+1. Write down what you decided: the pieces, one line or a few each, with what you decided about
+   each and why. Then `ork plan draft --from notes.md` (`ork_plan_draft` with `from`): the model
+   reads the code and looks up the rest, and a second model checks the draft. Read the questions
+   and the findings, edit the file, or `--revise` it. Never run a draft unread: look for a test
+   that expects the wrong thing, a helper written twice, and a check that proves nothing. Check
+   the split too: `needs` only where an order uses another's code, under about 8 files per order,
+   every file that builds a changed struct or matches on a changed enum in the scope, and a
+   formatter check where the project has one. When you change what an order has to do, change its
+   `goal`, not only its `context`: a model follows the goal. `--run` starts a clean draft at once.
+2. `ork plan show FILE|ID` prints it as text to read before it runs: its checks, the shared
+   context once, each order in running order. `ork plan check FILE` finds every problem first.
 
 ```json
-{ "name": "orders-pagination",
-  "checks": ["cargo test --all-features --test it -- orders::"],
+{ "name": "orders-pagination", "checks": ["cargo test -- orders::"],
   "orders": [
     { "id": "query", "goal": "…", "write_scope": ["src/orders/query.rs"], "checks": ["…"] },
-    { "id": "api", "needs": ["query"], "goal": "…", "write_scope": ["src/orders/api.rs"], "checks": ["…"] }
-  ] }
+    { "id": "api", "needs": ["query"], "goal": "…", "write_scope": ["src/orders/api.rs"], "checks": ["…"] } ] }
 ```
 
-- Each order is a full order (the section above) plus `id` and `needs`. `ork plan check` finds
-  every problem before anything runs.
-- `needs` is for order: an order that uses another's code. Not for files: orders whose write
-  scopes may overlap never run side by side anyway (the second starts from the first's merge).
-- Keep the plan's `checks` as narrow as an order's: they run after every merge. They must pass on the
-  code as it is now too: ork tries them once as the plan starts. Leave them out and only each order's
-  own checks run.
+- Each order is a full order (above) plus `id` and `needs`. `needs` is for order: an order that uses
+  another's code. Not for files: orders whose write scopes may overlap never run side by side anyway
+  (the second starts from the first's merge).
+- Keep the plan's `checks` as narrow as an order's: they run after every merge, and must pass on
+  the code as it is now too (ork tries them once as the plan starts). Leave them out and only each
+  order's own checks run.
 - `"verify": true` (the plan's, or an order's) has another model try to break each passed order
   with a failing test before it merges; a finding holds the order.
-- `"review": true` in `defaults` (or on an order) has another model read each merged order's
-  change and say what's wrong, as findings in `ork plan status`, numbered. A review is a second
-  pair of eyes, not a gate: it holds nothing up. Read the diff first, then the findings, and check
-  each one in the code before you act on it.
+- `"review": true` (the plan's, or an order's) has another model read each order's change once it's
+  merged and say what's wrong (step 4). It holds nothing up. `{ "prove": false }`: only say it.
 - `"ask": false` on an order when nobody will be there to answer the grunt's questions.
 - Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
-  fields an order leaves out (an order's own value wins). A plan file may be TOML too, and
-  `ork plan show FILE|ID` prints it as text to read before it runs.
+  fields an order leaves out (an order's own value wins). A plan file may be TOML too.
 
-Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
-you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --change`,
-which returns as soon as something happened (`--since` the last cursor for the next one). It ends
-`done` (exit 0): `ork plan apply ID` (`ork_apply` the plan id) lands its one branch. Or
-`waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID` (`ork_result`)
-says why and what to do:
-- **held: `failed_checks` or `gave_up`**: its job's report says why (`ork status JOB`). `ork plan
-  retry ID ORDER --context "what to do differently"` (`--role` for another model). When the report
-  names `refused_writes` that the order really needs, allow them and go on from its work instead:
-  `ork plan retry ID ORDER --scope FILE --keep`. Often the shortest way is to finish it yourself in its
-  worktree (`ork plan status ID` says where), then `ork plan retry ID ORDER --fixed`: ork runs its
-  checks and merges it. A file it had no business changing is a reason to
-  say so in `--context`, not to allow it.
+3. Run it: `ork_plan` (with MCP Tasks a task that completes when the plan is done or waits for
+   you), or `ork plan run PLAN.json --detach` then `ork plan wait ID --change`, which returns as
+   soon as something happened (`--since` the last cursor for the next one).
+4. Read the diff, then the findings: `ork plan status ID --findings` (`ork_result` with
+   `findings: true`), each with the case in which it shows. What a test proves, ork fixes by itself,
+   up to three; look at the test and the sentence it goes by, since it can ask for the wrong thing.
+   The rest are opinions: check them in the code, and `ork plan fix ID 1 3` has the ones you pick
+   fixed (`--note "…"` adds your words), on a `done` plan too.
+5. `ork plan apply ID` (`ork_apply` the plan id) lands its one branch, the way a job lands
+   (`--squash`, `--patch`, `--force`).
+6. `ork plan report ID` is Markdown for a pull request: what it does, what the reviews found and what
+   came of it, what's still open, what it took by model.
+
+Also: `ork plan add ID ORDER.json`, `ork plan drop ID ORDER`, `ork plan cancel ID`, `ork plan discard
+ID`, `ork plan list`.
+
+## When a plan is stuck
+
+`ork plan wait` ends `waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID`
+says which and what to do; `ork status JOB` has the job's report.
+- **held: `failed_checks` or `gave_up`**: its job's report says why. `ork plan retry ID ORDER
+  --context "what to do differently"` (`--role` for another model). When the report names
+  `refused_writes` that the order really needs, allow them and go on from its work instead:
+  `ork plan retry ID ORDER --scope FILE --keep`. Often the shortest way is to finish it yourself in
+  its worktree (`ork plan status ID` says where), then `ork plan retry ID ORDER --fixed`: ork runs
+  its checks and merges it. A file it had no business changing is a reason to say so in `--context`.
 - **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
   context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
   ORDER --needs FIX`.
 - **held: `environment`**, or the plan itself waits for it: a plan check fails without the order's
   change too, so a new job won't help. Fix what the check needs (or give another check with
-  `--plan-check "CMD"`), then `ork plan retry ID ORDER --same-job` merges the job it has. With no order
-  held, `ork plan retry ID` carries on.
+  `--plan-check "CMD"`), then `ork plan retry ID ORDER --same-job` merges the job it has. With no
+  order held, `ork plan retry ID` carries on.
 - **held: `verifier`**: read the verifier's test (`ork diff VERIFIER`). A real bug: retry the order
   with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
   changed the code under test, or tests the wrong thing): retry the order (a new verifier starts
   fresh), or drop it and do that part yourself.
+- **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it. A grunt
+  that asked whether it may change a file outside its scope: `ork answer JOB "yes" --scope FILE`.
 - **`"recover": N`** (0 to 2) in the plan (or `ork plan run --recover N`) has ork retry a `conflict`,
-  `plan_checks` or `verifier` up to N times by itself before it holds the order: the new job is told
+  `plan_checks` or `verifier` up to N times by itself before it holds the order, telling the new job
   what broke and what the last attempt changed. Never for `environment` or a job's own failed checks.
   Its next job, yours too, may change the files the others changed, and runs the check that failed.
-  `recovered` counts the retries; `max_cost` is per job, so each retry may spend it again. Use it for
-  a plan you leave alone.
-- **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it.
+  `recovered` counts the retries; `max_cost` is per job, so each retry may spend it again.
 - `ork plan drop ID ORDER` gives up on an order and those that need it.
 
 Then `ork plan wait` again. Orders that don't need a held one go on meanwhile. A plan whose process
 died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
 
-`ork plan check` ends with how wide the plan is (`about N side by side`); `ork plan status` adds a
-width line once the plan stops: orders, wall time, work time, average at once, and the share of
-the wall time with three or more running.
-
 In `docker` mode, `worktree.warm` in `ork.json` lists commands that build the repo's HEAD once, so
 every job starts on that build cache instead of building cold. It does nothing outside `docker`.
 
-`notify` in the user config (a repo's `ork.json` can't set it) sends a message when a background plan or
-job waits or ends: `https`, or `http` to a private or local address. A job of a plan sends none of its
-own. `ork doctor --notify` sends one test message.
+`notify` in the user config (a repo's `ork.json` can't set it) sends a message when a background plan
+or job waits or ends: `https`, or `http` to a private or local address. A job of a plan sends none of
+its own. `ork doctor --notify` sends one test message.
 
 ## Starting fresh
 
-Every step reads your whole context again, so late in a long session each one costs several times what
-it did at the start. When a piece of work is done and the next one doesn't need what's in your head,
-start it in a new session: `ork status` lists everything that's open, each with its next command, and
-`ork plan show ID` has what was decided. Nothing of a plan lives only in your conversation.
+Every step reads your whole context again, so late in a long session each one costs several times
+what it did at the start. When a piece of work is done and the next one doesn't need what's in your
+head, start it in a new session: `ork status` lists everything that's open, each with its next
+command, and `ork plan show ID` has what was decided. Nothing of a plan lives only in your
+conversation.
 
 ## Setup and the rest
 
 - `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
   `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
   (claude, codex, gemini, antigravity, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
-  with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md), installs the skill. Files are
-  backed up first, and a rerun changes nothing.
+  with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md),
+  installs the skill. Files are backed up first, and a rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off. `ork doctor --role R --parallel N` probes what a local server can take
   (1, 2, 4, … requests at once) and advises a `max_concurrent` for the user config; local only.
@@ -362,38 +364,29 @@ start it in a new session: `ork status` lists everything that's open, each with 
   and what a typical job costs; `--test` measures the speed.
 - `ork update [--check]`: replace ork with the latest release (it works while an agent's `ork mcp`
   runs); `--check` only says whether there is one.
-- A cloud role's model usually has a large window: give it a larger `context_tokens` in the config
-  (e.g. 131072). With too small a context a model can reread trimmed files in circles (ork nudges
-  it once, `reread_nudge`). A grunt that reads for 12 turns without writing a file is nudged
-  once too (`write_nudge`), and every job is told at 80% of its turns to bring it to an end (`turn_budget`).
-  One that keeps making the same calls without changing a file is told so, then stopped (`circling`).
+- A cloud role's model usually has a large window: give it a larger `context_tokens` (e.g. 131072).
+  With too small a context a model can reread trimmed files in circles (`reread_nudge`). A grunt that
+  reads for 12 turns without writing a file is nudged once (`write_nudge`), every job is told at 80%
+  of its turns to bring it to an end (`turn_budget`), and one that keeps making the same calls
+  without changing a file is told so, then stopped (`circling`).
 - A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. With
   `CARGO_TARGET_DIR` set, each job builds in its own dir under it, so a Rust job's first build
   compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
 - `ork ask "QUESTION" [--path FILE]… [--lines N]`: a quick read-only answer about files (paths like
-  `run`'s: relative to where you are or to the repo root), with no tools and no worktree. A role
-  with a larger `context_tokens` is shown more of each file, so ask it about several big files at
-  once. Without `--path`, a read-only job looks for the answer and hands in places; ork checks each
-  one and prints the lines itself from the disk, numbered, up to `--lines N` (400) in all.
-- `ork guide`: this text.
-- Plans (above): `ork plan draft --from notes.md` (`--run` starts a clean draft at once), `ork plan check PLAN.json`, `ork plan show FILE|ID`,
-  `ork plan run PLAN.json [--detach] [--recover N]`, `ork plan status ID`, `ork plan wait ID`,
-  `ork plan retry ID ORDER --context "…"` (`--same-job`, `--plan-check "CMD"`, `--scope FILE` with
-  `--keep`, `--fixed`), `ork plan drop ID ORDER`, `ork plan add ID ORDER.json`, `ork plan cancel ID`,
-  `ork plan apply ID` (`--squash`, `--patch`), `ork plan discard ID`, `ork plan list`; `-` for the
-  file reads stdin.
-- `ork eval --role A --role B`: people run the repo's `eval/` suite on several roles, judged by
-  hidden checks, to rank models; you don't need it to delegate.
+  `run`'s), with no tools and no worktree. Without `--path`, a read-only job looks for the answer and
+  hands in places; ork checks each one and prints the lines itself from the disk, numbered, up to
+  `--lines N` (400) in all.
+- `ork guide`: this text. `ork eval --role A --role B`: people rank models with the repo's `eval/` suite.
 - `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
-  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and `ork_plan_act`: the job
-  tools take a plan id too), for agents that work through tools; people register it once
-  (`ork init --agent claude`, or codex, gemini, antigravity, opencode). A client with MCP Tasks (Claude Code)
-  gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop needed. `ork_wait`
-  returns within 50 s (600 for Claude Code): call it again while `data.timed_out`. For a plan,
-  `until: "change"` returns as soon as something happened; `ork_result` with no job lists everything
-  that's open.
+  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and
+  `ork_plan_act`: the job tools take a plan id too), for agents that work through tools; people
+  register it once (`ork init --agent claude`, or codex, gemini, antigravity, opencode). A client with MCP Tasks
+  (Claude Code) gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop
+  needed. `ork_wait` returns within 50 s (600 for Claude Code): call it again while
+  `data.timed_out`. For a plan, `until: "change"` returns as soon as something happened;
+  `ork_result` with no job lists everything that's open.
 - `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
   agent reads it: claude, opencode, codex, gemini, antigravity, other. `ork skill list` shows where it is.
   People do this once; you don't need to.
@@ -402,5 +395,5 @@ start it in a new session: `ork status` lists everything that's open, each with 
 
 - 0: done (for `run`: the checks passed)
 - 1: error (a bad order, the server down, git trouble)
+- 3: waiting for you: a job asked, or a plan has an order held
 - 4: finished, but the checks failed or the grunt gave up; the report says which
-- 3: waiting for a human (reserved)

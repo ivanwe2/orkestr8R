@@ -414,3 +414,13 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<crate::prove::Proof>,
 }
+
+impl Report {
+    /// What a review found: this job's own findings when it was the review, else those about it.
+    pub fn found(&self) -> &[crate::review::Finding] {
+        match &self.review {
+            Some(review) if self.findings.is_empty() => &review.findings,
+            _ => &self.findings,
+        }
+    }
+}

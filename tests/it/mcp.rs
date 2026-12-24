@@ -1227,6 +1227,224 @@ async fn ork_plan_draft_says_what_is_missing_or_too_much() {
     assert!(server.requests().is_empty());
 }
 
+/// A plan with 20 findings briefs to under 6 KB: the whole state would carry every order's
+/// jobs, verifiers, reviews and proofs, and each finding's case.
+#[test]
+fn a_plan_with_20_findings_briefs_to_under_6_kb() {
+    use orkestr8r::mcp::brief::brief;
+    use orkestr8r::plans::{
+        FindingProof, OrderState, PlanFinding, PlanState, PlanStatus, ProofStatus,
+    };
+    use orkestr8r::review::Finding;
+    let now = chrono::Utc::now();
+    let mut order = OrderState::pending("one");
+    order.job = Some("abcd1234".to_string());
+    order.jobs = vec!["abcd1234".to_string()];
+    order.reviews = vec!["ef01".to_string()];
+    let findings = (0..20)
+        .map(|i| PlanFinding {
+            order: "one".to_string(),
+            job: "ef01".to_string(),
+            finding: Finding {
+                path: format!("src/file_{i}.rs"),
+                line: i + 1,
+                what: format!(
+                    "finding {i}: the value is used before it is checked, and the check \
+                     that should catch it runs only after the work is done"
+                ),
+                case: "do the thing, then watch it fail in a way that is hard to see".to_string(),
+            },
+            proof: Some(FindingProof::of(ProofStatus::Proved, Some("ef02"))),
+        })
+        .collect();
+    let state = PlanState {
+        id: "p-abcd1234".to_string(),
+        name: Some("twenty findings".to_string()),
+        status: PlanStatus::Done,
+        branch: "ork/p-abcd1234".to_string(),
+        base: "head".to_string(),
+        base_sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        orders: vec![order],
+        created_at: now,
+        updated_at: now,
+        finished_at: None,
+        reason: Some("why it waits".to_string()),
+        start_checks: None,
+        width: None,
+        findings,
+        unreviewed: vec!["two".to_string()],
+    };
+    let brief = brief(&state);
+    assert_eq!(brief["id"], "p-abcd1234");
+    assert_eq!(brief["merged"], "0 of 1");
+    assert_eq!(brief["findings"].as_array().unwrap().len(), 20);
+    assert_eq!(brief["findings"][0]["number"], 1);
+    assert_eq!(brief["findings"][19]["number"], 20);
+    assert_eq!(brief["findings"][0]["outcome"], "fixing");
+    let what = brief["findings"][0]["what"].as_str().unwrap();
+    assert!(what.chars().count() <= 111, "{what}");
+    assert_eq!(brief["reason"], "why it waits");
+    let size = serde_json::to_string(&brief).unwrap().len();
+    assert!(size < 6 * 1024, "brief is {size} bytes: {brief}");
+}
+
+/// `ork_result` with a plan id and `findings: true` returns the findings in full — `what`
+/// untruncated, with `case` and `proof` — and nothing else: no brief, no other state.
+#[tokio::test]
+async fn ork_result_with_findings_returns_full_findings_and_nothing_else() {
+    use orkestr8r::plans::{
+        FindingProof, OrderState, PlanFinding, PlanState, PlanStatus, ProofStatus,
+    };
+    use orkestr8r::review::Finding;
+
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let id = "p-abcd1234";
+    let now = chrono::Utc::now();
+    let mut proof = FindingProof::of(ProofStatus::Proved, Some("ef02"));
+    proof.test = Some("test_overflow".to_string());
+    proof.sentence = Some("a + b overflows".to_string());
+    proof.source = Some("src/calc.rs".to_string());
+    let state = PlanState {
+        id: id.to_string(),
+        name: Some("findings".to_string()),
+        status: PlanStatus::Done,
+        branch: format!("ork/{id}"),
+        base: "head".to_string(),
+        base_sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        orders: vec![OrderState::pending("one")],
+        created_at: now,
+        updated_at: now,
+        finished_at: None,
+        reason: None,
+        start_checks: None,
+        width: None,
+        findings: vec![
+            PlanFinding {
+                order: "one".to_string(),
+                job: "ef01".to_string(),
+                finding: Finding {
+                    path: "src/calc.rs".to_string(),
+                    line: 5,
+                    what: "no overflow check: the value is used before it is checked, and the check comes too late to matter".to_string(),
+                    case: "a + b overflows".to_string(),
+                },
+                proof: Some(proof),
+            },
+            PlanFinding {
+                order: "one".to_string(),
+                job: "ef01".to_string(),
+                finding: Finding {
+                    path: "src/calc.rs".to_string(),
+                    line: 9,
+                    what: "second finding".to_string(),
+                    case: "call it twice".to_string(),
+                },
+                proof: None,
+            },
+        ],
+        unreviewed: Vec::new(),
+    };
+    let dir = ws.repo.join(".ork").join("plans").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::to_string_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    let plan = json!({ "orders": [{ "id": "one", "goal": "x", "checks": ["x"] }] });
+    std::fs::write(dir.join("plan.json"), plan.to_string()).unwrap();
+
+    // Without `findings`: the brief, with one move to make beside it, not the whole state.
+    let (error, result) = call(&client, "ork_result", json!({ "job": id })).await;
+    assert!(!error, "{result}");
+    let plan = &result["data"]["plan"];
+    assert_eq!(plan["merged"], "0 of 1", "{result}");
+    assert!(plan["findings"][0].get("case").is_none(), "{result}");
+    assert_eq!(result["data"]["next"], format!("ork plan apply {id}"));
+
+    let (error, result) = call(
+        &client,
+        "ork_result",
+        json!({ "job": id, "findings": true }),
+    )
+    .await;
+
+    assert!(!error, "{result}");
+    assert_eq!(result["status"], "done", "{result}");
+    // Nothing else: no brief, no other state.
+    let mut keys: Vec<&str> = result["data"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["findings"], "{result}");
+    assert_eq!(result["data"]["findings"].as_array().unwrap().len(), 2);
+    let first = &result["data"]["findings"][0];
+    assert_eq!(first["number"], 1);
+    assert_eq!(first["order"], "one");
+    assert_eq!(first["job"], "ef01");
+    assert_eq!(first["path"], "src/calc.rs");
+    assert_eq!(first["line"], 5);
+    assert_eq!(
+        first["what"],
+        "no overflow check: the value is used before it is checked, and the check comes too late to matter"
+    );
+    assert_eq!(first["case"], "a + b overflows");
+    assert_eq!(first["proof"]["status"], "proved");
+    assert_eq!(first["proof"]["job"], "ef02");
+    assert_eq!(first["proof"]["test"], "test_overflow");
+    assert_eq!(first["proof"]["sentence"], "a + b overflows");
+    assert_eq!(first["proof"]["source"], "src/calc.rs");
+    let second = &result["data"]["findings"][1];
+    assert_eq!(second["number"], 2);
+    assert_eq!(second["case"], "call it twice");
+    assert!(second["proof"].is_null(), "{result}");
+}
+
+/// A passed check's `tail` is noise for the agent: `ork_result` drops it, and keeps a failing
+/// check's whole.
+#[tokio::test]
+async fn ork_result_drops_a_passed_checks_tail_and_keeps_a_failing_ones() {
+    let finish = || Script::new().tool_call("finish", json!({ "summary": "done" }));
+    let server =
+        FakeModelServer::start(adds_sum().then(finish()).then(finish()).then(finish())).await;
+    let ws = workspace(&server);
+    let client = connect(&ws).await;
+    let (_, queued) = call(
+        &client,
+        "ork_delegate",
+        json!({
+            "goal": "Add Sum to src/calc.rs",
+            "write_scope": ["src/**"],
+            "checks": [
+                "git grep --untracked Sum -- src/calc.rs",
+                "git grep --untracked --bogus Sum",
+            ],
+        }),
+    )
+    .await;
+    let job = queued["job"].as_str().unwrap().to_string();
+    let ended = wait_for(&client, &job).await;
+    assert_eq!(ended["status"], "failed_checks", "{ended}");
+
+    let (error, result) = call(&client, "ork_result", json!({ "job": job })).await;
+
+    assert!(!error, "{result}");
+    let checks = result["report"]["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2, "{result}");
+    assert_eq!(checks[0]["exit"], 0, "{result}");
+    assert_eq!(checks[0]["tail"], "", "{result}");
+    assert_ne!(checks[1]["exit"], 0, "{result}");
+    assert!(
+        checks[1]["tail"].as_str().is_some_and(|t| !t.is_empty()),
+        "{result}"
+    );
+}
+
 /// Codex stops a tool call at 60 s; Claude Code doesn't, and each call costs it a step.
 #[test]
 fn a_wait_is_as_long_as_the_client_allows() {

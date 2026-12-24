@@ -1107,7 +1107,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 |---|---|---|---|
 | `ork_delegate` | the order: `goal`, `context`, `paths`, `write_scope`, `checks`, `mode` (`write` or `readonly`), `kind`, `role` or `roles[]`, `base`, `max_cost`, `escalate`, `max_turns`, `max_minutes` | `ork run - --detach` (several roles: a comparison) | `run`'s `queued` result: `job` (or `data.jobs` and `data.group`) |
 | `ork_wait` | `jobs[]` (or one plan id), `timeout_s` (default 45, at most 50; 600 for Claude Code), `any`, `until` (`end` or `change`, plans only), `since` (with `until: "change"`) | `ork wait … --timeout` (`ork plan wait [--change --since CURSOR]`) | `wait`'s result; while the jobs are still going, `data.timed_out`: call it again. With `until: "change"` on a plan: `data.changes` and `data.cursor` (pass the cursor back as `since`) |
-| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300), `report` (with a plan id: its report) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
+| `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false), `max_diff_lines` (default 300), `report` (with a plan id: its report), `findings` (with a plan id: only its reviews' findings, in full: `data.findings[]` with `number`, `order`, `path`, `line`, `what`, `case`, `outcome`, `proof`) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
 | `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
@@ -1119,7 +1119,9 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_plan_act` | `plan`, `action` (`retry`, `drop`, `add`, `fix`, `cancel`), `order`, `role`, `context`, `needs[]`, `same_job`, `plan_checks[]`, `scope[]`, `keep`, `fixed` (retry), `new_order` (add), `findings[]`, `note` (fix) | `ork plan retry/drop/add/fix/cancel` | the command's result |
 
 - A tool's result is the command's `result`, as `--json` prints it (without `ts`): as text, and
-  the same as `structuredContent`.
+  the same as `structuredContent`. Shorter in two places, since the agent pays for it on every turn after: a
+  plan is a brief (`id`, `name`, `status`, `reason`, `branch`, `merged`, `orders[]`, `findings[]` with one line each and
+  their `outcome`, `unreviewed`) with the move to make in `data.next`; and a check that passed has no `tail`.
 - A command error is a tool result with `isError: true` and the message in `error`, never a
   protocol error, which clients hide from the agent. A job that failed its checks isn't an error:
   its report says what happened.

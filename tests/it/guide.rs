@@ -116,6 +116,52 @@ fn the_skill_and_rules_mention_drafting() {
 }
 
 #[test]
+fn the_plans_section_reads_in_the_order_one_works() {
+    let section = GUIDE.split("## Plans").nth(1).expect("the Plans section");
+    let section = section.split("\n## ").next().unwrap();
+    let mut at = 0;
+    for needle in [
+        "ork plan draft --from",
+        "ork plan show",
+        "ork plan run",
+        "ork plan wait ID --change",
+        "ork plan status ID --findings",
+        "ork plan fix",
+        "ork plan apply",
+        "ork plan report",
+    ] {
+        let found = section[at..].find(needle).unwrap_or_else(|| {
+            panic!("the Plans section doesn't mention `{needle}` after the last one")
+        });
+        at += found + needle.len();
+    }
+}
+
+#[test]
+fn the_guide_is_short_enough_to_read() {
+    let lines = GUIDE.lines().count();
+    assert!(lines < 401, "the guide is {lines} lines");
+}
+
+#[test]
+fn the_skill_and_rules_start_a_session_with_ork_status() {
+    let skill = repo_file("skills/orkestr8r/SKILL.md");
+    for (name, text) in [("the skill", skill.as_str()), ("the rules", RULES)] {
+        let first = text
+            .find("new session")
+            .unwrap_or_else(|| panic!("{name} doesn't say what to do in a new session"));
+        let rest = &text[first..];
+        let status = rest
+            .find("`ork status`")
+            .unwrap_or_else(|| panic!("{name} doesn't name `ork status` in a new session"));
+        assert!(
+            !rest[..status].contains("`ork "),
+            "{name} names another command before `ork status` in a new session"
+        );
+    }
+}
+
+#[test]
 fn the_guide_says_how_a_new_session_starts() {
     let section = GUIDE
         .split("## Starting fresh")
