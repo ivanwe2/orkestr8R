@@ -8,6 +8,7 @@
 #
 #   ORK_INSTALL_DIR=/some/folder   put it there instead
 #   ORK_VERSION=v0.9.0             that release instead of the latest
+#   GITHUB_TOKEN=...               ask GitHub with it (without one it answers 60 times an hour per network)
 set -eu
 
 releases=https://api.github.com/repos/ivanwe2/orkestr8R/releases
@@ -18,12 +19,12 @@ fail() {
   exit 1
 }
 
-# fetch URL FILE
+# fetch URL FILE [HEADER]
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$2" "$1"
+    curl -fsSL ${3:+-H "$3"} -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$2" "$1"
+    wget -q ${3:+--header "$3"} -O "$2" "$1"
   else
     fail "it needs curl or wget"
   fi
@@ -81,7 +82,10 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   if [ -n "${ORK_VERSION:-}" ]; then which=tags/v${ORK_VERSION#v}; else which=latest; fi
-  fetch "$releases/$which" "$work/release.json" || fail "GitHub didn't give the release ($releases/$which)"
+  fetch "$releases/$which" "$work/release.json" "${GITHUB_TOKEN:+Authorization: Bearer $GITHUB_TOKEN}" ||
+    fail "GitHub didn't give the release ($releases/$which).
+A 403 or 429 means that your network has asked too often: try again in an hour, or download
+$file from https://github.com/ivanwe2/orkestr8R/releases"
   # One key and value a line. A file's digest comes after its name.
   tr ',' '\n' <"$work/release.json" | tr '{' '\n' >"$work/release.txt"
   version=$(awk -F '"' '$2 == "tag_name" { print $4; exit }' "$work/release.txt")
