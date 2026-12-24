@@ -16,7 +16,7 @@
   <a href="https://github.com/ivanwe2/orkestr8R/releases"><img src="https://img.shields.io/github/v/release/ivanwe2/orkestr8R?include_prereleases&label=release" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ivanwe2/orkestr8R" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/rust-1.99_·_2024_edition-orange?logo=rust" alt="Rust 1.99, 2024 edition">
-  <img src="https://img.shields.io/badge/platform-Linux_|_Windows-informational" alt="Linux and Windows">
+  <img src="https://img.shields.io/badge/platform-Linux_|_macOS_|_Windows-informational" alt="Linux, macOS and Windows">
   <br>
   <img src="https://img.shields.io/badge/agents-Claude_Code_·_OpenCode_·_Codex_·_Gemini_CLI_·_Antigravity-5DAE3F" alt="Works with Claude Code, OpenCode, Codex, Gemini CLI and Antigravity">
   <img src="https://img.shields.io/badge/models-any_OpenAI--compatible_server-FFB627" alt="Any OpenAI-compatible server">
@@ -36,8 +36,8 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.8.0 is out:** the war room, a web page on your agents, on your phone too. What each version brought:
-[CHANGELOG.md](CHANGELOG.md).
+**v0.9.0 is out:** your agent writes down what it decided, and ork makes the plan, runs it and has it reviewed. What
+each version brought: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it's for
 
@@ -61,8 +61,10 @@ cheap cloud model and cost $0.07. How each version did on real work, the failure
 You need git, and one of two things: an API key, or a model on your own machine. The key is the faster way to try
 it, with no GPU.
 
-**1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux and
-Windows) and put it on your PATH. Or build it: `cargo install --path . --locked` in a clone.
+**1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux, macOS and
+Windows) and put it on your PATH. The Linux file needs nothing from your system. On a Mac, if it won't open:
+`xattr -d com.apple.quarantine ork` (our tests pass on Macs, but none of us has one:
+[tell us](https://github.com/ivanwe2/orkestr8R/issues) how it goes). Or build it: `cargo install --path . --locked` in a clone.
 
 **2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
 
@@ -239,7 +241,7 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 | [docs/cli.md](docs/cli.md) | the `ork` CLI and MCP contract: commands, orders, reports, events, exit codes |
 | [docs/agent-loop.md](docs/agent-loop.md) | what an agent loop is, one turn on the wire, how the grunt's loop works, a learning path |
 | [docs/dogfood/](docs/dogfood/) | how each version did on real work, with the numbers and the failures |
-| [docs/plan-v0.9.md](docs/plan-v0.9.md) | what's being built now, task by task (the earlier plans are beside it) |
+| [docs/plan-v0.9.md](docs/plan-v0.9.md) | what the last version set out to do, task by task, and how it went (the earlier plans are beside it) |
 | [docs/swarm.md](docs/swarm.md) | where it goes next: tiers, plans, parallel grunts, verifiers, merge queue |
 | [docs/landscape.md](docs/landscape.md) | what already exists, what's current (Nov 2026), and what we take from it |
 | [docs/decisions.md](docs/decisions.md) | decisions so far, open questions |

@@ -162,6 +162,9 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
 pub fn asset_name(os: &str, arch: &str) -> anyhow::Result<&'static str> {
     match (os, arch) {
         ("linux", "x86_64") => Ok("ork-x86_64-linux.tar.gz"),
+        ("linux", "aarch64") => Ok("ork-aarch64-linux.tar.gz"),
+        ("macos", "aarch64") => Ok("ork-aarch64-macos.tar.gz"),
+        ("macos", "x86_64") => Ok("ork-x86_64-macos.tar.gz"),
         ("windows", "x86_64") => Ok("ork-x86_64-windows.zip"),
         _ => bail!(
             "there's no release binary for {os} on {arch}: cargo install --git \
@@ -170,11 +173,21 @@ pub fn asset_name(os: &str, arch: &str) -> anyhow::Result<&'static str> {
     }
 }
 
-/// Whether `latest` (`X.Y.Z`) comes after `current`.
+/// Whether `latest` (`X.Y.Z`, or a test version `X.Y.Z-rc.N`) comes after `current`. A test version comes
+/// before its release: whoever tries `1.0.0-rc.1` is offered `1.0.0`.
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let parse = |v: &str| -> Option<(u64, u64, u64)> {
-        let mut parts = v.split(['.', '-']).map(|p| p.parse::<u64>().ok());
-        Some((parts.next()??, parts.next()??, parts.next()??))
+    // Tuples compare field by field, and `false < true`: at the same X.Y.Z, the release wins.
+    let parse = |v: &str| -> Option<(u64, u64, u64, bool, u64)> {
+        let (number, test) = match v.split_once('-') {
+            Some((number, test)) => (number, Some(test)),
+            None => (v, None),
+        };
+        let mut parts = number.split('.').map(|p| p.parse::<u64>().ok());
+        let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+        let round = test
+            .and_then(|t| t.rsplit('.').next()?.parse().ok())
+            .unwrap_or(0);
+        Some((major, minor, patch, test.is_none(), round))
     };
     match (parse(latest), parse(current)) {
         (Some(a), Some(b)) => a > b,

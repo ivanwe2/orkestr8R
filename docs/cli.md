@@ -25,7 +25,8 @@ ork models [--test] [--refresh]            each role's model, server, strength a
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
-                                           next start); --check only says whether a newer one exists. Linux and Windows x86_64.
+                                           next start); --check only says whether a newer one exists. Linux and macOS
+                                           (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
                                            result.data: current, latest, newer (--check) or updated, path
 ork ask "QUESTION" [--path FILE]… [--role NAME] [--lines N]
                                            a one-shot, read-only answer from the local model; without --path, ork finds the code itself
@@ -704,6 +705,8 @@ third draft that still has some ends the job `gave_up` (exit 4).
   and that its part is what can be looked up: names and signatures, line numbers, every file a change
   touches, the tests to add and what they expect, the checks. Where the code contradicts a decision,
   it keeps the decision and says so in `open_questions`, with `path:line`. Empty notes are an error.
+  Who does the work, what it may cost and who reviews it go into the plan's `defaults` when the notes say so;
+  a draft that leaves out a role they name is reminded once.
   The file's `notes` keeps what the draft was asked for: the goal, and after an empty line the notes
   (or the context, for a plain draft), so whoever takes the plan over sees what was decided.
 - **A second model reads it** (v0.9), once it validates and when the pool has another model: names and

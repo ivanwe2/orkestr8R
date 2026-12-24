@@ -20,6 +20,44 @@ use crate::support::workspace::json_lines;
 
 const TESTTOOL: &str = env!("CARGO_BIN_EXE_ork-testtool");
 
+#[test]
+fn a_test_version_comes_before_its_release() {
+    for (latest, current, newer) in [
+        ("1.0.0", "0.9.0", true),
+        ("1.0.0", "1.0.0", false),
+        ("0.9.0", "1.0.0", false),
+        ("0.10.0", "0.9.0", true),
+        ("1.0.0", "1.0.0-rc.1", true),
+        ("1.0.0-rc.1", "1.0.0", false),
+        ("1.0.0-rc.10", "1.0.0-rc.2", true),
+        ("0.9.0", "1.0.0-rc.1", false),
+        ("nonsense", "1.0.0", false),
+    ] {
+        assert_eq!(
+            update::is_newer(latest, current),
+            newer,
+            "{latest} after {current}"
+        );
+    }
+}
+
+/// The names the release workflow gives its files: one that's missing there is a download that fails.
+#[test]
+fn every_file_ork_update_asks_for_is_in_the_release_workflow() {
+    let workflow = include_str!("../../.github/workflows/release.yml");
+    for (os, arch) in [
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("macos", "x86_64"),
+        ("macos", "aarch64"),
+        ("windows", "x86_64"),
+    ] {
+        let name = update::asset_name(os, arch).unwrap();
+        assert!(workflow.contains(name), "{name} isn't in release.yml");
+    }
+    assert!(update::asset_name("freebsd", "x86_64").is_err());
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Good,

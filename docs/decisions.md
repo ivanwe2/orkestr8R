@@ -2,6 +2,16 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-24
+
+- **v0.9.0 is released** (Ivan) with two marks missed by a lot, the chief's cost and its steps. The numbers are in
+  docs/dogfood/v0.9.md. It waited for the fixes from the first outside run and a second run (Ivan: "lets proceed").
+- **The cost mark was the wrong one.** A Claude Code session costs more than $0.18 an order before any work, for its own
+  tools and skills. What matters is what the same feature costs without ork, and nobody has measured that.
+- **The Linux files are static (musl), and the Mac ones hold nothing up** (#246): v0.8.0's file didn't start on Ubuntu
+  22.04 or Debian 12. GitHub's Macs can be busy for long, so theirs are added to the release when they're done.
+- **The setup menu and easier keys come after v1.0** (#240; Ivan: "we have quite enough for v1.0").
+
 ## 2026-12-23
 
 v0.9, planned (docs/plan-v0.9.md), from what the chief did by hand in the last plans:

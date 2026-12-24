@@ -84,7 +84,7 @@ The rules of docs/plan-v0.7.md, "How to work from this file", hold here too. Two
 - [x] T09 A finding that's proved gets fixed; a report for the pull request · explain
 - [x] T10 Setup and README for someone new
 - [x] T11 Guide, skill, MCP, dashboard, war room
-- [ ] T12 The test in another project, and v0.9.0
+- [x] T12 The test in another project, and v0.9.0
 
 ```mermaid
 flowchart LR
@@ -108,6 +108,17 @@ flowchart LR
 3. **ork's review finds at least half** of what the chief's own review finds, for under $0.30.
 4. **That plan is in a project that isn't ork, and Ivan keeps the result.**
 5. **Someone who isn't Ivan** gets from the README to a first applied change in 15 minutes, with no help.
+
+**How it came out** (two features in localdub, 2026-12-24; docs/dogfood/v0.9.md, T12):
+
+| Mark | Result |
+|---|---|
+| 1, tokens written | 0.197 on eight orders, met. 0.23 on four orders, just missed |
+| 1, cost | **missed:** $1.80 and $1.29 an order. The session's own tools and skills cost more than $0.18 before any work |
+| 2, steps | **missed:** 140, then 51 after the fixes |
+| 3, the review | **missed:** 7 of 18 in one run (T05); two models' runs together, 9 |
+| 4, another project | met: Ivan merged the queue (localdub#67) |
+| 5, someone else | open: it needs this release |
 
 ## Not in v0.9
 
