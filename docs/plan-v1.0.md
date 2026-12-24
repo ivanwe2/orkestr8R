@@ -1,0 +1,95 @@
+# Plan: v1.0, ork for people who aren't us
+
+Drafted 2026-12-24. Ivan: "I think we have quite enough for v1.0". So this plan adds no features. Other people try
+[v0.9.5](plan-v0.9.5.md), what stops them is fixed, then ork promises what will stay the same, and then we tell people.
+
+**v1.0 is meaningful when this works:**
+
+> Someone who has never heard of ork reads one post. Fifteen minutes later, on their own computer, a cheap model's
+> first change is in their branch. They know from our numbers what ork saves them, and when it doesn't.
+
+**Why the promise comes after the people:** what they stumble over may need a command, a key or a default to change, and
+after 1.0 those stay as they are. Before it, a change is one line in the changelog.
+
+## How to work from this file (agents: read this first)
+
+As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.**
+
+## Progress
+
+- [ ] T01 Strangers try v0.9.5
+- [ ] T02 What stopped them
+- [ ] T03 What 1.0 promises: the contract, and a test that holds it · explain
+- [ ] T04 The announcement, and v1.0.0
+
+```mermaid
+flowchart LR
+  T01 --> T02 --> T03 --> T04
+```
+
+## Done when
+
+1. **Three people who aren't Ivan** get from the README to a first applied change in 15 minutes with no help, on at
+   least two different systems. (v0.9's fifth mark asks for one.)
+2. **A test fails when something 1.0 promised changes**: a command's JSON, an exit code, a key of `ork.json`, a field
+   of an order or a report.
+3. **No open bug loses work or keeps ork from starting.**
+
+## Not in v1.0
+
+- **Vendors' own programs as workers** (#235), **agents that start agents** (#186), a sandbox of macOS's own (#143; docker mode is the answer on a Mac until then).
+- **Package managers** (Homebrew, winget, crates.io): each is one more thing to keep up to date per release. When
+  someone asks.
+- **Signed programs** for Windows and macOS: certificates cost money every year. The install line avoids most of it.
+
+## Tasks
+
+### T01 · Strangers try v0.9.5
+
+**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** v0.9.5 · **Who** Ivan finds them, frontier writes it down
+
+Three people, two systems, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend on
+Antigravity starts earlier, with v0.9.0, and counts as one of the three if it went without help.
+
+### T02 · What stopped them
+
+**Branch** one per fix · **Depends on** T01 · **Who** frontier
+
+Only what stopped someone, or nearly did. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
+released as v0.9.6 and tried by someone new.
+
+### T03 · What 1.0 promises
+
+**Branch** `feat/contract` · **Depends on** T02 · **Who** any, the promise itself frontier
+
+- docs/cli.md stops being a draft (its second line says "Draft, 2026-11-23"). A section on top says what holds until 2.0:
+  the commands and their options, exit codes, the JSON of `result` and the events, the fields of an order, a plan and a
+  report, `ork.json`'s keys, the MCP tools. New ones may come; none goes away or changes its meaning.
+- And what doesn't hold: messages for people, the dashboard and the war room, the files in `.ork/`, prompts, and
+  which model a routed order goes to.
+- **A test that holds it:** a recorded example of each `result`, order, plan and `ork.json`. A field that's gone, or
+  has another type, fails; a new one passes.
+- A repo with v0.9's `.ork/` and `ork.json` works with 1.0: old jobs are listed, an old plan can be read and applied.
+- docs/cli.md is in the order someone looks things up, not by the version that brought them.
+
+**Acceptance:** `cargo test --all-features --test it -- contract::`.
+
+### T04 · The announcement, and v1.0.0
+
+**Branch** `release/v1.0.0` · **Depends on** T03 · **Who** Ivan posts, frontier drafts
+
+- One post: the problem, what ork does, v0.9.5's number with its limits, how to try it in 15 minutes, what it can't do.
+- For whoever follows the link: a recording of a plan at work (under a minute), a picture for links, a description that
+  names Antigravity, docs/landscape.md checked again, the plans of old versions in `docs/plans/`.
+- **Ivan decides where and when**, and posts it himself. To pick from: r/LocalLLaMA (the closest to who it's for),
+  Show HN, r/ClaudeAI, a post of his own.
+- Someone answers issues in the days after. No new version during them, except for a bug that stops people.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| Three people don't turn up | Ivan's friend and one more, on two systems, and the post says how many tried it |
+| Nobody of ours has a Mac | CI runs every test on one. T01 looks for one person who has one; until then the README says it's untried by people |
+| A promise that's too wide ties our hands | T03 says what isn't promised, in the same place |
+| Many people at once, one maintainer | Issue forms that ask for `ork doctor --json`, and a week without other plans |
