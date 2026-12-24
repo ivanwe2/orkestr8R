@@ -6,6 +6,7 @@
 pub mod agents;
 pub mod answer;
 pub mod checks;
+pub mod claims;
 pub mod cli;
 pub mod config;
 pub mod critic;

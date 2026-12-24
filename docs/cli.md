@@ -588,6 +588,10 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 - `refused_writes` (left out when empty): the files the job tried to change outside its
   `write_scope`, each once, in the order first tried. The write was refused and the job was told
   to say so instead of trying again. `ork status JOB` and `ork plan status ID` show them too.
+- `summary_unbacked` (left out when empty): the plain files in the order's `write_scope` that
+  the summary names, by whole path or by file name alone, but that did not change (`src/x/mod.rs` doesn't name another
+  `mod.rs`). Write orders only; it changes no status or exit code. `ork run` and `ork status JOB` print one line per
+  entry: `the summary names {entry}, which didn't change`.
 - A read-only job's worktree and branch are removed when it ends: `ork apply` and `ork diff`
   refuse it (it changed nothing), and the TUI shows it as answered, not waiting on you.
 
@@ -872,6 +876,10 @@ A plan's status: `running`, `waiting`, `done`, `error`, `applied`, `discarded`. 
 `running`, `verifying`, `merging`, `merged`, `held`, `waiting` (its grunt asked: `detail` has the question;
 `ork answer JOB` lets it go on, and the plan with it), `dropped`. A waiting order's write scope
 stays taken: no other order writes there meanwhile. `ork answer JOB --scope GLOB` widens it.
+While the scheduler builds the shared build cache, the state carries
+`preparing: "the shared build cache"`; `ork plan status ID` prints `preparing the shared build
+cache` for a running plan while it is set (and `ork status` shows it on the plan's line). A plan
+whose process is gone does not show it.
 
 ## Giving a server back
 

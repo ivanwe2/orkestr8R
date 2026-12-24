@@ -207,6 +207,9 @@ pub fn everything(
             if !now_running.is_empty() {
                 detail += &format!(", now {}", now_running.join(", "));
             }
+            if let Some(preparing) = &plan.preparing {
+                detail += &format!(", preparing {preparing}");
+            }
             let next = format!("ork plan wait {}", plan.id);
             add("running", &plan.id, detail, next);
         }

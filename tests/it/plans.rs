@@ -2781,6 +2781,86 @@ async fn plan_status_shows_a_running_orders_progress_under_it() {
     );
 }
 
+/// A running plan with one pending order, still preparing the shared build cache: no job yet.
+fn hand_written_preparing_plan(ws: &Workspace) {
+    let now = chrono::Utc::now().to_rfc3339();
+    ws.write(
+        ".ork/plans/p-abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "p-abcd",
+            "status": "running",
+            "preparing": "the shared build cache",
+            "branch": "ork/p-abcd",
+            "base": "head",
+            "base_sha": "a".repeat(64),
+            "orders": [{
+                "id": "one",
+                "status": "pending",
+            }],
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/plans/p-abcd/plan.json",
+        &serde_json::to_string_pretty(&json!({
+            "orders": [{
+                "id": "one",
+                "goal": "Do the thing",
+                "write_scope": ["src/**"],
+                "checks": ["git grep -q x"],
+            }],
+        }))
+        .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn plan_status_shows_preparing_while_the_cache_builds() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_preparing_plan(&ws);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("preparing the shared build cache"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[tokio::test]
+async fn plan_status_shows_no_preparing_line_without_it() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!out.stdout.contains("preparing"), "{}", out.stdout);
+}
+
+#[test]
+fn old_state_without_preparing_still_loads() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_running_plan(&ws);
+
+    let state = PlanStore::new(&ws.repo).load("p-abcd").unwrap();
+    assert_eq!(state.preparing, None);
+}
+
+#[tokio::test]
+async fn plan_status_hides_preparing_when_the_process_is_gone() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    hand_written_preparing_plan(&ws);
+    let stale = (chrono::Utc::now() - chrono::Duration::seconds(180)).to_rfc3339();
+    ws.write(".ork/plans/p-abcd/heartbeat", &stale);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!out.stdout.contains("preparing"), "{}", out.stdout);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn show_of_an_id_prints_the_plan_it_ran() {
     let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
@@ -3628,6 +3708,7 @@ fn fix_state(findings: Vec<PlanFinding>) -> PlanState {
         findings,
         unreviewed: Vec::new(),
         flaky: Vec::new(),
+        preparing: None,
     }
 }
 

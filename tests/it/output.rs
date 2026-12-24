@@ -46,6 +46,7 @@ fn report() -> Report {
         failing_before: vec![],
         failing_alike: false,
         refused_writes: vec![],
+        summary_unbacked: vec![],
         tokens: TokenCount {
             input: 61_234,
             output: 4_810,
