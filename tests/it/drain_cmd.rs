@@ -104,3 +104,54 @@ async fn a_plan_finishes_with_its_server_drained_in_the_middle() {
         "nothing new there"
     );
 }
+
+/// `ORK_CONFIG` belongs to the repo it was set for: another repo's job isn't restarted under it (its
+/// sandbox would be this one's), and the command says that it still runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_repos_job_doesnt_go_on_under_this_ones_config() {
+    let (ws, _servers) = two_servers(writes_then_hangs("src/a.txt", "AAA\n"), Script::new()).await;
+    result(&ws, &run_args("grunt", &["--detach"])).await;
+    let job = at_work(&ws, "src/a.txt").await;
+    let elsewhere = crate::support::temp_repo::TempRepo::new();
+    let home = elsewhere.dir.path().display().to_string();
+    let env = ws.env.clone();
+    let env = env.with("APPDATA", &home).with("XDG_CONFIG_HOME", &home);
+
+    let args = ["drain", "box", "--now", "--json"];
+    let out = crate::support::cli::run_cli(&args, &elsewhere.path, env).await;
+
+    let drained = crate::support::workspace::json_lines(&out.stdout);
+    let data = &drained.last().unwrap()["data"];
+    assert_eq!(data["moved"], json!([]), "{data:#}");
+    assert_eq!(data["stayed"][0]["job"], json!(job), "{data:#}");
+    let why = data["stayed"][0]["why"].as_str().unwrap();
+    assert!(why.contains("ORK_CONFIG"), "{why}");
+    let state = JobStore::new(&ws.repo).load(&job).unwrap();
+    assert_eq!(state.escalated_to, None);
+    ork(&ws, &["cancel", &job]).await;
+}
+
+/// With the repo's own config, its job moves from wherever the command was given.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_repos_job_moves_under_its_own_config() {
+    let (mut ws, _servers) = two_servers(writes_then_hangs("src/a.txt", "AAA\n"), finishes()).await;
+    // The same config as the user's file, for both repos.
+    let home = ws.dir().join("home");
+    std::fs::create_dir_all(home.join("orkestr8r")).unwrap();
+    std::fs::copy(&ws.config_path, home.join("orkestr8r/ork.json")).unwrap();
+    let home = home.display().to_string();
+    let env = ws.env.clone().without("ORK_CONFIG");
+    ws.env = env.with("APPDATA", &home).with("XDG_CONFIG_HOME", &home);
+    result(&ws, &run_args("grunt", &["--detach"])).await;
+    let job = at_work(&ws, "src/a.txt").await;
+    let elsewhere = crate::support::temp_repo::TempRepo::new();
+
+    let args = ["drain", "box", "--now", "--json"];
+    let out = crate::support::cli::run_cli(&args, &elsewhere.path, ws.env.clone()).await;
+
+    let drained = crate::support::workspace::json_lines(&out.stdout);
+    let data = &drained.last().unwrap()["data"];
+    assert_eq!(data["moved"][0]["from"], json!(job), "{data:#}");
+    let done = result(&ws, &["wait", &job, "--timeout", "60"]).await;
+    assert_eq!(done["status"], "passed", "{done:#}");
+}

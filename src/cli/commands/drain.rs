@@ -14,8 +14,11 @@ use serde_json::json;
 
 use crate::cli::{CliContext, CommandResult};
 use crate::config::{self, OrkConfig};
+use crate::env::Env;
+use crate::git::Git;
 use crate::jobs::{JobState, JobStore};
 use crate::orders::JobStatus;
+use crate::process::ProcessRunner;
 use crate::{drain, escalation, queue, routing};
 
 #[derive(Debug, Args)]
@@ -109,7 +112,6 @@ pub async fn drain_now(ctx: &CliContext, server: &str) -> anyhow::Result<Command
     ctx.say(&format!(
         "{server} is drained: nothing new starts there · ork drain {server} --off uses it again"
     ));
-    let env = super::run::worker_env(ctx);
     let mut moved = Vec::new();
     let mut stay: Vec<(String, String)> = Vec::new();
     // Twice: a job that had just been given its place may say only a moment later that it runs.
@@ -123,7 +125,16 @@ pub async fn drain_now(ctx: &CliContext, server: &str) -> anyhow::Result<Command
             }
             let store = JobStore::new(&one.root);
             let id = &one.job.id;
-            match escalation::move_job(&store, id, None, &one.config, &env, &ctx.cancel).await {
+            let to = match &one.config {
+                Some(config) => {
+                    escalation::move_job(&store, id, None, config, &one.env, &ctx.cancel).await
+                }
+                None => Err(anyhow::anyhow!(
+                    "it was started with a config of its own (ORK_CONFIG), in {}: ork move {id} there",
+                    one.root.display()
+                )),
+            };
+            match to {
                 Ok(to) => {
                     ctx.say(&format!("{} → {} ({})", to.from, to.to, to.role));
                     moved.push(to);
@@ -176,7 +187,11 @@ async fn list(ctx: &CliContext) -> anyhow::Result<CommandResult> {
 /// A job that runs on the server, and the repo it's in.
 struct Running {
     root: PathBuf,
-    config: OrkConfig,
+    /// What its repo's config is, without this command's `ORK_CONFIG`; `None` when that doesn't know the
+    /// job's server.
+    config: Option<OrkConfig>,
+    /// The environment that a worker in its repo gets.
+    env: Env,
     job: JobState,
 }
 
@@ -188,6 +203,18 @@ fn ids(jobs: &[Running]) -> String {
 /// The jobs that run on the server at `url`, in every repo that ork ran in on this machine. By the
 /// address: another repo's config may call it something else.
 async fn running(ctx: &CliContext, state_dir: &Path, url: &str) -> Vec<Running> {
+    let git = Git::new(ProcessRunner::new(ctx.env.clone()));
+    let here = git.repo_root(&ctx.cwd).await.ok();
+    let same = |a: &Path, b: &Path| match (dunce::canonicalize(a), dunce::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    let key = queue::server_key(url);
+    let serves = |config: &OrkConfig, name: &str| {
+        let server = config.servers.get(name);
+        server.is_some_and(|s| queue::server_key(&s.url) == key)
+    };
+    let own = config::load(&ctx.cwd, &ctx.env).ok();
     let mut found = Vec::new();
     for root in crate::jobs::known_repos(state_dir) {
         // Job files that came with a clone aren't ork's: nothing is started from them.
@@ -202,16 +229,26 @@ async fn running(ctx: &CliContext, state_dir: &Path, url: &str) -> Vec<Running> 
         if jobs.is_empty() {
             continue;
         }
-        let Ok(loaded) = config::load(&root, &ctx.env) else {
-            continue;
+        // `ORK_CONFIG` is this command's: another repo's job goes on under that repo's own config, its
+        // sandbox included. (A relative one would even make that repo's file a trusted one.)
+        let env = match here.as_deref().is_some_and(|here| same(here, &root)) {
+            true => super::run::worker_env(ctx),
+            false => ctx.env.clone().without("ORK_CONFIG"),
         };
+        let loaded = config::load(&root, &env).ok();
         for job in jobs {
-            let on = job.server.as_deref();
-            let server = on.and_then(|name| loaded.config.servers.get(name));
-            if server.is_some_and(|s| queue::server_key(&s.url) == queue::server_key(url)) {
+            let Some(name) = job.server.as_deref() else {
+                continue;
+            };
+            let known = loaded.as_ref().map(|loaded| &loaded.config);
+            let known = known.filter(|config| config.servers.contains_key(name));
+            // Not in its repo's config: it was started with an `ORK_CONFIG`, maybe this one.
+            let config = known.or(own.as_ref().map(|own| &own.config));
+            if config.is_some_and(|config| serves(config, name)) {
                 found.push(Running {
                     root: root.clone(),
-                    config: loaded.config.clone(),
+                    config: known.cloned(),
+                    env: env.clone(),
                     job,
                 });
             }

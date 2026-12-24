@@ -45,6 +45,12 @@ impl Env {
         self
     }
 
+    /// The same without `name`.
+    pub fn without(mut self, name: &str) -> Self {
+        self.vars.remove(&key(name));
+        self
+    }
+
     /// Every variable, as (name, value).
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.vars
