@@ -41,12 +41,17 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | **`ork init` as a menu**: options to choose from, as other programs have | Yes: it's the first thing a newcomer meets, and today it's a line of options to type. Most parts exist (the skill picker, the doctor, the price and strength list). With options it stays as it is, for agents and scripts. | #240, a next phase |
 | **Easier input for OpenRouter and other services**, not everyone wants to type into config files | The same menu: pick the service, paste the key, pick a model from its list. Open: where the key is kept, since ork has only ever stored the name of a variable. | #240, a next phase |
 
-From the work, the same night:
+From the work, the same day:
 
 | Idea | Assessment | Where |
 |---|---|---|
+| **The Linux file doesn't start on older systems**, and there is none for ARM or a Mac | A static build starts on all seven systems tried. | #246, v1.0 T01 |
+| **The same feature with ork and without it** | The first question anyone will have, and nobody has measured it: in the two outside tests the agents cost $0.56 and $0.22, and the chief around them $14.41 and $5.17. | v1.0 T02 |
+| **A draft drops the roles, the budget and the review its notes ask for** (localdub's second run) | Its brief said there were no such fields. Now it says when there are, and ork reminds it once. | #248 |
+| **An agent's memory of ork goes out of date**: localdub's chief wrote its fixes by hand, since a note from the night before said `ork plan fix` ignores the role | `ork guide` is always current, a note isn't. Maybe the guide names what changed in the last version, so an agent can check its notes against it. | open |
+| **Install with one line** | macOS refuses an unsigned program a browser downloaded, and Windows warns; a file fetched by a script has neither. | v1.0 T05 |
 | **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
-| **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | open |
+| **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | v1.0 T03 |
 
 ### 2026-12-23
 
