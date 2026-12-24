@@ -1,5 +1,5 @@
 //! A fake OpenRouter for tests: `/models` (two Qwen4 models with prices) and `/benchmarks` (their
-//! Intelligence Index), counting the requests. Point `ORK_OPENROUTER_URL` at `url`.
+//! Intelligence Index), counting the requests, and `/key` (what's left of $10 a month). Point `ORK_OPENROUTER_URL` at `url`.
 //!
 //! - qwen/qwen4-35b-a3b: strength 25, a typical job ~$0.024 (through its canonical slug);
 //! - qwen/qwen4-max: strength 43 (the newest dated row), a typical job ~$0.225.
@@ -33,11 +33,21 @@ pub struct FakeOpenRouter {
 impl FakeOpenRouter {
     /// Serves /models and /benchmarks, or answers 500 to both when `fail`.
     pub async fn start(fail: bool) -> Self {
+        Self::serve(fail, None).await
+    }
+
+    /// The same, with a key that has `left` dollars left.
+    pub async fn with_left(left: f64) -> Self {
+        Self::serve(false, Some(left)).await
+    }
+
+    async fn serve(fail: bool, left: Option<f64>) -> Self {
         let hits = Arc::new(Hits::default());
         let app = Router::new()
             .route("/api/v1/models", get(models))
             .route("/api/v1/benchmarks", get(benchmarks))
-            .with_state((hits.clone(), fail));
+            .with_state((hits.clone(), fail))
+            .route("/api/v1/key", get(move || key(left)));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -54,6 +64,16 @@ impl FakeOpenRouter {
     pub fn benchmarks(&self) -> usize {
         self.hits.benchmarks.load(Ordering::SeqCst)
     }
+}
+
+async fn key(left: Option<f64>) -> Response {
+    let Some(left) = left else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    axum::Json(json!({ "data": {
+        "label": "sk-or-v1-abc...xyz", "limit": 10, "limit_remaining": left, "limit_reset": "monthly",
+    }}))
+    .into_response()
 }
 
 async fn models(State((hits, fail)): State<(Arc<Hits>, bool)>) -> Response {

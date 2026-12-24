@@ -12,7 +12,7 @@ Notes you kept about ork may be older than it is. In 0.9.5:
   itself is said (`~ assumed`) and doesn't stop it. `--revise DRAFT --from FILE` works too.
 - `ork plan wait` ends with all you need next: what an order asks or why it's held, the findings in full, and
   the diff in parts (`ork diff ID --part 1`). A plan check that fails once and then passes holds nothing.
-- `ork drain SERVER --now` gives a server back while jobs run; `ork move JOB` does it for one job.
+- `ork drain SERVER --now` gives a server back while jobs run, `ork move JOB` one job; `ork key` keeps API keys.
 - In 0.9: `ork plan fix` runs on the role of the orders it's about.
 
 ## When to delegate
@@ -357,8 +357,8 @@ conversation.
 
 ## Setup and the rest
 
-- `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own, and
-  `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
+- `ork init --url URL --model MODEL`: write the repo's `ork.json` (`--user` for your own). `ork key` says where each
+  server's API key comes from; `ork key set SERVER` keeps one. People type it there: don't ask for a key. `ork init --agent NAME`
   (claude, codex, gemini, antigravity, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md),
   installs the skill. A rerun changes nothing.

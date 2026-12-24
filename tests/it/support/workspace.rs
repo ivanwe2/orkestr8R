@@ -41,6 +41,15 @@ impl Workspace {
             // Never the real OpenRouter from a test: a port nobody listens on, unless a test
             // points it at its own fake.
             .with("ORK_OPENROUTER_URL", "http://127.0.0.1:9/api/v1")
+            // Never your own config folder: a test keeps keys there.
+            .with(
+                "APPDATA",
+                temp.dir.path().join("config").display().to_string(),
+            )
+            .with(
+                "XDG_CONFIG_HOME",
+                temp.dir.path().join("config").display().to_string(),
+            )
             .with(
                 "ORK_STATE_DIR",
                 temp.dir.path().join("state").display().to_string(),

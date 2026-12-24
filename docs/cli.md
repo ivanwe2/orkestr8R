@@ -22,6 +22,9 @@ ork init --agent NAME… [--url … --model …] set an agent up for this repo (
                                            skill; each file backed up before it changes, a rerun changes nothing
 ork doctor [--role NAME] [--parallel N] [--notify]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take; --notify sends one test notification
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
+ork key [list] · ork key set SERVER · ork key remove SERVER
+                                           where each server's API key comes from (v0.9.5), never the key; set keeps one: asks in a terminal,
+                                           else reads a line from stdin; remove forgets it
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
@@ -103,8 +106,23 @@ ork serve [--port N] [--phone]             the war room, for people: a web page 
 ork                                        alone, in a terminal: the same as ork tui; anywhere else, the help (exit 1)
 ```
 
-**`ork doctor`** also checks the role's server key: when the key variable isn't set in this
-environment it says so, and on Windows whether it's set for your user (then a new terminal sees it).
+**`ork key`: where the API keys are (v0.9.5).** One line per server of the config: its name, its address, and
+`key: NAME (set)` (a variable), `key: kept by ork`, `key: NAME (NOT set)` or `no key`; never the key or a part of it. JSON:
+`data.servers` (`server`, `url`, `key`).
+
+- `ork key set SERVER` asks for it in a terminal, with a star per character. Otherwise it reads one line from stdin. There's no
+  option that takes the key: it would stay in the shell's history. An empty line, or one with a space in it, is refused.
+- **Where it's kept:** `keys.json` beside your user file (`~/.config/orkestr8r`, on Windows `%APPDATA%\orkestr8r`), readable only by
+  you: mode 0600, on Windows a label that a sandboxed job's commands can't read past. A file that can't be read is an error,
+  never "no keys", so nothing is written over it.
+- **A key belongs to an address**, scheme included, and goes nowhere else. A server whose address comes from a repo's `ork.json`
+  gets none, and `set` refuses it.
+- **A variable that's set wins** over a kept key (`servers.<name>.key_env`); `set` says so.
+
+**`ork doctor`** also says where each server's key comes from (the checked role's server first; only that one fails without
+one), and what's left on it where the provider tells (OpenRouter: `$0.27 left of $10.00 this month`; `ork models` too). When the key
+variable isn't set in this environment it says so, and on Windows whether it's set for your user (then a new terminal sees it), or
+that a sandboxed job's commands can read it in the registry.
 It lists the agents found on this machine (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode) and whether
 `ork mcp` is registered with each; `ork init --agent NAME` registers it. When `GET /v1/models`
 reports a context limit for the role's model (`meta.n_ctx`, then `context_length`, then
@@ -282,6 +300,11 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   `/theme [dark|light]`, `/help`, `/quit`. Tab completes; Enter runs the highlighted one;
 - the first time, when no agent has the skill, it asks which agents you use and runs
   `ork skill install` for the ones you pick (`/skill` asks again).
+
+**A plan and your key (v0.9.5).** `ork plan check`, `draft` and `run` ask OpenRouter what the key has left: the first two say it, and
+all three warn (`low_budget`) when it's less than the plan's jobs usually cost (each known role's typical job, `ork models`), not when
+it's less than their `max_cost` allows, which it nearly always is. A provider that refuses for lack of money (402, or 403 for a key at
+its limit) ends the job as `error` with `no money left on this key`.
 
 **`ork drain SERVER`: give a server back (v0.9.5).** For whoever wants their graphics card, now. The server is named
 as in the config; the switch is a file in ork's state folder, by the server's address, so it holds for every repo of this machine
@@ -850,7 +873,8 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 ```
 
 - `servers.<name>`: `url` (OpenAI-compatible, ending in `/v1`); `key_env`, the variable holding the
-  API key (only from the user file: a repo can't send your key elsewhere); `max_concurrent`, how
+  API key (only from the user file: a repo can't send your key elsewhere; without one, or when it isn't set, the key
+  that `ork key set` keeps for the address); `max_concurrent`, how
   many jobs it runs at once (llama.cpp's `--parallel N`). The rest wait their turn, first come first
   served, as `queued`. Left out: 1 for a local server (one GPU), no limit for a cloud one. The queue
   is shared by every repo on the machine (it lives in the state dir: `ORK_STATE_DIR`, else
@@ -884,7 +908,7 @@ or `~/.config/orkestr8r/ork.json`), then the repo's `ork.json`, each key overrid
 
 **Routing** (`routing.pool`, v0.4). An order with no role, or `role: auto` (`--role auto`, or an
 `ork_delegate` without `role`), goes to a role from the pool, by a fixed rule:
-1. Of the pool's roles, those that are **up**: a cloud role when its `key_env` is set (never
+1. Of the pool's roles, those that are **up**: a cloud role when there's a key for it (never
    probed); a local one when its server answers `GET /models` within 2 s and lists the model.
 2. Of those, the ones that are **free**: a server with no limit always is; one with a limit when a
    slot is free and no job waits for it.
@@ -929,7 +953,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
 - `secrets`: files the grunt's tools never read, write or grep, beyond the built-in list (`.env`,
   `.env.*` but not `.env.example`/`.sample`/`.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
   `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,
-  `.git-credentials`, `*.tfvars`). `deny` adds glob patterns (a pattern without `/` matches at any
+  `.git-credentials`, `*.tfvars`, ork's `keys.json`). `deny` adds glob patterns (a pattern without `/` matches at any
   depth) and adds up over the files; `allow` makes exceptions and counts only from your own file (a
   repo's is dropped with an `allow_ignored` warning). Order `paths` and `ork ask --path` refuse them
   too. Commands and checks aren't covered: they can read anything.

@@ -22,6 +22,10 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   paths), no API keys or tokens.
 - Send an API key only to a server whose URL and key variable your own user config names, so a
   cloned repo's `ork.json` can't redirect it.
+- Keep a key you give it (`ork key set`, v0.9.5) in a file that only you can read, by the server's address: it goes nowhere
+  else, and it's never printed, logged or written into a report. On Windows the file has a label that stops programs
+  at the low integrity level from reading it, which is where a sandboxed job's commands run. It isn't encrypted: a
+  program that runs as you, outside a sandbox, can read it, as it can your other tools' keys.
 - Send notifications only to a `notify.url` from your own user file, with the token from the
   variable its `key_env` names. A message carries only ids, counts and order ids — never a goal, a
   path, code or output — and sends go only to `https` or a private/local address, with no redirects.
@@ -32,7 +36,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   command to run. Whoever does have the link can apply, discard and answer, as you can.
 - Keep secret files from the model: the tools never read, write or grep `.env` files (not
   `.env.example`), private keys (`*.pem`, `*.key`, `id_rsa`, …), `.npmrc`, `.netrc`, `.pgpass`,
-  `.git-credentials` or `*.tfvars`, however a path or a link leads there. Your config can add
+  `.git-credentials`, `*.tfvars` or ork's own `keys.json`, however a path or a link leads there. Your config can add
   patterns (`secrets.deny`); only your own file can make exceptions (`secrets.allow`), so a repo can
   tighten the list but not loosen it. The same goes for `extra_body`, which is sent with your key.
 - Check job ids and job files before they reach a path or a git argument, and escape control
@@ -54,7 +58,8 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - **Confine reads or the network on Windows, natively.** The low integrity level stops writes
   only; use `docker` mode for the rest. **That includes your API key if you set it with `setx`:** Windows
   keeps such a variable in the registry (`HKCU\Environment`), where any command that runs as you can
-  read it, a job's too. ork doesn't pass it on, but it can't hide it there. Sandboxed jobs on Windows aren't kept apart from each
+  read it, a job's too. ork doesn't pass it on, but it can't hide it there: `ork key set` keeps it where a sandboxed job can't
+  read it (then delete the variable). Sandboxed jobs on Windows aren't kept apart from each
   other while they run. `worktree.setup` runs outside the native sandbox (its commands are your
   config's).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s

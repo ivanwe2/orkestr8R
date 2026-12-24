@@ -27,6 +27,9 @@ pub const BUILT_IN: &[&str] = &[
     ".pgpass",
     ".git-credentials",
     "*.tfvars",
+    // ork's own (src/keys.rs), for whoever keeps their config folder in git.
+    "**/orkestr8r/keys.json",
+    "**/orkestr8r/keys.json.new",
 ];
 
 /// Never secret: the templates that document a `.env` without holding one.

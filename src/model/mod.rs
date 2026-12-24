@@ -348,11 +348,21 @@ fn retryable(status: StatusCode) -> bool {
 /// The error for a non-success status: the body is left out when it's empty.
 fn server_error(status: StatusCode, text: &str) -> String {
     let body = snippet(text);
-    if body.is_empty() {
+    let said = if body.is_empty() {
         format!("the server answered {status}")
     } else {
         format!("the server answered {status}: {body}")
+    };
+    match out_of_money(status, text) {
+        true => format!("no money left on this key (add some, or raise its limit): {said}"),
+        false => said,
     }
+}
+
+/// Whether the provider refused for lack of money: 402, or OpenRouter's 403 for a key at its own limit.
+fn out_of_money(status: StatusCode, text: &str) -> bool {
+    status == StatusCode::PAYMENT_REQUIRED
+        || (status == StatusCode::FORBIDDEN && text.to_ascii_lowercase().contains("limit exceeded"))
 }
 
 /// The first 500 characters, for error messages.

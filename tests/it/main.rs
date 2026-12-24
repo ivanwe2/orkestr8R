@@ -28,6 +28,7 @@ mod grunt;
 mod guide;
 mod init;
 mod jobs;
+mod keys;
 mod mcp;
 mod merge;
 mod model;

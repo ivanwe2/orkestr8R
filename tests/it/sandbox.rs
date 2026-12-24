@@ -122,7 +122,7 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use std::path::Path;
     use std::process::Command;
 
@@ -155,7 +155,7 @@ mod linux {
 
     /// Whether a test that needs Landlock `abi` or later can run here. On CI (`CI` is set, as on
     /// GitHub's runners) it must: a skip there would hide that the sandbox went untested.
-    fn landlock_at_least(abi: u32) -> bool {
+    pub(crate) fn landlock_at_least(abi: u32) -> bool {
         let found = landlock().map_or(0, |p| p.abi);
         if found >= abi {
             return true;

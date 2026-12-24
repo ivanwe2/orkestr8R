@@ -107,12 +107,7 @@ impl Catalog {
         if !wanted(config) {
             return loaded;
         }
-        let base = env
-            .get("ORK_OPENROUTER_URL")
-            .filter(|url| !url.is_empty())
-            .unwrap_or(DEFAULT_URL)
-            .trim_end_matches('/')
-            .to_string();
+        let base = base_url(env);
         let dir = crate::queue::state_dir(env).map(|d| d.join("openrouter").join("v1"));
         let key = key(env, config);
         let client = match reqwest::Client::builder().timeout(TIMEOUT).build() {
@@ -240,6 +235,15 @@ pub fn is_openrouter(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Where OpenRouter's API is, without a `/` at the end.
+pub fn base_url(env: &Env) -> String {
+    env.get("ORK_OPENROUTER_URL")
+        .filter(|url| !url.is_empty())
+        .unwrap_or(DEFAULT_URL)
+        .trim_end_matches('/')
+        .to_string()
+}
+
 /// Whether anything in the config needs the catalog.
 fn wanted(config: &OrkConfig) -> bool {
     config.roles.values().any(|role| {
@@ -257,10 +261,11 @@ fn key(env: &Env, config: &OrkConfig) -> Option<String> {
         .servers
         .values()
         .filter(|s| is_openrouter(&s.url))
-        .filter_map(|s| s.key_env.as_deref())
-        .chain(std::iter::once("OPENROUTER_API_KEY"))
-        .find_map(|var| env.get(var).filter(|v| !v.is_empty()))
-        .map(str::to_string)
+        .find_map(|s| crate::config::api_key(s, env))
+        .or_else(|| {
+            let key = env.get("OPENROUTER_API_KEY")?;
+            (!key.is_empty()).then(|| key.to_string())
+        })
 }
 
 /// A cached file, fetched again when it's missing, older than a day, or `refresh` asks; a failed

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::cli::commands::load_config;
 use crate::cli::{CliContext, CommandResult};
+use crate::config::KeySource;
 use crate::config::{self, LoadedConfig, RoleConfig};
 use crate::model::{ChatRequest, ModelClient, ToolSchema, WireMessage};
 use crate::notify::NotifyKind;
@@ -102,22 +103,8 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();
             checks.push(check_server(&client, &args.role, role.context_tokens).await);
-            if let Some(var) = usable
-                .and_then(|config| config.servers.get(&role.server))
-                .and_then(|server| server.key_env.as_deref())
-                && !client.has_key()
-            {
-                let hint = if crate::user_env::user_has_var(var) {
-                    "set for your user, but not in this terminal: open a new one (or restart your agent)"
-                        .to_string()
-                } else {
-                    format!("set {var} to the server's API key, then open a new terminal")
-                };
-                checks.push(Check::fail(
-                    "key",
-                    format!("{var} isn't set in this environment"),
-                    hint,
-                ));
+            if let Some(config) = usable {
+                checks.extend(check_keys(ctx, config, &role.server).await);
             }
             checks.push(check_tool_calling(&client, role.temperature, role.reply_tokens()).await);
         }
@@ -281,6 +268,70 @@ async fn check_git(ctx: &CliContext) -> Check {
             "run ork in a git repo",
         ),
     }
+}
+
+/// Where the servers' keys come from, and what's left on them: the checked role's server first. Only that
+/// one fails for want of a key; another may be there for later.
+async fn check_keys(ctx: &CliContext, config: &config::OrkConfig, first: &str) -> Vec<Check> {
+    let mut names: Vec<&String> = config.servers.keys().collect();
+    names.sort_by_key(|name| *name != first);
+    let mut checks = Vec::new();
+    for name in names {
+        let server = &config.servers[name];
+        let source = match config::key_source(server, &ctx.env) {
+            Ok(source) => source,
+            // One file for all of them: said once.
+            Err(err) => {
+                let hint = "ork key set SERVER keeps a key again";
+                checks.push(Check::fail("key", format!("{err:#}"), hint));
+                return checks;
+            }
+        };
+        checks.push(match &source {
+            KeySource::None => continue,
+            KeySource::Unset(var) => {
+                let hint = if crate::user_env::user_has_var(var) {
+                    format!(
+                        "set for your user, but not in this terminal: open a new one (or restart your \
+                         agent), or let ork keep it: ork key set {name}"
+                    )
+                } else {
+                    format!("let ork keep the key: ork key set {name} (or set {var})")
+                };
+                let detail = format!("{name}: {var} isn't set in this environment");
+                match name == first {
+                    true => Check::fail("key", detail, hint),
+                    false => Check::pass("key", detail).with_hint(hint),
+                }
+            }
+            KeySource::Variable(_) | KeySource::Kept => {
+                let left = crate::key_left::of(server, &ctx.env).await;
+                let left = left.map(|left| format!(" · {}", left.words()));
+                let words = source.words();
+                let words = words.trim_start_matches("key: ");
+                let detail = format!("{name}: {words}{}", left.unwrap_or_default());
+                let check = Check::pass("key", detail);
+                match &source {
+                    KeySource::Variable(var) if readable_by_jobs(config, var) => {
+                        check.with_hint(format!(
+                            "a job's commands can read {var} in the registry, where setx put it. ork \
+                             key set {name} keeps the key where they can't; delete the variable then"
+                        ))
+                    }
+                    _ => check,
+                }
+            }
+        });
+    }
+    checks
+}
+
+/// Whether a sandboxed command can read the variable all the same: on Windows, `setx` keeps it in the
+/// registry, and ork's own sandbox there stops writing, not reading (SECURITY.md).
+fn readable_by_jobs(config: &config::OrkConfig, var: &str) -> bool {
+    cfg!(windows)
+        && config.sandbox.mode == config::SandboxMode::Native
+        && crate::user_env::user_has_var(var)
 }
 
 async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> Check {

@@ -179,6 +179,9 @@ pub struct ServerConfig {
     /// The name of the environment variable that holds the API key. Keys never live in the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_env: Option<String>,
+    /// The address isn't from the user's own file: a repo's `ork.json` set it, so no key goes there.
+    #[serde(skip)]
+    pub untrusted_address: bool,
     /// How many jobs it runs at once (llama.cpp's `--parallel`); jobs beyond wait their turn.
     /// `None`: 1 for a local server, no limit for a cloud one (`queue::limit`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -412,6 +415,10 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
 fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<String> {
     let mut warnings = Vec::new();
     for (name, server) in &mut config.servers {
+        // For a key that ork keeps (src/keys.rs), which needs no `key_env`: the same rule.
+        let address = crate::keys::address(&server.url);
+        let own = trusted.servers.get(name);
+        server.untrusted_address = own.is_none_or(|own| crate::keys::address(&own.url) != address);
         if server.key_env.is_none() {
             continue;
         }
@@ -980,12 +987,62 @@ pub fn window_of(config: &OrkConfig, role: &str) -> u32 {
     )
 }
 
-/// The API key for `server`: the value of its `key_env` variable, when both are set.
+/// The API key for `server`: the value of its `key_env` variable when that's set, else the one ork keeps
+/// for its address (src/keys.rs). A keys file that can't be read counts as none here (`ork doctor` says
+/// so): a job on a server without a key needs none.
 pub fn api_key(server: &ServerConfig, env: &Env) -> Option<String> {
+    if let Some((_, key)) = variable(server, env) {
+        return Some(key.to_string());
+    }
+    if server.untrusted_address {
+        return None;
+    }
+    crate::keys::get(env, &server.url).ok().flatten()
+}
+
+/// The server's variable and its value, when it's set and not empty.
+fn variable<'a>(server: &'a ServerConfig, env: &'a Env) -> Option<(&'a str, &'a str)> {
     let name = server.key_env.as_deref()?;
-    env.get(name)
-        .filter(|key| !key.is_empty())
-        .map(String::from)
+    let value = env.get(name).filter(|value| !value.is_empty())?;
+    Some((name, value))
+}
+
+/// Where a server's key comes from; never the key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySource {
+    /// This variable, which is set: it wins.
+    Variable(String),
+    /// ork keeps one for the server's address.
+    Kept,
+    /// The config names this variable, but it isn't set, and ork keeps none.
+    Unset(String),
+    None,
+}
+
+impl KeySource {
+    /// The same words everywhere: `ork key`, `ork doctor`, `ork models`.
+    pub fn words(&self) -> String {
+        match self {
+            KeySource::Variable(name) => format!("key: {name} (set)"),
+            KeySource::Kept => "key: kept by ork".to_string(),
+            KeySource::Unset(name) => format!("key: {name} (NOT set)"),
+            KeySource::None => "no key".to_string(),
+        }
+    }
+}
+
+/// Where [`api_key`] gets the server's key from. An error when the keys file can't be read.
+pub fn key_source(server: &ServerConfig, env: &Env) -> anyhow::Result<KeySource> {
+    if let Some((name, _)) = variable(server, env) {
+        return Ok(KeySource::Variable(name.to_string()));
+    }
+    if !server.untrusted_address && crate::keys::get(env, &server.url)?.is_some() {
+        return Ok(KeySource::Kept);
+    }
+    Ok(match &server.key_env {
+        Some(name) => KeySource::Unset(name.clone()),
+        None => KeySource::None,
+    })
 }
 
 fn positive(problems: &mut Vec<String>, path: &str, value: u64) {
