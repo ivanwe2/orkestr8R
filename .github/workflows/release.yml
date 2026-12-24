@@ -101,8 +101,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for arch in aarch64 x86_64; do
-            cargo build --release --locked --target "$arch-apple-darwin"
-            tar -czf "ork-$arch-macos.tar.gz" -C "target/$arch-apple-darwin/release" ork -C "$GITHUB_WORKSPACE" README.md LICENSE
-            gh release upload "$GITHUB_REF_NAME" "ork-$arch-macos.tar.gz" --clobber
-          done
+          release() {
+            cargo build --release --locked --target "$1"
+            tar -czf "$2" -C "target/$1/release" ork -C "$GITHUB_WORKSPACE" README.md LICENSE
+            gh release upload "$GITHUB_REF_NAME" "$2" --clobber
+          }
+          release aarch64-apple-darwin ork-aarch64-macos.tar.gz
+          release x86_64-apple-darwin ork-x86_64-macos.tar.gz
