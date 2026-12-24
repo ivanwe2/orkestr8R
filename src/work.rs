@@ -73,15 +73,92 @@ async fn run(
     events: &dyn EventSink,
     token: CancellationToken,
 ) -> anyhow::Result<Report> {
-    let order = store.load_order(id)?;
-    let role_name = order.role_name().to_string();
-    let (client, role) = ModelClient::for_role(config, &role_name, env)?;
-
-    // The worktree's extras first: links to your checkout's untracked directories, then the
-    // setup commands. Before the slot: an `npm ci` needs no GPU, so it doesn't hold one.
     // Where its build cache goes, recorded before anything builds: whoever removes the worktree
     // later reads it, whatever their own CARGO_TARGET_DIR (#83).
     crate::worktree::record_cache(&store.paths(id).cache, env)?;
+    // Which config it runs under: a move must not change that (src/escalation.rs). At every start, since
+    // an answered job may go on under another one.
+    store.set_ork_config(id, env.get("ORK_CONFIG").unwrap_or_default())?;
+    // Until it has a place on a server that isn't drained: every job passes here before its model gets a
+    // request (a plan's order, its review, a proof, a fix, an answered one), so nothing else has to know.
+    let mut prepared = false;
+    loop {
+        let role_name = settle_role(store, id, config, env, events).await?;
+        let (client, role) = ModelClient::for_role(config, &role_name, env)?;
+        let placed = place(store, id, config, env, events, &token, role, &mut prepared);
+        // Drained while it prepared or waited: another role, from the top.
+        let _slot = match placed.await {
+            Ok(slot) => slot,
+            Err(err) if err.is::<queue::Drained>() => continue,
+            Err(err) => return Err(err),
+        };
+        let order = store.load_order(id)?;
+        let job = store.start(id)?;
+        let service = RunService {
+            model: &client,
+            config,
+            role,
+            role_name: &role_name,
+            env,
+            events,
+        };
+        return service.run(&order, &job, store, token).await;
+    }
+}
+
+/// The role the job runs on: its order's, or another one from the pool, within the order's `max_cost`,
+/// when that one's server was drained (v0.9.5 T06). With no other, the job ends and says how to go on.
+async fn settle_role(
+    store: &JobStore,
+    id: &str,
+    config: &OrkConfig,
+    env: &Env,
+    events: &dyn EventSink,
+) -> anyhow::Result<String> {
+    let order = store.load_order(id)?;
+    let role = order.role_name().to_string();
+    if !crate::drain::role_drained(config, env, &role) {
+        return Ok(role);
+    }
+    let server = crate::drain::server_of(config, &role).map(|(name, _)| name.to_string());
+    let server = server.unwrap_or_default();
+    let records = crate::routing::known_records(env, Some(store.root())).await;
+    let kind = order.kind.as_deref();
+    let decision = crate::routing::decide_within(config, env, kind, &records, order.max_cost).await;
+    let to = decision.pick.as_ref().map(|pick| pick.role.clone());
+    events.emit(&OrkEvent::Drained {
+        server: server.clone(),
+        role,
+        to,
+    });
+    let Some(pick) = decision.pick else {
+        anyhow::bail!(
+            "drained: {server} was given back (ork drain {server} --off uses it again), and {}",
+            decision.error.unwrap_or_default()
+        );
+    };
+    let (client, _) = ModelClient::for_role(config, &pick.role, env)?;
+    store.reassign(id, &pick.role, client.model(), client.server_name())?;
+    store.set_routed(id, &pick.reason)?;
+    let _ = crate::routing::claim(config, &pick.role, env, store.root(), id);
+    Ok(pick.role)
+}
+
+/// Prepares the job's worktree (once) and waits for its place on the role's server: the slot, held as
+/// long as the job runs, or `None` when the server has no limit.
+#[allow(clippy::too_many_arguments)]
+async fn place(
+    store: &JobStore,
+    id: &str,
+    config: &OrkConfig,
+    env: &Env,
+    events: &dyn EventSink,
+    token: &CancellationToken,
+    role: &crate::config::RoleConfig,
+    prepared: &mut bool,
+) -> anyhow::Result<Option<queue::Slot>> {
+    // The worktree's extras first: links to your checkout's untracked directories, then the
+    // setup commands. Before the slot: an `npm ci` needs no GPU, so it doesn't hold one.
     // Routed here (v0.4): hold the claim routing wrote, so the server counts as taken while the
     // worktree is prepared, until the job has its slot (dropped, it's removed).
     let claim = match (config.servers.get(&role.server), queue::state_dir(env)) {
@@ -90,11 +167,14 @@ async fn run(
         }
         _ => None,
     };
-    prepare(store, id, config, env, events, &token).await?;
+    if !*prepared {
+        prepare(store, id, config, env, events, token).await?;
+        *prepared = true;
+    }
 
     // Wait for a slot on the role's server, in turn: still `queued` while it waits. The slot is
     // held until this function returns, so the whole run counts against the server's limit.
-    let _slot = match (
+    let slot = match (
         config.servers.get(&role.server).and_then(queue::limit),
         queue::state_dir(env),
     ) {
@@ -103,7 +183,7 @@ async fn run(
             let queue = Queue::new(&state_dir, &server.url);
             let ticket = queue::ticket_name(store.root(), id);
             let granted = queue
-                .acquire(max, &ticket, &token, |ahead| {
+                .acquire(max, &ticket, token, |ahead| {
                     events.emit(&OrkEvent::Queued {
                         server: role.server.clone(),
                         ahead,
@@ -119,19 +199,20 @@ async fn run(
             }
             Some(granted.slot)
         }
+        // No queue to wake it: a server without a limit may have been drained while it prepared.
+        (_, Some(state_dir)) => {
+            let drained = |server: &crate::config::ServerConfig| {
+                crate::drain::is_drained(&state_dir, &server.url)
+            };
+            if config.servers.get(&role.server).is_some_and(drained) {
+                return Err(queue::Drained.into());
+            }
+            None
+        }
         _ => None,
     };
     drop(claim);
-    let job = store.start(id)?;
-    let service = RunService {
-        model: &client,
-        config,
-        role,
-        role_name: &role_name,
-        env,
-        events,
-    };
-    service.run(&order, &job, store, token).await
+    Ok(slot)
 }
 
 /// `worktree.link`, `worktree.warm` and `worktree.setup`: the links (recorded in `links.json`, for whoever removes

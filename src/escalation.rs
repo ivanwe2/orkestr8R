@@ -27,8 +27,14 @@
 //!   (`routing::climb_target`): a step in strength, so a local model's cloud twin, as strong as it,
 //!   is skipped. A role's `escalate_to` still wins; a role with no strength climbs only by it.
 //!
+//! **A move** (`move_job`, v0.9.5 T06) uses the same link for another reason: someone wants a server back. The
+//! model did nothing wrong, so the next job starts from its work, and it counts as no climb and no failure.
+//!
 //! The climb happens before the failed job's status is written as final (see `runs.rs`), so
 //! whoever sees that job end also sees where it went: `ork wait` follows `escalated_to`.
+
+use anyhow::bail;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::OrkConfig;
 use crate::env::Env;
@@ -99,7 +105,7 @@ pub fn next_order(order: &Order, job: &JobState, report: &Report, climb: &Climb)
     next
 }
 
-/// How many rungs are below `job`: the length of its `escalated_from` chain.
+/// How many times the work climbed before `job`: its `escalated_from` chain, without the moves.
 fn rungs_below(store: &JobStore, job: &JobState) -> u32 {
     let mut climbs = 0;
     let mut from = job.escalated_from.clone();
@@ -107,11 +113,11 @@ fn rungs_below(store: &JobStore, job: &JobState) -> u32 {
     while let Some(id) = from
         && climbs < 100
     {
-        climbs += 1;
-        from = store
-            .load_raw(&id)
-            .ok()
-            .and_then(|state| state.escalated_from);
+        let below = store.load_raw(&id).ok();
+        // A move isn't a climb: it says nothing about what the model could do.
+        let moved = below.as_ref().is_some_and(was_moved);
+        climbs += u32::from(!moved);
+        from = below.and_then(|state| state.escalated_from);
     }
     climbs
 }
@@ -128,6 +134,10 @@ pub async fn climb(
     env: &Env,
     events: &dyn EventSink,
 ) -> anyhow::Result<Option<String>> {
+    // Moved to another model while it ended (`move_job`): that one goes on, and its link stays.
+    if store.load_raw(&job.id)?.escalated_to.is_some() {
+        return Ok(None);
+    }
     let climbs = rungs_below(store, job);
     if order.escalate && report.status == JobStatus::FailedChecks && report.failing_alike {
         events.emit(&OrkEvent::Warning {
@@ -220,4 +230,234 @@ pub async fn climb(
     new_events.emit(&escalated);
     crate::work::start_worker(store, &new.id, env)?;
     Ok(Some(new.id))
+}
+
+/// The reason of a job that was moved to another model ([`move_job`]).
+pub const MOVED: &str = "moved";
+
+/// Whether the job was stopped to go on with another model.
+pub fn was_moved(job: &JobState) -> bool {
+    job.status == JobStatus::Error && job.reason.as_deref() == Some(MOVED)
+}
+
+/// What a move did: the job that was stopped, the one that goes on, and its role.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Moved {
+    pub from: String,
+    pub to: String,
+    pub role: String,
+}
+
+/// Moves a job that runs (or waits to) to another role with the work it has: `role`, or whichever the
+/// pool offers within the order's `max_cost` (v0.9.5 T06).
+///
+/// It's linked like a climb (`escalated_to`), and before the old one stops: a plan, `ork wait` and `ork
+/// status` follow that link already, so nobody has to be told, and nobody else writes a running plan's
+/// state. Unlike a climb it starts from the old job's branch, not from its base.
+pub async fn move_job(
+    store: &JobStore,
+    job: &str,
+    role: Option<&str>,
+    config: &OrkConfig,
+    env: &Env,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Moved> {
+    let old = store.load(job)?;
+    if !old.status.is_live() {
+        bail!(
+            "job {job} is {}: only one that runs, or waits to, can be moved",
+            old.status.as_str()
+        );
+    }
+    if let Some(to) = &old.escalated_to {
+        bail!("job {job} is being moved already, to {to}");
+    }
+    let root = store.root();
+    if crate::routing::ships_ork_files(env, root).await {
+        bail!(
+            "{} has .ork files in git: its jobs aren't surely yours, so none is moved",
+            root.display()
+        );
+    }
+    // The next one would run under `env`'s config: its sandbox, its allowed commands. They have to be the
+    // ones it was started with, whoever asks and from wherever.
+    match old.ork_config.as_deref() {
+        None => {
+            bail!("job {job} hasn't begun yet (its worker is just starting): try again in a moment")
+        }
+        Some(with) if with != env.get("ORK_CONFIG").unwrap_or_default() => bail!(
+            "job {job} was started with another config than this command has (ORK_CONFIG: {}), so its \
+             sandbox could change on the way: move it from {}, with the config you started it with",
+            if with.is_empty() {
+                "none".to_string()
+            } else {
+                format!("{with:?}")
+            },
+            root.display()
+        ),
+        Some(_) => {}
+    }
+    let mut order = store.load_order(job)?;
+    let now = order.role_name().to_string();
+    let (role, routed) = match role {
+        Some(role) if role == now => bail!("job {job} runs on {role} already"),
+        Some(role) => {
+            crate::drain::refuse_if_drained(config, env, role)?;
+            (role.to_string(), None)
+        }
+        None => {
+            let mut others = config.clone();
+            others.routing.pool.retain(|other| *other != now);
+            let records = crate::routing::known_records(env, Some(store.root())).await;
+            let kind = order.kind.as_deref();
+            let decision =
+                crate::routing::decide_within(&others, env, kind, &records, order.max_cost).await;
+            let Some(pick) = decision.pick else {
+                bail!(
+                    "job {job} stays where it is: {}; name a role",
+                    decision.error.unwrap_or_default()
+                );
+            };
+            (pick.role.clone(), Some(pick))
+        }
+    };
+    let (client, _) = ModelClient::for_role(config, &role, env)?;
+
+    // 1. The new job's record, and the link.
+    order.role = Some(role.clone());
+    let base = old.base.unwrap_or(Base::Head);
+    let of = Some((client.model(), client.server_name()));
+    let new = store.create_on(&order, &old.base_sha, base, old.base_job.as_deref(), of)?;
+    if let (Some(plan), Some(plan_order)) = (&old.plan, &old.plan_order) {
+        store.set_plan(&new.id, plan, plan_order)?;
+    }
+    store.link_escalation(job, &new.id)?;
+    let undo = |why: String| {
+        let _ = store.unlink_escalation(job, &new.id);
+        let _ = store.set_status(&new.id, JobStatus::Error, Some(why));
+    };
+
+    // 2. The old one stops; its work is on its branch then (src/runs.rs commits whatever came of it).
+    let stopped = match stop_job(store, job, cancel).await {
+        Ok(stopped) => stopped,
+        Err(err) => {
+            undo(format!("not started: {err:#}"));
+            return Err(err);
+        }
+    };
+    if matches!(stopped.status, JobStatus::Passed | JobStatus::Waiting) {
+        let ended = stopped.status.as_str();
+        undo(format!(
+            "not started: job {job} was {ended} before it could be moved"
+        ));
+        bail!("job {job} ended by itself meanwhile ({ended}): nothing to move");
+    }
+
+    // 3. What went before, for the next model; then its worktree, from the old one's work.
+    let report = store.load_report(job).ok().flatten();
+    let how = "which was stopped to go on with another model";
+    let note = went_before(job, how, report.as_ref());
+    order.context = Some(match order.context.as_deref().map(str::trim) {
+        Some(context) if !context.is_empty() => format!("{context}\n\n{note}"),
+        _ => note,
+    });
+    store.save_order(&new.id, &order)?;
+    // Failed by itself at that very moment: that stays its end. The work goes on all the same.
+    if stopped.status == JobStatus::Error {
+        store.set_status(job, JobStatus::Error, Some(MOVED.into()))?;
+    }
+    let git = Git::new(ProcessRunner::new(env.clone()));
+    // A read-only job's branch goes when it ends, and one that never began may have none.
+    let has_branch = git.branch_exists(root, &old.branch).await;
+    let from = if has_branch {
+        &old.branch
+    } else {
+        &old.base_sha
+    };
+    let worktree = store.worktree_path(&new.id);
+    if let Err(err) = git.worktree_add(root, &worktree, &new.branch, from).await {
+        store.set_status(&new.id, JobStatus::Error, Some(format!("{err:#}")))?;
+        return Err(err);
+    }
+
+    // 4. Both logs say it, and it starts.
+    let moved = Moved {
+        from: job.to_string(),
+        to: new.id.clone(),
+        role: role.clone(),
+    };
+    let event = OrkEvent::Moved {
+        from: moved.from.clone(),
+        to: moved.to.clone(),
+        role: role.clone(),
+    };
+    let new_events = FileSink::new(store.paths(&new.id).events);
+    new_events.emit(&OrkEvent::Start {
+        command: "run".into(),
+        job: Some(new.id.clone()),
+        branch: Some(new.branch.clone()),
+        worktree: Some(new.worktree.clone()),
+        role: Some(role.clone()),
+        model: Some(client.model().into()),
+        server: Some(client.server_name().into()),
+        base: Some(job.to_string()),
+    });
+    new_events.emit(&event);
+    FileSink::new(store.paths(job).events).emit(&event);
+    if let Some(pick) = routed {
+        store.set_routed(&new.id, &pick.reason)?;
+        let _ = crate::routing::claim(config, &role, env, root, &new.id);
+        new_events.emit(&OrkEvent::Routed {
+            role: pick.role,
+            reason: pick.reason,
+            skipped: pick.skipped,
+        });
+    }
+    crate::work::start_worker(store, &new.id, env)?;
+    Ok(moved)
+}
+
+/// What a job that goes on from another one's work is told about it: `how` says how that one ended.
+pub fn went_before(job: &str, how: &str, report: Option<&Report>) -> String {
+    let files: Vec<&str> = report
+        .iter()
+        .flat_map(|report| &report.files_changed)
+        .map(|change| change.path.as_str())
+        .take(20)
+        .collect();
+    let changed = if files.is_empty() {
+        "It changed no files.".to_string()
+    } else {
+        format!(
+            "Its changes are in your worktree already: {}. Read them first; keep what's right.",
+            files.join(", ")
+        )
+    };
+    format!("You go on from an earlier attempt at this order (job {job}), {how}. {changed}")
+}
+
+/// Asks a live job to stop and waits (up to 30 s) until it says it has.
+pub async fn stop_job(
+    store: &JobStore,
+    id: &str,
+    cancel: &CancellationToken,
+) -> anyhow::Result<JobState> {
+    store.request_cancel(id)?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let state = store.load(id)?;
+        if !state.status.is_live() {
+            return Ok(state);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!(
+                "{id} didn't stop within 30 s; if its ork process is gone, it reads as stopped once its \
+                 heartbeat is 90 s old (then ork cancel {id} again)"
+            );
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => bail!("cancelled"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+        }
+    }
 }

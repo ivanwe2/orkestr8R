@@ -83,7 +83,21 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
     }
     checks.push(check_git(ctx).await);
 
+    let drained = usable
+        .filter(|config| crate::drain::role_drained(config, &ctx.env, &args.role))
+        .and_then(|config| crate::drain::server_of(config, &args.role));
     match usable.map(|config| ModelClient::for_role(config, &args.role, &ctx.env)) {
+        // Someone wants it for themselves: a request would load the model again.
+        Some(Ok(_)) if let Some((server, _)) = drained => {
+            for name in ["server", "tool_calling"] {
+                checks.push(Check::pass(
+                    name,
+                    format!(
+                        "not asked: {server} is drained (ork drain {server} --off uses it again)"
+                    ),
+                ));
+            }
+        }
         Some(Ok((mut client, role))) => {
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();

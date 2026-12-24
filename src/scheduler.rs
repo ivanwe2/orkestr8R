@@ -254,7 +254,7 @@ pub async fn run(
                 }
                 // Its running reviews stop too: a review is a job like any other.
                 if let Some(review) = &o.review {
-                    let _ = jobs.request_cancel(review);
+                    let _ = jobs.request_cancel(&last_of(&jobs, review));
                 }
             }
             for job in state.findings.iter().filter_map(proving) {
@@ -283,6 +283,8 @@ pub async fn run(
                     Err(_) => first.to_string(),
                 });
             // An opinion never stops a plan: a review that can't be read is one with no answer.
+            // Moved to another model meanwhile: that one's answer counts.
+            let review_job = last_of(&jobs, &review_job);
             let review = match jobs.load(&review_job) {
                 Ok(reviewer) if reviewer.status.is_live() => continue,
                 Ok(reviewer) => crate::review::outcome(&jobs, &reviewer).0,
@@ -427,6 +429,7 @@ pub async fn run(
                         }
                     }
                     Some(verifier) => {
+                        let verifier = last_of(&jobs, &verifier);
                         let verifier_state = jobs.load(&verifier)?;
                         if verifier_state.status.is_live() {
                             continue;
@@ -950,38 +953,16 @@ fn apply_requests(
                     match last {
                         Some(Ok((last, _))) => {
                             if let Ok(job) = jobs.load(&last) {
-                                let files: Vec<String> = jobs
-                                    .load_report(&last)
-                                    .ok()
-                                    .flatten()
-                                    .map(|report| {
-                                        report
-                                            .files_changed
-                                            .into_iter()
-                                            .map(|change| change.path)
-                                            .take(20)
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
                                 let reason = match job.reason.as_deref() {
                                     Some(reason) if !reason.is_empty() => {
                                         format!("{}: {reason}", job.status.as_str())
                                     }
                                     _ => job.status.as_str().to_string(),
                                 };
-                                let changed = if files.is_empty() {
-                                    "It changed no files.".to_string()
-                                } else {
-                                    format!(
-                                        "Its changes are in your worktree already: {}. Read them \
-                                         first; keep what's right.",
-                                        files.join(", ")
-                                    )
-                                };
-                                let mut told = format!(
-                                    "You go on from an earlier attempt at this order (job {last}), \
-                                     which ended: {reason}. {changed}"
-                                );
+                                let report = jobs.load_report(&last).ok().flatten();
+                                let how = format!("which ended: {reason}");
+                                let mut told =
+                                    crate::escalation::went_before(&last, &how, report.as_ref());
                                 if !scope.is_empty() {
                                     told.push_str(&format!(
                                         " You may now change these too: {}.",
@@ -1447,6 +1428,12 @@ async fn start_order(
     Ok(job.id)
 }
 
+/// The job that goes on for `id`: itself, unless it was moved to another model (src/escalation.rs).
+fn last_of(jobs: &JobStore, id: &str) -> String {
+    jobs.last_rung(id)
+        .map_or_else(|_| id.to_string(), |(last, _)| last)
+}
+
 /// The job that's proving this finding now.
 fn proving(found: &PlanFinding) -> Option<&str> {
     let proof = found.proof.as_ref()?;
@@ -1466,7 +1453,7 @@ fn collect_proofs(
 ) -> bool {
     let mut changed = false;
     for index in 0..state.findings.len() {
-        let Some(job) = proving(&state.findings[index]).map(str::to_string) else {
+        let Some(job) = proving(&state.findings[index]).map(|job| last_of(jobs, job)) else {
             continue;
         };
         // One that can't be read any more gave no answer: a proof never stops a plan.

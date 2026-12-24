@@ -518,7 +518,7 @@ fn the_json_keys_match_types_ts() {
     assert_eq!(
         keys(&state_json),
         sorted(&[
-            "repo", "branch", "version", "now", "jobs", "plans", "models"
+            "repo", "branch", "version", "now", "jobs", "plans", "models", "servers"
         ])
     );
     assert!(state_json["branch"].is_null());

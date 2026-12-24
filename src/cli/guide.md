@@ -12,6 +12,7 @@ Notes you kept about ork may be older than it is. In 0.9.5:
   itself is said (`~ assumed`) and doesn't stop it. `--revise DRAFT --from FILE` works too.
 - `ork plan wait` ends with all you need next: what an order asks or why it's held, the findings in full, and
   the diff in parts (`ork diff ID --part 1`). A plan check that fails once and then passes holds nothing.
+- `ork drain SERVER --now` gives a server back while jobs run; `ork move JOB` does it for one job.
 - In 0.9: `ork plan fix` runs on the role of the orders it's about.
 
 ## When to delegate
@@ -65,6 +66,9 @@ off. The `routed` event and `ork status` say which and why; `ork route` shows wh
 would go now. Set `kind`: a role that keeps failing that kind of order in your jobs is skipped for
 it. With `escalate`, a failed job climbs to a stronger model from the pool, past a cloud twin as
 strong as the one that failed.
+
+**Someone wants a server back** (their graphics card): `ork drain SERVER --now`. Nothing new starts there, in any repo,
+until `--off`; what runs goes on with another model from its work, within its `max_cost`. One job: `ork move JOB [--role X]`.
 
 ## An order
 
@@ -357,14 +361,12 @@ conversation.
   `--key-env VAR` for an API key, which only the user file can name). `ork init --agent NAME`
   (claude, codex, gemini, antigravity, opencode; repeat it) sets an agent up for the repo: registers `ork mcp`
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md),
-  installs the skill. Files are backed up first, and a rerun changes nothing.
+  installs the skill. A rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
   when something looks off. `ork doctor --role R --parallel N` probes what a local server can take
   (1, 2, 4, … requests at once) and advises a `max_concurrent` for the user config; local only.
-- `ork models [--test] [--refresh]`: each role's model and server, its strength (a public benchmark)
-  and what a typical job costs; `--test` measures the speed.
-- `ork update [--check]`: replace ork with the latest release (it works while an agent's `ork mcp`
-  runs); `--check` only says whether there is one.
+- `ork models [--test]`: each role's model and server, its strength, what a typical job costs, and its speed.
+- `ork update [--check]`: replace ork with the latest release, or only say whether there is one.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` (e.g. 131072).
   With too small a context a model can reread trimmed files in circles (`reread_nudge`). A grunt that
   reads for 12 turns without writing a file is nudged once (`write_nudge`), every job is told at 80%
@@ -388,9 +390,7 @@ conversation.
   needed. `ork_wait` returns within 50 s (600 for Claude Code): call it again while
   `data.timed_out`. For a plan, `until: "change"` returns as soon as something happened;
   `ork_result` with no job lists everything that's open.
-- `ork skill install AGENT`: install the orkestr8r skill (the short form of this guide) where an
-  agent reads it: claude, opencode, codex, gemini, antigravity, other. `ork skill list` shows where it is.
-  People do this once; you don't need to.
+- `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once.
 
 ## Exit codes
 

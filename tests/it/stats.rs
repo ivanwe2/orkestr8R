@@ -266,6 +266,7 @@ pub(crate) fn job(
         escalated_to: None,
         routed: None,
         sandbox: None,
+        ork_config: None,
         plan: None,
         plan_order: None,
     };

@@ -71,6 +71,10 @@ ork apply JOB… [--check CMD]… [--squash | --patch] [--force]
 ork discard JOB…                           drop the worktrees and the branches (a job still going is cancelled first);
                                            several ids go together, all checked before any is dropped
 ork cancel JOB                             stop a queued or running job: error, reason cancelled; its work stays on its branch
+ork move JOB [--role NAME]                 stop a job, keep its work, and go on from it with another model (v0.9.5): the role, or whichever the pool offers
+ork drain [SERVER [--now] [--wait] | SERVER --off]
+                                           give a server back while jobs run (v0.9.5): nothing new starts there until --off; --now moves what runs there,
+                                           --wait returns once nothing does; without a server, which are drained
 ork answer JOB "ANSWER" [--scope GLOB]…     a job whose grunt asked (waiting, exit 3) goes on from where it stopped, with the answer;
                                             --scope adds each glob to what it may write from here on (a plan's order too)
 ork verify JOB [--role R]                   another model tries to break a passed job: a test that fails because of the change
@@ -279,6 +283,25 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 - the first time, when no agent has the skill, it asks which agents you use and runs
   `ork skill install` for the ones you pick (`/skill` asks again).
 
+**`ork drain SERVER`: give a server back (v0.9.5).** For whoever wants their graphics card, now. The server is named
+as in the config; the switch is a file in ork's state folder, by the server's address, so it holds for every repo of this machine
+and after a restart, until `ork drain SERVER --off`.
+
+- **Nothing new starts there.** Routing skips it (`drained` in `ork route`). A command that names a role on it is refused,
+  with the two ways out. A job that hasn't begun goes to another role from `routing.pool` by itself, within its `max_cost`, also
+  while it stands in line: a plan's order, its review, a proof, a fix. A `drained` event says so. With nothing else in the pool it
+  ends as `error`, reason `drained: …`, and a plan holds the order.
+- **What runs there finishes**, or with `--now` moves: `ork move` for each, in every repo that ork ran in on this machine
+  (but none whose `.ork/` came with a commit), each under its repo's own config. A job that
+  was started with another config than it would go on with (`ORK_CONFIG`) stays, and is named: its sandbox could differ. `data`: `server`, `drained`, `moved` (`from`, `to`, `role`), `stayed` (`job`, `why`).
+- `ork status`, `ork doctor` and `ork models` name a drained server, and don't send it anything.
+- ork doesn't unload the model from the card: that's up to the server (llama-swap and Ollama do it after a while).
+
+**`ork move JOB [--role NAME]` (v0.9.5)** stops a job and goes on with another model **from its work**. The next job is told what the
+last one changed. The old one ends as `error`, reason `moved`: it isn't on the scoreboard, and it's no climb. The two are linked as a
+climb is (`escalated_to`), so `ork wait`, `ork status` and a running plan follow by themselves. A job that ended by itself in the
+meantime stays as it is.
+
 **`ork serve`: the war room (v0.8).** A web page with what `ork tui` shows, for a browser: what needs you,
 the jobs, a plan as a graph, the models' live speed, tokens and cost. Its buttons run the same commands
 as typed: `answer`, `apply` (merge, squash or patch), `discard`, `cancel`, and a plan's `retry`, `drop`,
@@ -344,6 +367,8 @@ examples below leave `ts` out after the first two.
 | `queued` | waiting for a slot on a full server: `server`, `ahead` (jobs before it), `max`; again when `ahead` changes |
 | `slot` | got a slot after waiting: `server`, `waited_s` |
 | `escalated` | a failed job started again on the next role: `from`, `to` (job ids), `role`, `reason`; in both jobs' events |
+| `moved` | a job was moved to another model (v0.9.5): `from`, `to` (job ids), `role`; in both jobs' events |
+| `drained` | the job's server was given back before it began (v0.9.5): `server`, `role` (the one it had), `to` (the one it has now; none: nothing else was up) |
 | `routed` | an order with no role was routed (v0.4), right after `start`: `role`, `reason`, `skipped` (`[{role, why}]`: `not up (…)`, `record: …`, `busy (N running, M waiting)`, `pricier`, `weaker`, `later in the pool`) |
 | `sandbox` | the job's commands run in a sandbox (v0.5), after `start` (and `routed`): `mode`, `enforced` (`full` or `partial`), `missing` (what this machine can't enforce), `network` |
 | `setup` | a `worktree.setup` command ran: `cmd`, `exit`, `seconds`, `tail` |

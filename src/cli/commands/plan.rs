@@ -338,6 +338,8 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         let config = config::load(&ctx.cwd, &ctx.env)?.config;
         crate::model::ModelClient::for_role(&config, role, &ctx.env)
             .with_context(|| format!("--check-role {role}"))?;
+        crate::drain::refuse_if_drained(&config, &ctx.env, role)
+            .with_context(|| format!("--check-role {role}"))?;
     }
     let mut continues = None;
     let mut old_role = None;

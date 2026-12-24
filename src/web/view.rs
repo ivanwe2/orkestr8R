@@ -55,6 +55,7 @@ impl Live {
             .map(|plan| plan_row(&self.root, plan))
             .collect();
         let models = model_rows(&app);
+        let servers = self.server_rows(&app);
         Ok(State {
             repo: self
                 .root
@@ -67,7 +68,28 @@ impl Live {
             jobs,
             plans,
             models,
+            servers,
         })
+    }
+
+    /// The config's servers, by name. Whether one is drained is the API's to say: it has the environment.
+    fn server_rows(&self, app: &App) -> Vec<ServerRow> {
+        let runs_on = |name: &str| {
+            let on = |job: &&JobView| {
+                job.state.status == JobStatus::Running && job.state.server.as_deref() == Some(name)
+            };
+            app.jobs.iter().filter(on).count()
+        };
+        let servers = self.config.servers.iter();
+        servers
+            .map(|(name, server)| ServerRow {
+                name: name.clone(),
+                place: crate::stats::Place::of_url(&server.url)
+                    .map(|place| place.as_str().to_string()),
+                running: runs_on(name),
+                drained: false,
+            })
+            .collect()
     }
 
     pub fn job(&self, id: &str, now: DateTime<Utc>) -> anyhow::Result<Option<JobDetail>> {
@@ -340,6 +362,19 @@ pub struct State {
     pub jobs: Vec<JobRow>,
     pub plans: Vec<PlanRow>,
     pub models: Vec<ModelRow>,
+    pub servers: Vec<ServerRow>,
+}
+
+/// A server of the config: your own machine's card has the button that gives it back (v0.9.5 T06).
+#[derive(Debug, Clone, Serialize)]
+pub struct ServerRow {
+    pub name: String,
+    /// `local` or `cloud`.
+    pub place: Option<String>,
+    /// This repo's jobs that run there.
+    pub running: usize,
+    /// Nothing new starts there until it's taken back (`ork drain`).
+    pub drained: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

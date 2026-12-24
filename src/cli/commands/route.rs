@@ -58,7 +58,9 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
         });
     }
     for seen in &decision.roles {
-        let state = if !seen.up {
+        let state = if seen.drained {
+            "drained".to_string()
+        } else if !seen.up {
             format!("down ({})", seen.detail)
         } else {
             match seen.queue {

@@ -303,6 +303,20 @@ impl Git {
     /// it. What ork writes there has known names, and a repo you cloned could keep a link under one
     /// of them, to a file of yours.
     pub async fn claim_ork_dir(&self, root: &Path) -> anyhow::Result<()> {
+        if let Some(first) = self.shipped_ork_file(root).await? {
+            bail!(
+                "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
+                 it is, then take it out of the repository (git rm -r .ork, and commit)"
+            );
+        }
+        self.add_exclude(root, ".ork/").await?;
+        Ok(())
+    }
+
+    /// The first thing the repo tracks in `.ork/`, under whatever name: what's there may have come with a
+    /// clone. The one rule for it: `ork run` refuses such a repo, a move starts nothing in it, and routing
+    /// doesn't count its jobs.
+    pub async fn shipped_ork_file(&self, root: &Path) -> anyhow::Result<Option<String>> {
         let tracked = self
             .run(root, &["ls-files", "--", ":(top,icase).ork"])
             .await?;
@@ -327,14 +341,8 @@ impl Git {
             top.split('\0')
                 .find(|name| !name.is_empty() && ork.is_some() && real(name) == ork)
         };
-        if let Some(first) = tracked.lines().next().or(by_name).or_else(alias) {
-            bail!(
-                "this repository tracks {first}, and .ork/ is ork's own folder: look at what \
-                 it is, then take it out of the repository (git rm -r .ork, and commit)"
-            );
-        }
-        self.add_exclude(root, ".ork/").await?;
-        Ok(())
+        let first = tracked.lines().next().or(by_name).or_else(alias);
+        Ok(first.map(str::to_string))
     }
 
     /// Adds `pattern` to `<git common dir>/info/exclude` unless a line already says it, so `.ork/`
@@ -465,6 +473,14 @@ impl Git {
                 })
             })
             .collect())
+    }
+
+    /// Whether `branch` is there.
+    pub async fn branch_exists(&self, root: &Path, branch: &str) -> bool {
+        let full = format!("refs/heads/{branch}");
+        self.run(root, &["show-ref", "--verify", "--quiet", &full])
+            .await
+            .is_ok()
     }
 
     /// Which of `paths` the repo's `.gitattributes` call generated (`linguist-generated`).

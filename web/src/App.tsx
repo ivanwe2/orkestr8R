@@ -12,7 +12,8 @@ import { PlanGraph } from "./PlanGraph";
 import { PlanPanel } from "./PlanPanel";
 import { Models } from "./Models";
 import { ScoreTable } from "./ScoreTable";
-import type { JobAction, ModelRow, PlanAction } from "./types";
+import { Servers } from "./Servers";
+import type { JobAction, ModelRow, PlanAction, ServerRow } from "./types";
 import "./app.css";
 
 /** What's open beside the list. */
@@ -98,7 +99,12 @@ function Room({ api, onExpired }: { api: Api; onExpired: () => void }) {
           {state === undefined ? (
             <Loading error={error} />
           ) : tab === "models" ? (
-            <ModelsTab api={api} models={state.models} />
+            <ModelsTab
+              api={api}
+              models={state.models}
+              servers={state.servers}
+              onDone={reload}
+            />
           ) : (
             <div className={`app-work${open ? " app-work-open" : ""}`}>
               <div className="app-list">
@@ -234,10 +240,27 @@ function OpenPlan({
   );
 }
 
-function ModelsTab({ api, models }: { api: Api; models: ModelRow[] }) {
+function ModelsTab({
+  api,
+  models,
+  servers,
+  onDone,
+}: {
+  api: Api;
+  models: ModelRow[];
+  servers: ServerRow[];
+  onDone: () => void;
+}) {
   const { value: scores, error } = usePolled((signal) => api.scoreboard(signal), SCORES_MS, "scores");
   return (
     <div className="app-models">
+      <Servers
+        servers={servers}
+        onAct={async (name, action) => {
+          await api.drain(name, action);
+          onDone();
+        }}
+      />
       <Models models={models} />
       <section>
         <h2>How often they pass</h2>

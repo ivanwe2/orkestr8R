@@ -335,6 +335,8 @@ impl JobStats {
             | OrkEvent::Sandbox { .. }
             | OrkEvent::Warm { .. }
             | OrkEvent::Escalated { .. }
+            | OrkEvent::Drained { .. }
+            | OrkEvent::Moved { .. }
             | OrkEvent::Routed { .. }
             // A plan's own events, never in a job's log.
             | OrkEvent::Asked { .. }
@@ -499,6 +501,10 @@ impl Scoreboard {
             .filter_map(|job| job.state.group.as_deref())
             .collect();
         for job in jobs {
+            // Moved to another model by someone: neither passed nor failed. (Its tokens still count.)
+            if crate::escalation::was_moved(&job.state) {
+                continue;
+            }
             let job_kind = job_kind(job);
             if let Some(kind) = kind
                 && job_kind != kind

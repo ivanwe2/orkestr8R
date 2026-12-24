@@ -39,7 +39,7 @@ that keeps a newcomer from their first change, gets in.
 - [x] T03 One line to install
 - [ ] T04 A key without a variable (#240) · explain
 - [ ] T05 `ork init` asks (#240)
-- [ ] T06 Give a server back while jobs run (#236)
+- [x] T06 Give a server back while jobs run (#236)
 - [ ] T07 The first page
 - [ ] T08 v0.9.5
 
@@ -207,7 +207,12 @@ screen at 80 columns looked at.
 - In the war room, a button on the server's card: whoever wants to play a game looks there.
 - Moving to a paid model keeps to its `max_cost`, and says what it moved where.
 
-**Acceptance:** `cargo test --all-features --test it -- drain::`, one of them a plan that finishes with its server drained in
+**As built (2026-12-24).** The first draft wrote a running plan's state from outside, which the plan's own process would have
+overwritten. Instead: a job that hasn't begun is switched by its own worker, the one place every job passes; and one that
+runs moves through the link that a climb leaves, which plans, `ork wait` and `ork status` follow already. The first piece was
+done by DeepSeek for 3 cents, the rest by hand, since the month's budget was gone.
+
+**Acceptance:** `cargo test --all-features --test it -- drain`, one of them a plan that finishes with its server drained in
 the middle.
 
 ### T07 · The first page

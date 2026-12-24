@@ -89,6 +89,11 @@ pub struct JobState {
     /// The sandbox its commands ran in (v0.5): `native` or `docker`; `None` without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
+    /// The `ORK_CONFIG` its worker started with (v0.9.5), empty without one; `None`: no worker has said yet.
+    /// Only ever compared, never loaded: a file in a repo's folder doesn't get to say which config is
+    /// trusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ork_config: Option<String>,
     /// The plan it runs an order of (v0.6), and that order's id: it lands with the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -226,6 +231,7 @@ impl JobStore {
             escalated_to: None,
             routed: None,
             sandbox: None,
+            ork_config: None,
             plan: None,
             plan_order: None,
             id,
@@ -454,6 +460,12 @@ impl JobStore {
         write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
     }
 
+    pub fn set_ork_config(&self, id: &str, path: &str) -> anyhow::Result<()> {
+        let mut state = self.load_raw(id)?;
+        state.ork_config = Some(path.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)
+    }
+
     pub fn set_base_sha(&self, id: &str, sha: &str) -> anyhow::Result<JobState> {
         let mut state = self.load_raw(id)?;
         state.base_sha = sha.to_string();
@@ -471,6 +483,36 @@ impl JobStore {
         new.escalated_from = Some(from.to_string());
         write_atomic(&self.paths(to).state, &serde_json::to_vec_pretty(&new)?)?;
         Ok(())
+    }
+
+    /// Takes the link back: `from`'s `escalated_to` and `to`'s `escalated_from` are cleared.
+    pub fn unlink_escalation(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        let mut old = self.load_raw(from)?;
+        old.escalated_to = None;
+        write_atomic(&self.paths(from).state, &serde_json::to_vec_pretty(&old)?)?;
+        let mut new = self.load_raw(to)?;
+        new.escalated_from = None;
+        write_atomic(&self.paths(to).state, &serde_json::to_vec_pretty(&new)?)?;
+        Ok(())
+    }
+
+    /// Writes the job's role, model and server, and its order's role.
+    pub fn reassign(
+        &self,
+        id: &str,
+        role: &str,
+        model: &str,
+        server: &str,
+    ) -> anyhow::Result<JobState> {
+        let mut state = self.load_raw(id)?;
+        state.role = Some(role.to_string());
+        state.model = Some(model.to_string());
+        state.server = Some(server.to_string());
+        write_atomic(&self.paths(id).state, &serde_json::to_vec_pretty(&state)?)?;
+        let mut order = self.load_order(id)?;
+        order.role = Some(role.to_string());
+        self.save_order(id, &order)?;
+        Ok(state)
     }
 
     pub fn set_status(

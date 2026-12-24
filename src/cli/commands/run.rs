@@ -229,6 +229,8 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     crate::sandbox::check(&config.sandbox, &ctx.env)?;
     let mut clients = Vec::new();
     for role_name in &roles {
+        // Said now, with the ways out, and not by a job that ends at once.
+        crate::drain::refuse_if_drained(config, &ctx.env, role_name)?;
         clients.push(ModelClient::for_role(config, role_name, &ctx.env)?.0);
     }
 
