@@ -61,10 +61,31 @@ cheap cloud model and cost $0.07. How each version did on real work, the failure
 You need git, and one of two things: an API key, or a model on your own machine. The key is the faster way to try
 it, with no GPU.
 
-**1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux, macOS and
-Windows) and put it on your PATH. The Linux file needs nothing from your system. On a Mac, if it won't open:
-`xattr -d com.apple.quarantine ork` (our tests pass on Macs, but none of us has one:
-[tell us](https://github.com/ivanwe2/orkestr8R/issues) how it goes). Or build it: `cargo install --path . --locked` in a clone.
+**1. Get `ork`.** One line, on Linux and macOS:
+
+```
+curl -fsSL https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.ps1 | iex
+```
+
+It downloads the latest release for your computer, checks it against GitHub's checksum and puts it in a folder of your
+own, without admin rights. Both are short, if you'd rather read them first: [install.sh](install.sh),
+[install.ps1](install.ps1). Later, `ork update` gets the next version.
+
+<details>
+<summary>By hand instead, or on a Mac</summary>
+
+Download your file from the [releases](https://github.com/ivanwe2/orkestr8R/releases), unpack it and put `ork` on your
+PATH. The Linux file needs nothing from your system. A Mac may refuse a file that a browser downloaded:
+`xattr -d com.apple.quarantine ork`. Our tests pass on Macs, but none of us has one:
+[tell us](https://github.com/ivanwe2/orkestr8R/issues) how it goes. Or build it: `cargo install --path . --locked` in a clone.
+
+</details>
 
 **2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
 
