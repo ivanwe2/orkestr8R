@@ -63,7 +63,8 @@ it, with no GPU.
 
 **1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux, macOS and
 Windows) and put it on your PATH. The Linux file needs nothing from your system. On a Mac, if it won't open:
-`xattr -d com.apple.quarantine ork`. Or build it: `cargo install --path . --locked` in a clone.
+`xattr -d com.apple.quarantine ork` (our tests pass on Macs, but none of us has one:
+[tell us](https://github.com/ivanwe2/orkestr8R/issues) how it goes). Or build it: `cargo install --path . --locked` in a clone.
 
 **2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
 
