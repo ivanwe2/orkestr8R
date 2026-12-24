@@ -49,7 +49,7 @@ From the work, the same day:
 | **The same feature with ork and without it** | The first question anyone will have, and nobody has measured it: in the two outside tests the agents cost $0.56 and $0.22, and the chief around them $14.41 and $5.17. | v0.9.5 T01 |
 | **A draft drops the roles, the budget and the review its notes ask for** (localdub's second run) | Its brief said there were no such fields. Now it says when there are, and ork reminds it once. | #248 |
 | **An agent's memory of ork goes out of date**: localdub's chief wrote its fixes by hand, since a note from the night before said `ork plan fix` ignores the role | `ork guide` is always current, a note isn't. Maybe the guide names what changed in the last version, so an agent can check its notes against it. | v0.9.5 T02 |
-| **Install with one line** | macOS refuses an unsigned program a browser downloaded, and Windows warns; a file fetched by a script has neither. | v0.9.5 T03 |
+| **Install with one line** | macOS refuses an unsigned program a browser downloaded, and Windows warns; a file fetched by a script has neither. | v0.9.5 T03, built |
 | **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
 | **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | v0.9.5 T02 |
 

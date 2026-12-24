@@ -36,7 +36,7 @@ that keeps a newcomer from their first change, gets in.
 
 - [ ] T01 Does it pay? The same feature without ork · measure
 - [ ] T02 Fewer steps for the chief after a plan
-- [ ] T03 One line to install
+- [x] T03 One line to install
 - [ ] T04 A key without a variable (#240) · explain
 - [ ] T05 `ork init` asks (#240)
 - [ ] T06 Give a server back while jobs run (#236)
@@ -123,10 +123,10 @@ T01 may add one more; five is enough.
 **Branch** `feat/install` · **Depends on** nothing · **Who** any
 
 - `curl -fsSL … | sh` for Linux and macOS, `irm … | iex` for Windows: finds the right file, checks it against
-  GitHub's digest as `ork update` does, puts it in a folder of your own, says how to get it on the PATH, and asks for
-  no admin rights.
+  GitHub's digest as `ork update` does, puts it in a folder of your own, and asks for no admin rights. On Windows it
+  adds that folder to your own PATH; elsewhere, where every shell has its own file, it prints the one line that does.
 - Both are short enough to read first, and the README says so. The download by hand stays.
-- The CI part changes `.github/workflows/`: Ivan merges it.
+- The CI part changes `.github/workflows/`: Ivan merges it, as a pull request of its own.
 
 **Acceptance:** both run in CI on Linux, macOS and Windows, from an empty home folder to `ork --version`.
 
