@@ -25,7 +25,8 @@ ork models [--test] [--refresh]            each role's model, server, strength a
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
                                            against GitHub's sha256 digest, must start and say its version before it replaces
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
-                                           next start); --check only says whether a newer one exists. Linux and Windows x86_64.
+                                           next start); --check only says whether a newer one exists. Linux and macOS
+                                           (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
                                            result.data: current, latest, newer (--check) or updated, path
 ork ask "QUESTION" [--path FILE]… [--role NAME] [--lines N]
                                            a one-shot, read-only answer from the local model; without --path, ork finds the code itself

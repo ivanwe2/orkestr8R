@@ -16,7 +16,7 @@
   <a href="https://github.com/ivanwe2/orkestr8R/releases"><img src="https://img.shields.io/github/v/release/ivanwe2/orkestr8R?include_prereleases&label=release" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ivanwe2/orkestr8R" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/rust-1.99_·_2024_edition-orange?logo=rust" alt="Rust 1.99, 2024 edition">
-  <img src="https://img.shields.io/badge/platform-Linux_|_Windows-informational" alt="Linux and Windows">
+  <img src="https://img.shields.io/badge/platform-Linux_|_macOS_|_Windows-informational" alt="Linux, macOS and Windows">
   <br>
   <img src="https://img.shields.io/badge/agents-Claude_Code_·_OpenCode_·_Codex_·_Gemini_CLI_·_Antigravity-5DAE3F" alt="Works with Claude Code, OpenCode, Codex, Gemini CLI and Antigravity">
   <img src="https://img.shields.io/badge/models-any_OpenAI--compatible_server-FFB627" alt="Any OpenAI-compatible server">
@@ -61,8 +61,9 @@ cheap cloud model and cost $0.07. How each version did on real work, the failure
 You need git, and one of two things: an API key, or a model on your own machine. The key is the faster way to try
 it, with no GPU.
 
-**1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux and
-Windows) and put it on your PATH. Or build it: `cargo install --path . --locked` in a clone.
+**1. Get `ork`.** Download it from the [releases](https://github.com/ivanwe2/orkestr8R/releases) (Linux, macOS and
+Windows) and put it on your PATH. The Linux file needs nothing from your system. On a Mac, if it won't open: `xattr -d
+com.apple.quarantine ork`. Or build it: `cargo install --path . --locked` in a clone.
 
 **2. Tell it which model does the work.** One of these two; `--user` keeps it in your own config, for every repo.
 
