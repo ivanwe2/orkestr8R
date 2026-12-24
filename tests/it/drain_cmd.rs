@@ -171,7 +171,7 @@ async fn a_job_isnt_moved_to_another_config_than_it_was_started_with() {
     let env = ws.env.clone().without("ORK_CONFIG");
     let env = env.with("APPDATA", &home).with("XDG_CONFIG_HOME", &home);
     let elsewhere = crate::support::temp_repo::TempRepo::new();
-    let started_with = ws.config_path.display().to_string();
+    let started_with = format!("{:?}", ws.config_path.display().to_string());
     let last = |out: crate::support::cli::CliOutput| {
         crate::support::workspace::json_lines(&out.stdout)
             .pop()
@@ -190,5 +190,64 @@ async fn a_job_isnt_moved_to_another_config_than_it_was_started_with() {
     assert!(why.contains(&started_with), "{why}");
     let store = JobStore::new(&ws.repo);
     assert_eq!(store.load(&job).unwrap().escalated_to, None);
+    ork(&ws, &["cancel", &job]).await;
+}
+
+/// One that stands in line is held to the same rule, and one whose worker hasn't said yet stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_job_isnt_moved_to_another_config_either() {
+    use orkestr8r::queue::{Queue, ticket_name};
+    let (ws, servers) = two_servers(Script::new(), Script::new()).await;
+    let queue = Queue::new(&ws.dir().join("state"), &servers[0].base_url());
+    let ticket = ticket_name(&ws.repo, "held");
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let _held = queue.acquire(1, &ticket, &cancel, |_| {}).await.unwrap();
+    let started = result(&ws, &run_args("grunt", &["--detach"])).await;
+    let job = started["job"].as_str().unwrap().to_string();
+    let store = JobStore::new(&ws.repo);
+    crate::background::wait_until(20, "its worker to begin", || {
+        store.load(&job).unwrap().ork_config.is_some()
+    })
+    .await;
+    let other = ws.dir().join("other.json");
+    std::fs::copy(&ws.config_path, &other).unwrap();
+    let env = ws
+        .env
+        .clone()
+        .with("ORK_CONFIG", other.display().to_string());
+    let args = ["move", &job, "--role", "b", "--json"];
+
+    let out = crate::support::cli::run_cli(&args, &ws.repo, env).await;
+
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(out.stdout.contains("another config"), "{}", out.stdout);
+    // A record that says nothing isn't taken for "without one".
+    let path = store.paths(&job).state;
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(&text).unwrap();
+    state.as_object_mut().unwrap().remove("ork_config");
+    std::fs::write(&path, state.to_string()).unwrap();
+    let out = ork(&ws, &args).await;
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(out.stdout.contains("hasn't begun yet"), "{}", out.stdout);
+    assert_eq!(store.load(&job).unwrap().escalated_to, None);
+    ork(&ws, &["cancel", &job]).await;
+}
+
+/// Job files that came with a clone aren't the user's: no job is started from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_files_are_in_git_isnt_moved() {
+    let (ws, _servers) = two_servers(writes_then_hangs("src/a.txt", "AAA\n"), Script::new()).await;
+    result(&ws, &run_args("grunt", &["--detach"])).await;
+    let job = at_work(&ws, "src/a.txt").await;
+    let order = format!(".ork/jobs/{job}/order.json");
+    crate::support::temp_repo::git(&ws.repo, &["add", "-f", &order]);
+
+    let moved = result(&ws, &["move", &job, "--role", "b"]).await;
+
+    let error = moved["error"].as_str().unwrap();
+    assert!(error.contains(".ork files in git"), "{error}");
+    let state = JobStore::new(&ws.repo).load(&job).unwrap();
+    assert_eq!(state.escalated_to, None);
     ork(&ws, &["cancel", &job]).await;
 }

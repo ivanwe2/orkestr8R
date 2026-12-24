@@ -272,17 +272,30 @@ pub async fn move_job(
     if let Some(to) = &old.escalated_to {
         bail!("job {job} is being moved already, to {to}");
     }
+    let root = store.root();
+    if crate::routing::ships_ork_files(env, root).await {
+        bail!(
+            "{} has .ork files in git: its jobs aren't surely yours, so none is moved",
+            root.display()
+        );
+    }
     // The next one would run under `env`'s config: its sandbox, its allowed commands. They have to be the
     // ones it was started with, whoever asks and from wherever.
-    if old.status == JobStatus::Running && old.ork_config.as_deref() != env.get("ORK_CONFIG") {
-        bail!(match &old.ork_config {
-            Some(path) => format!(
-                "job {job} was started with a config of its own, in {}: move it from there with \
-                 ORK_CONFIG={path}",
-                store.root().display()
-            ),
-            None => format!("job {job} was started without ORK_CONFIG: move it without one"),
-        });
+    match old.ork_config.as_deref() {
+        None => {
+            bail!("job {job} hasn't begun yet (its worker is just starting): try again in a moment")
+        }
+        Some(with) if with != env.get("ORK_CONFIG").unwrap_or_default() => bail!(
+            "job {job} was started with another config than this command has (ORK_CONFIG: {}), so its \
+             sandbox could change on the way: move it from {}, with the config you started it with",
+            if with.is_empty() {
+                "none".to_string()
+            } else {
+                format!("{with:?}")
+            },
+            root.display()
+        ),
+        Some(_) => {}
     }
     let mut order = store.load_order(job)?;
     let now = order.role_name().to_string();
@@ -353,7 +366,6 @@ pub async fn move_job(
     if stopped.status == JobStatus::Error {
         store.set_status(job, JobStatus::Error, Some(MOVED.into()))?;
     }
-    let root = store.root();
     let git = Git::new(ProcessRunner::new(env.clone()));
     // A read-only job's branch goes when it ends, and one that never began may have none.
     let has_branch = git.branch_exists(root, &old.branch).await;

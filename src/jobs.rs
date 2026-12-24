@@ -89,8 +89,9 @@ pub struct JobState {
     /// The sandbox its commands ran in (v0.5): `native` or `docker`; `None` without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<String>,
-    /// The `ORK_CONFIG` it was started with (v0.9.5); `None` without one. Only ever compared, never loaded:
-    /// a file in a repo's folder doesn't get to say which config is trusted.
+    /// The `ORK_CONFIG` its worker started with (v0.9.5), empty without one; `None`: no worker has said yet.
+    /// Only ever compared, never loaded: a file in a repo's folder doesn't get to say which config is
+    /// trusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ork_config: Option<String>,
     /// The plan it runs an order of (v0.6), and that order's id: it lands with the plan.
