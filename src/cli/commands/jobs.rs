@@ -227,6 +227,9 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                 report.refused_writes.join(", ")
             ));
         }
+        for entry in &report.summary_unbacked {
+            ctx.say(&format!("the summary names {entry}, which didn't change"));
+        }
         let mut line = format!(
             "{} turns · {} repairs · {} in / {} out",
             report.turns, report.repairs_used, report.tokens.input, report.tokens.output

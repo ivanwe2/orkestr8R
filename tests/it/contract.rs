@@ -786,7 +786,9 @@ async fn a_repo_that_v0_9_left_behind_goes_on() {
         ("e", "EEE\n"),
     ] {
         let path = ws.repo.join(format!("src/{file}.txt"));
-        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        // Line endings aside: in ork's sandbox git may have a Windows checkout's autocrlf.
+        let landed = std::fs::read_to_string(path).unwrap();
+        assert_eq!(landed.replace("\r\n", "\n"), text);
     }
     let gone = ork(&["discard", "axed"]).await;
     assert_eq!(gone["status"], "ok", "{gone:#}");

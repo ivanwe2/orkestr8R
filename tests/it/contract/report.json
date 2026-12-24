@@ -32,6 +32,9 @@
   "refused_writes": [
     "src/time.rs"
   ],
+  "summary_unbacked": [
+    "tests/guide.rs"
+  ],
   "tokens": {
     "in": 37100,
     "out": 947

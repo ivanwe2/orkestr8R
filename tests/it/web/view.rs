@@ -116,6 +116,7 @@ fn report(job: &str, status: JobStatus, summary: &str, questions: &[&str]) -> Re
         failing_before: vec![],
         failing_alike: false,
         refused_writes: vec![],
+        summary_unbacked: vec![],
         tokens: TokenCount {
             input: 6000,
             output: 200,
