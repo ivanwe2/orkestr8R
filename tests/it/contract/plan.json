@@ -1,0 +1,58 @@
+{
+  "name": "Durations",
+  "checks": [
+    "cargo test"
+  ],
+  "base": "worktree",
+  "verify": {
+    "role": "mercenary"
+  },
+  "review": {
+    "role": "mercenary",
+    "prove": false
+  },
+  "recover": 1,
+  "orders": [
+    {
+      "id": "parse",
+      "needs": [],
+      "verify": false,
+      "review": true,
+      "goal": "Add tests for parse_duration",
+      "context": "It takes \"90s\" and \"2m\".",
+      "paths": [
+        "src/time.rs"
+      ],
+      "write_scope": [
+        "tests/**"
+      ],
+      "checks": [
+        "cargo test --test time"
+      ],
+      "mode": "write",
+      "max_turns": 30,
+      "max_repairs": 1,
+      "max_minutes": 15,
+      "role": "grunt",
+      "kind": "test",
+      "max_tokens": 400000,
+      "max_cost": 0.25,
+      "escalate": true,
+      "base": "head",
+      "ask": false
+    },
+    {
+      "id": "docs",
+      "needs": [
+        "parse"
+      ],
+      "goal": "Say it in the README",
+      "write_scope": [
+        "README.md"
+      ],
+      "checks": [
+        "cargo test"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "id": "y2kg",
+  "status": "passed",
+  "goal": "Write src/e.txt",
+  "base_sha": "80e56c58ecdfbcc27249da73c22a2c24bd7f4fbe",
+  "branch": "ork/y2kg",
+  "worktree": ".ork/worktrees/y2kg",
+  "created_at": "2026-12-24T16:41:06.066316414Z",
+  "updated_at": "2026-12-24T16:41:06.130988618Z",
+  "finished_at": "2026-12-24T16:41:06.130988618Z",
+  "role": "grunt",
+  "model": "fake-model",
+  "server": "box",
+  "started_at": "2026-12-24T16:41:06.095828509Z",
+  "base": "head",
+  "plan": "p-pddx",
+  "plan_order": "e"
+}

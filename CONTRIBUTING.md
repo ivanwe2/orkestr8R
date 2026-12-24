@@ -36,7 +36,8 @@ layout, so look at the page as well, at a phone's width too.
 - A test comes with each fix.
 - **The CLI is a contract** ([docs/cli.md](docs/cli.md)): with `--json`, stdout carries JSON Lines
   and the last line is always `result`. If a command, an event, the order or the report changes,
-  docs/cli.md and `ork guide` change in the same PR; a test checks they name the same commands.
+  docs/cli.md and `ork guide` change in the same PR; a test checks they name the same commands. Another one
+  (`tests/it/contract.rs`) fails when a command, an option or a field goes away; its first lines say how to record a new one.
 - Never commit keys, `.env` files, or transcripts of private code.
 
 ## Issues

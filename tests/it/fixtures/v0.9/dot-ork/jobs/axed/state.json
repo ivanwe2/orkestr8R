@@ -1,0 +1,17 @@
+{
+  "id": "axed",
+  "status": "failed_checks",
+  "goal": "Write src/c.txt",
+  "base_sha": "b22c9f27a00ee14ab4240f82eb3d1249bf727fc7",
+  "branch": "ork/axed",
+  "worktree": ".ork/worktrees/axed",
+  "created_at": "2026-12-24T16:41:05.366602053Z",
+  "updated_at": "2026-12-24T16:41:05.437010701Z",
+  "finished_at": "2026-12-24T16:41:05.437010701Z",
+  "reason": "git grep -q --untracked CCC -- src/c.txt exited 1",
+  "role": "grunt",
+  "model": "fake-model",
+  "server": "box",
+  "started_at": "2026-12-24T16:41:05.384850734Z",
+  "base": "head"
+}

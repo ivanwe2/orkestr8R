@@ -1,0 +1,12 @@
+{"event":"plan","ts":"2026-12-24T16:41:05.458Z","plan":"p-pddx","name":"two files","orders":["d","e"],"branch":"ork/p-pddx","base":"head"}
+{"event":"order","ts":"2026-12-24T16:41:05.499Z","plan":"p-pddx","order":"d","status":"running","job":"uww9"}
+{"event":"check","ts":"2026-12-24T16:41:05.513Z","cmd":"git grep -q base","exit":0,"seconds":0.003976405,"tail":""}
+{"event":"order","ts":"2026-12-24T16:41:06.023Z","plan":"p-pddx","order":"d","status":"merging","job":"uww9"}
+{"event":"check","ts":"2026-12-24T16:41:06.052Z","cmd":"git grep -q base","exit":0,"seconds":0.003750163,"tail":""}
+{"event":"merge","ts":"2026-12-24T16:41:06.056Z","plan":"p-pddx","order":"d","job":"uww9","commit":"80e56c58ecdfbcc27249da73c22a2c24bd7f4fbe","checks":[{"cmd":"git grep -q base","exit":0,"seconds":0.003750163,"tail":""}],"ok":true}
+{"event":"order","ts":"2026-12-24T16:41:06.056Z","plan":"p-pddx","order":"d","status":"merged","job":"uww9"}
+{"event":"order","ts":"2026-12-24T16:41:06.080Z","plan":"p-pddx","order":"e","status":"running","job":"y2kg"}
+{"event":"order","ts":"2026-12-24T16:41:06.587Z","plan":"p-pddx","order":"e","status":"merging","job":"y2kg"}
+{"event":"check","ts":"2026-12-24T16:41:06.615Z","cmd":"git grep -q base","exit":0,"seconds":0.004181346,"tail":""}
+{"event":"merge","ts":"2026-12-24T16:41:06.619Z","plan":"p-pddx","order":"e","job":"y2kg","commit":"b2853b9dd741dbd66194ea88ba65e92e79b09b76","checks":[{"cmd":"git grep -q base","exit":0,"seconds":0.004181346,"tail":""}],"ok":true}
+{"event":"order","ts":"2026-12-24T16:41:06.619Z","plan":"p-pddx","order":"e","status":"merged","job":"y2kg"}

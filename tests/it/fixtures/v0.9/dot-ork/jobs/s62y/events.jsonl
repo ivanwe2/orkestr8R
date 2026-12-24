@@ -1,0 +1,7 @@
+{"event":"start","ts":"2026-12-24T16:41:05.158Z","command":"run","job":"s62y","branch":"ork/s62y","worktree":".ork/worktrees/s62y","role":"grunt","model":"fake-model","server":"box","base":"head"}
+{"event":"call","ts":"2026-12-24T16:41:05.185Z","turn":1,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.013855797,"tokens_per_second":4330.317483721796}
+{"event":"tool","ts":"2026-12-24T16:41:05.186Z","turn":1,"name":"write_file","args":{"content":"AAA\n","path":"src/a.txt"},"ok":true,"ms":0}
+{"event":"call","ts":"2026-12-24T16:41:05.188Z","turn":2,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001363077,"tokens_per_second":44018.056206655965}
+{"event":"finish","ts":"2026-12-24T16:41:05.189Z","turn":2,"summary":"Wrote it."}
+{"event":"check","ts":"2026-12-24T16:41:05.194Z","cmd":"git grep -q --untracked AAA -- src/a.txt","exit":0,"seconds":0.004249826,"tail":""}
+{"event":"result","ts":"2026-12-24T16:41:05.210Z","status":"passed","exit_code":0,"job":"s62y","report":{"job":"s62y","status":"passed","summary":"Wrote it.","files_changed":[{"path":"src/a.txt","added":1,"removed":0}],"checks":[{"cmd":"git grep -q --untracked AAA -- src/a.txt","exit":0,"seconds":0.004249826,"tail":""}],"repairs_used":0,"turns":2,"duration_s":0.0,"tool_calls":1,"failed_tool_calls":0,"tokens":{"in":1800,"out":120},"model":"fake-model","role":"grunt","branch":"ork/s62y","open_questions":[]}}

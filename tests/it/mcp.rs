@@ -92,7 +92,7 @@ async fn answer_with_scope_widens_the_stored_order() {
 }
 
 /// The server in a task, at the workspace, and a client talking to it over an in-memory pipe.
-async fn connect(ws: &Workspace) -> Client {
+pub(crate) async fn connect(ws: &Workspace) -> Client {
     let (server_end, client_end) = tokio::io::duplex(1 << 20);
     let server = OrkServer::new(ws.repo.clone(), ws.env.clone(), CancellationToken::new());
     tokio::spawn(async move {

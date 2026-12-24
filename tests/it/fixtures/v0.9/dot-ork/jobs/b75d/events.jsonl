@@ -1,0 +1,7 @@
+{"event":"start","ts":"2026-12-24T16:41:05.295Z","command":"run","job":"b75d","branch":"ork/b75d","worktree":".ork/worktrees/b75d","role":"grunt","model":"fake-model","server":"box","base":"head"}
+{"event":"call","ts":"2026-12-24T16:41:05.311Z","turn":1,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001211778,"tokens_per_second":49514.019894733196}
+{"event":"tool","ts":"2026-12-24T16:41:05.312Z","turn":1,"name":"write_file","args":{"content":"BBB\n","path":"src/b.txt"},"ok":true,"ms":0}
+{"event":"call","ts":"2026-12-24T16:41:05.313Z","turn":2,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001095942,"tokens_per_second":54747.42276507334}
+{"event":"finish","ts":"2026-12-24T16:41:05.314Z","turn":2,"summary":"Wrote it."}
+{"event":"check","ts":"2026-12-24T16:41:05.318Z","cmd":"git grep -q --untracked BBB -- src/b.txt","exit":0,"seconds":0.003878343,"tail":""}
+{"event":"result","ts":"2026-12-24T16:41:05.336Z","status":"passed","exit_code":0,"job":"b75d","report":{"job":"b75d","status":"passed","summary":"Wrote it.","files_changed":[{"path":"src/b.txt","added":1,"removed":0}],"checks":[{"cmd":"git grep -q --untracked BBB -- src/b.txt","exit":0,"seconds":0.003878343,"tail":""}],"repairs_used":0,"turns":2,"duration_s":0.0,"tool_calls":1,"failed_tool_calls":0,"tokens":{"in":1800,"out":120},"model":"fake-model","role":"grunt","branch":"ork/b75d","open_questions":[]}}

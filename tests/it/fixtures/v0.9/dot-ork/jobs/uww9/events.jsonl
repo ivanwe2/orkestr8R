@@ -1,0 +1,7 @@
+{"event":"start","ts":"2026-12-24T16:41:05.497Z","command":"run","job":"uww9","branch":"ork/uww9","worktree":".ork/worktrees/uww9","role":"grunt","model":"fake-model","server":"box","base":"head"}
+{"event":"call","ts":"2026-12-24T16:41:05.522Z","turn":1,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001102835,"tokens_per_second":54405.23741085475}
+{"event":"tool","ts":"2026-12-24T16:41:05.523Z","turn":1,"name":"write_file","args":{"content":"DDD\n","path":"src/d.txt"},"ok":true,"ms":0}
+{"event":"call","ts":"2026-12-24T16:41:05.525Z","turn":2,"model":"fake-model","server":"box","tokens_in":900,"tokens_out":60,"seconds":0.001398608,"tokens_per_second":42899.79751295574}
+{"event":"finish","ts":"2026-12-24T16:41:05.525Z","turn":2,"summary":"Wrote it."}
+{"event":"check","ts":"2026-12-24T16:41:05.529Z","cmd":"git grep -q --untracked DDD -- src/d.txt","exit":0,"seconds":0.003804172,"tail":""}
+{"event":"result","ts":"2026-12-24T16:41:05.547Z","status":"passed","exit_code":0,"job":"uww9","report":{"job":"uww9","status":"passed","summary":"Wrote it.","files_changed":[{"path":"src/d.txt","added":1,"removed":0}],"checks":[{"cmd":"git grep -q --untracked DDD -- src/d.txt","exit":0,"seconds":0.003804172,"tail":""}],"repairs_used":0,"turns":2,"duration_s":0.0,"tool_calls":1,"failed_tool_calls":0,"tokens":{"in":1800,"out":120},"model":"fake-model","role":"grunt","branch":"ork/uww9","open_questions":[]}}
