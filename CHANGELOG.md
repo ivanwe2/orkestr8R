@@ -3,7 +3,7 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
-## v0.9.0: your agent decides, ork does the legwork
+## v0.9.0 (2026-12-24): your agent decides, ork does the legwork
 
 The expensive agent used to write half of what the cheap ones wrote: orders, status checks, reviews. Now it
 writes down what it decided, and reads what comes back.
@@ -22,7 +22,12 @@ writes down what it decided, and reads what comes back.
 - **`ork ask` finds the code itself** and prints the exact lines.
 - **Setup:** ork finds the commands your project needs (Rust, Node, Python, Go, .NET) and says how to allow another; a new
   README.
-- **Antigravity** can use ork: `ork init --agent antigravity`.
+- **Downloads that start.** The Linux file runs on any Linux now, old ones and Alpine too (v0.8.0's didn't start on
+  Ubuntu 22.04 or Debian 12), and there are files for ARM and for Macs. Our tests pass on Macs, but none of us has one.
+- **Antigravity** can be set up to use ork: `ork init --agent antigravity`. Not tried in Antigravity itself yet.
+- **Two of its own goals were missed, by a lot.** In two real features for another project, the expensive agent took 140
+  and 51 steps where 20 were wanted, and cost $1.80 and $1.29 an order where $0.18 was. Whether that's less than
+  without ork hasn't been measured.
 - How it went: [docs/dogfood/v0.9.md](docs/dogfood/v0.9.md).
 
 ## v0.8.0 (2026-12-23): the war room

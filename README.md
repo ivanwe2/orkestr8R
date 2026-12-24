@@ -36,8 +36,8 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.8.0 is out:** the war room, a web page on your agents, on your phone too. What each version brought:
-[CHANGELOG.md](CHANGELOG.md).
+**v0.9.0 is out:** your agent writes down what it decided, and ork makes the plan, runs it and has it reviewed. What
+each version brought: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it's for
 
@@ -239,7 +239,7 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 | [docs/cli.md](docs/cli.md) | the `ork` CLI and MCP contract: commands, orders, reports, events, exit codes |
 | [docs/agent-loop.md](docs/agent-loop.md) | what an agent loop is, one turn on the wire, how the grunt's loop works, a learning path |
 | [docs/dogfood/](docs/dogfood/) | how each version did on real work, with the numbers and the failures |
-| [docs/plan-v0.9.md](docs/plan-v0.9.md) | what's being built now, task by task (the earlier plans are beside it) |
+| [docs/plan-v0.9.md](docs/plan-v0.9.md) | what the last version set out to do, task by task, and how it went (the earlier plans are beside it) |
 | [docs/swarm.md](docs/swarm.md) | where it goes next: tiers, plans, parallel grunts, verifiers, merge queue |
 | [docs/landscape.md](docs/landscape.md) | what already exists, what's current (Nov 2026), and what we take from it |
 | [docs/decisions.md](docs/decisions.md) | decisions so far, open questions |
