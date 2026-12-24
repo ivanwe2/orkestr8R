@@ -1239,6 +1239,12 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
     if stale {
         ctx.say(&format!("  {}", stale_hint(&state.id)));
     }
+    if state.status == PlanStatus::Running
+        && !stale
+        && let Some(preparing) = &state.preparing
+    {
+        ctx.say(&format!("  preparing {preparing}"));
+    }
     say_environment(ctx, &state);
     for o in &state.orders {
         let mut line = format!("  {:<12} {:<8}", o.id, o.status.as_str());

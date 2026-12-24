@@ -609,6 +609,9 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
     if !report.summary.is_empty() {
         ctx.say(&report.summary);
     }
+    for entry in &report.summary_unbacked {
+        ctx.say(&format!("the summary names {entry}, which didn't change"));
+    }
     if let Some(reason) = &report.reason {
         ctx.say(&format!("reason: {reason}"));
     }

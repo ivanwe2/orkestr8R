@@ -376,6 +376,9 @@ pub struct Report {
     /// what the order may have needed (#203).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_writes: Vec<String>,
+    /// The scoped plain files the summary names that did not change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub summary_unbacked: Vec<String>,
     pub tokens: TokenCount,
     pub model: String,
     /// The role that ran it (`""` in reports from before roles: `grunt`).

@@ -372,26 +372,32 @@ impl RunService<'_> {
         let started = job.started_at.unwrap_or(job.created_at);
         let seconds = (Utc::now() - started).num_milliseconds().max(0) as f64 / 1000.0;
 
+        let summary = match outcome.summary {
+            // The plan is in its file: the report keeps the words around it.
+            Some(summary) if order.answer == Some(Form::Plan) => crate::answer::split(&summary).0,
+            // Places, findings and criticism are in the report: its summary is the words they
+            // came with.
+            Some(_)
+                if matches!(
+                    order.answer,
+                    Some(Form::Places | Form::Findings | Form::Criticism | Form::Proof)
+                ) =>
+            {
+                words
+            }
+            summary => summary.unwrap_or_default(),
+        };
+        let summary_unbacked = if order.mode == OrderMode::Write {
+            let changed: Vec<String> = files_changed.iter().map(|file| file.path.clone()).collect();
+            crate::claims::unbacked(&summary, &order.write_scope, &changed)
+        } else {
+            Vec::new()
+        };
         let report = Report {
             job: job.id.clone(),
             status,
-            summary: match outcome.summary {
-                // The plan is in its file: the report keeps the words around it.
-                Some(summary) if order.answer == Some(Form::Plan) => {
-                    crate::answer::split(&summary).0
-                }
-                // Places, findings and criticism are in the report: its summary is the words they
-                // came with.
-                Some(_)
-                    if matches!(
-                        order.answer,
-                        Some(Form::Places | Form::Findings | Form::Criticism | Form::Proof)
-                    ) =>
-                {
-                    words
-                }
-                summary => summary.unwrap_or_default(),
-            },
+            summary,
+            summary_unbacked,
             files_changed,
             checks: at_limit
                 .as_ref()

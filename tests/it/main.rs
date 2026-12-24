@@ -9,6 +9,7 @@ mod ask;
 mod background;
 mod cargo_target;
 mod checks;
+mod claims;
 mod compare;
 mod config;
 mod contract;

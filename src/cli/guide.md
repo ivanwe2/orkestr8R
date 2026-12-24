@@ -189,8 +189,8 @@ The `result` line carries the `report`:
 - `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the
   diff before you retry it
 - `open_questions`: what the grunt needed to know; `reason`: why it stopped, when it didn't pass
-- `refused_writes`: the files it tried to change outside its `write_scope`, each once, in the order
-  first tried. The write was refused; it was told to say so instead of trying again.
+- `refused_writes`: files it tried to change outside its `write_scope`; it was refused, and told so
+- `summary_unbacked`: files its summary names that it could have changed and didn't: maybe a false claim
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.
 

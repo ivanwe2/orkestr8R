@@ -35,6 +35,7 @@ fn report(job: &str, model: &str, status: JobStatus, minutes: f64) -> Report {
         rechecked: false,
         failing_alike: false,
         refused_writes: Vec::new(),
+        summary_unbacked: Vec::new(),
         verification: None,
         draft: None,
         places: Vec::new(),
@@ -115,6 +116,7 @@ fn plan() -> PlanReport {
         ],
         unreviewed: vec!["twice".to_string()],
         flaky: Vec::new(),
+        preparing: None,
     };
     let reports = [
         report("aaaa", "local", JobStatus::Passed, 1.0),
