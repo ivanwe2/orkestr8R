@@ -119,13 +119,13 @@ pub async fn drain_now(ctx: &CliContext, server: &str) -> anyhow::Result<Command
         if round > 0 {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-        for one in running(ctx, &state_dir, &url).await {
-            if stay.iter().any(|(job, _)| *job == one.job.id) {
-                continue;
-            }
+        let mut there = running(ctx, &state_dir, &url).await;
+        there.retain(|one| !stay.iter().any(|(job, _)| *job == one.job.id));
+        // All at once: one after another, the last would keep the server busy until the others have moved.
+        let moves = there.iter().map(async |one| {
             let store = JobStore::new(&one.root);
             let id = &one.job.id;
-            let to = match &one.config {
+            match &one.config {
                 Some(config) => {
                     escalation::move_job(&store, id, None, config, &one.env, &ctx.cancel).await
                 }
@@ -134,7 +134,11 @@ pub async fn drain_now(ctx: &CliContext, server: &str) -> anyhow::Result<Command
                      it was started with",
                     one.root.display()
                 )),
-            };
+            }
+        });
+        let results = futures::future::join_all(moves).await;
+        for (one, to) in there.iter().zip(results) {
+            let id = &one.job.id;
             match to {
                 Ok(to) => {
                     ctx.say(&format!("{} → {} ({})", to.from, to.to, to.role));

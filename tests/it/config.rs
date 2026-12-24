@@ -1278,3 +1278,49 @@ fn docker_mode_needs_an_image() {
         "{problems:?}"
     );
 }
+
+/// `ork plan retry --fixed` is run from the job's folder, as ork itself suggests. That folder has no ork.json
+/// when yours isn't in git, or one the job wrote: seen on 2026-12-24, the checks ran without the sandbox.
+#[test]
+fn in_a_jobs_folder_the_repos_own_file_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let yours =
+        r#"{ "allow_commands": ["cargo test"], "sandbox": { "mode": "docker", "image": "x" } }"#;
+    std::fs::write(repo.join("ork.json"), yours).unwrap();
+    let ork = repo.join(".ork");
+    std::fs::create_dir_all(ork.join("jobs/k7f2")).unwrap();
+    std::fs::create_dir_all(ork.join("plans/p-abcd")).unwrap();
+    std::fs::write(ork.join("plans/p-abcd/state.json"), "{}").unwrap();
+    let env = Env::from_process().without("ORK_CONFIG");
+    let env = ["APPDATA", "XDG_CONFIG_HOME", "HOME"]
+        .iter()
+        .fold(env, |env, name| {
+            env.with(*name, dir.path().join("none").display().to_string())
+        });
+
+    for folder in ["worktrees/k7f2", "worktrees/k7f2/src", "plans/p-abcd/merge"] {
+        let top = ork.join(folder.trim_end_matches("/src"));
+        std::fs::create_dir_all(top.join("src")).unwrap();
+        std::fs::write(top.join(".git"), "gitdir: elsewhere").unwrap();
+        for jobs in [
+            None,
+            Some(r#"{ "allow_commands": ["rm"], "sandbox": { "mode": "off" } }"#),
+        ] {
+            if let Some(text) = jobs {
+                std::fs::write(top.join("ork.json"), text).unwrap();
+            }
+            let loaded = config::load(&ork.join(folder), &env).unwrap();
+            assert_eq!(loaded.sources, [repo.join("ork.json")], "{folder}");
+            assert_eq!(loaded.config.sandbox.mode, config::SandboxMode::Docker);
+            assert_eq!(loaded.config.allow_commands, ["cargo test"]);
+        }
+    }
+
+    // A worktree of your own, or a folder that only looks like a job's, is what it is.
+    let other = ork.join("worktrees/zzzz");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join(".git"), "gitdir: elsewhere").unwrap();
+    assert_eq!(config::repo_root(&other), Some(other));
+}

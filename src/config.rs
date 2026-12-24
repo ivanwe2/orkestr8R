@@ -762,11 +762,11 @@ pub fn detect_links(dir: &Path) -> Vec<String> {
 }
 
 /// The nearest directory, from `cwd` up, with a `.git` entry (a directory, or a file in a
-/// worktree).
+/// worktree). In a worktree of ork's own it's the repo that has the job: what that folder says about
+/// commands and the sandbox is the job's word, or nothing at all, and `ork plan retry --fixed` is run from there.
 pub fn repo_root(cwd: &Path) -> Option<PathBuf> {
-    cwd.ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .map(Path::to_path_buf)
+    let top = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
+    Some(crate::git::job_worktree_repo(top).unwrap_or_else(|| top.to_path_buf()))
 }
 
 impl OrkConfig {
