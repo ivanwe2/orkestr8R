@@ -1089,7 +1089,7 @@ fn say_environment(ctx: &CliContext, state: &PlanState) {
 fn say_flaky(ctx: &CliContext, state: &PlanState) {
     for check in &state.flaky {
         ctx.say(&format!(
-            "  `{check}` failed once after a merge and passed when it ran again: worth a look, not this plan's doing"
+            "  `{check}` failed once after a merge and passed when it ran again: a test in it isn't steady, maybe a new one"
         ));
     }
 }

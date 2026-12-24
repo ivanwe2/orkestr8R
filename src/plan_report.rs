@@ -216,7 +216,7 @@ pub fn markdown(report: &PlanReport) -> String {
         out.extend([
             String::new(),
             format!(
-                "Failed once after a merge, and passed when it ran again: `{}`.",
+                "Failed once after a merge, and passed when it ran again (a test that isn't steady, maybe a new one): `{}`.",
                 report.flaky.join("`, `")
             ),
         ]);

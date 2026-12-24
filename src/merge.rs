@@ -316,8 +316,9 @@ impl MergeQueue {
     }
 
     /// The checks, and once more from the one that failed: a check that fails and then passes on the
-    /// same commit says nothing about the change. Those are named beside the run (v0.9.5 T02: one
-    /// such test held an order, and the chief ran it four times to find out).
+    /// same commit doesn't say that the change is wrong (v0.9.5 T02: one such test held an order, and the
+    /// chief ran it four times to find out). Those are named beside the run, since the unsteady test may be
+    /// one that the change brought.
     async fn run_checks_twice(
         &self,
         at: &str,
@@ -341,7 +342,7 @@ impl MergeQueue {
                 events.emit(&OrkEvent::Warning {
                     code: "flaky_check".into(),
                     message: format!(
-                        "{cmd} failed, and passed when it ran again: it isn't the change"
+                        "{cmd} failed, and passed when it ran again on the same commit: something in it isn't steady"
                     ),
                 });
                 flaky.push(cmd);
