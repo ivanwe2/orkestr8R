@@ -217,6 +217,10 @@ object in this form:
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
 - `checks`: each is one command, run without a shell, and starts with one of: {commands}.
   The plan's own `checks` pass on the code as it is now, and after every merge.
+- Only when you're told who does the work, what it may cost or who reviews it: `defaults` takes that too,
+  as you were told: `"role": "a-role"`, `"max_cost": 0.5` (dollars an order),
+  `"review": { "role": "a-role", "prove": false }` (`prove` only when it's mentioned). An order that
+  differs has its own. Don't choose any of these yourself.
 - There are no other fields.
 
 A good order:
