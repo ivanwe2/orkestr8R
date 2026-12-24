@@ -101,6 +101,8 @@ Look for:
 - a file its change has to touch that isn't in its write_scope (every place that builds a changed
   struct or matches on a changed enum, tests too);
 - two orders that contradict each other or both write the same helper;
+- something two orders have to agree on (an API, a file's format, a name) that isn't in the plan's
+  `context`: `notes` is for people, no agent sees it;
 - an order that uses what another one adds and doesn't need it;
 - an order that's too much for one go: more than about four things to build. Say how to split it;
 - a check that passes without the work (one that picks tests by a name no test has), or can't pass, or
@@ -207,6 +209,8 @@ object in this form:
 
 - `id`: lower-case letters, digits and `-`. `needs`: ids of orders that must be merged first.
 - The plan's `context` is put before every order's own: say there, once, what they all need to know.
+  What two orders have to agree on (an API, a file's format, a name) goes there in full, as it was
+  decided, word for word: an agent sees no decisions but the ones in its order and in `context`.
 - `defaults`: fields that are the same for the orders (`kind`, `paths`, `checks`), once. An order's
   own value replaces it, a list too. Leave it and `context` out when the orders share nothing.
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.

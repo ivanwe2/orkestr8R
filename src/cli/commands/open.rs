@@ -198,7 +198,7 @@ pub fn everything(
             if !now_running.is_empty() {
                 detail += &format!(", now {}", now_running.join(", "));
             }
-            let next = format!("ork plan wait {} --change", plan.id);
+            let next = format!("ork plan wait {}", plan.id);
             add("running", &plan.id, detail, next);
         }
     }

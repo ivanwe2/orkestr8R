@@ -701,3 +701,28 @@ fn critic_order_has_the_plan_and_is_readonly() {
     );
     assert_eq!(orkestr8r::critic::ids_in(&context), ["one"]);
 }
+
+/// The role that reads the draft can be named: also one that isn't in the pool, and never too late.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_role_that_checks_a_draft_can_be_named() {
+    let (ws, servers) =
+        drafting_with_critic(drafts_in(&draft_plan()), criticises(&criticism(json!([])))).await;
+    let mut config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ws.config_path).unwrap()).unwrap();
+    config["routing"] = json!({ "pool": ["grunt"] });
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+
+    let (code, _, stderr) = draft_plain(&ws, &["--role", "grunt", "--check-role", "nobody"]).await;
+    assert_eq!(code, exit::ERROR);
+    assert!(stderr.contains("--check-role nobody"), "{stderr}");
+    assert!(servers[0].requests().is_empty(), "nothing was written yet");
+
+    let (code, events, stderr) = draft(&ws, &["--role", "grunt", "--check-role", "merc"]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
+    let checked = &result["report"]["draft"]["checked"];
+    assert_eq!(checked["model"], "big", "{result:#}");
+    assert!(checked.get("unchecked").is_none(), "{result:#}");
+    assert_eq!(servers[1].requests().len(), 1);
+}

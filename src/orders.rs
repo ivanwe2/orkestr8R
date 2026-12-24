@@ -111,6 +111,9 @@ pub struct Order {
     /// when another model is in the pool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub critic: Option<bool>,
+    /// A draft: the role that checks it; `None`: another model from the pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critic_role: Option<String>,
     /// A read-only order whose answer is in a set form (v0.9): `finish` is accepted when the form
     /// checks out. `"draft": true` in an old order.json reads as `plan`.
     #[serde(
