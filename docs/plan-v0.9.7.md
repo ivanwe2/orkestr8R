@@ -28,7 +28,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 
 - [x] T01 Fast drafts · measure, explain
 - [ ] T02 Three small things about plans
-- [ ] T03 A sandbox of macOS's own (#143) · explain
+- [x] T03 A sandbox of macOS's own (#143) · explain
 - [ ] T04 The setup asks about the sandbox
 - [x] T05 Install without asking GitHub's API
 - [ ] T06 v0.9.7
@@ -115,10 +115,13 @@ minutes, with Qwen4 35B by key about half a minute, for 2 to 5 cents.
 Left out of v0.5 because there was no Mac to test on. CI has had Macs since v0.9.0.
 
 - `sandbox.mode: native` on macOS runs each command through `/usr/bin/sandbox-exec`, with a profile made from the same policy as on
-  Linux: writes only in the worktree, the job's temp folder, its build cache and `sandbox.write`; reads as on Linux, so not your home; no
-  network when it's off.
+  Linux: writes only in the worktree, the job's temp folder, its build cache and `sandbox.write`; no network when it's off. Reads: everything but what's private
+  (home folders, other volumes, temp folders, the checkout), with what a job may read on Linux let back in. The plan said "as on Linux", a list of
+  what may be read; Xcode, frameworks and Homebrew are in too many places for that.
 - The same hidden helper as on the other systems (`ork __sandbox`), so everything around it stays as it is.
 - Apple calls `sandbox-exec` deprecated and has no replacement for it. When it's missing, ork says so and starts no job.
+
+- **The keychain is out of reach:** agents keep their logins there, and `security` hands them to any program that asks as you.
 
 **Acceptance:** the Linux sandbox tests that aren't about Landlock run on CI's Macs. They may not skip there.
 

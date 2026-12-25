@@ -44,7 +44,8 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - With `sandbox` on (v0.5; off by default), confine the model's commands and the checks. On Linux
   (Landlock and seccomp) they can write only the job's folders, read only system and toolchain
   folders and the repo's `.git`, can't use Unix sockets (the Docker socket) or push keystrokes
-  into your terminal, and have no network if you say so. In `docker` mode they see only what's
+  into your terminal, and have no network if you say so. On macOS (Seatbelt, v0.9.7) the same, but that they can read
+  everything outside home folders, other volumes, temp folders and your checkout; the keychain is out of reach. In `docker` mode they see only what's
   mounted, with `.git` read-only, and nothing outlives a command. On Windows, natively, they
   can't write outside the job's folders. Git in a job's worktree can't be redirected by the job
   and runs no hooks.
@@ -66,4 +67,4 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   allow-list.
 
 So: turn the sandbox on (`docker` for the most), or use orkestr8R on code whose tests you'd run
-yourself. The native sandbox on macOS is #143.
+yourself.

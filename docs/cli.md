@@ -1136,7 +1136,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   ```json
   { "sandbox": { "mode": "native", "network": false, "read": ["~/.config/mytool"], "write": ["~/.cache/mytool"] } }
   ```
-  - `mode`: `off`, `native` or `docker` (macOS's `native` waits, #143). Natively each command
+  - `mode`: `off`, `native` or `docker`. Natively each command
     goes through a helper, `ork __sandbox --policy FILE -- PROGRAM ARGS…`, that restricts itself
     and then becomes the program, so everything it starts is restricted too. The policy is
     `.ork/jobs/<id>/sandbox.json`.
@@ -1170,6 +1170,14 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     the SSH agent and D-Bus are Unix sockets. A stream `socketpair`, which node and Python use to
     talk to their children, works; a datagram one doesn't (it could still send to a socket by its
     path).
+  - **macOS** (v0.9.7): Seatbelt, through `/usr/bin/sandbox-exec`. The commands may write what they may on Linux. **Reading is the
+    other way round:** everything but what's private, since toolchains are in too many places there. Private are `/Users` and your home
+    folder, `/Volumes`, the temp folders, `/Library/Keychains` and your checkout; of those, a job may read what it may on Linux (the
+    toolchains' homes, the folders on `PATH`, the checkout's `.git`, the files above the worktree). What's there and what it's called can be
+    seen everywhere, not what's in it. The network is on or off as a whole, localhost included; Unix sockets are out of reach either way, but for the one that
+    looks up names. Of the system's services only a few can be talked to: not the keychain, not the ones that open apps or
+    control them, not the clipboard. A program that runs as root (`ps`, `sudo`) doesn't start. Apple calls `sandbox-exec`
+    deprecated and has nothing in its place; when it's gone, or ork runs in a sandbox itself, the job is refused and says why.
   - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
     keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every
     folder in the policy is resolved (links, `..`) before it's checked.

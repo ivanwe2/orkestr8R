@@ -200,6 +200,7 @@ pub(crate) mod linux {
             network,
             read,
             write: write.iter().map(|p| p.to_path_buf()).collect(),
+            ..Policy::default()
         }
     }
 
@@ -812,49 +813,6 @@ mod windows {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn the_native_sandbox_is_refused_where_it_isnt_built_yet() {
-    use crate::support::cli::run_cli;
-    use crate::support::fake_server::{FakeModelServer, Script};
-    use crate::support::workspace::{Workspace, json_lines};
-    use orkestr8r::cli::exit;
-    use serde_json::json;
-
-    let server = FakeModelServer::start(Script::new()).await;
-    let ws = Workspace::with_config(json!({
-        "servers": { "box": { "url": server.base_url() } },
-        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
-        "allow_commands": ["git grep"],
-        "sandbox": { "mode": "native" },
-    }));
-    ws.write("README.md", "hello\n");
-    ws.commit("initial");
-
-    let out = run_cli(
-        &[
-            "run",
-            "--goal",
-            "Nothing",
-            "--scope",
-            "src/**",
-            "--check",
-            "git grep -q hello",
-            "--json",
-        ],
-        &ws.repo,
-        ws.env.clone(),
-    )
-    .await;
-
-    assert_eq!(out.code, exit::ERROR, "{}", out.stderr);
-    let error = json_lines(&out.stdout).last().unwrap()["error"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(error.contains("native sandbox"), "{error}");
-}
-
 /// Docker mode (T04). The plan tests run everywhere; the engine tests need docker with Linux
 /// images (Linux CI has it and they don't skip there; Windows runners only run Windows images).
 pub mod docker {
@@ -1423,5 +1381,416 @@ pub mod docker {
             "the container goes with its last handle: {:?}",
             left(&key)
         );
+    }
+}
+
+/// macOS's profile is text, so what it says is tested on every system.
+#[test]
+fn the_macos_profile_hides_first_and_lets_the_job_back_in() {
+    use orkestr8r::sandbox::{Policy, macos::profile};
+    let at = |text: &str, part: &str| {
+        text.find(part)
+            .unwrap_or_else(|| panic!("{part} in {text}"))
+    };
+    let mut policy = Policy {
+        network: false,
+        read: vec!["/Users/me/.rustup".into()],
+        write: vec!["/Users/me/repo/.ork/worktrees/ab12".into()],
+        hide: vec!["/Users/me".into(), "/work/repo".into()],
+    };
+
+    let text = profile(&policy);
+
+    // The last rule that matches counts.
+    let all = at(&text, "(allow file-read*)\n");
+    let hidden = at(&text, "(deny file-read*\n  (subpath \"/Users\")");
+    let ours = at(
+        &text,
+        "(allow file-read*\n  (subpath \"/Users/me/.rustup\")",
+    );
+    assert!(all < hidden && hidden < ours, "{text}");
+    assert!(at(&text, "(subpath \"/work/repo\")") < ours, "{text}");
+    let writes = &text[at(&text, "(allow file-write* file-ioctl\n")..];
+    assert!(writes.starts_with(
+        "(allow file-write* file-ioctl\n  (subpath \"/Users/me/repo/.ork/worktrees/ab12\"))"
+    ));
+    assert!(text.starts_with("(version 1)\n(deny default)"), "{text}");
+    assert!(!text.contains("(allow network-outbound"), "{text}");
+    assert_eq!(
+        text.matches('(').count(),
+        text.matches(')').count(),
+        "{text}"
+    );
+    // Agents keep their logins in the keychain.
+    policy.network = true;
+    let text = profile(&policy);
+    assert!(
+        text.contains("(allow network-outbound (remote ip"),
+        "{text}"
+    );
+    for never in [
+        "SecurityServer",
+        "securityd",
+        "appleevent",
+        "launchservices",
+        "pasteboard",
+    ] {
+        assert!(!text.contains(never), "{never}");
+    }
+
+    // A folder's name can't end its string and go on as a rule.
+    policy.write = vec!["/tmp/a\") (allow default) (\"\\\n".into()];
+    let text = profile(&policy);
+    let name = "(subpath \"/tmp/a\\\") (allow default) (\\\"\\\\\\n\"))";
+    assert!(text.contains(name), "{text}");
+    // Nothing to write: no rule, since one without a filter holds for everything.
+    policy.write = vec![];
+    assert!(!profile(&policy).contains("(allow file-write* file-ioctl\n"));
+}
+
+/// The same promises as on Linux, on a real Mac: GitHub's, since none of us has one (#143).
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output};
+
+    use orkestr8r::config::SandboxConfig;
+    use orkestr8r::env::Env;
+    use orkestr8r::sandbox::{Policy, policy_for};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    const ORK: &str = env!("CARGO_BIN_EXE_ork");
+    const TOOL: &str = env!("CARGO_BIN_EXE_ork-testtool");
+
+    /// Runs `program` through the helper with `policy`, in `dir`.
+    fn run(
+        temp: &TempDir,
+        policy: &Policy,
+        dir: &Path,
+        program: &[&str],
+        env: &[(&str, &str)],
+    ) -> Output {
+        let file = temp.path().join("policy.json");
+        std::fs::write(&file, serde_json::to_vec(policy).unwrap()).unwrap();
+        Command::new(ORK)
+            .args(["__sandbox", "--policy"])
+            .arg(&file)
+            .arg("--")
+            .args(program)
+            .current_dir(dir)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap()
+    }
+
+    /// Whether `ork-testtool ARGS` worked in the sandbox. It says what stopped it, for whoever reads the test's output.
+    fn works(temp: &TempDir, policy: &Policy, args: &[&str]) -> bool {
+        let mut program = vec![TOOL];
+        program.extend(args);
+        let out = run(temp, policy, temp.path(), &program, &[]);
+        eprintln!(
+            "{args:?}: {} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        out.status.success()
+    }
+
+    /// What the kernel refused in the last minute: on a Mac we can't touch, the only way to see why.
+    fn refusals() -> String {
+        let filter = r#"sender == "Sandbox" AND eventMessage CONTAINS "deny""#;
+        let args = [
+            "show",
+            "--last",
+            "1m",
+            "--style",
+            "compact",
+            "--predicate",
+            filter,
+        ];
+        let out = Command::new("/usr/bin/log").args(args).output();
+        let text = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+        let mut lines: Vec<String> = (text.unwrap_or_default().lines())
+            .filter_map(|line| Some(line.split_once("deny(")?.1.to_string()))
+            .collect();
+        lines.sort();
+        lines.dedup();
+        lines.truncate(80);
+        lines.join("\n")
+    }
+
+    fn policy(network: bool, write: &[&Path]) -> Policy {
+        Policy {
+            network,
+            read: vec![Path::new(TOOL).parent().unwrap().to_path_buf()],
+            write: write.iter().map(|p| p.to_path_buf()).collect(),
+            ..Policy::default()
+        }
+    }
+
+    #[test]
+    fn a_command_writes_and_reads_only_where_the_policy_says() {
+        let temp = TempDir::new().unwrap();
+        let (mine, other) = (temp.path().join("mine"), temp.path().join("other"));
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let secret = other.join("secret.txt");
+        std::fs::write(&secret, "s").unwrap();
+        let policy = policy(true, &[&mine]);
+        let at = |path: &Path| path.to_str().unwrap().to_string();
+
+        assert!(
+            works(&temp, &policy, &["write", &at(&mine.join("a.txt"))]),
+            "{}",
+            refusals()
+        );
+        assert!(works(&temp, &policy, &["read", &at(&mine.join("a.txt"))]));
+        let outside = other.join("b.txt");
+        assert!(!works(&temp, &policy, &["write", &at(&outside)]));
+        assert!(!outside.exists());
+        assert!(!works(&temp, &policy, &["read", &at(&secret)]));
+        // Nor by another way there: a link of its own, or the volume underneath.
+        let link = mine.join("link");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert!(!works(&temp, &policy, &["read", &at(&link)]));
+        let real = secret.canonicalize().unwrap();
+        let below = format!("/System/Volumes/Data{}", real.display());
+        assert!(Path::new(&below).exists(), "{below}");
+        assert!(!works(&temp, &policy, &["read", &below]));
+        // Your home folder, whoever you are.
+        let home = PathBuf::from(std::env::var("HOME").unwrap()).join(".ork-sandbox-test");
+        std::fs::write(&home, "s").unwrap();
+        let read = works(&temp, &policy, &["read", &at(&home)]);
+        let wrote = works(&temp, &policy, &["write", &at(&home)]);
+        std::fs::remove_file(&home).unwrap();
+        assert!(!read && !wrote);
+    }
+
+    #[test]
+    fn the_network_is_on_or_off_and_unix_sockets_are_out_of_reach() {
+        let temp = TempDir::new().unwrap();
+        let mine = temp.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        // Its path has room for about 100 characters here.
+        let socket = PathBuf::from(format!("/tmp/ork-{}.sock", std::process::id()));
+        let _service = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let on = policy(true, &[&mine]);
+
+        let connected = works(&temp, &on, &["connect", &addr]);
+        let cut = !works(&temp, &policy(false, &[&mine]), &["connect", &addr]);
+        let kept_out = !works(&temp, &on, &["connect-unix", socket.to_str().unwrap()]);
+        // How a program talks to its children.
+        let pair = works(&temp, &policy(false, &[&mine]), &["socketpair", "x"]);
+        let child = works(&temp, &policy(false, &[&mine]), &["pipe-child", "x"]);
+
+        let _ = std::fs::remove_file(&socket);
+        let found = format!(
+            "connected {connected}, cut {cut}, kept out {kept_out}, pair {pair}, child {child}"
+        );
+        assert!(
+            connected && cut && kept_out && pair && child,
+            "{found}\n{}",
+            refusals()
+        );
+    }
+
+    /// Agents keep their logins in the keychain, and `security` hands them out without a question.
+    #[test]
+    fn a_command_cant_read_the_keychain() {
+        if std::env::var_os("CI").is_none() {
+            return; // it puts something into the keychain, and yours is none of a test's business
+        }
+        let temp = TempDir::new().unwrap();
+        let name = format!("ork-sandbox-test-{}", std::process::id());
+        let security = |args: &[&str]| {
+            Command::new("/usr/bin/security")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        let added = security(&[
+            "add-generic-password",
+            "-a",
+            "ork",
+            "-s",
+            &name,
+            "-w",
+            "hidden-word",
+        ]);
+        assert!(added.status.success(), "{added:?}");
+        let look = [
+            "/usr/bin/security",
+            "find-generic-password",
+            "-s",
+            &name,
+            "-w",
+        ];
+
+        let outside = security(&look[1..]);
+        let inside = run(
+            &temp,
+            &policy(true, &[temp.path()]),
+            temp.path(),
+            &look,
+            &[],
+        );
+        security(&["delete-generic-password", "-s", &name]);
+
+        assert!(
+            String::from_utf8_lossy(&outside.stdout).contains("hidden-word"),
+            "{outside:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&inside.stdout).contains("hidden-word"),
+            "{inside:?}"
+        );
+    }
+
+    /// What people run in checks, with the policy a job gets: each has to work with the network off.
+    #[test]
+    fn everyday_tools_work_in_a_jobs_sandbox() {
+        let env = Env::from_process();
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo");
+        let worktree = repo.join(".ork/worktrees/x");
+        let (target, tmp) = (temp.path().join("target"), temp.path().join("tmp"));
+        for dir in [&worktree.join("src"), &repo.join("src"), &target, &tmp] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let manifest = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+        for root in [&repo, &worktree] {
+            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            std::fs::write(root.join("src/lib.rs"), "#[test]\nfn one() {}\n").unwrap();
+        }
+        std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::write(worktree.join("a.c"), "int main(void) { return 0; }\n").unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&worktree)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        git(&["init", "-q"]);
+        let config = SandboxConfig {
+            network: false,
+            ..SandboxConfig::default()
+        };
+        let policy = policy_for(&config, &env, &repo, &worktree, &tmp, Some(&target), &[]);
+        let vars = [
+            ("CARGO_TARGET_DIR", target.to_str().unwrap()),
+            ("TMPDIR", tmp.to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ];
+        let secret = repo.join(".env");
+        let secret = secret.to_str().unwrap();
+        let python = "import subprocess, tempfile, multiprocessing as m\n\
+            open(tempfile.mktemp(), 'w').write('x')\n\
+            assert subprocess.check_output(['/bin/echo', 'hi']) == b'hi\\n'\n\
+            m.Lock()";
+        let node = "const c = require('child_process'), fs = require('fs'), os = require('os');\n\
+            fs.writeFileSync(os.tmpdir() + '/x', 'x');\n\
+            if (c.execSync('echo hi').toString() !== 'hi\\n') process.exit(1);\n\
+            c.fork('-e', ['process.send(1)'], { execArgv: [] }).on('message', () => process.exit(0)).on('error', () => process.exit(2));";
+        let cases: &[(&str, &[&str])] = &[
+            ("cargo", &["test", "--offline", "--quiet"]),
+            ("git", &["status", "--short"]),
+            ("cc", &["a.c", "-o", "a.out"]),
+            ("python3", &["-c", python]),
+            ("node", &["-e", node]),
+            ("npm", &["--version"]),
+            ("go", &["version"]),
+            ("swift", &["--version"]),
+        ];
+        let mut failed = Vec::new();
+        for (program, args) in cases {
+            let Some(path) = orkestr8r::process::find(program, &env, Path::new(".")) else {
+                eprintln!("{program}: not here");
+                continue;
+            };
+            let mut argv = vec![path.to_str().unwrap()];
+            argv.extend(*args);
+            let out = run(&temp, &policy, &worktree, &argv, &vars);
+            let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            eprintln!("{program}: {} {said}", out.status);
+            if !out.status.success() {
+                failed.push(format!("{program} ({}): {said}", path.display()));
+            }
+        }
+        let peek = run(&temp, &policy, &worktree, &["/bin/cat", secret], &[]);
+        if peek.status.success() {
+            failed.push("the checkout's .env is readable".into());
+        }
+        assert!(
+            failed.is_empty(),
+            "{}\n--- refused:\n{}",
+            failed.join("\n"),
+            refusals()
+        );
+    }
+
+    #[cfg(feature = "testtool")]
+    #[tokio::test]
+    async fn a_sandboxed_job_runs_its_checks_in_the_sandbox() {
+        use crate::support::cli::run_cli;
+        use crate::support::fake_server::{FakeModelServer, Script};
+        use crate::support::workspace::{Workspace, json_lines};
+        use orkestr8r::jobs::JobStore;
+
+        let done = Script::new().tool_call("finish", json!({ "summary": "Nothing to change" }));
+        let server = FakeModelServer::start(done).await;
+        let mut ws = Workspace::with_config(json!({
+            "servers": { "box": { "url": server.base_url() } },
+            "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+            "allow_commands": ["ork-testtool"],
+            "sandbox": { "mode": "native", "network": false },
+        }));
+        ws.write("README.md", "hello\n");
+        ws.commit("initial");
+        let outside = ws.dir().join("outside.txt");
+        let secret = ws.dir().join("secret.txt");
+        std::fs::write(&secret, "s").unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut dirs = vec![Path::new(TOOL).parent().unwrap().to_path_buf()];
+        dirs.extend(std::env::split_paths(
+            &ws.env.get("PATH").unwrap_or_default(),
+        ));
+        let path = std::env::join_paths(dirs)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        ws.env = ws.env.clone().with("PATH", path);
+        let checks = [
+            "ork-testtool write inside.txt".to_string(),
+            format!("ork-testtool not write {}", outside.display()),
+            format!("ork-testtool not read {}", secret.display()),
+            format!("ork-testtool not connect {addr}"),
+        ];
+        let mut args = vec![
+            "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head", "--json",
+        ];
+        for check in &checks {
+            args.extend(["--check", check]);
+        }
+
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+        assert_eq!(out.code, 0, "{}{}\n{}", out.stdout, out.stderr, refusals());
+        assert!(!outside.exists());
+        let lines = json_lines(&out.stdout);
+        let sandbox = lines
+            .iter()
+            .find(|l| l["event"] == "sandbox")
+            .expect("a sandbox event");
+        assert_eq!(sandbox["mode"], "native");
+        assert_eq!(sandbox["enforced"], "full");
+        let job = lines[0]["job"].as_str().unwrap();
+        let state = JobStore::new(&ws.repo).load(job).unwrap();
+        assert_eq!(state.sandbox.as_deref(), Some("native"));
     }
 }

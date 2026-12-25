@@ -206,7 +206,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 - **Failed work isn't lost.** An order that fails can go to a stronger model, ask you a question and go on with your
   answer, or go on from its own work with more room.
 - **Your graphics card back, at once.** `ork drain SERVER --now` moves what runs there to another model, with the work it has.
-- **A budget in dollars** per order, and a sandbox (Landlock on Linux, or a container anywhere).
+- **A budget in dollars** per order, and a sandbox (what your system has, or a container).
 
 ## Commands
 
