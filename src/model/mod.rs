@@ -340,10 +340,12 @@ impl std::fmt::Display for BadToolCall {
 impl std::error::Error for BadToolCall {}
 
 /// Whether a server error's body is about parsing the model's tool call (llama-server: `Failed to
-/// parse tool call arguments as JSON: …`).
+/// parse tool call arguments as JSON: …`, or `The model produced output that does not match the expected peg-native
+/// format`, which ended a job after 33 turns).
 fn is_bad_tool_call(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    text.contains("pars") && (text.contains("tool call") || text.contains("tool_call"))
+    let calls = text.contains("tool call") || text.contains("tool_call");
+    text.contains("pars") && calls || text.contains("output that does not match the expected")
 }
 
 /// The error a service sent inside a `200 OK`. OpenRouter starts to answer before the model does, so

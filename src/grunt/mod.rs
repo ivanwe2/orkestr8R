@@ -34,7 +34,7 @@ use crate::config::{OrkConfig, RoleConfig};
 use crate::events::{EventSink, OrkEvent};
 use crate::model::{BadToolCall, ChatRequest, ModelClient, ModelReply, WireMessage};
 use crate::openrouter::TokenPrice;
-use crate::orders::Order;
+use crate::orders::{Form, Order};
 use crate::process::{HEAD_TAIL_MAX, head_tail};
 use crate::tools::{Tool, ToolContext, ToolRegistry, args};
 
@@ -154,6 +154,13 @@ pub struct LoopOutcome {
 
 /// A reply shorter than this, in tokens, is no use: not even a `finish` fits.
 const LEAST_REPLY: f64 = 500.0;
+/// How long a reply of a draft, and of its reader, may be until one is cut off; then as long as the role's may. Useful
+/// ones had 9,000 tokens at most, and 5,200. One that goes round in a thought writes until it's stopped: 16,384, two
+/// minutes in which the readers that were done waited for it.
+const DRAFTS_REPLY: u32 = 10_240;
+const READERS_REPLY: u32 = 6_144;
+/// A draft and its readers look things up for so many turns at least, however small the window is.
+const LEAST_LOOKS: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopSettings {
@@ -162,6 +169,8 @@ pub struct LoopSettings {
     pub temperature: f64,
     /// The cap on one reply's output (`RoleConfig::reply_tokens`).
     pub max_tokens: u32,
+    /// The same until a reply was cut off by it: a draft's and its readers' are shorter at first.
+    pub first_max_tokens: u32,
     pub context_tokens: u32,
     /// The whole job's budget, tokens in + out over every request; `None` = none.
     pub token_budget: Option<u64>,
@@ -187,6 +196,8 @@ pub struct LoopSettings {
     /// Ask the model to think less than it would (v0.9.7): for a draft and its check. Left to itself, a
     /// checker thought for 17,000 to 79,000 tokens, four to ten minutes, and found no more than with little.
     pub think_less: bool,
+    /// With the window full, only `finish` is left, instead of taking the oldest out (a draft and its readers).
+    pub finish_when_full: bool,
 }
 
 impl LoopSettings {
@@ -210,6 +221,11 @@ impl LoopSettings {
             },
             temperature: role.temperature,
             max_tokens: role.reply_tokens(),
+            first_max_tokens: match order.answer {
+                Some(Form::Criticism) => READERS_REPLY,
+                Some(Form::Plan) => DRAFTS_REPLY,
+                _ => role.reply_tokens(),
+            },
             context_tokens: role.context_tokens,
             token_budget: order.max_tokens.or(config.defaults.max_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
@@ -220,6 +236,7 @@ impl LoopSettings {
             finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
             extra_turns: 0,
             think_less: order.only_reads_code(),
+            finish_when_full: order.only_reads_code(),
         }
     }
 
@@ -375,6 +392,7 @@ impl<'a> GruntLoop<'a> {
         let mut time_nudged = false;
         // The last reply hit its limit, nearly always in the middle of a thought: the next one thinks less.
         let mut was_cut = false;
+        let mut ever_cut = false;
 
         // Not a `for` over a range: that's fixed when the loop starts, and the limit may grow.
         let mut turn = first_turn.saturating_sub(1);
@@ -424,10 +442,16 @@ impl<'a> GruntLoop<'a> {
             // 10 minutes, and the plan went on unchecked).
             let left = deadline.saturating_duration_since(Instant::now());
             let late_by_clock = left < self.settings.answer_time;
+            // A plan and what's wrong with one are written from what was read. With the window full, the oldest of it
+            // would go, to be read again: a drafter did, and wrote no better plan for it.
+            let size = scale.size(&messages);
+            let full = self.settings.finish_when_full
+                && turn > first_turn + LEAST_LOOKS - 1
+                && keeper.is_full(size);
             let finish_only = self
                 .settings
                 .finish_only_after
-                .is_some_and(|n| turn > n || last_paid || late_by_clock);
+                .is_some_and(|n| turn > n || last_paid || late_by_clock || full);
             let writes = self.settings.write_nudge_after.is_some();
             if !time_nudged && (finish_only && late_by_clock || writes && left < max_time / 5) {
                 time_nudged = true;
@@ -476,7 +500,10 @@ impl<'a> GruntLoop<'a> {
             }
             // The last reply said how big its prompt was; make room before sending more.
             let size = scale.size(&messages);
-            let shrunk = keeper.shrink(&mut messages, size);
+            let shrunk = match full && !keeper.is_nearly_full(size) {
+                true => context::Shrunk::default(), // only the answer comes, and it fits
+                false => keeper.shrink(&mut messages, size),
+            };
             stubbed_paths.extend(shrunk.stubbed_reads.iter().cloned());
             if shrunk.any() {
                 self.events.emit(&OrkEvent::Warning {
@@ -501,6 +528,10 @@ impl<'a> GruntLoop<'a> {
                     });
                     return tally.end(LoopEnd::GaveUp, "max_cost");
                 }
+            };
+            let max_tokens = match ever_cut {
+                true => max_tokens,
+                false => max_tokens.min(self.settings.first_max_tokens),
             };
             let request = ChatRequest {
                 messages: messages.clone(),
@@ -598,6 +629,7 @@ impl<'a> GruntLoop<'a> {
             let cut_off = reply.finish_reason.as_deref() == Some("length")
                 || reply.tokens_out >= u64::from(limit);
             was_cut = cut_off;
+            ever_cut |= cut_off;
             if cut_off {
                 self.events.emit(&OrkEvent::Warning {
                     code: "reply_cut".into(),

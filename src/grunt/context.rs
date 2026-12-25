@@ -66,6 +66,16 @@ impl ContextKeeper {
         Self { context_tokens }
     }
 
+    /// Whether a conversation of `tokens` fills the window: from here on [`Self::shrink`] takes the oldest of it out.
+    pub fn is_full(&self, tokens: u64) -> bool {
+        tokens as f64 > f64::from(self.context_tokens) * START_AT
+    }
+
+    /// Whether there's hardly room for a long reply any more.
+    pub fn is_nearly_full(&self, tokens: u64) -> bool {
+        tokens as f64 > f64::from(self.context_tokens) * NEARLY_FULL
+    }
+
     /// Stubs old tool outputs and old long arguments, oldest first, when the conversation, `tokens` big
     /// as the server counts them ([`Scale`]), fills the window, until it's under half of it. Never
     /// touches the system message, the first user message (the order), the newest 4 tool outputs or
@@ -73,10 +83,10 @@ impl ContextKeeper {
     pub fn shrink(&self, messages: &mut [WireMessage], tokens: u64) -> Shrunk {
         let window = f64::from(self.context_tokens);
         let mut done = Shrunk::default();
-        let tokens = tokens as f64;
-        if tokens <= window * START_AT {
+        if !self.is_full(tokens) {
             return done;
         }
+        let tokens = tokens as f64;
         // What the server counts for one of ours: its tokenizer, and the tools' schemas.
         let before = estimate(messages).max(1.0);
         let size = |messages: &[WireMessage]| estimate(messages) * tokens / before;
