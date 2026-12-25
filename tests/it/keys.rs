@@ -428,9 +428,9 @@ async fn a_key_without_money_says_so() {
     }
 }
 
-/// The reason for the Windows label, and for hiding the home folder on Linux: a job's command that
+/// The reason for the Windows label, and for hiding the home folder on Linux and macOS: a job's command that
 /// goes looking for the key.
-#[cfg(all(feature = "testtool", any(target_os = "linux", windows)))]
+#[cfg(feature = "testtool")]
 #[tokio::test]
 async fn a_jobs_command_cant_read_the_file() {
     #[cfg(target_os = "linux")]

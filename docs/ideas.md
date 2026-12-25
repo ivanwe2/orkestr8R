@@ -96,7 +96,7 @@ From the work, the same day:
 | Idea | Assessment | Where |
 |---|---|---|
 | **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | shipped in v0.5 |
-| **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. CI has Macs since v0.9.0. | #143, v0.9.7 T03 |
+| **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. CI has Macs since v0.9.0. | #143, v0.9.7 T03, built |
 | **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | shipped in v0.6 |
 | **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.8, #31 (the notifications: v0.7 T09) |
 

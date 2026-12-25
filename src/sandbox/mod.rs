@@ -7,8 +7,9 @@
 //!
 //! - Linux ([`linux`]): Landlock for files, seccomp for the network.
 //! - Windows ([`windows`]): the low integrity level, for writes only.
+//! - macOS ([`macos`]): Seatbelt, for files, the network and the system's services.
 //! - Docker ([`container`]): a container per job, every command an `exec` into it; any OS with
-//!   docker or podman. macOS's native sandbox waits (#143).
+//!   docker or podman.
 //!
 //! `worktree.setup` doesn't go through it: setup commands come from the config, not the model,
 //! and run on your own code before the model touches anything (docs/plan-v0.5.md).
@@ -25,6 +26,8 @@ use crate::env::Env;
 pub mod container;
 #[cfg(target_os = "linux")]
 pub mod linux;
+// Its profile is text: written, and tested, everywhere.
+pub mod macos;
 #[cfg(windows)]
 pub mod windows;
 
@@ -62,6 +65,10 @@ pub struct Policy {
     pub read: Vec<PathBuf>,
     /// Folders (and files) they may read and write.
     pub write: Vec<PathBuf>,
+    /// Folders they may not read, but for what `read` and `write` let back in: your home folder and your checkout.
+    /// Only macOS needs to be told, where all else can be read; on Linux it's the other way round.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<PathBuf>,
 }
 
 /// What the sandbox enforces here, as the helper found it when it applied a policy to itself.
@@ -122,9 +129,9 @@ impl Sandbox {
             ("TMP".into(), tmp),
             ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
         ];
-        // Linux: your home isn't readable, so git would warn about `~/.gitconfig` on every call;
-        // it can't read it either way.
-        if cfg!(target_os = "linux") {
+        // Your home isn't readable (but on Windows), so git would warn about `~/.gitconfig` on every call; it
+        // can't read it either way.
+        if cfg!(unix) {
             vars.push(("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()));
         }
         vars
@@ -221,13 +228,7 @@ pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
         SandboxMode::Off => Ok(()),
         SandboxMode::Docker => container::check(config, env),
         SandboxMode::Native => {
-            if cfg!(target_os = "macos") {
-                bail!(
-                    "the native sandbox isn't available on macOS yet (#143); use sandbox.mode \
-                     docker, or off"
-                );
-            }
-            if !cfg!(any(target_os = "linux", windows)) {
+            if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
                 bail!(
                     "the native sandbox isn't available on this OS; use sandbox.mode docker, or off"
                 );
@@ -244,6 +245,15 @@ pub fn check(config: &SandboxConfig, env: &Env) -> anyhow::Result<()> {
                 return Ok(());
             }
             let probe = run_probe(env, None)?;
+            if cfg!(target_os = "macos") {
+                if probe.enforced == "none" {
+                    bail!(
+                        "the native sandbox can't run here: {}. Use sandbox.mode docker, or off",
+                        probe.missing.join(", ")
+                    );
+                }
+                return Ok(());
+            }
             if probe.enforced == "none" {
                 bail!(
                     "Landlock is off in this kernel, so the native sandbox can't run (ork doctor \
@@ -378,6 +388,7 @@ fn docker(
         network: config.sandbox.network || role == container::Role::Setup,
         read: vec![],
         write: vec![worktree.to_path_buf()],
+        hide: vec![],
     };
     let policy_file = job_dir.join("sandbox.json");
     write_policy(&policy_file, &policy)?;
@@ -570,6 +581,7 @@ pub fn policy_for(
         network: config.network,
         read,
         write,
+        hide: home.iter().cloned().chain(canon(repo)).collect(),
     }
 }
 
@@ -698,8 +710,8 @@ pub fn helper_main(args: Vec<String>) -> ExitCode {
                 return ExitCode::from(125);
             }
         },
-        // A bare probe: is Landlock there at all? The empty policy allows nothing; it exits at
-        // once.
+        // A bare probe: is there a sandbox at all (Landlock, Seatbelt)? The empty policy allows nothing;
+        // it exits at once.
         None => Policy {
             network: true,
             ..Policy::default()
@@ -787,7 +799,29 @@ fn enforce_and_run(_policy: &Policy, probe: bool, program: &[String]) -> ExitCod
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// macOS: this process becomes `sandbox-exec`, which applies the profile and becomes the program.
+#[cfg(target_os = "macos")]
+fn enforce_and_run(policy: &Policy, probe: bool, program: &[String]) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let profile = macos::profile(&macos::resolved(policy));
+    if probe {
+        let refused = macos::try_out(&profile).err();
+        let found = Probe {
+            enforced: if refused.is_none() { "full" } else { "none" }.to_string(),
+            abi: 0,
+            missing: refused.into_iter().collect(),
+            blocked: vec![],
+        };
+        println!("{}", serde_json::to_string(&found).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    // Only when it couldn't be started: otherwise it's the program now.
+    let err = macos::command(&profile, program).exec();
+    eprintln!("ork __sandbox: starting {}: {err}", macos::SANDBOX_EXEC);
+    ExitCode::from(125)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn enforce_and_run(_policy: &Policy, _probe: bool, _program: &[String]) -> ExitCode {
     eprintln!("ork __sandbox: the native sandbox isn't available on this OS yet");
     ExitCode::from(125)
