@@ -2,10 +2,11 @@
 
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::events::OrkEvent;
-use orkestr8r::grunt::guards::circle_ident;
+use orkestr8r::grunt::guards::{CIRCLE_NUDGE, circle_ident};
 use orkestr8r::grunt::{
-    AcceptAll, FINISH_ONLY, FinishCall, FinishHandler, FinishVerdict, LoopEnd, LoopSettings,
-    NUDGE_CIRCLING, NUDGE_REREAD, NUDGE_TURNS, NUDGE_TURNS_WRITE, NUDGE_WRITE, REPEAT_NOTE,
+    AcceptAll, Circle, FINISH_ONLY, FinishCall, FinishHandler, FinishVerdict, LoopEnd, LoopGuards,
+    LoopSettings, NUDGE_CIRCLING, NUDGE_REREAD, NUDGE_TURNS, NUDGE_TURNS_WRITE, NUDGE_WRITE,
+    REPEAT_NOTE, Repeat,
 };
 use orkestr8r::orders::{Order, OrderMode};
 use serde_json::{Value, json};
@@ -904,4 +905,20 @@ async fn near_its_last_turn_a_write_order_is_told_to_finish_or_fix_the_checks() 
         "a write order never gets the read-only nudge"
     );
     assert!(warning_codes(&run.events).contains(&"turn_budget".to_string()));
+}
+
+/// The keys of a parsed object keep their order, and that's no difference between two calls.
+#[test]
+fn a_call_with_its_fields_the_other_way_round_is_the_same_call() {
+    let one: Value = serde_json::from_str(r#"{"path": "src", "pattern": "x"}"#).unwrap();
+    let other: Value = serde_json::from_str(r#"{"pattern": "x", "path": "src"}"#).unwrap();
+    let mut guards = LoopGuards::default();
+
+    assert_eq!(guards.good_call("grep", &one), Repeat::New);
+    assert_eq!(guards.good_call("grep", &other), Repeat::Again);
+    let mut last = guards.circle("grep", &one);
+    for _ in 0..CIRCLE_NUDGE {
+        last = guards.circle("grep", &other);
+    }
+    assert_eq!(last, Circle::Nudge);
 }

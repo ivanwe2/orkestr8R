@@ -83,8 +83,8 @@ impl LoopGuards {
     /// compared with the one before it.
     pub fn good_call(&mut self, name: &str, args: &Value) -> Repeat {
         self.malformed = 0;
-        // `args` was parsed into a `Value`, whose objects keep keys sorted: key order and
-        // whitespace don't make two calls different.
+        // Two parsed objects are equal whatever the order of their keys: neither that nor whitespace makes two
+        // calls different.
         let call = (name.to_string(), args.clone());
         if self.last_call.as_ref() == Some(&call) {
             self.repeats += 1;

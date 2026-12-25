@@ -1,7 +1,7 @@
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
 use orkestr8r::orders::{Form, Order, OrderMode};
-use orkestr8r::tools::{ToolContext, ToolRegistry, ToolResult, args};
+use orkestr8r::tools::{Tool, ToolContext, ToolRegistry, ToolResult, answer_schema, args};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -684,7 +684,7 @@ async fn bad_calls_come_back_with_the_expected_schema() {
     assert_refused(&broken, "not valid JSON");
     assert_refused(
         &broken,
-        r#"Expected arguments: {"properties":{"end":{"type":"integer"}"#,
+        r#"Expected arguments: {"type":"object","properties":{"path":{"type":"string"}"#,
     );
     let missing = s.call("read_file", json!({ "where": "a.txt" })).await;
     assert_refused(&missing, "`path` is required");
@@ -1203,4 +1203,23 @@ fn an_argument_nobody_reads_is_said() {
         "{said}"
     );
     assert_eq!(args::ignored(&json!({ "path": "src" }), &schema), None);
+}
+
+/// Models fill in the fields in the order the schema has them, many because their server makes them: DeepSeek, Qwen
+/// and GLM wrote every edit's new text before the old one, since the keys went out sorted by name.
+#[test]
+fn a_tools_fields_go_out_in_the_order_they_are_written() {
+    let sent = |tool: Tool| serde_json::to_string(&tool.schema()).unwrap();
+    let in_order = |text: &str, names: &[&str]| {
+        let places: Vec<_> = (names.iter())
+            .map(|name| text.find(&format!("\"{name}\":{{")).expect(name))
+            .collect();
+        assert!(places.is_sorted(), "{names:?}: {text}");
+    };
+    in_order(&sent(Tool::EditFile), &["path", "old", "new"]);
+    in_order(&sent(Tool::WriteFile), &["path", "content"]);
+    in_order(&sent(Tool::Grep), &["pattern", "path", "glob"]);
+    // An answer in a set form too: a plan's orders before what goes with them, a finding's place before its words.
+    let findings = serde_json::to_string(&answer_schema(Form::Findings)).unwrap();
+    in_order(&findings, &["path", "line", "what", "case"]);
 }
