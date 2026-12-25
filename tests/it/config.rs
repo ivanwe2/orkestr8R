@@ -602,13 +602,13 @@ fn a_repo_without_its_own_list_gets_the_commands_its_build_files_imply() {
         loaded.detected,
         [
             "npm test",
-            "npm run lint",
-            "npm run lint:fix",
             "npm run test",
             "npm run test:int",
+            "npm run lint",
+            "npm run lint:fix",
             "npm run typecheck"
         ],
-        "the checks among the scripts; not dev, build, or an odd name"
+        "the checks among the scripts, as they stand there; not dev, build, or an odd name"
     );
     assert_eq!(
         loaded.config.allow_commands[0], "cargo test",
@@ -646,8 +646,8 @@ fn detect_commands_looks_one_folder_down_and_skips_the_built_in_folders() {
             "cargo clippy",
             "cargo fmt",
             "npm test",
-            "npm run lint",
             "npm run test",
+            "npm run lint",
         ],
         "root first, then server and web by name; node_modules doesn't count"
     );

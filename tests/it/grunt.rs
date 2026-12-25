@@ -404,7 +404,7 @@ async fn a_finish_with_an_answer_field_becomes_a_json_block() {
     // The judge reads the summary's words, an empty line, and one ```json block.
     assert_eq!(
         handler.calls[0].summary,
-        "No defects.\n\n```json\n{\"checked\":\"Read it.\",\"findings\":[]}\n```"
+        "No defects.\n\n```json\n{\"findings\":[],\"checked\":\"Read it.\"}\n```"
     );
     // And the first request offered `answer` as required.
     let finish = offered_finish(&run.server.requests()[0]);

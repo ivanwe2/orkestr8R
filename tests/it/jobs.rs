@@ -587,7 +587,7 @@ async fn logs_read_like_a_conversation() {
         out.stdout
     );
     assert!(
-        out.stdout.contains("#1 assistant → edit_file {\"new\":"),
+        out.stdout.contains("#1 assistant → edit_file {\"path\":"),
         "{}",
         out.stdout
     );
