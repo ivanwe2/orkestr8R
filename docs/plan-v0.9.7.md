@@ -27,7 +27,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 ## Progress
 
 - [x] T01 Fast drafts · measure, explain
-- [ ] T02 Three small things about plans
+- [x] T02 Three small things about plans
 - [x] T03 A sandbox of macOS's own (#143) · explain
 - [x] T04 The setup asks about the sandbox
 - [x] T05 Install without asking GitHub's API

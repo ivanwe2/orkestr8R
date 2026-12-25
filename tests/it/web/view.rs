@@ -395,6 +395,7 @@ fn a_plan_detail_shows_a_held_order_and_needs() {
         verify: None,
         review: None,
         recover: 0,
+        max_parallel: None,
         orders: vec![
             plan_order("types", "The record types", &[]),
             plan_order("import", "Use the parser in the import command", &["types"]),

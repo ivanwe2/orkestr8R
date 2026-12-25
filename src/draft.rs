@@ -124,6 +124,11 @@ fn plan_schema(required: &[&str]) -> serde_json::Value {
                 "items": { "type": "string" },
                 "description": "Commands to run after each merge"
             },
+            "max_parallel": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many orders may run at once; leave out for no limit"
+            },
             "context": {
                 "type": "string",
                 "description": "What every order needs to know: names, signatures, conventions"
@@ -298,6 +303,9 @@ pub struct Draft {
     /// The second model's check (v0.9 T06); `None` when it never ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,
+    /// Roles the notes name that no field of the plan has (v0.9.7); empty when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// The second model's check of a draft (v0.9 T06).
@@ -396,6 +404,28 @@ pub struct Drafter<'a> {
     pub whole: Option<Value>,
 }
 
+/// Every role named in `plan`: the value of each `role`, wherever it stands.
+fn roles_in(plan: &Value, found: &mut Vec<String>) {
+    match plan {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                match value {
+                    Value::String(role) if name == "role" => found.push(role.clone()),
+                    value => roles_in(value, found),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| roles_in(item, found)),
+        _ => {}
+    }
+}
+
+/// `a` and `b`, for a sentence.
+pub fn in_words(roles: &[String]) -> String {
+    let quoted: Vec<String> = roles.iter().map(|role| format!("`{role}`")).collect();
+    quoted.join(" and ")
+}
+
 impl Drafter<'_> {
     /// Every problem with the plan in `text`, at once.
     fn check(&self, text: &str) -> Vec<String> {
@@ -409,24 +439,28 @@ impl Drafter<'_> {
         }
     }
 
-    /// The reminder for a valid plan that left out a role its notes name; `None` when there's none, or
-    /// it had one. The brief alone isn't enough: one draft in three left it out (2026-12-24).
-    fn left_out(&mut self, text: &str) -> Option<String> {
-        if self.reminder.is_some() {
-            return None;
-        }
-        let roles: Vec<String> = (self.config.roles.keys())
-            .filter(|role| names(&self.asked, role) && !text.contains(&format!("\"{role}\"")))
-            .map(|role| format!("`{role}`"))
-            .collect();
-        if roles.is_empty() {
+    /// The roles its notes name that the valid plan `text` has in no field.
+    fn left_out(&self, text: &str) -> Vec<String> {
+        // Every key `role` of a valid plan is a place for one: an order's, a review's, a verifier's, in `defaults`
+        // too. A name in some text (the plan's `name`) isn't.
+        let mut given = Vec::new();
+        roles_in(&serde_json::from_str(text).unwrap_or_default(), &mut given);
+        let left_out = (self.config.roles.keys())
+            .filter(|role| names(&self.asked, role) && !given.contains(*role));
+        left_out.cloned().collect()
+    }
+
+    /// The reminder about `left_out`; `None` when there's nothing, or it had one. The brief alone isn't enough: one
+    /// draft in three left a role out (2026-12-24).
+    fn remind(&mut self, left_out: &[String]) -> Option<String> {
+        if self.reminder.is_some() || left_out.is_empty() {
             return None;
         }
         self.reminder = Some(format!(
             "what's decided names {}, and the plan doesn't. If that's who does the work or reviews it, \
              put it into `defaults` (`role`, `review`), with the cost it may have (`max_cost`) if one is \
              given. If it's about something else, hand in the same plan again",
-            roles.join(" and ")
+            in_words(left_out)
         ));
         self.reminder.clone()
     }
@@ -528,13 +562,19 @@ impl AnswerForm for Drafter<'_> {
                         None
                     }
                 };
+                // Not one of the plan's problems: it's valid, and stays so when it's handed in again.
+                let left_out = match problems.is_empty() {
+                    true => self.left_out(text),
+                    false => vec![],
+                };
+                let reminder = self.remind(&left_out);
                 self.last = Some(Draft {
                     file,
                     problems: problems.clone(),
                     checked: self.checked.clone(),
+                    left_out,
                 });
-                // Not one of the plan's problems: it's valid, and stays so when it's handed in again.
-                match problems.is_empty().then(|| self.left_out(text)).flatten() {
+                match reminder {
                     Some(reminder) => vec![reminder],
                     None => problems,
                 }
@@ -545,6 +585,7 @@ impl AnswerForm for Drafter<'_> {
                     file: None,
                     problems: problems.clone(),
                     checked: self.checked.clone(),
+                    left_out: vec![],
                 });
                 problems
             }
@@ -597,6 +638,7 @@ impl Drafter<'_> {
             file,
             problems,
             checked: self.checked.clone(),
+            left_out: self.left_out(&text),
         });
     }
 }

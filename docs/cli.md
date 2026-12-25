@@ -648,6 +648,8 @@ A plan is an order file's shape plus `id` and `needs` per order, and checks for 
   leaves proving its findings out (on by default); `prove` in a `verify` is a problem.
 - `recover`: 0 (the default) to 2: how many times each order may run again by itself after its merge
   broke something ("Recovery", below). `ork plan run --recover N` sets it for one run.
+- `max_parallel` (v0.9.7): at most so many orders at once, from 1 up. Left out: no limit of the plan's own. An order counts while its own
+  job runs, not while it's reviewed or waits for an answer. A drafter sets it when the notes say how many.
 - `orders`: at least one. Each is an order (docs/cli.md) plus:
   - `id`: `[a-z0-9-]{1,32}`, unique in the plan;
   - `needs`: ids of orders that must be **merged** first.
@@ -728,12 +730,14 @@ third draft that still has some ends the job `gave_up` (exit 4).
 - `result.data`: `job`, `file`, `plan`, `notes` (which orders won't run side by side, and how wide
   the plan is), `problems`
   (empty when it's valid). The job's report has `draft`: `file` and `problems`.
+  `left_out`, in both (v0.9.7): the roles the notes name that the plan has in no field (`role`, `review.role`,
+  `verify.role`), though the drafter was reminded once. ork says so in a line for each.
 - It never starts the plan. A plan that validates has sound ids, commands and paths; whether the
   split and the tests are right is for whoever reads it. Then `ork plan run FILE`. `--run` is the
   exception: when the draft passed, was checked by a second model (its findings sent back to the
   drafter), and has no open questions, it starts at once, in the background, and `data.started` is
   the plan's id. Otherwise it says what's in the way (the questions,
-  that nobody checked it) and what to do: read it, edit it, `ork plan run FILE`. Nothing lands
+  that nobody checked it, or a role the notes name that the plan has in no field (v0.9.7)) and what to do: read it, edit it, `ork plan run FILE`. Nothing lands
   before `ork plan apply` either way.
 - `--revise DRAFT "what to change"` (or `--from FILE`, or both) goes on in the drafter's own conversation, with the plan file
   as it is now, your edits included. `DRAFT` is a draft's job id, or its file under `.ork/drafts`.
@@ -820,7 +824,9 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
 ### When it waits for you
 
 **Your moves.** When a plan waits (exit 3), `ork plan status ID` says what's held, why (the job's
-end, the conflicted files, the plan check that broke and its tail) and what you can do:
+end, the conflicted files, the plan check that broke and its tail) and what you can do. An order's job may end after the plan
+began to wait; `status` and `retry` see that (v0.9.7): one that didn't pass makes its order held, as when the plan goes on; for one
+that passed `status` says `passed, merges when the plan goes on`.
 - `ork plan retry ID ORDER`: a new job for it, from the plan's branch as it is now. `--context`
   adds to its context (what to do differently), `--role` runs it on another role, `--needs ORDER`
   makes it wait for another order (one you added, say). `--same-job` starts no new job: the one it has

@@ -64,6 +64,9 @@ pub struct Plan {
     /// T08, src/recover.rs): 0 (the default: held for the chief) to 2.
     #[serde(skip_serializing_if = "is_zero")]
     pub recover: u32,
+    /// How many orders may run at once (v0.9.7): absent, no limit of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_parallel: Option<u32>,
     pub orders: Vec<PlanOrder>,
 }
 
@@ -244,6 +247,9 @@ pub fn validate(
     }
     if plan.recover > MAX_RECOVER {
         problems.push(format!("recover: 0 to {MAX_RECOVER}"));
+    }
+    if plan.max_parallel == Some(0) {
+        problems.push("max_parallel: 1 or more".to_string());
     }
     problems
 }

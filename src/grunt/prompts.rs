@@ -227,6 +227,7 @@ object in this form:
   as you were told: `"role": "a-role"`, `"max_cost": 0.5` (dollars an order),
   `"review": { "role": "a-role", "prove": false }` (`prove` only when it's mentioned). An order that
   differs has its own. Don't choose any of these yourself.
+- `max_parallel` (beside `checks`): how many orders may run at once. Only when what's decided says how many.
 - There are no other fields.
 
 A good order:

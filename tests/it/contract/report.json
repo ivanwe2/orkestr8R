@@ -63,6 +63,9 @@
     "problems": [
       "parse: no checks"
     ],
+    "left_out": [
+      "grunt"
+    ],
     "checked": {
       "job": "cr1t",
       "model": "mistral-5-flash",

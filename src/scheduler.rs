@@ -482,14 +482,10 @@ pub async fn run(
                 }
             }
             moved = true;
+            // Only what passed goes on to the merge, by the job itself: whatever its order was marked.
             if job.status != JobStatus::Passed {
-                let reason = match job.status {
-                    JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error => {
-                        job.status.as_str().to_string()
-                    }
-                    other => format!("error: its job is {}", other.as_str()),
-                };
-                hold(&mut state, &order_id, &reason, job.reason.clone());
+                let (reason, detail) = why_held(&job);
+                hold(&mut state, &order_id, &reason, detail);
                 plans.save(&mut state)?;
                 emit_order(events, &state, &order_id);
                 continue;
@@ -665,7 +661,20 @@ pub async fn run(
 
         // 2. Orders that can start now, from the branch as it is.
         let tip = queue.tip().await?;
-        let starting: Vec<&PlanOrder> = ready(&plan, &state);
+        let mut starting: Vec<&PlanOrder> = ready(&plan, &state);
+        if let Some(limit) = plan.max_parallel {
+            // An order counts while its own job runs: not when that has asked a question, and not for its review.
+            let runs = |s: &&OrderState| {
+                let last = s
+                    .job
+                    .as_deref()
+                    .and_then(|first| jobs.last_rung(first).ok());
+                let job = last.and_then(|(last, _)| jobs.load(&last).ok());
+                job.is_some_and(|job| job.status.is_live())
+            };
+            let running = state.orders.iter().filter(runs).count();
+            starting.truncate((limit as usize).saturating_sub(running));
+        }
         for o in starting {
             moved = true;
             let mut order = o.order.clone();
@@ -1174,8 +1183,37 @@ async fn recovery(
     Ok(recovery.context())
 }
 
+/// Why an order whose job ended without passing is held: the reason, and what the job said.
+fn why_held(job: &crate::jobs::JobState) -> (String, Option<String>) {
+    let reason = match job.status {
+        JobStatus::FailedChecks | JobStatus::GaveUp | JobStatus::Error => {
+            job.status.as_str().to_string()
+        }
+        other => format!("error: its job is {}", other.as_str()),
+    };
+    (reason, job.reason.clone())
+}
+
+/// For `ork plan status` and `ork plan retry`, while no process runs the plan: why a running order is to be held, when
+/// its job has ended without passing. `None` when the job still runs, asked a question, passed or can't be read; so
+/// it's no gate for a merge.
+pub fn ended_hold(
+    state: &PlanState,
+    order: &str,
+    jobs: &JobStore,
+) -> Option<(String, Option<String>)> {
+    let order = state.order(order)?;
+    if order.status != OrderStatus::Running {
+        return None;
+    }
+    let (last, _) = jobs.last_rung(order.job.as_deref()?).ok()?;
+    let job = jobs.load(&last).ok()?;
+    let goes_on = job.status.is_live() || job.status == JobStatus::Waiting;
+    (!goes_on && job.status != JobStatus::Passed).then(|| why_held(&job))
+}
+
 /// Holds `order` for the chief.
-fn hold(state: &mut PlanState, order: &str, reason: &str, detail: Option<String>) {
+pub fn hold(state: &mut PlanState, order: &str, reason: &str, detail: Option<String>) {
     if let Some(o) = state.order_mut(order) {
         o.status = OrderStatus::Held;
         o.reason = Some(reason.to_string());
