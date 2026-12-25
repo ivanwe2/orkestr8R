@@ -3,6 +3,22 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.7 (2026-12-25): plans in minutes, and a setup that asks about the sandbox
+
+- **A plan's draft takes minutes.** From your notes to a plan that a second model has read and the drafter has corrected: 2.5 to 4
+  minutes for a small feature, where it took 15 before. Several readers look at once, one for each order; drafts and checks think less; and
+  only what changes is written again.
+- **A sandbox on macOS,** the system's own (Seatbelt). A job's commands write only in the job's folders and can't read your home folder (but for toolchains), your
+  checkout's other files or the keychain.
+- **`ork init` asks where a model's code may run,** and tries your project's own tests in the sandbox before it turns it on. Without a sandbox that code can do whatever
+  you can, and until now nothing said so when you set ork up.
+- **On Linux a Rust project with a named bench or test works in the sandbox.** cargo stopped there before.
+- **Installing and updating no longer ask GitHub's API,** which answers 60 times an hour for everyone on your network. A release that has no file for your computer
+  yet is passed over.
+- **Plans:** `max_parallel` limits how many orders run at once. A draft that still doesn't name who you said should do the work tells you. `ork plan status` and `ork
+  plan retry` see that a job has ended while the plan waited.
+- A reply that a llama.cpp server can't parse no longer ends the job.
+
 ## v0.9.6 (2026-12-25): a safer sandbox, and a first local model
 
 Found by using v0.9.5: on Ivan's own machine, with small models, and with a real Ollama.

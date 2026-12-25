@@ -36,8 +36,8 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.9.6 is out:** a page for [your first local model](docs/local-model.md), a warning when it keeps too little of a conversation, and
-a safer sandbox when you finish a job by hand. If you have an older one: `ork update`. [What's new](CHANGELOG.md).
+**v0.9.7 is out:** a plan's draft in minutes, a sandbox on macOS, and a setup that asks about the sandbox and tries your tests in it first.
+If you have an older one: `ork update`. [What's new](CHANGELOG.md).
 
 ## What it's for
 
