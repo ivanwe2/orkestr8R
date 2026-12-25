@@ -4030,6 +4030,17 @@ fn max_parallel_zero_is_a_problem() {
     );
 }
 
+/// Whether `second`'s job started when `first`'s had ended. By the jobs, not by `merged`: the next order may start as soon
+/// as a job has ended, a moment before its work is merged (seen on a slow Windows machine).
+fn one_after_the_other(ws: &Workspace, events: &[Value], first: &str, second: &str) -> bool {
+    let job = |order: &str| {
+        let started = &events[at(events, order_event(order, "running"))];
+        let id = started["job"].as_str().unwrap();
+        orkestr8r::jobs::JobStore::new(&ws.repo).load(id).unwrap()
+    };
+    job(first).finished_at.unwrap() <= job(second).created_at
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn max_parallel_limits_concurrent_orders() {
     let (ws, _servers) = plan_workspace(vec![
@@ -4046,10 +4057,7 @@ async fn max_parallel_limits_concurrent_orders() {
     });
     let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
     assert_eq!(code, 0, "{events:#?}\n{stderr}");
-    assert!(
-        at(&events, order_event("b", "running")) > at(&events, order_event("a", "merged")),
-        "b started before a's job ended: {events:#?}"
-    );
+    assert!(one_after_the_other(&ws, &events, "a", "b"), "{events:#?}");
 
     let (ws, _servers) = plan_workspace(vec![
         writes("src/a.txt", "AAA\n"),
@@ -4095,7 +4103,7 @@ async fn max_parallel_waiting_job_does_not_count() {
     let when = |order: &str, status: &str| at(&events, order_event(order, status));
     // One at a time: b starts when a's job has stopped to ask, c when b's is done.
     assert!(when("a", "waiting") < when("b", "merged"), "{events:#?}");
-    assert!(when("b", "merged") < when("c", "running"), "{events:#?}");
+    assert!(one_after_the_other(&ws, &events, "b", "c"), "{events:#?}");
     assert!(when("c", "merged") > 0);
 }
 
