@@ -87,13 +87,17 @@ impl RunService<'_> {
                 .await?,
         );
         // The sandbox (v0.5): the model's commands and the checks go through its helper.
-        let sandbox = crate::sandbox::prepare(
-            self.config,
-            self.env,
-            store.root(),
-            &worktree,
-            &store.paths(&job.id).dir,
-        )?;
+        let sandbox = if order.only_reads_code() {
+            None // no command of the model's runs, so there's nothing to contain (and no container to wait for)
+        } else {
+            crate::sandbox::prepare(
+                self.config,
+                self.env,
+                store.root(),
+                &worktree,
+                &store.paths(&job.id).dir,
+            )?
+        };
         // Cleans up however the run ends: an error or a cancel below drops it (Finish).
         let finish = sandbox.as_ref().map(|sandbox| {
             let cache = crate::worktree::cargo_target(self.env, &worktree);
@@ -185,6 +189,7 @@ impl RunService<'_> {
                     kept_summary: None,
                     kept_questions: Vec::new(),
                     reminder: None,
+                    whole: plan_before(order, store),
                 }),
                 order: order.clone(),
                 job: job.clone(),
@@ -628,8 +633,8 @@ fn answered(
         let change = order.goal.trim();
         let text = format!(
             "Change the plan. What to change: {change}\n\nThe plan as it is now; someone may have \
-             edited it since ({file}):\n```\n{plan}\n```\nLook up what you still need, then call \
-             finish again with the whole plan as `answer`."
+             edited it since ({file}):\n```\n{plan}\n```\nLook up what you still need, then {}.",
+            crate::draft::HOW_TO_CHANGE
         );
         let resume = crate::grunt::Resume {
             messages,
@@ -659,6 +664,19 @@ fn answered(
         carry: false,
     };
     Ok(Some((resume, report)))
+}
+
+/// The plan a revised draft goes on from, as it stands in its file now: what its `changes` are laid over. Its
+/// notes stay out, they're put in when it's written.
+fn plan_before(order: &Order, store: &JobStore) -> Option<serde_json::Value> {
+    let file = crate::draft::file_of(store, order.continues.as_ref()?);
+    let text = std::fs::read_to_string(store.root().join(&file)).ok()?;
+    let format = crate::plan_file::Format::of(std::path::Path::new(&file), &text);
+    let mut plan = crate::plan_file::PlanFile::parse(&text, format)
+        .ok()?
+        .to_json();
+    plan.as_object_mut()?.remove("notes");
+    Some(plan)
 }
 
 /// What a draft was asked for, for its file's `notes`: the order's goal, and after an empty line
@@ -828,15 +846,15 @@ impl PlanJudge<'_> {
     /// Has a second model read the plan against the code. What came of it is in `form.checked`.
     async fn check(&mut self, plan_toml: &str) {
         let mut checked = crate::draft::Checked::default();
-        if let Err(why) = self.run_critic(plan_toml, &mut checked).await {
+        if let Err(why) = self.run_critics(plan_toml, &mut checked).await {
             checked.unchecked = Some(why);
         }
         self.judge.form.checked = Some(checked);
     }
 
-    /// Starts the critic's job on what the drafter read, and waits for it. `Err`: why there's no
-    /// answer, for people.
-    async fn run_critic(
+    /// Has the plan read, by several side by side where the model's server takes them (src/critic.rs), and waits
+    /// for them. `Err`: why there's no answer at all, for people.
+    async fn run_critics(
         &self,
         plan_toml: &str,
         checked: &mut crate::draft::Checked,
@@ -854,18 +872,89 @@ impl PlanJudge<'_> {
         if named.is_none() && self.job.model.as_deref() == Some(client.model()) {
             return Err("no other model in the pool".into());
         }
-        let not_started = |err: anyhow::Error| format!("couldn't start a second model: {err:#}");
-        let order = Order {
-            max_cost: self.order.max_cost,
-            ..crate::critic::critic_order(plan_toml, &role)
+        let budget = (self.order.max_cost).or_else(|| self.config.roles.get(&role)?.max_cost);
+        let readers = self.readers(client.server_name(), budget);
+        let parts = crate::critic::parts(&crate::critic::ids_of(plan_toml), readers);
+        let here = self.store.worktree_path(&self.job.id);
+        let mut started = Vec::new();
+        for part in &parts {
+            let files = crate::critic::files_of(plan_toml, part, |path| {
+                let meta = here.join(path).metadata().ok()?;
+                meta.is_file().then_some(meta.len())
+            });
+            let order = Order {
+                max_cost: budget.map(|budget| budget / parts.len() as f64),
+                ..crate::critic::critic_order(plan_toml, &role, part, files)
+            };
+            started.push(self.start_critic(&order, &client).await);
+        }
+        let ids: Vec<String> = started.iter().flatten().cloned().collect();
+        checked.job = ids.first().cloned().unwrap_or_default();
+        let answers = started.into_iter().map(|started| async {
+            match started {
+                Ok(id) => self.answer_of(&id).await,
+                Err(why) => Err(why),
+            }
+        });
+        let answers = futures::future::join_all(answers).await;
+        if parts.len() > 1 {
+            checked.jobs = ids;
+        }
+        let mut answered = false;
+        for (part, answer) in parts.iter().zip(answers) {
+            match answer {
+                Ok((id, findings)) => {
+                    if !answered {
+                        checked.job = id;
+                    }
+                    answered = true;
+                    checked.findings.extend(findings);
+                }
+                // The only reader, or the last hope: why is the whole story.
+                Err(why) if parts.len() == 1 => return Err(why),
+                Err(why) => checked.missed.push(format!("{}: {why}", part.name())),
+            }
+        }
+        if !answered {
+            return Err(std::mem::take(&mut checked.missed).join("; "));
+        }
+        Ok(())
+    }
+
+    /// How many may read the draft at once: what the server has free (the drafter holds a slot of its own while
+    /// it waits), and where it costs something no more than the budget is enough for.
+    fn readers(&self, server: &str, budget: Option<f64>) -> usize {
+        let Some(server) = self.config.servers.get(server) else {
+            return 1;
         };
+        let max = crate::queue::limit(server);
+        let free = match (max, crate::queue::state_dir(&self.env)) {
+            (Some(max), Some(state_dir)) => {
+                let now = crate::queue::Queue::new(&state_dir, &server.url).is_free(max);
+                max.saturating_sub(now.running + now.waiting) as usize
+            }
+            (Some(max), None) => max as usize,
+            (None, _) => crate::critic::MAX_READERS,
+        };
+        let costs = crate::stats::Place::of_url(&server.url) != Some(crate::stats::Place::Local);
+        let paid_for = budget
+            .filter(|_| costs)
+            .map_or(crate::critic::MAX_READERS, |budget| {
+                (budget / crate::critic::LEAST_COST) as usize
+            });
+        free.min(paid_for).max(1)
+    }
+
+    /// Starts a reader's job on what the drafter read: its id, or why it didn't start.
+    async fn start_critic(&self, order: &Order, client: &ModelClient) -> Result<String, String> {
+        let not_started = |err: anyhow::Error| format!("couldn't start a second model: {err:#}");
+        let root = self.store.root();
         let of = Some((client.model(), client.server_name()));
         let base = crate::jobs::Base::Head;
         let critic = self
             .store
-            .create_on(&order, &self.job.base_sha, base, None, of)
+            .create_on(order, &self.job.base_sha, base, None, of)
             .map_err(not_started)?;
-        checked.job = critic.id.clone();
         let worktree = self.store.worktree_path(&critic.id);
         let base_sha = &self.job.base_sha;
         if let Err(err) = self
@@ -883,13 +972,21 @@ impl PlanJudge<'_> {
             job: Some(critic.id.clone()),
             branch: Some(critic.branch.clone()),
             worktree: Some(critic.worktree.clone()),
-            role: Some(role.clone()),
+            role: order.role.clone(),
             model: Some(client.model().into()),
             server: Some(client.server_name().into()),
             base: Some("head".into()),
         });
         crate::work::start_worker(&self.store, &critic.id, &self.env).map_err(not_started)?;
-        let state = crate::critic::wait_for(&self.store, &critic.id, &self.cancel)
+        Ok(critic.id)
+    }
+
+    /// Waits for a reader: the job that answered (another one, when it was moved), and what it found.
+    async fn answer_of(
+        &self,
+        id: &str,
+    ) -> Result<(String, Vec<crate::critic::DraftFinding>), String> {
+        let state = crate::critic::wait_for(&self.store, id, &self.cancel)
             .await
             .map_err(|err| format!("{err:#}"))?;
         if state.status != JobStatus::Passed {
@@ -898,9 +995,8 @@ impl PlanJudge<'_> {
             return Err(format!("the second model {status}: {reason}"));
         }
         let answered = state.id;
-        checked.job = answered.clone();
         let report = self.store.load_report(&answered).ok().flatten();
-        checked.findings = report
+        let findings = report
             .ok_or("the second model's report can't be read")?
             .criticism;
         // It answered: nothing of it is needed any more, as with `ork review`'s own job. (A read-only
@@ -908,10 +1004,10 @@ impl PlanJudge<'_> {
         let _ = self.store.set_status(&answered, JobStatus::Discarded, None);
         self.events.emit(&OrkEvent::DraftCheck {
             job: self.job.id.clone(),
-            critic: answered,
-            findings: checked.findings.len(),
+            critic: answered.clone(),
+            findings: findings.len(),
         });
-        Ok(())
+        Ok((answered, findings))
     }
 }
 
@@ -946,16 +1042,23 @@ impl FinishHandler for PlanJudge<'_> {
             }
             return verdict;
         }
+        for missed in &checked.missed {
+            self.events.emit(&OrkEvent::Warning {
+                code: "draft_unchecked".into(),
+                message: format!("not read by a second model: {missed}"),
+            });
+        }
         if checked.findings.is_empty() {
             return verdict;
         }
-        let (words, given) = crate::answer::split(&call.summary);
-        self.judge.form.kept = given;
+        let (words, _) = crate::answer::split(&call.summary);
+        self.judge.form.kept = self.judge.form.handed_in();
         self.judge.form.kept_summary = Some(words);
         self.judge.form.kept_questions = call.open_questions.clone();
         self.after_critic = true;
         self.judge.tries = 0;
-        FinishVerdict::RejectWithExtra(crate::critic::sent_back(&checked.findings), 10)
+        let more = crate::draft::TURNS_AFTER_FINDINGS;
+        FinishVerdict::RejectWithExtra(crate::critic::sent_back(&checked.findings), more)
     }
 }
 

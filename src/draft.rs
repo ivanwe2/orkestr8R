@@ -12,9 +12,11 @@
 //!   paths), not that the split is right or that a test asks for the right thing. Someone reads it
 //!   first; `ork plan run FILE` is a second command on purpose.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::answer::{AnswerForm, MAX_TRIES};
 use crate::config::OrkConfig;
@@ -34,14 +36,89 @@ fn no_plan() -> String {
     crate::answer::missing_answer(EXAMPLE, false)
 }
 
-/// The JSON schema of `answer` for a draft job: `orders` is required, the rest is described in
-/// words since ork checks it.
+/// An order's fields as the schema has them.
+///
+/// Many servers hold a model to the schema word by word: the required fields first, then the others, each
+/// at its place in the order given here. So the order is the one to think in, every field a draft may use is
+/// in it, and there are no others. With `needs` optional and others allowed, a model that came to it late
+/// could only write `needs_`, three times out of three (v0.9.7).
+fn order_schema(required: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "id": { "type": "string", "maxLength": 32, "description": "Lower-case letters, digits and `-`" },
+            "kind": { "type": "string", "maxLength": 12, "description": "feature, fix, test, refactor, docs or chore" },
+            "needs": {
+                "type": "array",
+                "items": { "type": "string", "maxLength": 32 },
+                "description": "Ids of orders that must be merged first; empty when it needs none"
+            },
+            "goal": { "type": "string", "description": "What to do, and what done looks like" },
+            "context": { "type": "string", "description": "What only this order needs to know" },
+            "paths": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Files to show the agent at the start"
+            },
+            "write_scope": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Globs from the repository's root: the only files the agent may change"
+            },
+            "checks": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Commands that prove it"
+            },
+            "role": { "type": "string", "description": "Who does it, only when you were told" },
+            "max_cost": { "type": "number", "description": "What it may cost in dollars, only when you were told" },
+            "review": review_schema()
+        },
+        "additionalProperties": false,
+        "required": required
+    })
+}
+
+fn review_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "Who reviews it, only when you were told",
+        "properties": {
+            "role": { "type": "string" },
+            "prove": { "type": "boolean", "description": "Only when it's mentioned" }
+        },
+        "additionalProperties": false
+    })
+}
+
+/// The JSON schema of `answer` for a draft job: the shape, since ork checks the rest. Either a whole plan or,
+/// once there is one, its `changes`.
 pub fn schema() -> serde_json::Value {
+    let mut whole = plan_schema(&["id", "needs", "goal", "write_scope", "checks"]);
+    let mut changes = plan_schema(&["id"]);
+    changes["description"] =
+        "Only once you've handed in a plan: what's different now, instead of the whole \
+                              plan again. What you leave out stays as it is"
+            .into();
+    changes["properties"]["orders"]["description"] =
+        "The orders that change, each with its `id` and the fields that change, and new ones in full".into();
+    changes["properties"]["drop"] = serde_json::json!({
+        "type": "array",
+        "items": { "type": "string", "maxLength": 32 },
+        "description": "Ids of orders to take out"
+    });
+    whole["properties"]["changes"] = changes;
+    whole
+}
+
+/// A plan's fields; its orders have to have `required`.
+fn plan_schema(required: &[&str]) -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "description": "The plan: a set of orders for coding agents. ork checks the rest of it.",
         "properties": {
-            "name": { "type": "string", "description": "A short name" },
+            // Short: a model that had nothing else left to write once wrote on in here until it was cut off.
+            "name": { "type": "string", "maxLength": 60, "description": "A short name" },
             "checks": {
                 "type": "array",
                 "items": { "type": "string" },
@@ -53,51 +130,160 @@ pub fn schema() -> serde_json::Value {
             },
             "defaults": {
                 "type": "object",
-                "description": "Fields that are the same for the orders: kind, paths, checks; and role, max_cost and review, only when what's decided names them"
+                "description": "Fields that are the same for the orders: kind, paths, checks; and role, max_cost and review, only when what's decided names them",
+                "properties": {
+                    "kind": { "type": "string", "maxLength": 12 },
+                    "paths": { "type": "array", "items": { "type": "string" } },
+                    "checks": { "type": "array", "items": { "type": "string" } },
+                    "role": { "type": "string" },
+                    "max_cost": { "type": "number" },
+                    "review": review_schema()
+                },
+                "additionalProperties": false
+            },
+            "orders": {
+                "type": "array",
+                "description": "The orders, each doing one thing",
+                "items": order_schema(required)
             },
             "assumed": {
                 "type": "array",
                 "items": { "type": "string" },
                 "description": "What you settled yourself: where the goal or what's decided could be read two ways, or the code contradicts it (with path:line). What you chose, one line each. Whoever asked reads them; nothing waits for them"
-            },
-            "orders": {
-                "type": "array",
-                "description": "The orders, each doing one thing",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "id": { "type": "string", "description": "Lower-case letters, digits and `-`" },
-                        "kind": { "type": "string", "description": "feature, fix, test, refactor, docs or chore" },
-                        "needs": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Ids of orders that must be merged first"
-                        },
-                        "goal": { "type": "string", "description": "What to do, and what done looks like" },
-                        "context": { "type": "string", "description": "What only this order needs to know" },
-                        "paths": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Files to show the agent at the start"
-                        },
-                        "write_scope": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Globs from the repository's root: the only files the agent may change"
-                        },
-                        "checks": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Commands that prove it"
-                        }
-                    },
-                    "additionalProperties": true,
-                    "required": ["id", "goal", "write_scope", "checks"]
-                }
             }
-        },
-        "required": ["orders"]
+        }
     })
+}
+
+/// How a plan that was handed in once is changed: said whenever ork sends one back. Writing a whole plan
+/// again for one wrong word took a minute or two, and was done up to three times a draft (v0.9.7).
+pub const HOW_TO_CHANGE: &str = "call finish again with only what changes: `answer` = {\"changes\": {\"orders\": \
+     [{\"id\": \"an-order\", \"write_scope\": [\"its new value\"]}]}}. A field you give replaces the old one whole, one \
+     you leave out stays, `null` takes it away; an order with a new id is added, and `drop` has the ids of \
+     orders to take out. With nothing to change it's empty. When most of it changes, hand in the whole plan";
+
+/// `plan` with `changes` laid over it: the plan's own fields, then the orders by their id. An error is what's
+/// wrong with the changes themselves; whether the plan still holds is checked afterwards.
+pub fn change(plan: &Value, changes: &Value) -> Result<Value, Vec<String>> {
+    let mut problems = Vec::new();
+    let (mut plan, Some(fields)) = (plan.clone(), changes.as_object()) else {
+        return Err(vec!["changes: must be an object".into()]);
+    };
+    for (key, value) in fields {
+        match key.as_str() {
+            // Not dropped without a word.
+            "orders" | "drop" if !value.is_array() && !value.is_null() => {
+                problems.push(format!("changes.{key}: must be a list"));
+            }
+            "orders" | "drop" => {}
+            _ => lay_over(&mut plan[key.as_str()], value),
+        }
+    }
+    let mut orders = plan["orders"].as_array().cloned().unwrap_or_default();
+    let has = |order: &Value, id: &Value| order.get("id") == Some(id);
+    for id in changes["drop"].as_array().into_iter().flatten() {
+        let before = orders.len();
+        orders.retain(|order| !has(order, id));
+        if orders.len() == before {
+            problems.push(format!("changes.drop: there's no order {id}"));
+        }
+    }
+    for (i, order) in (changes["orders"].as_array().into_iter().flatten()).enumerate() {
+        let Some(id) = order.get("id").filter(|id| id.is_string()) else {
+            problems.push(format!(
+                "changes.orders[{i}]: which order? It needs its `id`"
+            ));
+            continue;
+        };
+        match orders.iter_mut().find(|old| has(old, id)) {
+            Some(old) => lay_over(old, order),
+            None => {
+                let mut new = Value::Null;
+                lay_over(&mut new, order);
+                orders.push(new);
+            }
+        }
+    }
+    plan["orders"] = Value::Array(orders);
+    // A field that was `null` in the changes and isn't in the plan either.
+    if let Some(fields) = plan.as_object_mut() {
+        fields.retain(|_, value| !value.is_null());
+    }
+    if problems.is_empty() {
+        Ok(plan)
+    } else {
+        Err(problems)
+    }
+}
+
+/// `new` over `old`: an object field by field, where `null` takes one away; anything else replaces it.
+fn lay_over(old: &mut Value, new: &Value) {
+    let Some(fields) = new.as_object() else {
+        *old = new.clone();
+        return;
+    };
+    if !old.is_object() {
+        *old = Value::Object(Default::default());
+    }
+    if let Some(old) = old.as_object_mut() {
+        for (key, value) in fields {
+            if value.is_null() {
+                old.remove(key);
+            } else {
+                old.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// How often a drafter may look something up, ten files at a time if it likes. With 40 turns one had read all it needed
+/// after 27 seconds, and went round for two minutes more before it wrote the plan (v0.9.7).
+pub const MAX_TURNS: u32 = 16;
+/// And how many more it gets once the plan was read by a second model.
+pub const TURNS_AFTER_FINDINGS: u32 = 6;
+
+/// Files a model has to read first anyway, when the project has them.
+const RULES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"];
+/// What's put in front of a drafter at most: files up to this many bytes each, and together. It reads the
+/// part of a longer one that it needs.
+const FILE_BYTES: u64 = 30_000;
+const FILES_BYTES: u64 = 120_000;
+
+/// The files to put in front of the drafter: the project's rules, and what `asked` names, by path or by a
+/// name that only one file has. Each saves a turn of asking for it; a draft read for 10 to 30 turns.
+pub fn named_files(
+    asked: &str,
+    files: &[String],
+    size: impl Fn(&str) -> Option<u64>,
+) -> Vec<String> {
+    let name_of = |path: &'_ String| path.rsplit('/').next().unwrap_or(path).to_string();
+    let mut called: HashMap<String, usize> = HashMap::new();
+    for path in files {
+        *called.entry(name_of(path)).or_default() += 1;
+    }
+    let mut found: Vec<(usize, &String)> = Vec::new();
+    for path in files {
+        let name = name_of(path);
+        let enough = name.contains('.') && called[&name] == 1;
+        let at = place_of(asked, path).or_else(|| enough.then(|| place_of(asked, &name)).flatten());
+        found.extend(at.map(|at| (at, path)));
+    }
+    found.sort();
+    let rules = RULES
+        .iter()
+        .filter_map(|rule| files.iter().find(|path| path == rule));
+    let mut out: Vec<String> = Vec::new();
+    let mut left = FILES_BYTES;
+    for path in rules.chain(found.into_iter().map(|(_, path)| path)) {
+        let Some(bytes) = size(path).filter(|bytes| *bytes <= FILE_BYTES.min(left)) else {
+            continue;
+        };
+        if !out.contains(path) {
+            left -= bytes;
+            out.push(path.clone());
+        }
+    }
+    out
 }
 
 /// What a draft job handed in last; in its report.
@@ -127,6 +313,12 @@ pub struct Checked {
     /// Why there was no check (`--no-check`, or no other model in the pool); `None` when it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchecked: Option<String>,
+    /// All of its jobs, when several read the plan side by side (v0.9.7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
+    /// The parts nobody read to the end, and why: `page: gave_up: max_minutes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<String>,
 }
 
 /// Where job `id`'s draft goes, relative to the repo root.
@@ -200,6 +392,8 @@ pub struct Drafter<'a> {
     pub kept_questions: Vec<String>,
     /// What it was told about a role it left out: once is enough, it may have a reason.
     pub reminder: Option<String>,
+    /// The whole plan as it stands after what it handed in last: what `changes` are laid over.
+    pub whole: Option<Value>,
 }
 
 impl Drafter<'_> {
@@ -261,9 +455,67 @@ impl Drafter<'_> {
     }
 }
 
+impl Drafter<'_> {
+    /// The whole plan that `given` stands for: itself, or the last one with its `changes`. An answer that
+    /// isn't JSON is passed on as it is, for [`Self::check`] to say so.
+    fn whole_of(&mut self, given: &str) -> Result<String, Vec<String>> {
+        let Ok(value) = serde_json::from_str::<Value>(given) else {
+            return Ok(given.to_string());
+        };
+        let changes = value.get("changes").filter(|changes| !changes.is_null());
+        let whole = match (changes, value.get("orders"), &self.whole) {
+            // Beside a whole plan it may be empty: some models fill in every field they're shown.
+            (Some(changes), Some(_), _) if changes.as_object().is_none_or(|c| !c.is_empty()) => {
+                return Err(vec![
+                    "either the whole plan or its `changes`, not both".into(),
+                ]);
+            }
+            (Some(_), None, None) => {
+                return Err(vec![
+                    "changes: there's no plan to change yet: hand in the whole plan".into(),
+                ]);
+            }
+            // An empty one leaves the plan as it is: none of the findings was right.
+            (Some(changes), None, Some(plan)) => change(plan, changes)?,
+            _ => {
+                let mut whole = value;
+                if let Some(fields) = whole.as_object_mut() {
+                    fields.remove("changes");
+                }
+                whole
+            }
+        };
+        let text = whole.to_string();
+        if whole.is_object() {
+            self.whole = Some(whole);
+        }
+        Ok(text)
+    }
+
+    /// The last plan it handed in, whole, with the changes that came after it.
+    pub fn handed_in(&self) -> Option<String> {
+        self.whole.as_ref().map(Value::to_string)
+    }
+}
+
 impl AnswerForm for Drafter<'_> {
     fn problems(&mut self, given: Option<&str>) -> Vec<String> {
-        let problems = match given {
+        let given = match given.map(|text| self.whole_of(text)).transpose() {
+            Ok(given) => given,
+            // The plan is as it was, and the changes come back.
+            Err(problems) => {
+                if let Some(last) = &mut self.last {
+                    last.problems = problems.clone();
+                }
+                self.events.emit(&OrkEvent::Draft {
+                    job: self.job.to_string(),
+                    ok: false,
+                    problems: problems.clone(),
+                });
+                return problems;
+            }
+        };
+        let problems = match given.as_deref() {
             Some(text) => {
                 let problems = self.check(text);
                 let file = match self.write(text) {
@@ -306,9 +558,12 @@ impl AnswerForm for Drafter<'_> {
     }
 
     fn again(&self, problems: &[String], tries: u32) -> String {
+        let how = match &self.whole {
+            Some(_) => HOW_TO_CHANGE,
+            None => "call finish again with the whole plan",
+        };
         format!(
-            "The plan has problems (draft {tries} of {MAX_TRIES}):\n- {}\nFix all of them, then \
-             call finish again with the whole plan.",
+            "The plan has problems (draft {tries} of {MAX_TRIES}):\n- {}\nFix all of them, then {how}.",
             problems.join("\n- ")
         )
     }
@@ -330,6 +585,7 @@ impl Drafter<'_> {
         let Some(text) = self.kept.take() else {
             return;
         };
+        self.whole = serde_json::from_str(&text).ok();
         let (file, problems) = match self.write(&text) {
             Ok(file) => (Some(file), Vec::new()),
             Err(err) => (
@@ -347,12 +603,18 @@ impl Drafter<'_> {
 
 /// Whether `text` has `name` as a word of its own: `merc-qwen` isn't in `merc-qwen4`.
 fn names(text: &str, name: &str) -> bool {
+    place_of(text, name).is_some()
+}
+
+/// Where `text` first has `name` as a word of its own, or as the end of a longer path.
+fn place_of(text: &str, name: &str) -> Option<usize> {
     let part_of_a_name = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
-    !name.is_empty()
-        && text.match_indices(name).any(|(at, _)| {
-            !text[..at].ends_with(part_of_a_name)
-                && !text[at + name.len()..].starts_with(part_of_a_name)
-        })
+    let mut places = text.match_indices(name).map(|(at, _)| at);
+    places.find(|&at| {
+        !name.is_empty()
+            && !text[..at].ends_with(part_of_a_name)
+            && !text[at + name.len()..].starts_with(part_of_a_name)
+    })
 }
 
 /// A `finish` summary taken apart: the words around the plan, and the plan's text. The plan is the

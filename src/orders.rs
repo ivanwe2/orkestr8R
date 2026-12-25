@@ -144,6 +144,12 @@ pub const KINDS: [&str; 7] = [
 pub const DEFAULT_ROLE: &str = "grunt";
 
 impl Order {
+    /// A draft of a plan, or a reader of one (v0.9.7): it only looks at the code, so its worktree needs no setup
+    /// and no sandbox. Any other read-only order may want what the setup puts there (a library's source).
+    pub fn only_reads_code(&self) -> bool {
+        matches!(self.answer, Some(Form::Plan | Form::Criticism))
+    }
+
     /// It may change these files (or globs) too from here on.
     pub fn widen(&mut self, scope: &[String]) {
         for glob in scope {
@@ -306,14 +312,57 @@ pub fn validate_but(
                 refused
             };
             problems.push(format!("checks: {check}: {refused}"));
+        } else if let Some((file, how)) = no_project_here(check, root)
+            && !comes_later(file)
+            && !order.write_scope.iter().any(|scope| scope == file)
+        {
+            problems.push(format!("checks: {check}: {how}"));
         }
     }
     problems
 }
 
+/// Programs that look for their project's file where they run, and how to say where it is.
+const PROJECT_FILES: [(&str, &str, &str); 5] = [
+    ("cargo", "Cargo.toml", "--manifest-path"),
+    ("npm", "package.json", "--prefix"),
+    ("pnpm", "package.json", "--dir"),
+    ("yarn", "package.json", "--cwd"),
+    ("go", "go.mod", "-C"),
+];
+
+/// A check whose project isn't in the repository's root, where checks run, but in a folder below it: the file it
+/// won't find, and what to do. A plan with `npm test` for `web/` was valid, four readers missed it, and every
+/// job of it would have failed (v0.9.7).
+pub fn no_project_here(check: &str, root: &Path) -> Option<(&'static str, String)> {
+    let mut words = check.split_whitespace();
+    let program = words.next()?;
+    let (_, file, option) = PROJECT_FILES
+        .into_iter()
+        .find(|(name, ..)| *name == program)?;
+    let short = |word: &str| option == "--dir" && word == "-C";
+    let says_where = |word: &str| word.split('=').next() == Some(option) || short(word);
+    if root.join(file).is_file() || words.any(says_where) {
+        return None;
+    }
+    let folders = crate::config::project_folders(root);
+    let (folder, _) = folders
+        .iter()
+        .skip(1)
+        .find(|(_, dir)| dir.join(file).is_file())?;
+    let there = match option {
+        "--manifest-path" => format!("{option} {folder}/{file}"),
+        _ => format!("{option} {folder}"),
+    };
+    let how = format!(
+        "checks run in the repository's root, and its {file} is in {folder}/: say so with `{there}`"
+    );
+    Some((file, how))
+}
+
 /// Whether `path` is relative and never goes up, judged by its text alone. A model writes paths too (a
 /// draft's), and on Windows only asking whether `\\server\share\x` exists already connects to that server.
-fn stays_inside(path: &str) -> bool {
+pub fn stays_inside(path: &str) -> bool {
     Path::new(path)
         .components()
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))

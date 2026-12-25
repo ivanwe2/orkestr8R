@@ -3,6 +3,7 @@
 //! draft, hands its findings back once, and never loses the draft that was valid.
 
 use orkestr8r::cli::exit;
+use orkestr8r::critic::{Part, critic_order, files_of, parts};
 use orkestr8r::jobs::JobStore;
 use orkestr8r::orders::{Form, JobStatus, OrderMode};
 use serde_json::{Value, json};
@@ -718,14 +719,14 @@ async fn the_check_is_in_the_report_of_the_draft_job() {
 
 #[test]
 fn critic_order_has_the_plan_and_is_readonly() {
-    let order = orkestr8r::critic::critic_order(PLAN, "max");
+    let order = critic_order(PLAN, "max", &Part::Whole, Vec::new());
 
     assert_eq!(order.mode, OrderMode::Readonly);
     assert_eq!(order.answer, Some(Form::Criticism));
     assert_eq!(order.kind.as_deref(), Some("investigate"));
     assert_eq!(order.ask, Some(false));
-    assert_eq!(order.max_turns, Some(25));
-    assert_eq!(order.max_minutes, Some(10));
+    assert_eq!(order.max_turns, Some(16));
+    assert_eq!(order.max_minutes, Some(5));
     assert_eq!(order.role.as_deref(), Some("max"));
     assert_eq!(
         order.goal,
@@ -762,4 +763,201 @@ async fn the_role_that_checks_a_draft_can_be_named() {
     assert_eq!(checked["model"], "big", "{result:#}");
     assert!(checked.get("unchecked").is_none(), "{result:#}");
     assert_eq!(servers[1].requests().len(), 1);
+}
+
+#[test]
+fn a_plan_is_shared_out_to_as_many_as_can_read_it_at_once() {
+    let ids: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    let orders = |ids: &[&str]| Part::Orders(ids.iter().map(|id| id.to_string()).collect());
+
+    assert_eq!(parts(&ids, 1), [Part::Whole]);
+    assert_eq!(parts(&ids[..1], 8), [Part::Whole]);
+    assert_eq!(
+        parts(&ids, 3),
+        [Part::Together, orders(&["a", "c"]), orders(&["b"])]
+    );
+    assert_eq!(
+        parts(&ids, 8),
+        [
+            Part::Together,
+            orders(&["a"]),
+            orders(&["b"]),
+            orders(&["c"])
+        ]
+    );
+    // Never more than eight, whatever the server takes.
+    let many: Vec<String> = (0..20).map(|n| format!("o{n}")).collect();
+    assert_eq!(parts(&many, 50).len(), 8);
+}
+
+#[test]
+fn a_reader_gets_the_files_its_orders_name() {
+    let plan = r#"
+name = "x"
+[defaults]
+paths = ["AGENTS.md"]
+[[orders]]
+id = "one"
+goal = "g"
+write_scope = ["src/a.rs", "src/**", "src/new.rs"]
+paths = ["src/b.rs", "src/a.rs"]
+[[orders]]
+id = "two"
+goal = "g"
+write_scope = ["src/c.rs"]
+"#;
+    let there = |path: &str| {
+        let files = ["AGENTS.md", "src/a.rs", "src/b.rs", "src/c.rs"];
+        files.contains(&path).then_some(100)
+    };
+    let of = |ids: &[&str]| {
+        let part = Part::Orders(ids.iter().map(|id| id.to_string()).collect());
+        files_of(plan, &part, there)
+    };
+
+    // What it may change first, then what it's shown; no globs and nothing that isn't written yet.
+    assert_eq!(of(&["one"]), ["src/a.rs", "src/b.rs"]);
+    // The shared `paths`, when an order has none of its own.
+    assert_eq!(of(&["two"]), ["src/c.rs", "AGENTS.md"]);
+    assert!(files_of(plan, &Part::Together, there).is_empty());
+    // A path that leads elsewhere isn't looked up at all: on Windows, asking for one on a share connects to it.
+    let elsewhere = plan.replace("src/c.rs", "//server/share/x");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let ask = |path: &str| {
+        asked.borrow_mut().push(path.to_string());
+        Some(1)
+    };
+    let two = Part::Orders(vec!["two".into()]);
+    assert_eq!(files_of(&elsewhere, &two, ask), ["AGENTS.md"]);
+    assert_eq!(asked.into_inner(), ["AGENTS.md"]);
+    // A long file is read in parts, by whoever needs it.
+    let long = |path: &str| there(path).map(|_| if path == "src/a.rs" { 90_000 } else { 100 });
+    let one = Part::Orders(vec!["one".into()]);
+    assert_eq!(files_of(plan, &one, long), ["src/b.rs"]);
+    let order = critic_order(plan, "max", &Part::Orders(vec!["two".into()]), of(&["two"]));
+    assert!(order.goal.contains("the order `two`"), "{}", order.goal);
+    assert_eq!(order.paths, ["src/c.rs", "AGENTS.md"]);
+}
+
+/// The workspace of [`drafting_with_critic`], where the second model's server takes three at once.
+async fn drafting_with_three_readers(
+    drafter: Script,
+    critic: Script,
+) -> (Workspace, Vec<FakeModelServer>) {
+    let (ws, servers) = drafting_with_critic(drafter, critic).await;
+    let mut config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ws.config_path).unwrap()).unwrap();
+    config["servers"]["cloud"]["max_concurrent"] = json!(3);
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+    (ws, servers)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_read_by_several_side_by_side() {
+    let finds = criticises(&criticism(json!([finding("two")])));
+    let (ws, servers) = drafting_with_three_readers(
+        drafts_in(&draft_plan()).then(drafts_in(&fixed_plan())),
+        finds.clone().then(finds.clone()).then(finds),
+    )
+    .await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
+    let checked = &result["data"]["checked"];
+    assert_eq!(checked["jobs"].as_array().unwrap().len(), 3, "{checked:#}");
+    assert_eq!(
+        checked["findings"].as_array().unwrap().len(),
+        3,
+        "{checked:#}"
+    );
+    assert!(checked.get("missed").is_none(), "{checked:#}");
+    let told = events
+        .iter()
+        .filter(|e| e["event"] == "draft_check")
+        .count();
+    assert_eq!(told, 3, "each says when it's done");
+    // One looked at how the orders fit together, the others at an order each.
+    let asked: Vec<String> = (servers[1].requests().iter())
+        .map(|r| r["messages"][1]["content"].as_str().unwrap().to_string())
+        .collect();
+    for goal in [
+        "how they fit together",
+        "the order `one`",
+        "the order `two`",
+    ] {
+        assert_eq!(
+            asked.iter().filter(|a| a.contains(goal)).count(),
+            1,
+            "{goal}: {asked:#?}"
+        );
+    }
+    // All the findings go back at once.
+    let requests = servers[0].requests();
+    assert_eq!(requests.len(), 2);
+    let feedback =
+        requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(feedback.contains("3. order two: it's wrong"), "{feedback}");
+    assert!(feedback.contains("only what changes"), "{feedback}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_that_gives_up_leaves_what_the_others_found() {
+    // Whichever comes to the server first is refused for good: its job ends in an error.
+    let finds = criticises(&criticism(json!([finding("two")])));
+    let (ws, _servers) = drafting_with_three_readers(
+        drafts_in(&draft_plan()).then(drafts_in(&fixed_plan())),
+        Script::new()
+            .error(400, "no")
+            .then(finds.clone())
+            .then(finds),
+    )
+    .await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
+    let checked = &result["data"]["checked"];
+    assert_eq!(
+        checked["findings"].as_array().unwrap().len(),
+        2,
+        "{checked:#}"
+    );
+    assert!(checked.get("unchecked").is_none(), "{checked:#}");
+    let missed = checked["missed"].as_array().unwrap();
+    assert_eq!(missed.len(), 1, "{checked:#}");
+    assert!(
+        missed[0]
+            .as_str()
+            .unwrap()
+            .contains("the second model error"),
+        "{missed:?}"
+    );
+    let warned = events.iter().any(|e| e["code"] == "draft_unchecked");
+    assert!(warned, "{events:#?}");
+}
+
+/// The findings were wrong: the drafter says so and changes nothing. The plan stands, with no question left behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drafter_may_leave_the_plan_as_it_is() {
+    let stands = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "None of it is so.", "answer": { "changes": {} } }),
+    );
+    let (ws, _servers) = drafting_with_critic(
+        drafts_in(&draft_plan()).then(stands),
+        criticises(&criticism(json!([finding("two")]))),
+    )
+    .await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::OK, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["plan"]["orders"], draft_plan()["orders"]);
+    assert_eq!(result["report"]["summary"], "None of it is so.");
+    let questions = result["report"]["open_questions"].as_array();
+    assert!(questions.is_none_or(|q| q.is_empty()), "{result:#}");
 }

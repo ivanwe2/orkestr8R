@@ -246,7 +246,7 @@ async fn prepare(
         let job_dir = store.paths(id).dir;
         crate::warm::ensure(config, env, store.root(), &job_dir, events, token).await?;
     }
-    if wanted.setup.is_empty() {
+    if wanted.setup.is_empty() || order.only_reads_code() {
         return Ok(());
     }
     // Docker mode: in a container of its own, network on, removed when `process` goes.

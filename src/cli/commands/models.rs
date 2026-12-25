@@ -223,6 +223,7 @@ async fn test_role(client: &ModelClient, temperature: f64) -> TestResult {
     let request = ChatRequest {
         messages: vec![WireMessage::user("Reply with OK.")],
         tools: vec![],
+        think_less: false,
         temperature,
         max_tokens: 256,
     };

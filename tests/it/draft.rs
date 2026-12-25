@@ -497,7 +497,7 @@ async fn a_finish_with_answer_as_a_field_is_a_valid_draft() {
     assert_eq!(result["status"], "passed");
     assert_eq!(server.requests().len(), 1);
     assert_eq!(result["data"]["plan"], good_plan_asked());
-    // The first request offered `answer` as required, with `orders` required.
+    // The first request offered `answer` as required, and says what an order has to have.
     let requests = server.requests();
     let finish = requests[0]["tools"]
         .as_array()
@@ -509,10 +509,14 @@ async fn a_finish_with_answer_as_a_field_is_a_valid_draft() {
         finish["function"]["parameters"]["required"],
         json!(["summary", "answer"])
     );
+    let answer = &finish["function"]["parameters"]["properties"]["answer"];
+    let order = |of: &Value| of["properties"]["orders"]["items"]["required"].clone();
     assert_eq!(
-        finish["function"]["parameters"]["properties"]["answer"]["required"],
-        json!(["orders"])
+        order(answer),
+        json!(["id", "needs", "goal", "write_scope", "checks"])
     );
+    // Its changes only have to say which order they're about.
+    assert_eq!(order(&answer["properties"]["changes"]), json!(["id"]));
 }
 
 #[tokio::test]
@@ -772,7 +776,7 @@ async fn revise_goes_on_in_the_old_conversation_with_the_plan_as_it_is_now() {
         "{last}"
     );
     assert!(last.contains("two files, hand-edited"), "{last}");
-    assert!(last.contains("with the whole plan as `answer`"), "{last}");
+    assert!(last.contains("only what changes"), "{last}");
     // The new job's transcript starts with the messages it took over.
     let transcript = std::fs::read_to_string(
         ws.repo
@@ -939,4 +943,205 @@ fn continues_has_to_be_a_job_id() {
         problems.iter().any(|p| p.contains("is not a job id")),
         "{problems:?}"
     );
+}
+
+/// A `finish` with `answer` as a field.
+fn answers(answer: Value) -> Script {
+    Script::new().tool_call("finish", json!({ "summary": "Changed.", "answer": answer }))
+}
+
+/// One wrong word doesn't cost a whole plan: what changes is laid over what was handed in.
+#[tokio::test]
+async fn a_draft_is_put_right_with_only_what_changes() {
+    let mut bad = good_plan();
+    bad["orders"][0]["needs"] = json!(["zero"]);
+    let id = bad["orders"][0]["id"].clone();
+    let fix = json!({ "changes": { "orders": [{ "id": id, "needs": good_plan()["orders"][0]["needs"] }] } });
+    let (ws, server) = drafting(hands_in(&bad).then(answers(fix))).await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, 0, "{result:#}\n{stderr}");
+    assert_eq!(result["data"]["plan"], good_plan_asked());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let feedback =
+        requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(feedback.contains("only what changes"), "{feedback}");
+    // A draft is asked for with less thinking.
+    assert!(requests.iter().all(|r| r["reasoning_effort"] == "low"));
+}
+
+#[tokio::test]
+async fn changes_to_a_plan_that_isnt_there_or_beside_a_whole_one_go_back() {
+    let early = answers(json!({ "changes": { "name": "x" } }));
+    let mut both = good_plan();
+    both["changes"] = json!({ "name": "y" });
+    let (ws, server) = drafting(early.then(answers(both)).then(hands_in(&good_plan()))).await;
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let requests = server.requests();
+    let said = |n: usize| {
+        requests[n]["messages"].as_array().unwrap().last().unwrap()["content"].to_string()
+    };
+    assert!(said(1).contains("no plan to change yet"), "{}", said(1));
+    assert!(said(1).contains("with the whole plan"), "{}", said(1));
+    assert!(said(2).contains("not both"), "{}", said(2));
+}
+
+#[tokio::test]
+async fn a_revised_draft_can_hand_in_only_what_changes() {
+    let renamed = answers(json!({ "changes": { "name": "renamed" } }));
+    let (ws, server) = drafting(hands_in(&good_plan()).then(renamed)).await;
+    let (job, _) = first_draft(&ws, &server).await;
+
+    let (code, events, stderr) = revise(&ws, &job, "Rename the plan", &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    let plan = &events.last().unwrap()["data"]["plan"];
+    assert_eq!(plan["name"], "renamed");
+    assert_eq!(plan["orders"], good_plan()["orders"]);
+    assert_eq!(plan["notes"], "Add one and two\nThen: Rename the plan");
+}
+
+#[test]
+fn changes_are_laid_over_a_plan() {
+    let plan = json!({
+        "name": "a", "context": "shared", "defaults": { "kind": "feature", "role": "x" },
+        "orders": [
+            { "id": "one", "needs": [], "goal": "first", "needs_": ["two"] },
+            { "id": "two", "needs": ["one"], "goal": "second" },
+        ],
+    });
+    let changes = json!({
+        "context": null, "defaults": { "role": "y" }, "drop": ["two"],
+        "orders": [
+            { "id": "one", "goal": "better", "needs_": null },
+            { "id": "three", "needs": [], "goal": "new", "context": null },
+        ],
+    });
+
+    let changed = orkestr8r::draft::change(&plan, &changes).unwrap();
+
+    assert_eq!(
+        changed,
+        json!({
+            "name": "a", "defaults": { "kind": "feature", "role": "y" },
+            "orders": [
+                { "id": "one", "needs": [], "goal": "better" },
+                { "id": "three", "needs": [], "goal": "new" },
+            ],
+        })
+    );
+    // Nothing to change is an answer too; one in the wrong shape isn't passed over.
+    assert_eq!(orkestr8r::draft::change(&plan, &json!({})).unwrap(), plan);
+    let shape = orkestr8r::draft::change(&plan, &json!({ "orders": { "id": "one" } }));
+    assert_eq!(shape.unwrap_err(), ["changes.orders: must be a list"]);
+    let wrong = json!({ "drop": ["nine"], "orders": [{ "goal": "whose?" }] });
+    let problems = orkestr8r::draft::change(&plan, &wrong).unwrap_err();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems[0].contains("there's no order \"nine\""),
+        "{problems:?}"
+    );
+    assert!(problems[1].contains("needs its `id`"), "{problems:?}");
+}
+
+#[test]
+fn a_misspelt_field_says_what_it_was_meant_to_be() {
+    let mut plan = good_plan();
+    plan["orders"][0]["needs_"] = json!([]);
+    plan["orders"][0]["flavour"] = json!("mint");
+
+    let problems = orkestr8r::plans::unknown_fields(&plan).join("\n");
+
+    assert!(
+        problems.contains("needs_: not a field of an order (did you mean `needs`?)"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("flavour: not a field of an order\n")
+            || problems.ends_with("of an order"),
+        "{problems}"
+    );
+}
+
+#[test]
+fn the_files_the_notes_name_are_found_by_path_or_by_a_name_only_one_has() {
+    let files: Vec<String> = [
+        "AGENTS.md",
+        "README.md",
+        "docs/README.md",
+        "server/src/lib.rs",
+        "server/src/runner.rs",
+        "src/notify.py",
+        "web/src/lib.rs",
+        "web/huge.css",
+    ]
+    .map(String::from)
+    .to_vec();
+    let size = |path: &str| Some(if path.contains("huge") { 90_000 } else { 100 });
+    let named = |asked: &str| orkestr8r::draft::named_files(asked, &files, size);
+
+    // The rules first, then as the notes name them: by path, or by a name that's enough.
+    assert_eq!(
+        named(
+            "As runner.rs does it, see src/notify.py. Not my_notify.py or huge.css; README.md is fine."
+        ),
+        [
+            "AGENTS.md",
+            "server/src/runner.rs",
+            "src/notify.py",
+            "README.md"
+        ]
+    );
+    // Two files are called lib.rs: which one isn't said.
+    assert_eq!(named("look at lib.rs"), ["AGENTS.md"]);
+    // Together they stay under the limit.
+    let big = orkestr8r::draft::named_files(
+        "server/src/lib.rs server/src/runner.rs src/notify.py README.md web/src/lib.rs",
+        &files,
+        |_| Some(29_000),
+    );
+    assert_eq!(big.len(), 4, "{big:?}");
+}
+
+#[tokio::test]
+async fn the_drafter_sees_the_files_its_goal_names() {
+    let (ws, server) = drafting(hands_in(&good_plan())).await;
+    ws.write("src/greeting.txt", "good morning\n");
+    ws.write(".env", "KEY=abc\n");
+    ws.commit("a greeting");
+
+    let args = [
+        "plan",
+        "draft",
+        "Say it like greeting.txt does, not like .env",
+        "--json",
+    ];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    let first = server.requests()[0]["messages"][1]["content"].to_string();
+    assert!(first.contains("### src/greeting.txt"), "{first}");
+    assert!(first.contains("good morning"), "{first}");
+    assert!(!first.contains("KEY=abc"), "{first}");
+}
+
+/// A draft runs none of the model's commands: it doesn't wait for a setup it has no use for.
+#[tokio::test]
+async fn a_draft_needs_no_setup() {
+    let (ws, _server) = drafting(hands_in(&good_plan())).await;
+    let mut config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ws.config_path).unwrap()).unwrap();
+    config["worktree"] = json!({ "setup": ["git grep nothing-has-this"] });
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+
+    let (code, events, stderr) = draft(&ws, &[]).await;
+
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    assert!(events.iter().all(|e| e["event"] != "setup"), "{events:#?}");
 }

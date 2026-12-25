@@ -44,7 +44,10 @@ fn read(name: &str) -> Value {
 /// new has to be recorded too; not in a result, which may say more on one computer than on another.
 fn hold(name: &str, now: &Value, all: bool) {
     if std::env::var("ORK_CONTRACT").is_ok_and(|v| v == "record") {
-        let text = serde_json::to_string_pretty(now).unwrap() + "\n";
+        // By name, so that recording again only shows what's different.
+        let mut now = now.clone();
+        now.sort_all_objects();
+        let text = serde_json::to_string_pretty(&now).unwrap() + "\n";
         std::fs::write(file(name), text).unwrap();
         return;
     }

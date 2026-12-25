@@ -914,6 +914,18 @@ impl Git {
         Ok(())
     }
 
+    /// The files of commit `rev` and their sizes in bytes; the paths from the root, with `/`.
+    pub async fn files_at(&self, root: &Path, rev: &str) -> anyhow::Result<Vec<(String, u64)>> {
+        let out = self.run(root, &["ls-tree", "-r", "-l", "-z", rev]).await?;
+        // `<mode> <type> <object> <size>\t<path>`, each ended by a NUL.
+        let entry = |line: &str| {
+            let (about, path) = line.split_once('\t')?;
+            let size = about.split_whitespace().nth(3)?.parse().ok()?;
+            Some((path.to_string(), size))
+        };
+        Ok(out.split('\0').filter_map(entry).collect())
+    }
+
     /// Tracked and untracked (not ignored) files under `dir`, relative to it, with `/`.
     pub async fn ls_files(&self, dir: &Path) -> anyhow::Result<Vec<String>> {
         let out = self

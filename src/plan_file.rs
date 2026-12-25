@@ -45,6 +45,17 @@ const ORDER_KEYS: [&str; 9] = [
     "checks",
 ];
 
+/// An order's field that `name` was probably meant to be.
+pub fn order_field_like(name: &str) -> Option<&'static str> {
+    let all = ORDER_KEYS.into_iter().chain(DEFAULTS);
+    let near = all.map(|key| (crate::text::edit_distance(name, key), key));
+    // One or two letters off, and not most of a short name.
+    let close = |distance: usize| distance <= 2 && 2 * distance < name.len();
+    near.min()
+        .filter(|(distance, _)| close(*distance))
+        .map(|(_, key)| key)
+}
+
 /// How a plan file is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
