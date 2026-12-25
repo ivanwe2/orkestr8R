@@ -109,6 +109,8 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         turn_nudge_after: options.turn_nudge_after,
         finish_only_after: options.finish_only_after,
         extra_turns: 0,
+        answer_time: options.max_time * 3 / 10,
+        think_less: false,
     };
     let mut tools = ToolRegistry::for_mode(options.order.mode);
     if let Some(form) = options.order.answer {
@@ -1055,4 +1057,26 @@ async fn another_harnesss_names_work_in_the_loop() {
         wrote.contains("new.txt") && !wrote.contains("ignored"),
         "{wrote}"
     );
+}
+
+/// A reply that hits its limit is nearly always a thought that didn't end. The next one goes out asking for less, the
+/// one after it as always: eleven such replies in nine drafts and checks had cost up to two minutes each.
+#[tokio::test]
+async fn after_a_reply_that_was_cut_off_the_next_one_thinks_less() {
+    let cut = json!({
+        "choices": [{ "finish_reason": "length", "message": { "role": "assistant", "content": "Hm, so" } }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 8192 }
+    });
+    let script = Script::new()
+        .raw(&cut.to_string())
+        .tool_call("list_dir", json!({ "path": "." }))
+        .tool_call("finish", finish("Done"));
+
+    let run = run_loop(script, &mut AcceptAll, Options::default()).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    let less: Vec<bool> = (run.server.requests().iter())
+        .map(|body| body["reasoning_effort"] == "low")
+        .collect();
+    assert_eq!(less, [false, true, false]);
 }

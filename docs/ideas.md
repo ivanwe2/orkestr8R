@@ -36,6 +36,7 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 | Idea | Assessment | Where |
 |---|---|---|
 | **The number we have doesn't sell ork** (going through the plan for 1.0): one feature, a dollar cheaper, half an hour slower | ork should be at its best on wide work: the same change in thirty files, tests for many files, several pieces at once. Never measured. Two sessions of Ivan's Claude plan, when he says. | v1.0 T05, before the post |
+| **"No money left" with money on the account** (measuring drafts: 16 jobs at once, $1.26 left) | OpenRouter keeps back what each running request could cost at most, and refuses the next. Someone with a few dollars and a plan of several orders meets that. Say it in the error, ask for a shorter reply, or wait for the others to end. | open |
 | **The setup never mentions the sandbox**, and it's off by default | After 1.0 defaults stay. Ask, try the project's checks in it, and turn it on when they pass. | v0.9.7 T04 |
 
 ### 2026-12-24

@@ -419,13 +419,19 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         }
     };
     let role = args.role.or(old_role);
+    let mut paths = args.paths;
+    if continues.is_none() {
+        let asked = format!("{goal}\n{}", context.as_deref().unwrap_or_default());
+        paths.extend(files_up_front(ctx, &asked).await);
+    }
     let run_args = super::run::RunArgs {
         goal: Some(goal),
         context,
-        paths: args.paths,
+        paths,
         roles: role.into_iter().collect(),
         max_cost: args.max_cost,
         readonly: true,
+        max_turns: Some(crate::draft::MAX_TURNS),
         // Where a plan starts too, unless it says otherwise: the model reads what its orders get.
         base: Some("head".into()),
         answer: Some(crate::orders::Form::Plan),
@@ -561,6 +567,31 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
     Ok(result)
 }
 
+/// What the drafter gets to see without asking: the project's rules and the files that `asked` names, as HEAD has
+/// them, since that's what it reads. None that are secret, and none at all when git or the config can't say: the
+/// job itself says what's wrong then.
+async fn files_up_front(ctx: &CliContext, asked: &str) -> Vec<String> {
+    let git = Git::new(ProcessRunner::new(ctx.env.clone()));
+    let Ok(root) = git.repo_root(&ctx.cwd).await else {
+        return Vec::new();
+    };
+    let secrets = config::load(&ctx.cwd, &ctx.env).and_then(|loaded| {
+        let ours = &loaded.config.secrets;
+        crate::secrets::Secrets::new(&ours.deny, &ours.allow)
+    });
+    let (Ok(files), Ok(secrets)) = (git.files_at(&root, "HEAD").await, secrets) else {
+        return Vec::new();
+    };
+    let sizes: std::collections::HashMap<String, u64> = files.into_iter().collect();
+    let mut names: Vec<String> = sizes
+        .keys()
+        .filter(|path| !secrets.is_secret(path))
+        .cloned()
+        .collect();
+    names.sort();
+    crate::draft::named_files(asked, &names, |path| sizes.get(path).copied())
+}
+
 /// What keeps `--run` from starting a valid draft: a question only you can answer, or that nobody has
 /// read it. Findings don't: they went back to the drafter.
 fn why_not_started(drafted: &crate::draft::Draft, questions: &[String]) -> Option<String> {
@@ -602,12 +633,17 @@ fn say_checked(ctx: &CliContext, drafted: &crate::draft::Draft) {
         ctx.say(&format!("not checked: {why}"));
         return;
     }
+    for missed in &checked.missed {
+        ctx.say(&format!("not checked: {missed}"));
+    }
     if checked.findings.is_empty() {
         ctx.say(&format!("checked by {}: nothing found", checked.model));
         return;
     }
+    // The drafter has them in full, and so does --json.
     for (i, finding) in checked.findings.iter().enumerate() {
-        ctx.say(&format!("{}  {}  {}", i + 1, finding.order, finding.what));
+        let what = crate::text::ellipsize(&finding.what.replace('\n', " "), 200);
+        ctx.say(&format!("{}  {}  {what}", i + 1, finding.order));
     }
     ctx.say("sent back to the drafter");
 }

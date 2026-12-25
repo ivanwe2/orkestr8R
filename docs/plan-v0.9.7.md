@@ -26,7 +26,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 
 ## Progress
 
-- [ ] T01 Fast drafts · measure, explain
+- [x] T01 Fast drafts · measure, explain
 - [ ] T02 Three small things about plans
 - [ ] T03 A sandbox of macOS's own (#143) · explain
 - [ ] T04 The setup asks about the sandbox
@@ -45,7 +45,7 @@ flowchart LR
 
 1. **localdub#54's notes, drafted again: a plan that a second model has read in at most 5 minutes.** One draft took 15.5, and its
    check gave up. The same notes, the same commit, three times in a row.
-2. **The fast check still finds what would make an order fail.** The eight plans whose checks are on disk are checked again: of the
+2. **The fast check still finds what would make an order fail.** Eight of the plans whose checks are on disk are checked again: of the
    findings that mattered, at least as many as the slow check had. Written down one by one, in docs/dogfood/v0.9.7.md.
 3. **`ork init` asks about the sandbox, tries the project's own checks in it, and turns it on only when they pass.** Tried on three kinds
    of project (Rust, Node, Python).
@@ -78,6 +78,21 @@ what helps, and only that:
 - **One checker per order, side by side,** if the above isn't enough: each has less to read.
 - **A revision hands in what changed,** not the whole plan again.
 - The check gets a time limit that fits: 3 minutes instead of 10. What it has by then is handed in.
+
+**As built (2026-12-25).** Marks 1 and 2 are met, the numbers are in docs/dogfood/v0.9.7.md. What helped, by how much it did:
+
+- **The limit on thinking, and one checker per order side by side.** Not the quicker model by itself: alone with a whole plan, Qwen4 35B took
+  25 to 88 seconds and found 8 of the 31. The same model with one order each finds more than the slow check did.
+- **Fields in the order they're written** (#278). ork sent every form with its fields sorted by name, and llama.cpp holds a
+  model to that order: a plan's orders came before what they share, and a model that got to `needs` too late could only write `needs_`,
+  three times out of three. The other models wrote every edit's new text before the old one.
+- **Fewer turns.** With 40, a drafter that had seen all it needed after 27 seconds went round for two minutes more. Now 16.
+- **Only what changes** in a revision, and the files the notes name in the first message.
+- Found on the way: a draft waited for the project's setup and a container it had no use for (19 seconds here), and a plan whose checks can't
+  find their project was valid.
+
+A quicker model isn't picked by itself: ork takes the cheapest one that's free, as always. With a local one that's a check of about three
+minutes, with Qwen4 35B by key about half a minute, for 2 to 5 cents.
 
 **Acceptance:** marks 1 and 2; `cargo test --all-features --test it -- draft:: critic::`.
 

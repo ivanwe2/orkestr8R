@@ -182,6 +182,11 @@ pub struct LoopSettings {
     /// Extra turns a handler may add once (a draft whose critic found something, v0.9 T06): the
     /// loop's limit grows by this, and the nudges move with it.
     pub extra_turns: u32,
+    /// How much of `max_time` a read-only order keeps for its answer: with less left, `finish` is the only tool.
+    pub answer_time: Duration,
+    /// Ask the model to think less than it would (v0.9.7): for a draft and its check. Left to itself, a
+    /// checker thought for 17,000 to 79,000 tokens, four to ten minutes, and found no more than with little.
+    pub think_less: bool,
 }
 
 impl LoopSettings {
@@ -190,11 +195,19 @@ impl LoopSettings {
     pub fn new(order: &Order, config: &OrkConfig, role: &RoleConfig) -> Self {
         let max_turns = order.max_turns.unwrap_or(config.defaults.max_turns);
         let writes = order.mode == crate::orders::OrderMode::Write;
+        let max_time = Duration::from_secs(
+            60 * u64::from(order.max_minutes.unwrap_or(config.defaults.max_minutes)),
+        );
         Self {
             max_turns,
-            max_time: Duration::from_secs(
-                60 * u64::from(order.max_minutes.unwrap_or(config.defaults.max_minutes)),
-            ),
+            max_time,
+            // A plan and its check are long answers, and one long look before them mustn't cost them: three
+            // readers side by side on a graphics card had 10 to 50 seconds left, and handed in nothing.
+            answer_time: if order.only_reads_code() {
+                max_time / 2
+            } else {
+                max_time * 3 / 10
+            },
             temperature: role.temperature,
             max_tokens: role.reply_tokens(),
             context_tokens: role.context_tokens,
@@ -206,6 +219,7 @@ impl LoopSettings {
             // Three turns: a first try, and two to put right what ork sends back.
             finish_only_after: (!writes && max_turns > 5).then(|| max_turns - 3),
             extra_turns: 0,
+            think_less: order.only_reads_code(),
         }
     }
 
@@ -359,6 +373,8 @@ impl<'a> GruntLoop<'a> {
         let mut circling_now = false;
         let mut told_finish_only = false;
         let mut time_nudged = false;
+        // The last reply hit its limit, nearly always in the middle of a thought: the next one thinks less.
+        let mut was_cut = false;
 
         // Not a `for` over a range: that's fixed when the loop starts, and the limit may grow.
         let mut turn = first_turn.saturating_sub(1);
@@ -407,7 +423,7 @@ impl<'a> GruntLoop<'a> {
             // Nor may it run out of time with nothing handed in (#267: a draft's checker thought for its whole
             // 10 minutes, and the plan went on unchecked).
             let left = deadline.saturating_duration_since(Instant::now());
-            let late_by_clock = left < max_time * 3 / 10;
+            let late_by_clock = left < self.settings.answer_time;
             let finish_only = self
                 .settings
                 .finish_only_after
@@ -495,6 +511,7 @@ impl<'a> GruntLoop<'a> {
                 },
                 temperature: self.settings.temperature,
                 max_tokens,
+                think_less: self.settings.think_less || was_cut,
             };
             // `biased`: check Ctrl+C first, then the deadline, then the work.
             let reply = tokio::select! {
@@ -580,6 +597,7 @@ impl<'a> GruntLoop<'a> {
             let limit = max_tokens;
             let cut_off = reply.finish_reason.as_deref() == Some("length")
                 || reply.tokens_out >= u64::from(limit);
+            was_cut = cut_off;
             if cut_off {
                 self.events.emit(&OrkEvent::Warning {
                     code: "reply_cut".into(),

@@ -73,7 +73,9 @@
           "fix": "src/time.rs"
         }
       ],
-      "unchecked": "no other model in the pool"
+      "unchecked": "no other model in the pool",
+      "jobs": ["cr1t", "cr2t"],
+      "missed": ["parse: the second model gave_up: max_minutes"]
     }
   },
   "places": [

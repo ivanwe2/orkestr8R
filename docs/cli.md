@@ -188,7 +188,7 @@ examples below leave `ts` out after the first two.
 | `warm` | the warm build cache a job or plan starts on (`worktree.warm`, v0.7): `key`, `status` (`waiting` for another job that builds it, `building`, `built`, `reused`), `seconds` since it asked |
 | `asked` | the grunt asked a question (`ask`, v0.6): `question`; the job is now `waiting` |
 | `draft` | a draft job handed in a plan (`ork plan draft`, v0.7): `job`, `ok`, `problems` (sent back with them, or kept with them after the third) |
-| `draft_check` | a second model read a draft (v0.9): `job` (the draft's), `critic` (its job), `findings` (how many) |
+| `draft_check` | a second model read a draft (v0.9): `job` (the draft's), `critic` (its job), `findings` (how many). One for each that read it side by side (v0.9.7) |
 | `verify` | a verifier's verdict (v0.6): `job` (the verified one), `verifier` (its job), `verdict` (`held_up`, `found`, `none`), `test` (the files it wrote) |
 | `review` | a reviewer's findings (v0.9): `job` (the reviewed one, or `head` for `--since`), `review_job` (the reviewer's job), `findings` (how many), `no_answer` (it gave no answer, which is not the same as finding nothing) |
 | `proof` | a proof of one finding (v0.9): `job` (the finding's order's job), `proof_job` (the prover's), `proved`, `test` (the test's name, when one showed it) |
@@ -536,7 +536,9 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   from the root and each folder directly below it.
   `ORK_CONFIG` is exact: nothing is added. `ork doctor` shows which commands came from the repo.
 - A check whose program isn't on PATH (looked up the way the run will, with `PATHEXT` on Windows)
-  is a problem with the order: refused before any job or model request.
+  is a problem with the order: refused before any job or model request. So is one whose project isn't in the repo's root, where checks run
+  (v0.9.7): `cargo test` with the only `Cargo.toml` in `server/` needs `--manifest-path server/Cargo.toml`; `npm` takes `--prefix`,
+  `pnpm` `--dir`, `yarn` `--cwd`, `go` `-C`.
 - **`mode: readonly`** removes every writing tool. Use it for investigations ("find every place
   that…"): the answer comes back in the summary.
 - **`draft`** (v0.7): a read-only order whose answer is a plan, set by `ork plan draft`.
@@ -681,6 +683,13 @@ checks = ["cargo test -- orders::query"]
 in a plan with `finish`, in its field `answer`. ork checks it as `ork plan check` does, and refuses a field nothing reads
 (`depends_on` for `needs`). Problems go back to the model, all at once, in the same conversation; the
 third draft that still has some ends the job `gave_up` (exit 4).
+- **Fast (v0.9.7), since someone waits for it:** the project's rules (AGENTS.md, CLAUDE.md, CONTRIBUTING.md) and the files your
+  words name are in its first message (up to 30,000 bytes each and 120,000 together; no secret ones); it looks things up in at most
+  16 turns; it's asked to think less, where the server takes that (`reasoning_effort`, on OpenRouter `reasoning`; a role's own
+  `thinking` or `extra_body` wins); and neither `worktree.setup` nor the sandbox is prepared, since it runs no command.
+- **A plan that's sent back is put right with what changes**, not written again: `answer` is then
+  `{ "changes": { … } }`, with the plan's fields that change, under `orders` those that change (their `id` and the fields that change;
+  one with a new `id` is added), and in `drop` the ids of orders to take out. A field that's `null` goes away.
 - With `--from FILE` (`-` reads stdin), the goal is optional: the file is your notes on the pieces
   and what's decided about each. The model is told the pieces, their ids and every decision stand,
   and that its part is what can be looked up: names and signatures, line numbers, every file a change
@@ -699,7 +708,11 @@ third draft that still has some ends the job `gave_up` (exit 4).
   for one go, checks that prove nothing. What it finds goes back to the drafter once, which fixes what's
   right and says what it left. If no valid plan comes after that, the one from before is kept and
   `open_questions` says so. `data.checked` (in the report, `draft.checked`) has `job`, `model`,
-  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it. `--no-check` leaves it out; `--check-role NAME` says who reads it,
+  `findings[]` (`order`, `what`, `fix`), or `unchecked`: why nobody read it.
+  **Several read it side by side** (v0.9.7): as many jobs as that model's server has room for (a cloud one without `max_concurrent`:
+  up to 8, and no more than `max_cost` is enough for, at 2 cents each). One looks at how the orders fit together, the others at an order or a few each. They
+  share the `max_cost`, each has 4 minutes, half of them for its answer, and `data.checked` has all of their `jobs` and, in `missed`, the parts that
+  one of them didn't get to the end of, and why. With room for one, it reads the whole plan, in 5. `--no-check` leaves it out; `--check-role NAME` says who reads it,
   else ork picks another model from the pool.
 - It runs here, like `ork run`, or with `--detach` in the background: the job's id at once, then
   `ork wait JOB`, whose report says where the plan is.

@@ -1084,8 +1084,9 @@ fn each_form_offers_its_own_answer_shape() {
         ),
         (
             Form::Plan,
-            json!(["orders"]),
-            json!(["id", "goal", "write_scope", "checks"]),
+            // None: once there's a plan, its `changes` are enough.
+            Value::Null,
+            json!(["id", "needs", "goal", "write_scope", "checks"]),
         ),
     ];
     for (form, required, item_required) in cases {

@@ -472,6 +472,7 @@ async fn probe_parallel(
     let warmup = ChatRequest {
         messages: vec![WireMessage::user("Reply with OK.")],
         tools: Vec::new(),
+        think_less: false,
         temperature: role.temperature,
         max_tokens: role.reply_tokens(),
     };
@@ -625,6 +626,7 @@ fn probe_request(role: &RoleConfig, name: &str) -> ChatRequest {
                 "required": ["value", "summary"]
             }),
         }],
+        think_less: false,
         temperature: role.temperature,
         max_tokens: role.reply_tokens(),
     }
@@ -661,6 +663,7 @@ pub(super) async fn check_tool_calling(
                 "required": ["value"]
             }),
         }],
+        think_less: false,
         temperature,
         max_tokens,
     };

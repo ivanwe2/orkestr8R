@@ -11,6 +11,7 @@ pub mod think;
 pub mod window;
 pub mod wire;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
@@ -51,31 +52,13 @@ pub fn similar_models(models: &[Value], model: &str) -> Vec<String> {
         .filter(|id| id.to_ascii_lowercase() != wanted)
         .filter_map(|id| {
             let lower = id.to_ascii_lowercase();
-            let distance = edit_distance(&wanted, &lower);
+            let distance = crate::text::edit_distance(&wanted, &lower);
             let close = lower.contains(&wanted) || wanted.contains(&lower) || distance <= 2;
             close.then_some((distance, id))
         })
         .collect();
     scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     scored.into_iter().take(3).map(|(_, id)| id).collect()
-}
-
-/// Levenshtein distance, for telling a typo from an unrelated model id.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j + 1] + 1)
-                .min(cur[j] + 1)
-                .min(prev[j] + usize::from(ca != cb));
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
 }
 
 /// A token count with thousands separators, for people: `1,048,576`.
@@ -104,6 +87,8 @@ pub struct ModelClient {
     /// The role's thinking switch and extra body fields (see `request_body`).
     thinking: Option<bool>,
     extra_body: Option<Value>,
+    /// The server refused to be asked for less thinking: it isn't asked again.
+    no_effort: AtomicBool,
 }
 
 impl ModelClient {
@@ -149,6 +134,7 @@ impl ModelClient {
             retry_delays: vec![Duration::from_secs(2), Duration::from_secs(5)],
             thinking: role.thinking,
             extra_body: role.extra_body.clone(),
+            no_effort: AtomicBool::new(false),
         })
     }
 
@@ -170,11 +156,33 @@ impl ModelClient {
     }
 
     /// One chat completion: the whole conversation in, one reply out.
+    ///
+    /// A server that refuses to be asked for less thinking gets the same request without that, and isn't
+    /// asked again. Ollama does for a model that doesn't think, OpenAI for one that doesn't reason.
     pub async fn chat(&self, request: &ChatRequest) -> anyhow::Result<ModelReply> {
         let body = self.request_body(request);
         let url = format!("{}/chat/completions", self.base_url);
-        let (raw, seconds) = self.send(|| self.http.post(&url).json(&body)).await?;
+        let sent = self.send(|| self.http.post(&url).json(&body)).await;
+        let (raw, seconds) = match sent {
+            Err(err) if self.asks_for_less(request) && is_about_thinking(&err) => {
+                self.no_effort.store(true, Ordering::Relaxed);
+                let body = self.request_body(request);
+                self.send(|| self.http.post(&url).json(&body)).await?
+            }
+            sent => sent?,
+        };
         parse_reply(&raw, seconds)
+    }
+
+    /// Whether the request says "think less": it's wanted, the role doesn't say how much itself, and the
+    /// server hasn't refused it.
+    fn asks_for_less(&self, request: &ChatRequest) -> bool {
+        let own = |key| (self.extra_body.as_ref()).is_some_and(|extra| extra.get(key).is_some());
+        request.think_less
+            && self.thinking.is_none()
+            && !own("reasoning")
+            && !own("reasoning_effort")
+            && !self.no_effort.load(Ordering::Relaxed)
     }
 
     /// The ids of the models the server offers (`GET /models`).
@@ -227,6 +235,15 @@ impl ModelClient {
                 };
             } else {
                 body["chat_template_kwargs"] = json!({ "enable_thinking": thinking });
+            }
+        }
+        // How much: OpenRouter has it in the same object, the others take OpenAI's own field (llama.cpp hands
+        // it to the model's template, Ollama and vLLM know it too). A server that doesn't know it ignores it.
+        if self.asks_for_less(request) {
+            if self.is_openrouter() {
+                body["reasoning"] = json!({ "effort": "low" });
+            } else {
+                body["reasoning_effort"] = json!("low");
             }
         }
         // Last, so a role can spell anything its server needs its own way.
@@ -341,6 +358,13 @@ fn error_inside(text: &str) -> Option<StatusCode> {
     StatusCode::from_u16(code)
         .ok()
         .filter(|status| !status.is_success())
+}
+
+/// Whether a refused request was refused for what it said about thinking.
+fn is_about_thinking(err: &anyhow::Error) -> bool {
+    let said = format!("{err:#}").to_ascii_lowercase();
+    let refused = said.contains("answered 400") || said.contains("answered 422");
+    refused && (said.contains("reasoning") || said.contains("think"))
 }
 
 fn retryable(status: StatusCode) -> bool {

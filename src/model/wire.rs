@@ -81,6 +81,8 @@ pub struct ChatRequest {
     pub tools: Vec<ToolSchema>,
     pub temperature: f64,
     pub max_tokens: u32,
+    /// Ask for less thinking than the model does by itself (v0.9.7), where the server takes that.
+    pub think_less: bool,
 }
 
 /// A tool call from a reply, in our own shape.

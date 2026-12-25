@@ -7,6 +7,10 @@
 //!   checked, with or without findings; one that gave up says why there's none.
 //! - **The plan is the only thing it reads.** A finding names an order of the plan, or `plan`
 //!   itself, so a finding about an order that isn't there goes back to the model.
+//! - **Several read it side by side** (v0.9.7), as many as the model's server takes at once: one looks at
+//!   how the orders fit together, the others at an order or a few each, with the files it names in front of
+//!   them. One reader of everything took four to ten minutes; this takes about one, and finds more, since
+//!   each has less to keep in mind.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -240,7 +244,9 @@ pub fn sent_back(findings: &[DraftFinding]) -> String {
         text += &format!("{}. order {order}: {what}\n   fix: {fix}\n", i + 1);
     }
     text + "Fix the ones that are right. Leave the ones that aren't, and say in the summary which and \
-            why. Then call finish again with the whole plan."
+            why. Then "
+        + crate::draft::HOW_TO_CHANGE
+        + "."
 }
 
 /// How long the critic's job may wait for a slot on its server: the drafter holds one while it waits,
@@ -296,20 +302,148 @@ fn waits_for_a_slot(store: &crate::jobs::JobStore, id: &str) -> bool {
         .is_some_and(|line| matches!(line.event, crate::events::OrkEvent::Queued { .. }))
 }
 
-/// The critic's order: read-only, its answer in the criticism form, the plan in its context as
-/// TOML. `role` is the model that reads it.
-pub fn critic_order(plan_toml: &str, role: &str) -> Order {
+/// At most so many readers of one draft at once.
+pub const MAX_READERS: usize = 8;
+/// What a reader has to be allowed to spend, in dollars, to get anywhere: with less, there are fewer.
+pub const LEAST_COST: f64 = 0.02;
+/// What's put in front of a reader at most: so many files, up to this many bytes each, and together. A local model
+/// takes them in at a thousand or two tokens a second, for all its readers together: 160,000 bytes each cost it a
+/// minute before the first word. It reads the part of a longer file that it needs.
+const MAX_FILES: usize = 12;
+const FILE_BYTES: u64 = 30_000;
+const FILES_BYTES: u64 = 60_000;
+
+/// What one reader of a draft looks at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// All of it: the only reader.
+    Whole,
+    /// How the orders fit together: others have the orders.
+    Together,
+    /// These orders, each by itself.
+    Orders(Vec<String>),
+}
+
+impl Part {
+    /// What it looks at, for people.
+    pub fn name(&self) -> String {
+        match self {
+            Part::Whole => "the plan".into(),
+            Part::Together => "how the orders fit together".into(),
+            Part::Orders(ids) => ids.join(", "),
+        }
+    }
+
+    fn goal(&self) -> String {
+        match self {
+            Part::Whole => "Find what's wrong with a plan before coding agents work from it.".into(),
+            Part::Together => "Find what's wrong with a plan before coding agents work from it. Each order is \
+                 checked by someone else: look at how they fit together. Is there by then what one needs from \
+                 another, under the same name and in the same form? Do two contradict each other? Is everything \
+                 in `notes` done by some order, and does the whole do what was asked for?"
+                .into(),
+            Part::Orders(ids) => {
+                let named: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
+                format!(
+                    "Find what's wrong with part of a plan before coding agents work from it: {} {}. The others \
+                     are checked by someone else; read them for what they share with yours. The files yours \
+                     names are below: read others only to settle something. Only what would make an order fail \
+                     or build the wrong thing: at most {} findings.",
+                    if ids.len() == 1 { "the order" } else { "the orders" },
+                    named.join(", "),
+                    // Never more than the form takes ([`MAX_FINDINGS`]).
+                    if ids.len() == 1 { "four" } else { "six" },
+                )
+            }
+        }
+    }
+}
+
+/// The plan shared out to at most `readers`: one for the whole of it, the others an order or a few each. With
+/// one reader, or one order, there's nothing to share out.
+pub fn parts(ids: &[String], readers: usize) -> Vec<Part> {
+    if readers < 2 || ids.len() < 2 {
+        return vec![Part::Whole];
+    }
+    let shares = (readers.min(MAX_READERS) - 1).min(ids.len());
+    let mut orders = vec![Vec::new(); shares];
+    for (i, id) in ids.iter().enumerate() {
+        orders[i % shares].push(id.clone());
+    }
+    std::iter::once(Part::Together)
+        .chain(orders.into_iter().map(Part::Orders))
+        .collect()
+}
+
+/// The ids of a plan's orders.
+pub fn ids_of(plan_toml: &str) -> Vec<String> {
+    let orders = orders_of(plan_toml);
+    let ids = orders.iter().filter_map(|order| order.get("id")?.as_str());
+    ids.map(str::to_string).collect()
+}
+
+/// The files `part` names, for its first message: what its orders may change, then what they're shown.
+/// `size` says how long those are that are there: the others are globs, or not written yet.
+pub fn files_of(plan_toml: &str, part: &Part, size: impl Fn(&str) -> Option<u64>) -> Vec<String> {
+    let Part::Orders(ids) = part else {
+        return Vec::new();
+    };
+    let mut files: Vec<String> = Vec::new();
+    let mut left = FILES_BYTES;
+    for key in ["write_scope", "paths"] {
+        for order in orders_of(plan_toml) {
+            let ours = (order.get("id").and_then(Value::as_str))
+                .is_some_and(|id| ids.iter().any(|ours| ours == id));
+            let named = order.get(key).and_then(Value::as_array).filter(|_| ours);
+            for path in named.into_iter().flatten().filter_map(Value::as_str) {
+                // A model wrote these: one that leads elsewhere isn't even looked up.
+                let known = files.iter().any(|f| f == path);
+                if files.len() == MAX_FILES || known || !crate::orders::stays_inside(path) {
+                    continue;
+                }
+                if let Some(bytes) = size(path).filter(|bytes| *bytes <= FILE_BYTES.min(left)) {
+                    left -= bytes;
+                    files.push(path.to_string());
+                }
+            }
+        }
+    }
+    files
+}
+
+/// A plan's orders with what they share folded in, or none when it can't be read.
+fn orders_of(plan_toml: &str) -> Vec<Value> {
+    let file = crate::plan_file::PlanFile::parse(plan_toml, crate::plan_file::Format::Toml);
+    match file.map(|file| file.resolved()) {
+        Ok(Value::Object(mut plan)) => match plan.remove("orders") {
+            Some(Value::Array(orders)) => orders,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// A reader's order: read-only, its answer in the criticism form, the plan in its context as TOML, and its
+/// part of it in the goal. `role` is the model that reads it, `paths` the files put in front of it.
+pub fn critic_order(plan_toml: &str, role: &str, part: &Part, paths: Vec<String>) -> Order {
     let context = format!("The plan:\n```toml\n{}\n```\n", plan_toml.trim_end());
+    // Half of the minutes are for looking things up, the others for the answer (`LoopSettings::answer_time`).
+    let (turns, minutes) = match part {
+        Part::Whole => (16, 5),
+        Part::Together => (12, 4),
+        Part::Orders(_) => (10, 4),
+    };
     Order {
-        goal: "Find what's wrong with a plan before coding agents work from it.".into(),
+        goal: part.goal(),
         context: Some(context),
+        paths,
         mode: OrderMode::Readonly,
         answer: Some(Form::Criticism),
         kind: Some("investigate".into()),
         role: Some(role.to_string()),
         ask: Some(false),
-        max_turns: Some(25),
-        max_minutes: Some(10),
+        max_turns: Some(turns),
+        max_minutes: Some(minutes),
         ..Order::default()
     }
 }

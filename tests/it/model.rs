@@ -30,6 +30,7 @@ fn request(with_tools: bool) -> ChatRequest {
         },
         temperature: 0.2,
         max_tokens: 512,
+        think_less: false,
     }
 }
 
@@ -481,4 +482,84 @@ async fn a_500_with_another_body_is_still_retried() {
 
     assert_eq!(reply.content.as_deref(), Some("ok"));
     assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn thinking_less_is_said_the_servers_way_and_a_roles_own_word_wins() {
+    let less = ChatRequest {
+        think_less: true,
+        ..request(false)
+    };
+    let body = |url, thinking, extra| client_for(url, thinking, extra).request_body(&less);
+    let (local, router) = ("http://127.0.0.1:8080/v1", "https://openrouter.ai/api/v1");
+
+    assert_eq!(body(local, None, None)["reasoning_effort"], "low");
+    assert_eq!(
+        body(router, None, None)["reasoning"],
+        json!({ "effort": "low" })
+    );
+    assert!(body(router, None, None).get("reasoning_effort").is_none());
+
+    // A role that says itself how much its model thinks is left alone.
+    assert!(
+        body(local, Some(true), None)
+            .get("reasoning_effort")
+            .is_none()
+    );
+    assert_eq!(
+        body(router, Some(true), None)["reasoning"],
+        json!({ "enabled": true })
+    );
+    let high = Some(json!({ "reasoning_effort": "high" }));
+    assert_eq!(body(local, None, high)["reasoning_effort"], "high");
+    let budget = Some(json!({ "reasoning": { "max_tokens": 2000 } }));
+    assert_eq!(
+        body(router, None, budget)["reasoning"],
+        json!({ "max_tokens": 2000 })
+    );
+
+    // And nobody asks for it by themselves.
+    let plain = client_for(local, None, None).request_body(&request(false));
+    assert!(plain.get("reasoning_effort").is_none(), "{plain:#}");
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_to_think_less_is_asked_without_it_from_then_on() {
+    let refuses = r#"{"error": {"message": "\"small\" does not support thinking"}}"#;
+    let server =
+        FakeModelServer::start(Script::new().error(400, refuses).text("one").text("two")).await;
+    let client = server.client();
+    let less = ChatRequest {
+        think_less: true,
+        ..request(false)
+    };
+
+    let one = client.chat(&less).await.unwrap();
+    let two = client.chat(&less).await.unwrap();
+
+    assert_eq!(one.content.as_deref(), Some("one"));
+    assert_eq!(two.content.as_deref(), Some("two"));
+    let asked: Vec<bool> = (server.requests().iter())
+        .map(|body| body.get("reasoning_effort").is_some())
+        .collect();
+    assert_eq!(asked, [true, false, false]);
+}
+
+#[tokio::test]
+async fn another_refusal_is_no_reason_to_ask_again() {
+    let server = FakeModelServer::start(
+        Script::new()
+            .error(400, "the prompt is too long")
+            .text("no"),
+    )
+    .await;
+    let less = ChatRequest {
+        think_less: true,
+        ..request(false)
+    };
+
+    let err = server.client().chat(&less).await.unwrap_err();
+
+    assert!(format!("{err:#}").contains("too long"), "{err:#}");
+    assert_eq!(server.requests().len(), 1);
 }

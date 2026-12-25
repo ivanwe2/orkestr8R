@@ -266,8 +266,8 @@ again: fewer steps, and less code read before them, is what makes a plan cheaper
    does the work, reviews it and what it may cost, when that's decided. **Don't read the code first**: the
    drafter does, and a second model checks the draft against it. What you don't know is a question in the notes.
    `ork ask` for what a decision hangs on.
-2. `ork plan draft --from notes.md --run` (in the background, if your shell tells you when a command ends): the plan is
-   drafted, checked (`--check-role`), corrected and started. Read what it prints while it works: the orders, and what
+2. `ork plan draft --from notes.md --run` (in the background, if your shell tells you when a command ends): in a few minutes
+   the plan is drafted, checked (`--check-role`), corrected and started. Read what it prints while it works: the orders, and what
    the drafter `assumed`. Stopping a wrong one costs cents: `ork cancel JOB`, then `ork plan retry ID ORDER --context "…"`.
    Leave `--run` out when a wrong start would be dear, and read the draft before: a test that expects the wrong thing,
    a helper written twice, a check that proves nothing. Change a detail in the file, or `--revise`; don't rewrite it.

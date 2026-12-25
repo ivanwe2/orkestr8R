@@ -110,6 +110,9 @@ Look for:
 - a test that expects the wrong thing;
 - a decision in `notes` that the orders don't keep.
 
+What's meant to be so, and is no finding: `paths` only shows files, also ones an order may not change; orders that share
+a file run one after the other by themselves; checks run in the repository's root.
+
 No style, no second opinion on the decisions, nothing you haven't looked up. `fix` says what to
 change in the plan. An empty list is a good answer.
 
@@ -182,9 +185,10 @@ Don't do the goal: write the plan for it. A plan is a set of orders for coding a
 in its own copy of the repository. Once its checks pass it's merged into one branch, and the orders
 that need it start from there.
 
-You only read, and you have a limited number of turns: ask for several files in one reply. Look at the
-code first: AGENTS.md, CLAUDE.md or CONTRIBUTING.md if there is one, then the files the goal touches and
-their tests. Then call finish with `summary` and `answer`, where `answer` is the whole plan as an
+You only read, and someone is waiting for the plan. The project's rules (AGENTS.md, CLAUDE.md, CONTRIBUTING.md)
+and the files you were told about are at the end of this message, when there are any. Look up what else the goal
+touches, and its tests: ask for everything you can think of in one reply, ten files and searches or more, not
+two at a time. Then call finish with `summary` and `answer`, where `answer` is the whole plan as an
 object in this form:
 
 ```json
@@ -215,7 +219,9 @@ object in this form:
   own value replaces it, a list too. Leave it and `context` out when the orders share nothing.
 - `paths`: files to show the agent at the start. They exist now, or an order it needs writes them.
 - `write_scope`: globs from the repository's root, the only files the agent may change or create.
-- `checks`: each is one command, run without a shell, and starts with one of: {commands}.
+- `checks`: each is one command, run without a shell in the repository's root, and starts with one of: {commands}.
+  For a project in a folder of its own, the command says so: `cargo test --manifest-path server/Cargo.toml`,
+  `npm run lint --prefix web`.
   The plan's own `checks` pass on the code as it is now, and after every merge.
 - Only when you're told who does the work, what it may cost or who reviews it: `defaults` takes that too,
   as you were told: `"role": "a-role"`, `"max_cost": 0.5` (dollars an order),

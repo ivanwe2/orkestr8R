@@ -128,6 +128,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     let request = ChatRequest {
         messages: vec![WireMessage::system(SYSTEM), WireMessage::user(prompt)],
         tools: vec![],
+        think_less: false,
         temperature: role.temperature,
         max_tokens: role.reply_tokens(),
     };

@@ -560,6 +560,9 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
             .iter()
             .map(|path| super::repo_relative(path, &ctx.cwd, root).unwrap_or_else(|| path.clone()))
             .collect();
+        // Named twice, by whoever drafts a plan and in their notes: once is enough.
+        let mut seen = std::collections::HashSet::new();
+        order.paths.retain(|path| seen.insert(path.clone()));
     }
     if !args.scope.is_empty() {
         order.write_scope = args.scope.clone();

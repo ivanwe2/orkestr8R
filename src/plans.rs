@@ -168,6 +168,13 @@ pub fn validate(
             problems.push(format!("checks: {cmd}: {refused}"));
         } else if let Some(program) = missing(cmd) {
             problems.push(format!("checks: {cmd}: `{program}` isn't on PATH"));
+        } else if let Some((file, how)) = orders::no_project_here(cmd, root)
+            && !plan
+                .orders
+                .iter()
+                .any(|o| o.order.write_scope.iter().any(|scope| scope == file))
+        {
+            problems.push(format!("checks: {cmd}: {how}"));
         }
     }
     // A verifier's role, when one is named, must exist.
@@ -261,9 +268,12 @@ pub fn unknown_fields(plan: &Value) -> Vec<String> {
             fields.remove(own);
         }
         let _: Result<Order, _> = serde_ignored::deserialize(Value::Object(fields), |path| {
+            let path = path.to_string();
+            let near = crate::plan_file::order_field_like(&path);
             unknown.push(format!(
-                "{}: {path}: not a field of an order",
-                id.clone().unwrap_or_else(|| format!("orders[{i}]"))
+                "{}: {path}: not a field of an order{}",
+                id.clone().unwrap_or_else(|| format!("orders[{i}]")),
+                near.map_or(String::new(), |near| format!(" (did you mean `{near}`?)"))
             ));
         });
     }
