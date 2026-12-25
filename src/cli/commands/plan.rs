@@ -21,6 +21,7 @@ use crate::plans::{
 use crate::process::detach::{self, Detached};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::review::Finding;
+use crate::scheduler::{ended_hold, hold};
 
 #[derive(Debug, Args)]
 pub struct PlanArgs {
@@ -102,8 +103,8 @@ pub struct DraftArgs {
     #[arg(long, value_name = "NAME", conflicts_with = "no_check")]
     pub check_role: Option<String>,
     /// Start the draft at once, in the background, when it passed, was checked by a second model
-    /// (its findings sent back to the drafter), and has no open questions. Otherwise it says what's
-    /// in the way. Nothing lands before `ork plan apply` either way.
+    /// (its findings sent back to the drafter), has no open questions, and has every role your notes
+    /// name. Otherwise it says what's in the way. Nothing lands before `ork plan apply` either way.
     #[arg(long, conflicts_with_all = ["detach", "out"])]
     pub run: bool,
 }
@@ -503,6 +504,11 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
     for problem in &drafted.problems {
         ctx.say(&format!("✗ {problem}"));
     }
+    for role in &drafted.left_out {
+        ctx.say(&format!(
+            "! the notes name `{role}`, and the plan has it in no field: is that who does the work?"
+        ));
+    }
     let assumed: Vec<&str> = given.as_ref().map(PlanFile::assumed).unwrap_or_default();
     for line in &assumed {
         ctx.say(&format!("~ assumed: {line}"));
@@ -561,6 +567,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
         "assumed": assumed,
         "problems": drafted.problems,
         "checked": drafted.checked,
+        "left_out": drafted.left_out,
         // With `--run`: the id of the plan that runs now; null when something was in the way.
         "started": started,
     }));
@@ -592,9 +599,15 @@ async fn files_up_front(ctx: &CliContext, asked: &str) -> Vec<String> {
     crate::draft::named_files(asked, &names, |path| sizes.get(path).copied())
 }
 
-/// What keeps `--run` from starting a valid draft: a question only you can answer, or that nobody has
-/// read it. Findings don't: they went back to the drafter.
+/// What keeps `--run` from starting a valid draft: a role your notes name and it has in no field, a question only
+/// you can answer, or that nobody has read it. Findings don't: they went back to the drafter.
 fn why_not_started(drafted: &crate::draft::Draft, questions: &[String]) -> Option<String> {
+    if !drafted.left_out.is_empty() {
+        return Some(format!(
+            "the notes name {}, and the plan has it in no field",
+            crate::draft::in_words(&drafted.left_out)
+        ));
+    }
     if !questions.is_empty() {
         return Some("open questions".into());
     }
@@ -735,6 +748,9 @@ pub async fn show(ctx: &CliContext, args: ShowArgs) -> anyhow::Result<CommandRes
         for check in &plan.checks {
             ctx.say(&format!("  {check}"));
         }
+    }
+    if let Some(max_parallel) = plan.max_parallel {
+        ctx.say(&format!("at most {max_parallel} at once (max_parallel)"));
     }
     if let Some(shared) = shared {
         ctx.say("context:");
@@ -1245,13 +1261,37 @@ fn say_stuck(
     }
 }
 
+/// Holds the running orders whose jobs ended without passing since the plan's process went, as the scheduler would
+/// when the plan goes on; the state as it is then. With a process running nothing changes: it does that itself.
+fn take_in_ended(plans: &PlanStore, jobs: &JobStore, id: &str) -> anyhow::Result<PlanState> {
+    let ended = |state: &PlanState| -> Vec<_> {
+        let orders = state.orders.iter();
+        let held = orders.filter_map(|o| Some((o.id.clone(), ended_hold(state, &o.id, jobs)?)));
+        held.collect()
+    };
+    let state = plans.load(id)?;
+    // The lock only when there's something to do: a plan that starts just now needs it.
+    if ended(&state).is_empty() {
+        return Ok(state);
+    }
+    let Ok(_lock) = plans.lock(id) else {
+        return Ok(state);
+    };
+    let mut state = plans.load(id)?;
+    for (order, (reason, detail)) in ended(&state) {
+        hold(&mut state, &order, &reason, detail);
+    }
+    plans.save(&mut state)?;
+    Ok(state)
+}
+
 /// `ork plan status`: the plan, each order (its last job, minutes, cost), and for each held order
 /// why and what to do.
 pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
-    let state = plans.load(&args.plan)?;
-    let plan = plans.load_plan(&args.plan)?;
     let jobs = JobStore::new(&root);
+    let state = take_in_ended(&plans, &jobs, &args.plan)?;
+    let plan = plans.load_plan(&args.plan)?;
     // Loaded once, for every running order's progress below.
     let config = super::jobs::config_for_status(ctx);
     let stale = plans.is_stale(&state);
@@ -1331,6 +1371,13 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
         {
             let progress = super::jobs::job_progress(&jobs, last, &job, &config);
             ctx.say(&format!("      {}", progress.line()));
+        }
+        if o.status == OrderStatus::Running
+            && let Some(last) = &last
+            && let Ok(job) = jobs.load(last)
+            && job.status == crate::orders::JobStatus::Passed
+        {
+            ctx.say("      passed, merges when the plan goes on");
         }
         say_stuck(ctx, &root, &jobs, &state, o, last.as_deref());
     }
@@ -1680,6 +1727,7 @@ async fn keep_job(
 /// after its checks failed before any merge.
 pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
+    take_in_ended(&plans, &JobStore::new(&root), &args.plan)?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
     let changes_job = args.role.is_some()
         || args.context.is_some()

@@ -4007,3 +4007,269 @@ fn a_fix_keeps_the_role_and_the_limits_of_its_orders() {
     let mixed = build_fix_order(&plan, &state, &[1, 3], None).unwrap().order;
     assert_eq!(mixed.role, None);
 }
+
+#[test]
+fn max_parallel_zero_is_a_problem() {
+    let plan: Plan = serde_json::from_value(json!({
+        "max_parallel": 0,
+        "orders": [{ "id": "a", "goal": "Do it", "write_scope": ["src/a.txt"], "checks": ["git grep -q x"] }],
+    }))
+    .unwrap();
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    let policy = orkestr8r::process::CommandPolicy::new(&["git grep".to_string()]);
+    let problems = orkestr8r::plans::validate(
+        &plan,
+        &ws.repo,
+        &policy,
+        &orkestr8r::config::OrkConfig::default(),
+        &orkestr8r::env::Env::from_process(),
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("max_parallel")),
+        "{problems:#?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn max_parallel_limits_concurrent_orders() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let plan = json!({
+        "max_parallel": 1,
+        "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ],
+    });
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    assert!(
+        at(&events, order_event("b", "running")) > at(&events, order_event("a", "merged")),
+        "b started before a's job ended: {events:#?}"
+    );
+
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/a.txt", "AAA\n"),
+        writes("src/b.txt", "BBB\n"),
+    ])
+    .await;
+    let plan = json!({
+        "max_parallel": 2,
+        "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+        ],
+    });
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+    assert_eq!(code, 0, "{events:#?}\n{stderr}");
+    assert!(
+        at(&events, order_event("b", "running")) < at(&events, order_event("a", "merged")),
+        "b did not run alongside a: {events:#?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn max_parallel_waiting_job_does_not_count() {
+    let (ws, _servers) = plan_workspace(vec![
+        Script::new()
+            .tool_call("ask", json!({ "question": "Which content?" }))
+            .then(writes("src/a.txt", "AAA\n")),
+        writes("src/b.txt", "BBB\n").then(writes("src/c.txt", "CCC\n")),
+    ])
+    .await;
+    let plan = json!({
+        "max_parallel": 1,
+        "orders": [
+            order("a", "grunt", "src/a.txt", "AAA", &[]),
+            order("b", "b", "src/b.txt", "BBB", &[]),
+            order("c", "b", "src/c.txt", "CCC", &[]),
+        ],
+    });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    assert_eq!(code, 3, "it waits for the answer: {events:#?}\n{stderr}");
+    let when = |order: &str, status: &str| at(&events, order_event(order, status));
+    // One at a time: b starts when a's job has stopped to ask, c when b's is done.
+    assert!(when("a", "waiting") < when("b", "merged"), "{events:#?}");
+    assert!(when("b", "merged") < when("c", "running"), "{events:#?}");
+    assert!(when("c", "merged") > 0);
+}
+
+/// A running plan whose one order's job ended with `job_status` (and `job_reason`), written by hand.
+fn ended_job_plan(ws: &Workspace, job_status: &str, job_reason: Option<&str>) {
+    let now = chrono::Utc::now().to_rfc3339();
+    ws.write(
+        ".ork/plans/p-abcd/state.json",
+        &serde_json::to_string_pretty(&json!({
+            "id": "p-abcd",
+            "status": "running",
+            "branch": "ork/p-abcd",
+            "base": "head",
+            "base_sha": "a".repeat(64),
+            "orders": [{
+                "id": "one",
+                "status": "running",
+                "job": "abcd",
+                "jobs": ["abcd"],
+            }],
+            "created_at": now,
+            "updated_at": now,
+        }))
+        .unwrap(),
+    );
+    ws.write(
+        ".ork/plans/p-abcd/plan.json",
+        &serde_json::to_string_pretty(&json!({
+            "orders": [{
+                "id": "one",
+                "goal": "Do the thing",
+                "write_scope": ["src/**"],
+                "checks": ["git grep -q x"],
+            }],
+        }))
+        .unwrap(),
+    );
+    let mut job = json!({
+        "id": "abcd",
+        "status": job_status,
+        "goal": "Do the thing",
+        "base_sha": "a".repeat(64),
+        "branch": "ork/abcd",
+        "worktree": ".ork/worktrees/abcd",
+        "created_at": now,
+        "updated_at": now,
+    });
+    if let Some(reason) = job_reason {
+        job["reason"] = json!(reason);
+    }
+    ws.write(
+        ".ork/jobs/abcd/state.json",
+        &serde_json::to_string_pretty(&job).unwrap(),
+    );
+}
+
+fn saved_order(ws: &Workspace) -> Value {
+    let text = std::fs::read_to_string(ws.repo.join(".ork/plans/p-abcd/state.json")).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["orders"][0].clone()
+}
+
+#[tokio::test]
+async fn status_takes_in_ended_failed_job() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "failed_checks", Some("checks failed: git grep -q x"));
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.contains("held"), "{}", out.stdout);
+    assert!(out.stdout.contains("failed_checks"), "{}", out.stdout);
+    let order = saved_order(&ws);
+    assert_eq!(order["status"], "held");
+    assert_eq!(order["reason"], "failed_checks");
+    assert_eq!(order["detail"], "checks failed: git grep -q x");
+}
+
+#[tokio::test]
+async fn status_passed_job_stays_and_says_merges_when_plan_goes_on() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "passed", None);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout.contains("passed, merges when the plan goes on"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(saved_order(&ws)["status"], "running");
+}
+
+/// It asked a question: it goes on when it's answered.
+#[tokio::test]
+async fn a_job_that_waits_for_an_answer_hasnt_ended() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "waiting", None);
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(saved_order(&ws)["status"], "running");
+}
+
+#[tokio::test]
+async fn retry_takes_in_ended_job_before_looking() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "failed_checks", Some("checks failed"));
+
+    let out = run_cli(
+        &["plan", "retry", "p-abcd", "one"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}\n{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("runs again"), "{}", out.stdout);
+    assert_eq!(saved_order(&ws)["status"], "held");
+}
+
+#[tokio::test]
+async fn retry_fixed_takes_in_ended_job() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "failed_checks", Some("checks failed"));
+
+    let out = run_cli(
+        &["plan", "retry", "p-abcd", "one", "--fixed"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    // Past the held bail: it reaches --fixed handling (which fails for want of a worktree/report),
+    // and the take-in has already saved the order as held.
+    assert!(
+        !out.stderr.contains("only a held order is retried"),
+        "{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+    assert_eq!(saved_order(&ws)["status"], "held");
+}
+
+#[tokio::test]
+async fn status_makes_no_change_while_the_plan_lock_is_held() {
+    let ws = Workspace::new("http://127.0.0.1:9/v1", &["git grep"]);
+    ended_job_plan(&ws, "failed_checks", Some("checks failed"));
+    let _lock = PlanStore::new(&ws.repo).lock("p-abcd").unwrap();
+
+    let out = run_cli(&["plan", "status", "p-abcd"], &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(saved_order(&ws)["status"], "running");
+}
+
+/// An order that asked is `waiting`. Answered, its job can end between two looks of the scheduler, and what doesn't pass
+/// is held, whatever the order was marked. (A security review found this: such work would have been merged.)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_failed_is_never_merged_whatever_its_order_was_marked() {
+    for marked in ["waiting", "verifying", "running"] {
+        let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "nope\n")]).await;
+        let orders = json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] });
+        let id = held_plan(&ws, orders).await;
+        let file = ws.repo.join(".ork/plans").join(&id).join("state.json");
+        let mut state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(state["orders"][0]["reason"], "failed_checks", "{state:#}");
+        state["status"] = json!("running");
+        state["orders"][0]["status"] = json!(marked);
+        state["orders"][0]["reason"] = Value::Null;
+        std::fs::write(&file, state.to_string()).unwrap();
+
+        // The plan's own process goes on from there.
+        run_cli(&["__plan", &id], &ws.repo, ws.env.clone()).await;
+
+        let state: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(state["orders"][0]["status"], "held", "{marked}: {state:#}");
+        assert_eq!(state["orders"][0]["reason"], "failed_checks", "{marked}");
+        assert_eq!(state["status"], "waiting", "{marked}");
+    }
+}

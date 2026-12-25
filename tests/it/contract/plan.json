@@ -12,6 +12,7 @@
     "prove": false
   },
   "recover": 1,
+  "max_parallel": 2,
   "orders": [
     {
       "id": "parse",

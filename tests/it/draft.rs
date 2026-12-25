@@ -269,6 +269,137 @@ async fn a_draft_that_leaves_out_the_role_is_reminded() {
     assert!(told.contains("what's decided names `grunt`"), "{told}");
 }
 
+/// A role in the plan's `name` only is not in a field: the reminder fires, and `left_out` names it.
+#[tokio::test]
+async fn left_out_role_in_name_does_not_count() {
+    let mut plan = good_plan();
+    plan["name"] = json!("grunt work");
+    let answer = json!({ "summary": "Two small orders.", "answer": plan.clone() });
+    let script = hands_in(&plan).tool_call("finish", answer);
+
+    let (ws, server) = drafting(script).await;
+    let out = run_cli_stdin(
+        &["plan", "draft", "--from", "-", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+        WHO,
+    )
+    .await;
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    let result = json_lines(&out.stdout).last().unwrap().clone();
+    assert_eq!(result["data"]["left_out"], json!(["grunt"]), "{result:#}");
+    assert_eq!(server.requests().len(), 2);
+    let told = server.requests()[1]["messages"].to_string();
+    assert!(told.contains("what's decided names `grunt`"), "{told}");
+}
+
+/// A drafter that puts it in when it's reminded left nothing out, and its plan may start.
+#[tokio::test]
+async fn a_role_thats_put_in_after_the_reminder_isnt_left_out() {
+    let mut better = good_plan();
+    better["defaults"] = json!({ "role": "grunt" });
+    let answer = json!({ "summary": "Two small orders.", "answer": better });
+    let script = hands_in(&good_plan()).tool_call("finish", answer);
+    let (ws, server) = drafting(script).await;
+
+    let args = ["plan", "draft", "--from", "-", "--json"];
+    let out = run_cli_stdin(&args, &ws.repo, ws.env.clone(), WHO).await;
+
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(server.requests().len(), 2);
+    let result = json_lines(&out.stdout).last().unwrap().clone();
+    assert_eq!(result["data"]["left_out"], json!([]), "{result:#}");
+}
+
+/// Wherever a role can stand it counts: no reminder.
+#[tokio::test]
+async fn a_role_in_any_of_its_places_isnt_left_out() {
+    let places = [
+        json!({ "role": "grunt" }),
+        json!({ "review": { "role": "grunt", "prove": false } }),
+        json!({ "verify": { "role": "grunt" } }),
+    ];
+    for defaults in places {
+        let mut plan = good_plan();
+        // Not by its name in some text: that alone was enough once.
+        plan["name"] = json!("small orders");
+        plan["defaults"] = defaults.clone();
+        let (ws, server) = drafting(hands_in(&plan)).await;
+
+        let args = ["plan", "draft", "--from", "-", "--json"];
+        let out = run_cli_stdin(&args, &ws.repo, ws.env.clone(), WHO).await;
+
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert_eq!(server.requests().len(), 1, "{defaults}");
+        let result = json_lines(&out.stdout).last().unwrap().clone();
+        assert_eq!(result["data"]["left_out"], json!([]), "{defaults}");
+    }
+}
+
+/// The plan's own number of orders at once (v0.9.7) has a place in what the drafter fills in.
+#[test]
+fn the_drafters_form_has_max_parallel() {
+    let schema = orkestr8r::draft::schema();
+    let field = &schema["properties"]["max_parallel"];
+    assert_eq!(field["type"], "integer", "{schema:#}");
+    assert_eq!(field["minimum"], 1);
+}
+
+/// Checked by a second model and without questions, but still without the role: `--run` doesn't start it, and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn left_out_reported_and_run_refused() {
+    let plan = good_plan();
+    let hand_in = |plan: &Value| json!({ "summary": "Two small orders.", "answer": plan });
+    let drafter = hands_in(&plan).tool_call("finish", hand_in(&plan));
+    let critic = Script::new().tool_call(
+        "finish",
+        json!({ "summary": "Read the plan.",
+                "answer": { "findings": [], "checked": "Read the plan." } }),
+    );
+    let servers = [
+        FakeModelServer::with_models(drafter, &["small"]).await,
+        FakeModelServer::with_models(critic, &["big"]).await,
+    ];
+    let ws = Workspace::with_config(json!({
+        "servers": {
+            "box": { "url": servers[0].base_url() },
+            "cloud": { "url": servers[1].base_url() },
+        },
+        "roles": {
+            "grunt": { "server": "box", "model": "small" },
+            "merc": { "server": "cloud", "model": "big" },
+        },
+        "routing": { "pool": ["grunt", "merc"] },
+        "allow_commands": ["git grep"],
+    }));
+    ws.write("src/a.txt", "a\n");
+    ws.commit("a file");
+
+    // `--run`: checked, no open questions, but the role is still left out, so it does not start.
+    let out = run_cli_stdin(
+        &["plan", "draft", "--from", "-", "--run"],
+        &ws.repo,
+        ws.env.clone(),
+        WHO,
+    )
+    .await;
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .contains("the notes name `grunt`, and the plan has it in no field"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("not started: the notes name `grunt`, and the plan has it in no field"),
+        "{}",
+        out.stdout
+    );
+    assert!(!ws.repo.join(".ork/plans").exists(), "nothing started");
+}
+
 /// Once: the name may have been about something else, and the plan is valid as it is.
 #[tokio::test]
 async fn a_draft_is_reminded_once() {

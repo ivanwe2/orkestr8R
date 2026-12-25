@@ -27,8 +27,17 @@ pub const DEFAULTS: [&str; 13] = [
 ];
 
 /// The keys of a plan file, in the order [`PlanFile::to_toml`] writes them.
-const ROOT_KEYS: [&str; 10] = [
-    "name", "notes", "assumed", "base", "verify", "review", "recover", "checks", "context",
+const ROOT_KEYS: [&str; 11] = [
+    "name",
+    "notes",
+    "assumed",
+    "base",
+    "verify",
+    "review",
+    "recover",
+    "max_parallel",
+    "checks",
+    "context",
     "defaults",
 ];
 
