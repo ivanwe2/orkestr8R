@@ -2,41 +2,55 @@
 #
 #   irm https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.ps1 | iex
 #
-# It asks GitHub for the latest release, downloads the file for Windows, checks it against GitHub's SHA-256, puts
+# It asks GitHub for the latest release, downloads the file for Windows, checks it against the release's SHA-256, puts
 # ork.exe in %LOCALAPPDATA%\Programs\ork and adds that folder to your own PATH. It changes nothing else.
 # Later: `ork update`.
 #
 #   $env:ORK_INSTALL_DIR = 'D:\tools'   put it there instead
-#   $env:ORK_VERSION = 'v0.9.0'         that release instead of the latest
-#   $env:GITHUB_TOKEN = '...'           ask GitHub with it (without one it answers 60 times an hour per network)
+#   $env:ORK_VERSION = 'v0.9.6'         that release instead of the latest (v0.9.6 or later)
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # with its progress bar, Windows PowerShell downloads many times slower
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     $file = 'ork-x86_64-windows.zip'
-    $which = if ($env:ORK_VERSION) { 'tags/v' + $env:ORK_VERSION.TrimStart('v') } else { 'latest' }
-    $headers = if ($env:GITHUB_TOKEN) { @{ Authorization = "Bearer $env:GITHUB_TOKEN" } } else { @{} }
-    try {
-        $release = Invoke-RestMethod "https://api.github.com/repos/ivanwe2/orkestr8R/releases/$which" -Headers $headers
-    } catch {
-        throw "ork wasn't installed: GitHub didn't give the release ($which): $($_.Exception.Message) " +
-            'A 403 or 429 means that your network has asked too often: try again in an hour, or download ' +
-            "$file from https://github.com/ivanwe2/orkestr8R/releases"
-    }
-    $tag = $release.tag_name
-    $digest = ($release.assets | Where-Object { $_.name -eq $file }).digest
-    if (-not $digest) { throw "ork wasn't installed: release $tag has no $file, or no checksum for it" }
-
+    $releases = 'https://github.com/ivanwe2/orkestr8R/releases'
     $dir = if ($env:ORK_INSTALL_DIR) { $env:ORK_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\ork' }
     $work = Join-Path $dir ".ork-install-$PID"
     New-Item -ItemType Directory -Force $work | Out-Null
     try {
+        # The releases, newest first, without test versions (v1.0.0-rc.1). From the project's feed: GitHub's API
+        # answers only 60 times an hour per network.
+        if ($env:ORK_VERSION) {
+            $tags = @('v' + $env:ORK_VERSION.TrimStart('v'))
+        } else {
+            $feed = Join-Path $work 'releases.atom'
+            try { Invoke-WebRequest -UseBasicParsing "$releases.atom" -OutFile $feed } catch {
+                throw "ork wasn't installed: GitHub didn't give its list of releases ($releases): $($_.Exception.Message)"
+            }
+            $found = [regex]::Matches([IO.File]::ReadAllText($feed), 'href="[^"]*/releases/tag/(v[0-9.]+)"')
+            $tags = @($found | ForEach-Object { $_.Groups[1].Value } | Select-Object -First 5)
+        }
+        # The first that has a file for Windows: a new release may still wait for one.
+        $tag = $null
+        $sum = Join-Path $work 'sum'
+        foreach ($candidate in $tags) {
+            try {
+                Invoke-WebRequest -UseBasicParsing "$releases/download/$candidate/$file.sha256" -OutFile $sum
+                $tag = $candidate
+                break
+            } catch {
+                Write-Host "ork $($candidate.TrimStart('v')) has no $file (yet)"
+            }
+        }
+        if (-not $tag) { throw "ork wasn't installed: no $file with its checksum beside it (releases have one since v0.9.6). See $releases" }
+        $digest = ([IO.File]::ReadAllText($sum) -split ' ')[0]
+
         Write-Host "downloading ork $($tag.TrimStart('v')) ($file)"
         $zip = Join-Path $work $file
-        Invoke-WebRequest -UseBasicParsing "https://github.com/ivanwe2/orkestr8R/releases/download/$tag/$file" -OutFile $zip
-        $got = 'sha256:' + (Get-FileHash $zip -Algorithm SHA256).Hash
-        if ($got -ne $digest) { throw "ork wasn't installed: $file doesn't match its checksum (got $got, GitHub says $digest)" }
+        Invoke-WebRequest -UseBasicParsing "$releases/download/$tag/$file" -OutFile $zip
+        $got = (Get-FileHash $zip -Algorithm SHA256).Hash
+        if ($got -ne $digest) { throw "ork wasn't installed: $file doesn't match its checksum (got $got, the release says $digest)" }
         Expand-Archive $zip $work
         $said = & (Join-Path $work 'ork.exe') --version
         if ($said -ne "ork $($tag.TrimStart('v'))") { throw "ork wasn't installed: the new file says it's '$said', not $tag" }

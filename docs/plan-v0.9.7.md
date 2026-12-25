@@ -30,7 +30,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 - [ ] T02 Three small things about plans
 - [ ] T03 A sandbox of macOS's own (#143) · explain
 - [ ] T04 The setup asks about the sandbox
-- [ ] T05 Install without asking GitHub's API
+- [x] T05 Install without asking GitHub's API
 - [ ] T06 v0.9.7
 
 ```mermaid
@@ -139,8 +139,11 @@ Left out of v0.5 because there was no Mac to test on. CI has had Macs since v0.9
 **Branch** `fix/install-no-api` · **Depends on** nothing · **Who** any
 
 - The scripts and `ork update` take the file and its `.sha256` from the release's own download address, which has no hourly
-  limit. Releases before v0.9.6 have no `.sha256`: for those the API is still asked.
+  limit. Releases before v0.9.6 have no `.sha256`: those are downloaded by hand (decided while building; asking the API for them was the plan).
 - **When the newest release has no file for this computer yet, they take the one before** and say so.
+
+**Tried (2026-12-25):** on Debian with curl and Alpine with wget while api.github.com didn't answer; with a newest release that has no files,
+it said so and took the one before; on Windows in both PowerShells.
 
 **Acceptance:** `install.yml` passes; a run with the API blocked; `cargo test --all-features --test it -- update::`.
 

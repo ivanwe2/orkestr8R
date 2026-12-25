@@ -8,20 +8,24 @@
 //!   `ork.exe.old` (removed at the next start, once nothing holds it) and the new one moves in.
 //!   That's how the update works while an agent's `ork mcp` holds the file.
 //!
-//! The download must match the SHA-256 digest GitHub's API gives each release asset, and come
-//! from this repo's release downloads on github.com: a release without a digest isn't installed.
+//! The download must match the SHA-256 in the `.sha256` file beside it, which every release has since v0.9.6.
+//!
+//! GitHub's API isn't asked: it answers 60 times an hour per network, and a shared one runs out (v0.9.7). The
+//! project's feed of releases says which there are, newest first, and has no such limit. A release that has no
+//! file for this computer yet (GitHub had no Mac free to build one for half an hour) is passed over for now.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::Args;
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::cli::{CliContext, CommandResult};
 
-const RELEASES: &str = "https://api.github.com/repos/ivanwe2/orkestr8R/releases";
+const SITE: &str = "https://github.com/ivanwe2/orkestr8R";
+/// How many releases back it looks for one that has a file for this computer.
+const LOOK_BACK: usize = 5;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Args)]
@@ -34,56 +38,38 @@ pub struct UpdateArgs {
     pub version: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Release {
-    tag_name: String,
-    #[serde(default)]
-    assets: Vec<Asset>,
-}
-
-#[derive(Debug, Deserialize)]
+/// A release's file for this computer: where it is, and what it has to be.
 struct Asset {
-    name: String,
-    browser_download_url: String,
-    /// `sha256:<hex>`, which GitHub computes when the asset is uploaded.
-    #[serde(default)]
-    digest: Option<String>,
+    name: &'static str,
+    url: String,
+    /// SHA-256 in lower-case hex.
+    digest: String,
 }
-
-/// Where a real release's assets come from (the download then redirects to GitHub's storage).
-const DOWNLOADS: &str = "https://github.com/ivanwe2/orkestr8R/releases/download/";
 
 pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandResult> {
     // ORK_RELEASES_URL: the tests' fake GitHub.
-    let fake = ctx.env.get("ORK_RELEASES_URL");
-    let base = fake.unwrap_or(RELEASES).to_string();
-    let url = match &args.version {
-        Some(version) => format!("{base}/tags/v{}", version.trim_start_matches('v')),
-        None => format!("{base}/latest"),
-    };
+    let site = ctx.env.get("ORK_RELEASES_URL").unwrap_or(SITE).to_string();
     let client = reqwest::Client::builder()
         .user_agent(concat!("orkestr8r/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(120))
         .build()?;
-    let response = client
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .with_context(|| format!("asking GitHub for the release ({url})"))?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        bail!(
-            "no such release: {}",
-            args.version.as_deref().unwrap_or("latest")
-        );
-    }
-    let release: Release = response
-        .error_for_status()
-        .with_context(|| format!("asking GitHub for the release ({url})"))?
-        .json()
-        .await
-        .context("reading the release")?;
-    let latest = release.tag_name.trim_start_matches('v').to_string();
+    // Newest first; the one that was asked for is the only one.
+    let versions = match &args.version {
+        // It becomes part of an address.
+        Some(version)
+            if !version
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) =>
+        {
+            bail!("no such release: {version}")
+        }
+        Some(version) => vec![version.trim_start_matches('v').to_string()],
+        None => releases(&client, &site).await?,
+    };
+    let latest = versions
+        .first()
+        .cloned()
+        .context("GitHub's list has no release in it")?;
     let newer = is_newer(&latest, VERSION);
 
     if args.check {
@@ -105,28 +91,32 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
     }
 
     let name = asset_name(std::env::consts::OS, std::env::consts::ARCH)?;
-    let asset = release
-        .assets
-        .iter()
-        .find(|asset| asset.name == name)
-        .with_context(|| format!("release {latest} has no {name}"))?;
-    if fake.is_none() && !asset.browser_download_url.starts_with(DOWNLOADS) {
-        bail!(
-            "release {latest}'s {name} isn't one of this repo's downloads on github.com: {}",
-            asset.browser_download_url
-        );
+    let mut found = None;
+    for version in versions {
+        // Never back to an older one by itself.
+        if args.version.is_none() && !is_newer(&version, VERSION) {
+            break;
+        }
+        if let Some(asset) = asset_of(&client, &site, &version, name).await? {
+            found = Some((version, asset));
+            break;
+        }
+        ctx.say(&format!("ork {version} has no {name} yet"));
     }
-    let digest = asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .with_context(|| {
-            format!(
-                "release {latest} gives no checksum for {name}, so ork update can't check it; \
-                 download it from https://github.com/ivanwe2/orkestr8R/releases"
-            )
-        })?
-        .to_ascii_lowercase();
+    let Some((version, asset)) = found else {
+        if args.version.is_some() {
+            bail!(
+                "release {latest} has no {name}, or no checksum beside it (they have since v0.9.6): \
+                 {SITE}/releases"
+            );
+        }
+        ctx.say(&format!(
+            "you have the newest that does, ork {VERSION}: try again later"
+        ));
+        return Ok(CommandResult::ok_with(
+            json!({ "current": VERSION, "latest": latest, "updated": false }),
+        ));
+    };
     // ORK_UPDATE_TARGET: the binary to replace, for the tests; else this one.
     let target = match ctx.env.get("ORK_UPDATE_TARGET") {
         Some(path) => PathBuf::from(path),
@@ -144,18 +134,85 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
             dir.display()
         )
     })?;
-    ctx.say(&format!("downloading ork {latest} ({name})"));
-    let installed = install(&client, asset, &digest, &work, &target, &latest).await;
+    ctx.say(&format!("downloading ork {version} ({name})"));
+    let installed = install(&client, &asset, &work, &target, &version).await;
     let _ = std::fs::remove_dir_all(&work);
     installed?;
 
-    ctx.say(&format!("ork {VERSION} → {latest} ({})", target.display()));
+    ctx.say(&format!("ork {VERSION} → {version} ({})", target.display()));
     Ok(CommandResult::ok_with(json!({
         "current": VERSION,
         "latest": latest,
+        "version": version,
         "updated": true,
         "path": target.display().to_string(),
     })))
+}
+
+/// The project's releases, newest first, without test versions (`1.0.0-rc.1`): from its feed.
+async fn releases(client: &reqwest::Client, site: &str) -> anyhow::Result<Vec<String>> {
+    let url = format!("{site}/releases.atom");
+    let feed = client
+        .get(&url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .with_context(|| format!("asking GitHub for the releases ({url})"))?
+        .text()
+        .await
+        .context("reading GitHub's list of releases")?;
+    Ok(versions_in(&feed))
+}
+
+/// The versions in a feed of releases, in its order: each entry links to `…/releases/tag/vX.Y.Z`. A link in a
+/// release's own words is escaped there (`href=&quot;`), so it isn't taken for an entry.
+pub fn versions_in(feed: &str) -> Vec<String> {
+    let links = feed.split("href=\"").skip(1);
+    let links = links.filter_map(|rest| rest.split('"').next());
+    let versions = links.filter_map(|link| Some(link.split_once("/releases/tag/v")?.1));
+    let plain = |version: &&str| {
+        !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    let mut out: Vec<String> = Vec::new();
+    for version in versions.filter(plain) {
+        if out.len() < LOOK_BACK && !out.iter().any(|seen| seen == version) {
+            out.push(version.to_string());
+        }
+    }
+    out
+}
+
+/// The file `name` of release `version`, by its checksum's file; `None` when the release has none (yet).
+async fn asset_of(
+    client: &reqwest::Client,
+    site: &str,
+    version: &str,
+    name: &'static str,
+) -> anyhow::Result<Option<Asset>> {
+    let url = format!("{site}/releases/download/v{version}/{name}");
+    let response = client
+        .get(format!("{url}.sha256"))
+        .send()
+        .await
+        .with_context(|| format!("asking GitHub for release {version}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let text = response
+        .error_for_status()
+        .with_context(|| format!("reading the checksum of {name}"))?
+        .text()
+        .await
+        .with_context(|| format!("reading the checksum of {name}"))?;
+    let digest = text.split_whitespace().next().unwrap_or_default();
+    if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("release {version}'s checksum of {name} isn't one: nothing was replaced");
+    }
+    Ok(Some(Asset {
+        name,
+        url,
+        digest: digest.to_ascii_lowercase(),
+    }))
 }
 
 /// The release archive for an OS and architecture, as the release workflow names them.
@@ -199,13 +256,12 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 async fn install(
     client: &reqwest::Client,
     asset: &Asset,
-    digest: &str,
     work: &Path,
     target: &Path,
     version: &str,
 ) -> anyhow::Result<()> {
     let bytes = client
-        .get(&asset.browser_download_url)
+        .get(&asset.url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -215,14 +271,15 @@ async fn install(
         .with_context(|| format!("downloading {}", asset.name))?;
     // Before anything is unpacked or run.
     let got = sha256_hex(&bytes);
-    if got != digest {
+    if got != asset.digest {
         bail!(
-            "{} doesn't match its checksum (sha256 {got}, the release says {digest}): nothing was \
+            "{} doesn't match its checksum (sha256 {got}, the release says {}): nothing was \
              replaced",
-            asset.name
+            asset.name,
+            asset.digest
         );
     }
-    let archive = work.join(&asset.name);
+    let archive = work.join(asset.name);
     std::fs::write(&archive, &bytes).with_context(|| format!("writing {}", archive.display()))?;
 
     let tar = tar_program();

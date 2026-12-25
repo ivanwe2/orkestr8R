@@ -44,11 +44,12 @@ ork key [list] · ork key set SERVER · ork key remove SERVER
                                            where each server's API key comes from (v0.9.5), never the key; set keeps one: asks in a terminal,
                                            else reads a line from stdin; remove forgets it
 ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (or that one): the archive for this OS, checked
-                                           against GitHub's sha256 digest, must start and say its version before it replaces
+                                           against the .sha256 file beside it, must start and say its version before it replaces
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
                                            next start); --check only says whether a newer one exists. Linux and macOS
                                            (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
-                                           result.data: current, latest, newer (--check) or updated, path
+                                           A release that has no file for this computer yet is passed over, and that's said (v0.9.7).
+                                           result.data: current, latest, newer (--check) or updated, version (the one it took), path
 ork route [--kind KIND]                    where an order with no role would go now (routing.pool), and why;
                                            creates nothing
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, antigravity, other, all
