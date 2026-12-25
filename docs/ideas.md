@@ -31,6 +31,13 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-25
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **The number we have doesn't sell ork** (going through the plan for 1.0): one feature, a dollar cheaper, half an hour slower | ork should be at its best on wide work: the same change in thirty files, tests for many files, several pieces at once. Never measured. Two sessions of Ivan's Claude plan, when he says. | v1.0 T05, before the post |
+| **The setup never mentions the sandbox**, and it's off by default | After 1.0 defaults stay. Ask, try the project's checks in it, and turn it on when they pass. | v0.9.7 T04 |
+
 ### 2026-12-24
 
 | Idea | Assessment | Where |
@@ -53,15 +60,15 @@ From the work, the same day:
 | **Say what the key has left** (a plan of seven orders was started on a key with $0.27) | OpenRouter tells: beside the server in `ork doctor`, and a warning before a plan that may cost more. | #255, v0.9.5 T04 |
 | **Introduce people to local models first** (Ivan: his friends have none yet) | They'd stop at the README's second step. A page that starts from nothing, and `ork init` that notices when a server keeps too little of the conversation. | #268, v1.0 T01 |
 | **A summary that claims what isn't there** (Qwen3.5 9B: "added a test", and the file is unchanged) | The report compares the files the summary names with the ones that changed. No model needed. | #270, built |
-| **A draft that leaves out who does the work, twice** (2026-12-24): the drafter was reminded once, put the role into the plan's name instead of `defaults`, and that was accepted | Say it to the chief at the end of `ork plan draft`, when a role the notes name is still in no field. | open |
-| **"At most two at once" can't be said in a plan** (the notes asked for it; there's no such field) | `max_parallel` in the plan. Until then the server's `max_concurrent` decides. | open |
-| **A plan that waits for its checks says an order "is running" long after its job has given up**, and refuses `retry --fixed` for it until the plan itself is retried | Take in the jobs that ended before saying what's held. | open |
-| **A Mac gets nothing while a release waits for GitHub's Macs** (v0.9.6: the job was cancelled, half an hour without Mac files) | The install script and `ork update` take the newest release that has a file for this computer, and say so. | open |
-| **The check of a draft takes longer than the plan** (17 of the first 26 minutes, third run of localdub#54) | Less thinking for it, fewer turns, or start the first orders while it reads. Measure which of the three. | open, after v1.0's T01 |
+| **A draft that leaves out who does the work, twice** (2026-12-24): the drafter was reminded once, put the role into the plan's name instead of `defaults`, and that was accepted | Say it to the chief at the end of `ork plan draft`, when a role the notes name is still in no field. | v0.9.7 T02 |
+| **"At most two at once" can't be said in a plan** (the notes asked for it; there's no such field) | `max_parallel` in the plan. Until then the server's `max_concurrent` decides. | v0.9.7 T02 |
+| **A plan that waits for its checks says an order "is running" long after its job has given up**, and refuses `retry --fixed` for it until the plan itself is retried | Take in the jobs that ended before saying what's held. | v0.9.7 T02 |
+| **A Mac gets nothing while a release waits for GitHub's Macs** (v0.9.6: the job was cancelled, half an hour without Mac files) | The install script and `ork update` take the newest release that has a file for this computer, and say so. | v0.9.7 T05 |
+| **The check of a draft takes longer than the plan** (17 of the first 26 minutes, third run of localdub#54) | Less thinking for it, fewer turns, or start the first orders while it reads. Measure which of the three. Ivan, 2026-12-25: "plan drafts need to be fast so thats a must have!" | v0.9.7 T01 |
 | **Trim a long conversation rarely and a lot**, and stop before a request that goes over the limit | A trim loses the provider's discount for what it has seen; ork trims a little at every turn. $0.83 spent with a limit of $0.60. | #256, built in v0.9.5 |
 | **A plan that says "pending" while it builds the shared cache** (two minutes, T06) | One line in `ork plan status`: what it's preparing. | built |
 | **Install with one line** | macOS refuses an unsigned program a browser downloaded, and Windows warns; a file fetched by a script has neither. | v0.9.5 T03, built |
-| **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. | open |
+| **A limit on how many jobs build at once, for the whole machine** | Three Rust builds side by side ran out of memory (exit 137), and a limit per model doesn't see that: jobs on different models build at once. Reviews and proofs add to it; a plan now proves one finding at a time. Looked at again on 2026-12-25: there is one, `defaults.max_concurrent_commands`, two at once over every repo, and every job, check and warm build keeps to it. Which three built side by side that day isn't written down; if it happens again, look at that first. | dropped: it's there |
 | **A check that fails once and passes the next time** held an order in localdub's queue: the chief ran the tests four times by hand to see it | When a plan's check fails after a merge, run it once more before holding the order. Passes: merge, and say that the check is flaky. | v0.9.5 T02, built |
 
 ### 2026-12-23
@@ -88,7 +95,7 @@ From the work, the same day:
 | Idea | Assessment | Where |
 |---|---|---|
 | **Don't drop the sandbox, and don't make Docker a must:** something lighter, Docker optional or smarter | Researched and prototyped: Landlock + seccomp on Linux, the low integrity level on Windows, Docker as an optional mode with a warm container per job. | shipped in v0.5 |
-| **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. | #143 |
+| **The sandbox on macOS** | Seatbelt (`sandbox-exec`) works and Claude Code and Codex use it, but there's no Mac or macOS CI to test on. CI has Macs since v0.9.0. | #143, v0.9.7 T03 |
 | **Plans and the merge queue** ("a must") | docs/swarm.md's plan as data: orders with `needs`, an integration branch, merges one at a time with checks after each. It fixes two jobs passing alone and breaking together (the v0.4 dogfood's lost brace). | shipped in v0.6 |
 | **The war room** (`ork serve`), and how its access works | Localhost with a token in the link; Tailscale from other machines; ntfy for notifications. | v0.8, #31 (the notifications: v0.7 T09) |
 
@@ -162,7 +169,7 @@ environment, not in the order, check, report loop. It hadn't run a write order y
 | **A job's worktree `.git` file could redirect ork's own git calls** (found planning the sandbox) | Without a sandbox it's no escalation (the model's commands already run as you); with one, it's the way out. Take the paths from the job, run no hooks. | v0.5 T01 |
 | **Orders must name every file that builds a changed struct**, tests included, or the checks fail outside the scope (the v0.3 and v0.4 dogfoods) | ork could suggest them: grep the scope's types for struct literals and list the files outside `write_scope`. A hint, not a rule. Tried on all 145 old orders (2026-12-23): it flagged 45 of them to catch 3 of the 5 that had missed a file. A second model that checks the draft does better. | rejected; v0.9 T06 instead |
 | **A network allow-list for the sandbox** (a proxy that lets some hosts through, as Claude Code does) | Later: v0.5 has the network on or off. | not filed |
-| **A checksum file beside each file of a release** | Small, in the release workflow (Ivan's file). The install scripts now ask GitHub's API for the checksum, which answers 60 times an hour per network: a shared one runs out (seen on GitHub's own Macs, 2026-12-24). With `ork-….tar.gz.sha256` beside each archive they need no API at all. | with v0.9.5's release |
+| **A checksum file beside each file of a release** | Small, in the release workflow (Ivan's file). The install scripts now ask GitHub's API for the checksum, which answers 60 times an hour per network: a shared one runs out (seen on GitHub's own Macs, 2026-12-24). With `ork-….tar.gz.sha256` beside each archive they need no API at all. | the files since v0.9.6; reading them: v0.9.7 T05 |
 | Set up the server from the dashboard (an `ork init` screen in the TUI: url, model, key variable, then a doctor run) | Fits "setup inside the tool" like the skill picker. | #240 |
 | `/run` in the TUI: write and start an order from the dashboard | Needs runs that don't block the TUI and survive quitting it (#27, #21). The chief starting orders is the main path. | not filed |
 | `ork allow CMD [--repo]` | Only if editing `ork.json` turns out to be a real hurdle. | not filed |

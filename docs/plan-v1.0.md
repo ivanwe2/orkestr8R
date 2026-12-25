@@ -11,6 +11,9 @@ Drafted 2026-12-24. Ivan: "I think we have quite enough for v1.0". So this plan 
 **Why the promise comes after the people:** what they stumble over may need a command, a key or a default to change, and
 after 1.0 those stay as they are. Before it, a change is one line in the changelog.
 
+**First v0.9.7** (2026-12-25): while nobody new has tried ork yet, [v0.9.7](plan-v0.9.7.md) makes drafts fast and has the setup ask about the
+sandbox, since defaults stay after 1.0.
+
 ## How to work from this file (agents: read this first)
 
 As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.**
@@ -38,7 +41,7 @@ flowchart LR
 
 ## Not in v1.0
 
-- **Vendors' own programs as workers** (#235), **agents that start agents** (#186), a sandbox of macOS's own (#143; docker mode is the answer on a Mac until then).
+- **Vendors' own programs as workers** (#235), **agents that start agents** (#186). A sandbox of macOS's own (#143) moved into v0.9.7.
 - **Package managers** (Homebrew, winget, crates.io): each is one more thing to keep up to date per release. When
   someone asks.
 - **Signed programs** for Windows and macOS: certificates cost money every year. The install line avoids most of it.
@@ -68,15 +71,15 @@ for ork (docs/dogfood/v1.0.md), so the page sends those people to an API key fir
 
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T01 · **Who** Ivan finds them, frontier writes it down
 
-Three people, two systems, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend on
-Antigravity starts earlier, with v0.9.0, and counts as one of the three if it went without help.
+Three people, two systems, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
+Mac with an API key, is the first, and counts as one of the three if it went without help.
 
 ### T03 · What stopped them
 
 **Branch** one per fix · **Depends on** T02 · **Who** frontier
 
 Only what stopped someone, or nearly did. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
-released as v0.9.6 and tried by someone new.
+released as another v0.9.x and tried by someone new.
 
 ### T04 · What 1.0 promises
 
@@ -103,6 +106,9 @@ top of it that says what holds until 2.0.
 
 **Branch** `release/v1.0.0` · **Depends on** T04 · **Who** Ivan posts, frontier drafts
 
+- **First, the number on wide work** (2026-12-25). What the README has is one feature: a dollar cheaper, half an hour slower. That says when
+  not to use ork. The same change in many files, or tests for many files, with ork and without it, as in v0.9.5's T01: two sessions of
+  Ivan's Claude plan, when he says. Whichever way it comes out, it goes into the post.
 - One post: the problem, what ork does, v0.9.5's number with its limits, how to try it in 15 minutes, what it can't do.
 - For whoever follows the link: a recording of a plan at work (under a minute), a picture for links, a description that
   names Antigravity, docs/landscape.md checked again, the plans of old versions in `docs/plans/`.
@@ -115,6 +121,6 @@ top of it that says what holds until 2.0.
 | Risk | What we do |
 |---|---|
 | Three people don't turn up | Ivan's friend and one more, on two systems, and the post says how many tried it |
-| Nobody of ours has a Mac | CI runs every test on one. T02 looks for one person who has one; until then the README says it's untried by people |
+| Nobody of ours has a Mac | CI runs every test on one, and the first of T02 has one. Until then the README says it's untried by people |
 | A promise that's too wide ties our hands | T04 says what isn't promised, in the same place |
 | Many people at once, one maintainer | Issue forms that ask for `ork doctor --json`, and a week without other plans |
