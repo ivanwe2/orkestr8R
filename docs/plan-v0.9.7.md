@@ -31,7 +31,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 - [x] T03 A sandbox of macOS's own (#143) · explain
 - [x] T04 The setup asks about the sandbox
 - [x] T05 Install without asking GitHub's API
-- [ ] T06 v0.9.7
+- [x] T06 v0.9.7
 
 ```mermaid
 flowchart LR
