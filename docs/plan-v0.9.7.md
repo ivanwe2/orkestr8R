@@ -29,7 +29,7 @@ docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 - [x] T01 Fast drafts · measure, explain
 - [ ] T02 Three small things about plans
 - [x] T03 A sandbox of macOS's own (#143) · explain
-- [ ] T04 The setup asks about the sandbox
+- [x] T04 The setup asks about the sandbox
 - [x] T05 Install without asking GitHub's API
 - [ ] T06 v0.9.7
 
@@ -132,7 +132,10 @@ Left out of v0.5 because there was no Mac to test on. CI has had Macs since v0.9
 - One more question in `ork init`, after the commands: may what a model writes run as you, or in a sandbox? It says in a sentence what
   either means.
 - **A yes is tried before it's written down:** the project's own checks run in a worktree inside the sandbox. They pass: it's on. They don't, and they
-  pass outside: ork says what was refused and leaves it off, with docker as the other way.
+  pass outside: ork says what was refused and leaves it off, with docker as the other way. The question says beforehand that a check
+  which fails inside runs once more outside.
+- **A check that fails both ways** says nothing about the sandbox: ork shows why it failed (a job's would too), turns the sandbox on, since that's what they
+  chose, and says that no test has shown it to fit.
 - `ork doctor` says when it's off, once, as a note and not as an error. The README says it where the first job is.
 
 **Acceptance:** mark 3, and tests of the question with a fake project whose check passes only outside.

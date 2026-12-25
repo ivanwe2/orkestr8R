@@ -4,7 +4,7 @@
 //!
 //! - **Everything is tried before it's written:** the address answers, the key is taken, the model calls a
 //!   tool. So the doctor at the end has nothing new to say, and nobody edits a file to find out.
-//! - **It writes your own config,** never a repo's, except for the commands: those are the repo's.
+//! - **It writes your own config,** never a repo's, except for the commands and the sandbox: those are the repo's.
 //! - The questions go through [`Asker`]: a person answers at the terminal, a test from a list.
 
 use std::path::{Path, PathBuf};
@@ -17,11 +17,14 @@ use super::doctor::{self, DoctorArgs};
 use super::init;
 use crate::agents;
 use crate::cli::{CliContext, CommandResult, exit};
-use crate::config::{self, KeySource, OrkConfig, RoleConfig, ServerConfig};
+use crate::config::{
+    self, KeySource, OrkConfig, RoleConfig, SandboxConfig, SandboxMode, ServerConfig,
+};
 use crate::keys;
 use crate::model::{self, ModelClient, format_tokens};
 use crate::openrouter::{self, Catalog};
 use crate::orders::DEFAULT_ROLE;
+use crate::sandbox::trial::{self, Tried as Trial};
 use crate::skill::{self, Agent, Scope};
 use crate::stats::{self, money};
 use crate::tui::ask::{Answer, Asker, Kind, Person, Question, Row};
@@ -177,7 +180,7 @@ impl Setup<'_> {
                 .say("Not in a git repository: run ork init again in one, for its commands and your agents.");
             return Ok(Some(()));
         };
-        if self.commands(&root)?.is_none() {
+        if self.commands(&root)?.is_none() || self.sandbox(&root, false).await?.is_none() {
             return Ok(None);
         }
         self.agents(&root).await
@@ -205,8 +208,13 @@ impl Setup<'_> {
             Row::new("The usual model", format!("now {}", now.model)),
             Row::new("A key", "a new one for a service you have"),
         ];
-        if root.is_some() {
+        if let Some(root) = &root {
+            let sandbox = config::load(root, &self.ctx.env)?.config.sandbox.mode;
             rows.push(Row::new("Commands", "what ork may run in this repo"));
+            rows.push(Row::new(
+                "Sandbox",
+                format!("where a model's code runs; now {}", sandbox.as_str()),
+            ));
             rows.push(Row::new("Agents", "who hands work to ork here"));
         }
         rows.push(Row::new("Nothing", "just check that all is well"));
@@ -220,6 +228,7 @@ impl Setup<'_> {
             (1, _) => self.usual_model(&config).await,
             (2, _) => self.new_key(&config).await,
             (3, Some(root)) => self.commands(&root),
+            (4, Some(root)) => self.sandbox(&root, true).await,
             (_, Some(root)) => self.agents(&root).await,
             _ => Ok(Some(())),
         }
@@ -783,6 +792,150 @@ impl Setup<'_> {
             path.display()
         ));
         Ok(Some(()))
+    }
+
+    /// Where code that a model wrote may run in this repo. The sandbox is only turned on when the project's own tests
+    /// pass in it: some need a setting first, and a first job that fails for that says nothing good about either.
+    /// One that's on already is left alone, unless that's what they came for (`again`).
+    async fn sandbox(&mut self, root: &Path, again: bool) -> Asked<()> {
+        let env = &self.ctx.env;
+        let config = config::load(root, env)?.config;
+        let now = config.sandbox.mode;
+        // A container keeps more out than what's asked about here.
+        if now == SandboxMode::Docker || now != SandboxMode::Off && !again {
+            self.ctx.say(&format!(
+                "✓ sandbox: {} (ork init --sandbox MODE changes it)",
+                now.as_str()
+            ));
+            return Ok(Some(()));
+        }
+        let native = SandboxConfig {
+            mode: SandboxMode::Native,
+            ..config.sandbox.clone()
+        };
+        let docker = "ork init --sandbox docker --image IMAGE runs them in a container instead";
+        if let Err(why) = crate::sandbox::check(&native, env) {
+            self.ctx.say(&format!("sandbox: {}. {why:#}", now.as_str()));
+            self.ctx.say(&format!("  {docker}"));
+            if now == SandboxMode::Off {
+                return Ok(Some(()));
+            }
+            let rows = vec![
+                Row::new("Leave it on", "no job starts until it can run"),
+                Row::new("Turn it off", "a model's code can do whatever you can"),
+            ];
+            let Some(choice) =
+                self.one("The sandbox is on, but can't run. What now?", &[], rows)?
+            else {
+                return Ok(None);
+            };
+            if choice == 1 {
+                init::write_sandbox(self.ctx, "off", None)?;
+                self.saved = true;
+            }
+            return Ok(Some(()));
+        }
+        let checks = trial::checks_of(root, &config, env);
+        let mut help =
+            vec!["Your tests call what a model changed, so its code runs here.".to_string()];
+        if !checks.is_empty() {
+            help.push(
+                "ork first tries your own tests in the sandbox. That may take minutes:".into(),
+            );
+            help.extend(checks.iter().map(|check| format!("  {check}")));
+            // Someone who picks the sandbox doesn't expect anything outside it: said before they choose.
+            help.push(
+                "One that fails there runs once more as you, to see if the sandbox is why.".into(),
+            );
+        }
+        let rows = vec![
+            Row::new(
+                "In a sandbox",
+                match cfg!(windows) {
+                    true => "it writes only in its own copy of the repo; it can read your files",
+                    false => {
+                        "it writes only in its own copy of the repo, and can't read your files"
+                    }
+                },
+            ),
+            Row::new("As you", "it can do whatever you can"),
+        ];
+        let Some(choice) = self.one("Where may a model's code run?", &strs(&help), rows)? else {
+            return Ok(None);
+        };
+        if choice == 1 {
+            if now != SandboxMode::Off {
+                init::write_sandbox(self.ctx, "off", None)?;
+                self.saved = true;
+            }
+            self.ctx.say("✓ sandbox: off");
+            return Ok(Some(()));
+        }
+        if !checks.is_empty() {
+            self.ctx.say(&format!("trying {} ...", checks.join(", ")));
+        }
+        let tried = trial::try_out(root, &config, env, &checks, &self.ctx.cancel).await;
+        if self.ctx.cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let tried = match tried {
+            Ok(tried) => tried,
+            Err(err) => {
+                self.ctx.say(&format!("✗ it couldn't be tried: {err:#}"));
+                self.ctx
+                    .say(&format!("sandbox: {}, as before", now.as_str()));
+                return Ok(Some(()));
+            }
+        };
+        let mut refused = false;
+        for (check, trial) in checks.iter().zip(&tried) {
+            match trial {
+                Trial::Works => self.ctx.say(&format!("✓ {check} passes in the sandbox")),
+                Trial::FailsAnyway(said) => {
+                    self.ctx.say(&format!(
+                        "– {check} fails in a fresh copy of your last commit, sandbox or not. A job's check would too. It said:"
+                    ));
+                    self.quote(said);
+                    self.ctx
+                        .say("  what it needs first can go into worktree.setup (docs/cli.md)");
+                }
+                Trial::Refused(said) => {
+                    refused = true;
+                    self.ctx.say(&format!(
+                        "✗ {check} passes, but not in the sandbox. It said:"
+                    ));
+                    self.quote(said);
+                }
+            }
+        }
+        if refused {
+            self.ctx
+                .say(&format!("sandbox: {}, as before", now.as_str()));
+            self.ctx.say(
+                "  sandbox.read and sandbox.write in your own ork.json open more folders to it (docs/cli.md)",
+            );
+            self.ctx.say(&format!("  {docker}"));
+            return Ok(Some(()));
+        }
+        init::write_sandbox(self.ctx, "native", None)?;
+        self.saved = true;
+        let proven = checks.is_empty() || tried.contains(&Trial::Works);
+        self.ctx.say(&format!(
+            "✓ sandbox: on{} (ork init --sandbox off turns it off)",
+            if proven {
+                ""
+            } else {
+                ", though no test could show that it fits"
+            }
+        ));
+        Ok(Some(()))
+    }
+
+    /// The end of what a program said, without what a terminal would act on.
+    fn quote(&self, said: &str) {
+        for line in crate::checks::last_lines(said, 12).lines() {
+            self.ctx.say(&format!("    {}", crate::text::clean(line)));
+        }
     }
 
     /// Registers `ork mcp` with each agent, writes the rules, installs the skill (`ork init --agent`).

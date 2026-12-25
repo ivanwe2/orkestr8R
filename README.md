@@ -118,6 +118,7 @@ It asks one thing at a time, and tries each answer before it goes on:
 - **which model.** It has to be good at calling tools, with a context of 32k tokens or more. On OpenRouter, the one on top
   does most of ork's own work;
 - **what may run here:** it finds your project's test and build commands itself;
+- **where a model's code may run:** in a sandbox, or as you. It tries your tests in the sandbox before it turns it on;
 - **which agents you use** (Claude Code, OpenCode, Codex, Gemini CLI, Antigravity): they get ork's tools and the rules for
   when to use them.
 
@@ -155,8 +156,9 @@ ork apply k7f2        # or: ork discard k7f2
 **4. Let your agent do it.** Start a new session of it and ask for things as you always do: it hands over what a check
 can judge. Leave `ork` open in another terminal to watch, or `ork serve` in a browser.
 
-**Before you let it near code you don't trust:** the checks run what the model wrote. `ork init --sandbox docker
---image <an image with your tools>` runs them in a container ([SECURITY.md](SECURITY.md)).
+**The checks run what the model wrote.** Without a sandbox that code can do whatever you can. `ork init` asks about one, and
+`ork init --sandbox docker --image <an image with your tools>` runs it all in a container, which keeps the most out
+([SECURITY.md](SECURITY.md)).
 
 ## How it works
 

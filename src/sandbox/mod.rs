@@ -28,6 +28,7 @@ pub mod container;
 pub mod linux;
 // Its profile is text: written, and tested, everywhere.
 pub mod macos;
+pub mod trial;
 #[cfg(windows)]
 pub mod windows;
 
@@ -54,6 +55,10 @@ const ABOVE: &[&str] = &[
     "global.json",
 ];
 
+/// Folders beside a `Cargo.toml` above the worktree: cargo looks in them for the tests and benches that one names, and stops when
+/// it can't. A job may see what the files there are called, not what's in them.
+const CARGO_FOLDERS: &[&str] = &["src", "tests", "benches", "examples"];
+
 /// The oldest Landlock a job's sandbox runs on (Linux 5.19): version 1 breaks builds (`check`).
 pub const MIN_ABI: u32 = 2;
 
@@ -65,6 +70,9 @@ pub struct Policy {
     pub read: Vec<PathBuf>,
     /// Folders (and files) they may read and write.
     pub write: Vec<PathBuf>,
+    /// Folders they may list, with those in them: the names, not what's in the files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<PathBuf>,
     /// Folders they may not read, but for what `read` and `write` let back in: your home folder and your checkout.
     /// Only macOS needs to be told, where all else can be read; on Linux it's the other way round.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -388,6 +396,7 @@ fn docker(
         network: config.sandbox.network || role == container::Role::Setup,
         read: vec![],
         write: vec![worktree.to_path_buf()],
+        list: vec![],
         hide: vec![],
     };
     let policy_file = job_dir.join("sandbox.json");
@@ -506,14 +515,18 @@ pub fn policy_for(
     // checkout's `Cargo.toml` (found dogfooding). Only these files, where they are.
     // A real file where it says, not a link nor under a linked folder: a cloned repo can commit a
     // `Cargo.toml` that links to your `~/.aws/credentials` (from the security review).
+    let mut list: Vec<PathBuf> = Vec::new();
     for dir in worktree.ancestors().skip(1).filter_map(canon) {
+        let real = |path: &Path| canon(path).as_deref() == Some(path);
         for name in ABOVE {
             let file = dir.join(name);
-            if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
-                && canon(&file).as_ref() == Some(&file)
-            {
+            if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) && real(&file) {
                 wanted.push((file, true));
             }
+        }
+        if dir.join("Cargo.toml").is_file() {
+            let folders = CARGO_FOLDERS.iter().map(|name| dir.join(name));
+            list.extend(folders.filter(|folder| folder.is_dir() && real(folder)));
         }
     }
     // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
@@ -581,6 +594,7 @@ pub fn policy_for(
         network: config.network,
         read,
         write,
+        list,
         hide: home.iter().cloned().chain(canon(repo)).collect(),
     }
 }

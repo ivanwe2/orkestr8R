@@ -54,6 +54,10 @@ pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
     let status = ruleset
         .create()?
         .add_rules(path_beneath_rules(existing(&policy.read), read))?
+        .add_rules(path_beneath_rules(
+            existing(&policy.list),
+            AccessFs::ReadDir,
+        ))?
         .add_rules(path_beneath_rules(existing(&policy.write), all))?
         .restrict_self()
         .context("applying Landlock")?;
