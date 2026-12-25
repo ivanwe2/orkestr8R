@@ -51,7 +51,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   and runs no hooks.
 
 **It doesn't:**
-- **Sandbox by default.** Without `sandbox`, the command allow-list stops accidents (`git push`,
+- **Sandbox by default.** `ork init` asks (v0.9.7), and tries your tests in it first. Without `sandbox`, the command allow-list stops accidents (`git push`,
   `rm`), not a hostile model: allowed commands have flags that run other programs, and every check
   runs code the grunt wrote. A process started by a check can do whatever your user account can.
   That includes reading the secret files the tools refuse: the guard covers the model's tools, not

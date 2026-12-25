@@ -360,6 +360,13 @@ pub(crate) mod linux {
             std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
             std::fs::write(root.join("src/lib.rs"), "pub fn one() -> i32 { 1 }\n").unwrap();
         }
+        // One it names is looked for by its name, in the checkout too (dtolnay/semver, tried with `ork init`).
+        for root in [&repo, &worktree] {
+            std::fs::create_dir_all(root.join("benches")).unwrap();
+            let named = format!("{manifest}\n[[bench]]\nname = \"speed\"\nharness = false\n");
+            std::fs::write(root.join("Cargo.toml"), named).unwrap();
+            std::fs::write(root.join("benches/speed.rs"), "fn main() {}\n").unwrap();
+        }
         std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
         // A `package.json` that is a link to a secret elsewhere, as a cloned repo could commit.
         let secret = temp.path().join("credentials");
@@ -414,7 +421,12 @@ pub(crate) mod linux {
         };
         let built = run(&[cargo.to_str().unwrap(), "build", "--offline", "--quiet"]);
         let secret = run(&["cat", repo.join(".env").to_str().unwrap()]);
+        let code = run(&["cat", repo.join("benches/speed.rs").to_str().unwrap()]);
 
+        assert!(
+            !code.status.success(),
+            "its name may be seen, not what's in it"
+        );
         assert!(
             built.status.success(),
             "{}",
@@ -1396,6 +1408,7 @@ fn the_macos_profile_hides_first_and_lets_the_job_back_in() {
         network: false,
         read: vec!["/Users/me/.rustup".into()],
         write: vec!["/Users/me/repo/.ork/worktrees/ab12".into()],
+        list: vec!["/work/repo/benches".into()],
         hide: vec!["/Users/me".into(), "/work/repo".into()],
     };
 
@@ -1410,6 +1423,8 @@ fn the_macos_profile_hides_first_and_lets_the_job_back_in() {
     );
     assert!(all < hidden && hidden < ours, "{text}");
     assert!(at(&text, "(subpath \"/work/repo\")") < ours, "{text}");
+    let names = "(allow file-read-data (require-all (vnode-type DIRECTORY) (subpath \"/work/repo/benches\")))";
+    assert!(hidden < at(&text, names), "{text}");
     let writes = &text[at(&text, "(allow file-write* file-ioctl\n")..];
     assert!(writes.starts_with(
         "(allow file-write* file-ioctl\n  (subpath \"/Users/me/repo/.ork/worktrees/ab12\"))"
@@ -1660,9 +1675,12 @@ mod macos {
         for dir in [&worktree.join("src"), &repo.join("src"), &target, &tmp] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        let manifest = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+        let manifest = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+            [[bench]]\nname = \"speed\"\nharness = false\n";
         for root in [&repo, &worktree] {
             std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            std::fs::create_dir_all(root.join("benches")).unwrap();
+            std::fs::write(root.join("benches/speed.rs"), "fn main() {}\n").unwrap();
             std::fs::write(root.join("src/lib.rs"), "#[test]\nfn one() {}\n").unwrap();
         }
         std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();

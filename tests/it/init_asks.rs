@@ -50,6 +50,14 @@ impl Asker for List {
     fn ask(&mut self, question: Question) -> anyhow::Result<Option<Answer>> {
         self.asked.push(question.clone());
         let title = &question.title;
+        // Every first setup asks this where there's a sandbox. A test that isn't about it goes on as it was.
+        let about_it = matches!(
+            self.answers.front(),
+            Some(Do::Pick("In a sandbox" | "As you"))
+        );
+        if title.starts_with("Where may a model's code run") && !about_it {
+            return Ok(Some(Answer::One(1)));
+        }
         let answer = self.answers.pop_front();
         let answer = answer.unwrap_or_else(|| panic!("no answer left for {question:#?}"));
         let at = |rows: &[Row], name: &str| {
@@ -121,7 +129,8 @@ impl Home {
         }
         let env = env
             .with("ORK_STATE_DIR", format!("{home}/state"))
-            .with("ORK_OPENROUTER_URL", DEAD.to_string());
+            .with("ORK_OPENROUTER_URL", DEAD.to_string())
+            .with("ORK_EXE", env!("CARGO_BIN_EXE_ork"));
         Self { repo, env }
     }
 
@@ -765,4 +774,360 @@ async fn with_nothing_on_the_machine_it_says_where_to_begin() {
     let ran = home.run(ollama(&server), vec![Do::Stop]).await;
     let help = ran.question("Where do the models run?").help.join("\n");
     assert!(!help.contains("local-model"), "{help}");
+}
+
+// --- the sandbox --------------------------------------------------------------------------------
+
+/// A project whose own test does `body`, with the toolchain of whoever runs these tests. `None` where there's no
+/// sandbox to try (an old kernel), but never on CI.
+fn project_that(body: &str) -> Option<Home> {
+    #[cfg(target_os = "linux")]
+    if !crate::sandbox::linux::landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+        return None;
+    }
+    let real = Env::from_process();
+    let user = real
+        .get("HOME")
+        .or_else(|| real.get("USERPROFILE"))
+        .unwrap_or_default();
+    let mut home = Home::new();
+    for (name, folder) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+        let set = real.get(name).map(str::to_string);
+        let dir = set.unwrap_or_else(|| PathBuf::from(&user).join(folder).display().to_string());
+        home.env = home.env.with(name, dir);
+    }
+    home.repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    home.repo
+        .write("src/lib.rs", &format!("#[test]\nfn works() {{ {body} }}\n"));
+    home.repo.commit("a test");
+    Some(home)
+}
+
+fn repo_config(home: &Home) -> Option<Value> {
+    let text = std::fs::read_to_string(home.repo.path.join("ork.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Nothing of the trial is left in the repo.
+fn cleaned_up(home: &Home) {
+    let left = |dir: PathBuf| -> Vec<String> {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let ork = left(home.repo.path.join(".ork"));
+    assert!(!ork.iter().any(|name| name == "try"), "{ork:?}");
+    assert_eq!(
+        left(home.repo.path.join(".ork/baseline")),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn the_sandbox_is_turned_on_once_the_projects_tests_pass_in_it() {
+    let Some(home) = project_that("std::fs::write(\"made-by-a-test\", \"x\").unwrap();") else {
+        return;
+    };
+    let server = FakeModelServer::with_models_meta(
+        pings(2),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("In a sandbox"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    let question = ran.question("Where may a model's code run");
+    assert!(
+        question.help.iter().any(|line| line.trim() == "cargo test"),
+        "{question:?}"
+    );
+    let said = question.help.join(" ");
+    assert!(said.contains("once more as you"), "{said}");
+    assert!(
+        ran.shown.contains("✓ cargo test passes in the sandbox"),
+        "{}",
+        ran.shown
+    );
+    assert_eq!(
+        repo_config(&home).unwrap()["sandbox"],
+        json!({ "mode": "native" }),
+        "{}",
+        ran.shown
+    );
+    assert!(
+        !home.repo.path.join("made-by-a-test").exists(),
+        "it ran in a copy"
+    );
+    cleaned_up(&home);
+}
+
+/// A test that writes outside its own folder: fine by itself, and refused in every system's sandbox.
+#[tokio::test]
+async fn a_project_that_doesnt_work_in_the_sandbox_is_told_and_left_as_it_was() {
+    let outside = tempfile::TempDir::new().unwrap();
+    let file = outside.path().join("elsewhere.txt");
+    let Some(home) = project_that(&format!(
+        "std::fs::write({:?}, \"x\").expect(\"no way out\");",
+        file
+    )) else {
+        return;
+    };
+    let server = FakeModelServer::with_models_meta(
+        pings(2),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("In a sandbox"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    assert!(
+        ran.shown
+            .contains("cargo test passes, but not in the sandbox"),
+        "{}",
+        ran.shown
+    );
+    assert!(
+        ran.shown.contains("no way out"),
+        "what it said: {}",
+        ran.shown
+    );
+    assert!(
+        ran.shown.contains("sandbox: off, as before"),
+        "{}",
+        ran.shown
+    );
+    assert!(repo_config(&home).is_none(), "nothing was written");
+    cleaned_up(&home);
+}
+
+#[tokio::test]
+async fn a_test_that_fails_anyway_says_nothing_about_the_sandbox() {
+    let Some(home) = project_that("panic!(\"\\u{1b}[31mbroken\");") else {
+        return;
+    };
+    let server = FakeModelServer::with_models_meta(
+        pings(2),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("In a sandbox"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    assert!(
+        ran.shown
+            .contains("cargo test fails in a fresh copy of your last commit, sandbox or not"),
+        "{}",
+        ran.shown
+    );
+    // Why, and without what a terminal would act on.
+    assert!(ran.shown.contains("broken"), "{}", ran.shown);
+    assert!(!ran.shown.contains('\x1b'), "{:?}", ran.shown);
+    // It's what they chose, and ork doesn't say that it was shown to work.
+    assert!(
+        ran.shown.contains("though no test could show"),
+        "{}",
+        ran.shown
+    );
+    assert_eq!(repo_config(&home).unwrap()["sandbox"]["mode"], "native");
+}
+
+/// A setup that was killed in the middle of a trial left its worktree, with a link into the checkout's own folder.
+#[tokio::test]
+async fn what_a_killed_trial_left_goes_and_the_linked_folder_stays() {
+    use orkestr8r::config::OrkConfig;
+    use orkestr8r::sandbox::trial::try_out;
+    let Some(home) = project_that("") else {
+        return;
+    };
+    home.repo.write("deps/mine.txt", "mine");
+    let mut config = OrkConfig::default();
+    config.worktree.link = vec!["deps".into()];
+    let left = home.repo.path.join(".ork/baseline/try");
+    let job = home.repo.path.join(".ork/try");
+    // As git knows it, and as a folder it never got to know.
+    for known in [true, false] {
+        std::fs::create_dir_all(&job).unwrap();
+        match known {
+            true => {
+                let at = left.to_str().unwrap();
+                home.repo
+                    .git(&["worktree", "add", "-q", "--detach", at, "HEAD"]);
+            }
+            false => std::fs::create_dir_all(&left).unwrap(),
+        }
+        let (links, _) = orkestr8r::worktree::make(&home.repo.path, &left, &config.worktree.link);
+        assert_eq!(links.len(), 1);
+        orkestr8r::worktree::save(&job.join("links.json"), &links).unwrap();
+
+        let cancel = CancellationToken::new();
+        let tried = try_out(&home.repo.path, &config, &home.env, &[], &cancel).await;
+
+        assert_eq!(tried.unwrap(), vec![], "{known}");
+        let mine = home.repo.path.join("deps/mine.txt");
+        assert_eq!(std::fs::read_to_string(mine).unwrap(), "mine");
+        cleaned_up(&home);
+    }
+}
+
+/// A container that's on stays: it keeps out more than what the question offers.
+#[tokio::test]
+async fn docker_isnt_swapped_for_the_native_sandbox() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models_meta(
+        pings(1),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let user = json!({
+        "servers": { "ollama": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "ollama", "model": "small", "context_tokens": 32_768 } },
+    });
+    home.write_config(&user.to_string());
+    let sandbox = json!({ "sandbox": { "mode": "docker", "image": "rust:1" } });
+    home.repo.write("ork.json", &sandbox.to_string());
+
+    let ran = home.run(ollama(&server), vec![Do::Pick("Sandbox")]).await;
+
+    assert!(ran.shown.contains("✓ sandbox: docker"), "{}", ran.shown);
+    assert_eq!(repo_config(&home).unwrap(), sandbox);
+}
+
+/// Run again it's one of the things to change; off is off without a trial.
+#[tokio::test]
+async fn the_sandbox_can_be_turned_off_again() {
+    let Some(home) = project_that("") else {
+        return;
+    };
+    let server = FakeModelServer::with_models_meta(
+        pings(1),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let user = json!({
+        "servers": { "ollama": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "ollama", "model": "small", "context_tokens": 32_768 } },
+    });
+    home.write_config(&user.to_string());
+    home.repo.write(
+        "ork.json",
+        r#"{ "sandbox": { "mode": "native", "read": ["~/tools"] } }"#,
+    );
+
+    let ran = home
+        .run(
+            ollama(&server),
+            vec![Do::Pick("Sandbox"), Do::Pick("As you")],
+        )
+        .await;
+
+    ran.done();
+    let rows = &ran.question("What do you want to change").kind;
+    assert!(format!("{rows:?}").contains("now native"), "{rows:?}");
+    let sandbox = &repo_config(&home).unwrap()["sandbox"];
+    assert_eq!(*sandbox, json!({ "mode": "off", "read": ["~/tools"] }));
+}
+
+/// One that's on and can't run here: it says why, and can still be turned off.
+#[tokio::test]
+async fn a_sandbox_that_cant_run_can_be_turned_off() {
+    // No ork to start it with (Linux, macOS); on Windows it can't cut the network.
+    let mut home = Home::new();
+    home.env = home.env.without("ORK_EXE");
+    let server = FakeModelServer::with_models_meta(
+        pings(1),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let user = json!({
+        "servers": { "ollama": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "ollama", "model": "small", "context_tokens": 32_768 } },
+    });
+    home.write_config(&user.to_string());
+    let sandbox = json!({ "sandbox": { "mode": "native", "network": false } });
+    home.repo.write("ork.json", &sandbox.to_string());
+
+    let answers = vec![Do::Pick("Sandbox"), Do::Pick("Turn it off")];
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    let sandbox = &repo_config(&home).unwrap()["sandbox"];
+    assert_eq!(*sandbox, json!({ "mode": "off", "network": false }));
+}
+
+#[test]
+fn each_part_of_a_project_has_its_tests_tried_from_the_root() {
+    use orkestr8r::config::OrkConfig;
+    use orkestr8r::sandbox::trial::checks_of;
+    let repo = TempRepo::with_files(&[
+        ("server/Cargo.toml", "[package]"),
+        (
+            "web/package.json",
+            r#"{ "scripts": { "lint": "x", "test": "x" } }"#,
+        ),
+        ("docs/a.md", "a"),
+    ]);
+    // Programs that are there: a check that can't start would only say that.
+    let bin = repo.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["cargo", "npm"] {
+        let name = if cfg!(windows) {
+            format!("{name}.exe")
+        } else {
+            name.to_string()
+        };
+        std::fs::write(bin.join(&name), "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(bin.join(&name), mode).unwrap();
+        }
+    }
+    let env = Env::from_pairs([("PATH", bin.display().to_string())]);
+    let config = |commands: &[&str]| OrkConfig {
+        allow_commands: commands.iter().map(|c| c.to_string()).collect(),
+        ..OrkConfig::default()
+    };
+
+    assert_eq!(
+        checks_of(&repo.path, &config(&["cargo test", "npm test"]), &env),
+        [
+            "cargo test --manifest-path server/Cargo.toml",
+            "npm test --prefix web"
+        ]
+    );
+    // Only what may run.
+    assert_eq!(
+        checks_of(&repo.path, &config(&["npm test"]), &env),
+        ["npm test --prefix web"]
+    );
+    assert!(checks_of(&repo.path, &config(&[]), &env).is_empty());
 }

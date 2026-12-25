@@ -105,6 +105,10 @@ pub fn profile(policy: &Policy) -> String {
         ours.map(|p| p.as_path())
     };
     folders(&mut out, "allow file-read*", &mut ours());
+    for folder in &policy.list {
+        let names = "allow file-read-data (require-all (vnode-type DIRECTORY)";
+        out.push_str(&format!("({names} (subpath {})))\n", quoted(folder)));
+    }
     // Whether something is there, and what it is: programs look at every folder on the way to theirs. Not what's in it.
     out.push_str("(allow file-read-metadata)\n");
     let mut write = policy.write.iter().map(|p| p.as_path());
@@ -141,6 +145,7 @@ pub fn resolved(policy: &Policy) -> Policy {
         network: policy.network,
         read: real(&policy.read),
         write: real(&policy.write),
+        list: real(&policy.list),
         hide: real(&policy.hide),
     }
 }

@@ -859,7 +859,10 @@ fn warm_cache(ctx: &CliContext, config: &crate::config::OrkConfig) -> String {
 fn check_sandbox(ctx: &CliContext, config: &crate::config::OrkConfig) -> Check {
     let sandbox = &config.sandbox;
     if sandbox.mode == crate::config::SandboxMode::Off {
-        return Check::pass("sandbox", "off (sandbox.mode)");
+        return Check::pass(
+            "sandbox",
+            "off: a check can do whatever you can (ork init --sandbox native, or ork init asks)",
+        );
     }
     let mode = sandbox.mode.as_str();
     // Docker: whether the engine answers and the image is here, without pulling it.

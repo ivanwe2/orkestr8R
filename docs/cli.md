@@ -225,11 +225,16 @@ examples below leave `ts` out after the first two.
    tokens of a conversation (v0.9.6); else ork says which setting to change, and looks again.
 4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
    than what ork finds by itself.
-5. **Which agents you use,** as `ork init --agent` does it.
+5. **Where a model's code may run** (v0.9.7): in the native sandbox, or as you. Your tests call what a model changed, so it runs there. A yes
+   is tried first, as a job would run it: each part's tests (three at most), in a worktree of your last commit, in the sandbox. One
+   that fails there runs once more as you. When it passes that way, ork shows what it said in the sandbox and leaves the sandbox off;
+   when it fails both ways, in a fresh copy of your last commit, ork shows why: a job's check would fail as well. Otherwise `sandbox.mode: native` goes into the repo's `ork.json`.
+   A sandbox that's on already is left alone, and where there can't be one ork says why.
+6. **Which agents you use,** as `ork init --agent` does it.
 
 It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
 changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
-commands, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
+commands, the sandbox, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
 
 ### API keys
 
@@ -1155,7 +1160,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     they are: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `package.json`,
     `go.work`, `go.mod`, `pyproject.toml`, `setup.cfg`, `pytest.ini`, `tox.ini`, .NET's
     `Directory.*.props` and `global.json` (cargo stops when it can't read your checkout's
-    `Cargo.toml`). git's global config is set to none (`GIT_CONFIG_GLOBAL=/dev/null`): your home
+    `Cargo.toml`). Beside a `Cargo.toml` there, `src`, `tests`, `benches` and `examples` can be listed: the names, not what's in the files (v0.9.7; cargo
+    looks for the benches it names). git's global config is set to none (`GIT_CONFIG_GLOBAL=/dev/null`): your home
     isn't readable anyway, and git would warn on every call. Landlock's rules don't take on every
     filesystem: on a folder Docker Desktop shares from Windows (9p) everything would be refused,
     so ork checks that the job's folders can be used once the rules are on, and refuses the job

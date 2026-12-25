@@ -278,7 +278,11 @@ async fn ask_server_for_window(
 
 /// The repo's sandbox (`--sandbox`): `sandbox.mode` (and `sandbox.image` for docker) in the repo's
 /// ork.json, keeping the rest. A rerun changes nothing.
-fn write_sandbox(ctx: &CliContext, mode: &str, image: Option<&str>) -> anyhow::Result<Value> {
+pub(super) fn write_sandbox(
+    ctx: &CliContext,
+    mode: &str,
+    image: Option<&str>,
+) -> anyhow::Result<Value> {
     if !matches!(mode, "native" | "docker" | "off") {
         bail!("--sandbox: {mode} isn't native, docker or off");
     }
