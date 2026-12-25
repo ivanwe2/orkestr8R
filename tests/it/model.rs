@@ -473,6 +473,18 @@ async fn a_500_about_the_models_tool_call_is_not_retried() {
     assert!(bad.detail.contains("Failed to parse tool call"), "{bad}");
 }
 
+/// The same in a newer llama-server's words: a job ended `error` over it, 33 turns in.
+#[tokio::test]
+async fn a_500_about_a_reply_that_isnt_in_the_models_own_format_is_not_retried() {
+    let said = "The model produced output that does not match the expected peg-native format";
+    let server = FakeModelServer::start(Script::new().error(500, said).text("never")).await;
+
+    let err = server.client().chat(&request(false)).await.unwrap_err();
+
+    assert_eq!(server.requests().len(), 1);
+    assert!(err.is::<orkestr8r::model::BadToolCall>(), "{err:#}");
+}
+
 #[tokio::test]
 async fn a_500_with_another_body_is_still_retried() {
     let server =

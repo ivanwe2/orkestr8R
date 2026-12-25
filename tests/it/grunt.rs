@@ -58,6 +58,7 @@ struct Options {
     turn_nudge_after: Option<u32>,
     finish_only_after: Option<u32>,
     max_tokens: u32,
+    first_max_tokens: Option<u32>,
     price: Option<TokenPrice>,
     max_time: Duration,
 }
@@ -73,6 +74,7 @@ impl Default for Options {
             turn_nudge_after: None,
             finish_only_after: None,
             max_tokens: 512,
+            first_max_tokens: None,
             price: None,
             max_time: Duration::from_secs(300),
         }
@@ -101,6 +103,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         max_time: options.max_time,
         temperature: 0.2,
         max_tokens: options.max_tokens,
+        first_max_tokens: options.first_max_tokens.unwrap_or(options.max_tokens),
         context_tokens: options.context_tokens,
         token_budget: options.order.max_tokens,
         cost_budget: options.order.max_cost,
@@ -111,6 +114,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         extra_turns: 0,
         answer_time: options.max_time * 3 / 10,
         think_less: false,
+        finish_when_full: options.order.only_reads_code(),
     };
     let mut tools = ToolRegistry::for_mode(options.order.mode);
     if let Some(form) = options.order.answer {
@@ -1079,4 +1083,92 @@ async fn after_a_reply_that_was_cut_off_the_next_one_thinks_less() {
         .map(|body| body["reasoning_effort"] == "low")
         .collect();
     assert_eq!(less, [false, true, false]);
+}
+
+/// A drafter had read its window full. The oldest of it was taken out, it read that again, and the plan came two minutes
+/// later. A plan is written from what was read, so now it's written then.
+#[tokio::test]
+async fn with_its_window_full_a_draft_is_written_instead_of_reading_on() {
+    let look = || Script::new().tool_call("read_file", json!({ "path": "src/calc.rs" }));
+    let script = || {
+        look()
+            .then(look())
+            .then(look())
+            .then(Script::new().tool_call("finish", finish("the plan")))
+            .prompt_tokens(8_000) // of 10,000
+    };
+    let drafts = Order {
+        answer: Some(orkestr8r::orders::Form::Plan),
+        mode: OrderMode::Readonly,
+        ..order()
+    };
+    let options = |order: Order| Options {
+        order,
+        context_tokens: 10_000,
+        finish_only_after: Some(9),
+        ..Default::default()
+    };
+    let offered = |run: &LoopRun| -> Vec<usize> {
+        let requests = run.server.requests();
+        requests
+            .iter()
+            .map(|r| r["tools"].as_array().unwrap().len())
+            .collect()
+    };
+
+    let run = run_loop(script(), &mut AcceptAll, options(drafts)).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished, "{:?}", run.outcome);
+    // Three looks at least, however full it is. Then only `finish`.
+    let tools = offered(&run);
+    assert!(tools[2] > 1 && tools[3] == 1, "{tools:?}");
+
+    // Any other job goes on, as ever.
+    let run = run_loop(script(), &mut AcceptAll, options(order())).await;
+    assert!(offered(&run)[3] > 1);
+}
+
+/// One reader of eight thought until its reply was cut off at 16,384 tokens, and the others waited two minutes for it.
+#[test]
+fn a_draft_and_its_readers_have_shorter_replies_than_their_role() {
+    use orkestr8r::orders::Form;
+    let role = orkestr8r::config::RoleConfig {
+        context_tokens: 131_072,
+        ..Default::default()
+    };
+    let longest = |answer| {
+        let order = Order {
+            answer,
+            mode: OrderMode::Readonly,
+            ..order()
+        };
+        let settings = LoopSettings::new(&order, &OrkConfig::default(), &role);
+        (settings.first_max_tokens, settings.max_tokens)
+    };
+    assert_eq!(longest(Some(Form::Criticism)), (6_144, 16_384));
+    assert_eq!(longest(Some(Form::Plan)), (10_240, 16_384));
+    assert_eq!(longest(None), (16_384, 16_384));
+}
+
+/// A plan of many orders may need more than the first length: once cut off, it gets the role's.
+#[tokio::test]
+async fn after_a_reply_was_cut_off_the_next_may_be_longer() {
+    let script = Script::new()
+        .raw(
+            &json!({ "choices": [{ "index": 0, "finish_reason": "length",
+                "message": { "role": "assistant", "content": "a long thought" } }] })
+            .to_string(),
+        )
+        .tool_call("finish", finish("the plan"));
+    let options = Options {
+        first_max_tokens: Some(100),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::Finished);
+    let requests = run.server.requests();
+    let caps: Vec<_> = requests.iter().map(|r| r["max_tokens"].clone()).collect();
+    assert_eq!(caps, [100, 512]);
 }
