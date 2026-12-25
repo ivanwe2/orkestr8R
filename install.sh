@@ -3,28 +3,26 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.sh | sh
 #
-# It asks GitHub for the latest release, downloads the file for this computer, checks it against GitHub's
+# It asks GitHub for the latest release, downloads the file for this computer, checks it against the release's
 # SHA-256, and puts `ork` in ~/.local/bin. It changes nothing else. Later: `ork update`.
 #
 #   ORK_INSTALL_DIR=/some/folder   put it there instead
-#   ORK_VERSION=v0.9.0             that release instead of the latest
-#   GITHUB_TOKEN=...               ask GitHub with it (without one it answers 60 times an hour per network)
+#   ORK_VERSION=v0.9.6             that release instead of the latest (v0.9.6 or later)
 set -eu
 
-releases=https://api.github.com/repos/ivanwe2/orkestr8R/releases
-downloads=https://github.com/ivanwe2/orkestr8R/releases/download
+releases=https://github.com/ivanwe2/orkestr8R/releases
 
 fail() {
   echo "ork wasn't installed: $*" >&2
   exit 1
 }
 
-# fetch URL FILE [HEADER]
+# fetch URL FILE
 fetch() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL ${3:+-H "$3"} -o "$2" "$1"
+    curl -fsSL -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q ${3:+--header "$3"} -O "$2" "$1"
+    wget -q -O "$2" "$1"
   else
     fail "it needs curl or wget"
   fi
@@ -81,23 +79,31 @@ main() {
   trap 'rm -rf "$work"' EXIT
   trap 'exit 1' HUP INT TERM
 
-  if [ -n "${ORK_VERSION:-}" ]; then which=tags/v${ORK_VERSION#v}; else which=latest; fi
-  fetch "$releases/$which" "$work/release.json" "${GITHUB_TOKEN:+Authorization: Bearer $GITHUB_TOKEN}" ||
-    fail "GitHub didn't give the release ($releases/$which).
-A 403 or 429 means that your network has asked too often: try again in an hour, or download
-$file from https://github.com/ivanwe2/orkestr8R/releases"
-  # One key and value a line. A file's digest comes after its name.
-  tr ',' '\n' <"$work/release.json" | tr '{' '\n' >"$work/release.txt"
-  version=$(awk -F '"' '$2 == "tag_name" { print $4; exit }' "$work/release.txt")
-  digest=$(awk -F '"' -v file="$file" \
-    '$2 == "name" { name = $4 } $2 == "digest" && name == file { print $4; exit }' "$work/release.txt")
-  [ -n "$version" ] || fail "GitHub's answer has no release in it"
-  [ -n "$digest" ] || fail "release $version has no $file, or no checksum for it"
+  # The releases, newest first, without test versions (v1.0.0-rc.1). From the project's feed: GitHub's API answers only
+  # 60 times an hour per network.
+  if [ -n "${ORK_VERSION:-}" ]; then
+    versions=v${ORK_VERSION#v}
+  else
+    fetch "$releases.atom" "$work/releases.atom" || fail "GitHub didn't give its list of releases ($releases)"
+    versions=$(sed -n 's|.*href="[^"]*/releases/tag/\(v[0-9.]*\)".*|\1|p' "$work/releases.atom" | head -n 5)
+    [ -n "$versions" ] || fail "GitHub's list has no release in it ($releases)"
+  fi
+  # The first that has a file for this computer: a new release may still wait for one.
+  version=
+  for candidate in $versions; do
+    if fetch "$releases/download/$candidate/$file.sha256" "$work/sum" 2>/dev/null; then
+      version=$candidate
+      break
+    fi
+    echo "ork ${candidate#v} has no $file (yet)"
+  done
+  [ -n "$version" ] || fail "no $file with its checksum beside it (releases have one since v0.9.6). See $releases"
+  digest=$(cut -d ' ' -f 1 <"$work/sum")
 
   echo "downloading ork ${version#v} ($file)"
-  fetch "$downloads/$version/$file" "$work/$file" || fail "downloading $file"
+  fetch "$releases/download/$version/$file" "$work/$file" || fail "downloading $file"
   got=$(sha256 "$work/$file")
-  [ "sha256:$got" = "$digest" ] || fail "$file doesn't match its checksum (got $got, GitHub says $digest)"
+  [ "$got" = "$digest" ] || fail "$file doesn't match its checksum (got $got, the release says $digest)"
   tar -xzf "$work/$file" -C "$work" ork || fail "unpacking $file"
   said=$("$work/ork" --version) || fail "the new ork doesn't start on this computer"
   [ "$said" = "ork ${version#v}" ] || fail "the new file says it's \"$said\", not ${version#v}"

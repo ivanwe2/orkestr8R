@@ -2,6 +2,13 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-25
+
+- **Nobody asks GitHub's API any more** (v0.9.7 T05): not the install scripts, not `ork update`. It answers 60 times an hour per network. The
+  project's feed of releases and the `.sha256` file beside each download say the same without a limit. Both come from the
+  release, as the API's digest did: they protect against a broken or swapped download, not against someone who can publish a release.
+  For releases before v0.9.6, which have no such file, there's the download by hand; a way back to them through the API wasn't worth keeping.
+
 ## 2026-12-24
 
 - **v0.9.0 is released** (Ivan) with two marks missed by a lot, the chief's cost and its steps. The numbers are in

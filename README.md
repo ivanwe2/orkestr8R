@@ -90,7 +90,7 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.ps1 | iex
 ```
 
-It downloads the latest release for your computer, checks it against GitHub's checksum and puts it in a folder of your
+It downloads the latest release for your computer, checks it against the release's checksum and puts it in a folder of your
 own, without admin rights. Both are short, if you'd rather read them first: [install.sh](install.sh),
 [install.ps1](install.ps1). Later, `ork update` gets the next version.
 
