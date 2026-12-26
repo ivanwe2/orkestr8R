@@ -138,6 +138,42 @@ async fn what_the_tests_write_isnt_the_jobs_work() {
     assert_eq!(changed, "src/calc.rs\n");
 }
 
+/// A check of the order's that hangs would hang after the change too. That all of the project's tests take too long says
+/// nothing about an order with a smaller check.
+#[tokio::test]
+async fn an_orders_check_that_never_ends_is_found_out_before_a_model_is_asked() {
+    let hangs = format!("{} lock tests.lock 30", env!("CARGO_BIN_EXE_ork-testtool"));
+    let server = FakeModelServer::start(adds_sum(1)).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": [&hangs, "git grep"],
+        "defaults": { "check_timeout_seconds": 1 },
+    }));
+    ws.write("src/calc.rs", "one\n");
+    ws.write(".gitignore", "tests.lock\n");
+    ws.commit("initial");
+    let args = [
+        "run", "--goal", "Add Sum", "--scope", "src/**", "--check", &hangs, "--json",
+    ];
+
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let events = json_lines(&out.stdout);
+    let why = events.last().unwrap()["error"].as_str().unwrap_or_default();
+    assert!(why.contains("didn't end within 1 s"), "{events:?}");
+    assert!(server.requests().is_empty());
+    std::fs::remove_file(ws.repo.join(".ork/ready.json")).unwrap();
+
+    let (code, events) = job(&ws).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    assert!(
+        warned(&events, "first_job").unwrap().contains("tests.lock"),
+        "{events:?}"
+    );
+}
+
 /// A job that goes on after an answer has work in its folder: nothing is tried there, and nothing put back.
 #[tokio::test]
 async fn work_thats_there_is_never_undone() {

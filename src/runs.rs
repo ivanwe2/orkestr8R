@@ -596,8 +596,10 @@ impl RunService<'_> {
                 let failed = (!passed).then(|| here.result.clone());
                 judge.base.insert(check, failed);
             }
+            // A check of the order's that doesn't end won't after a change either.
+            let hangs = order.checks.contains(&here.result.cmd) && trial::timed_out(&here.result);
             last = Some(here);
-            if passed {
+            if passed || hangs {
                 break;
             }
         }
@@ -615,7 +617,8 @@ impl RunService<'_> {
             // It would fail whatever the model writes, and pass on an old build if ork built it once.
             anyhow::bail!(ready::needs_a_build(&last.cmd, &build));
         }
-        if tried.passed || trial::timed_out(&last) {
+        // All the project's tests may take longer than one check should: that says nothing about the order.
+        if tried.passed || (trial::timed_out(&last) && !order.checks.contains(&last.cmd)) {
             return match tried.passed {
                 true => ready::note(root, tried),
                 false => Ok(()),
