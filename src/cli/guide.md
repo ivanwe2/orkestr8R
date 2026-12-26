@@ -373,7 +373,8 @@ conversation.
   without changing a file is told so, then stopped (`circling`).
 - A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
-  `worktree.setup`; a check that fails with "module not found" or the like is the hint. With
+  `worktree.setup`; a check that fails with "module not found" or the like is the hint. Run a job's checks
+  with `ork recheck JOB`, not by hand in its folder: there, linked packages may load your checkout's code. With
   `CARGO_TARGET_DIR` set, each job builds in its own dir under it, so a Rust job's first build
   compiles the dependencies (`worktree.setup`: `cargo build --tests` does it first).
 - `ork ask "QUESTION" [--path FILE]… [--lines N]`: a quick read-only answer about files (paths like

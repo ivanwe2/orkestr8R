@@ -121,6 +121,26 @@ async fn jobs_that_change_different_files_merge_one_commit_each() {
 }
 
 #[tokio::test]
+async fn what_ork_linked_into_the_worktree_is_there_at_the_next_merge() {
+    let s = Setup::new();
+    let one = s.job("one", &[(".gitignore", "node_modules/\n")]);
+    let two = s.job("two", &[("b.txt", "b2\n")]);
+    s.repo.write("node_modules/dep/index.js", "dep\n");
+    let mut queue = s.open().await.unwrap();
+    let wanted = ["node_modules".to_string()];
+    let (links, _) = orkestr8r::worktree::make(&s.repo.path, queue.worktree(), &wanted);
+    queue.keep(&links);
+
+    s.merge(&mut queue, &one, "one").await;
+    s.merge(&mut queue, &two, "two").await;
+
+    let dep = queue.worktree().join("node_modules/dep/index.js");
+    assert!(dep.is_file(), "the checks of the second merge need it too");
+    let tree = s.repo.git(&["ls-tree", "-r", "--name-only", BRANCH]);
+    assert!(!tree.contains("node_modules"), "{tree}");
+}
+
+#[tokio::test]
 async fn a_conflict_names_the_file_and_leaves_the_branch_where_it_was() {
     let s = Setup::new();
     let one = s.job("one", &[("a.txt", "x\n")]);

@@ -19,10 +19,10 @@ for trying it and 35 on localdub. So: six well-known projects it had never seen,
 |---|---|
 | `ork init` ended with "All set" in all six. An order could really work in **one** of them | A stranger's first job fails, for a reason that has nothing to do with the model. T04 |
 | **In a Python project installed in place, and in JavaScript workspaces, a job's tests ran the code in your checkout, not the job's.** Broken on purpose, 46 of 46 still passed | "Verify, don't trust" is the one thing ork is for, and here "passed" was false. T02, before anything else |
-| Without a sandbox, `uv run` in a job changed the project's own environment | A job must not touch what's yours. T02 |
+| `uv run`, typed in a job's folder, changed the project's own environment | A job must not touch what's yours, nor must whoever finishes it by hand. T02 |
 | The sandbox stopped the tests in four of six: Go's build cache, Maven's folder, a temp folder inside a repo, an environment that leads to the checkout | It was made to fit Rust and plain Node. T05 |
 | Where the tests could run, the model's work passed: three of three | What's missing is around the model |
-| A job's own install took 0.04 to 5 seconds with uv, pnpm, npm, pip and bundler | The cure is cheap |
+| A job's own install took 0.04 to 5 seconds with uv, pnpm, npm, pip and bundler | The cure is cheap (T02 found a cheaper one) |
 
 **What else there is today** (looked up the same day): several small tools hand work from Claude Code to a cheaper model. Of the four closest, two use a
 worktree and three run a test command; none has plans with a merge queue, and **none says what it saves with a measurement**. Ollama's own Claude Code plugin
@@ -38,7 +38,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 **Part 1: "passed" is true in a project we've never seen** (released as v0.9.8, before Ivan's friend starts)
 
 - [x] T01 A first local model (#268). Built; somebody new follows it in T12
-- [ ] T02 A job runs its own code (#288) · explain
+- [x] T02 A job runs its own code (#288) · explain
 - [ ] T03 Twenty projects nobody here has seen: the trial as a script
 - [ ] T04 "All set" means a test has run (#289)
 - [ ] T05 A sandbox that fits more than Rust (#290) · explain
@@ -125,6 +125,22 @@ packages.
 - **Your environment is never written to.** A tool that would (`uv run`) gets one of the job's own.
 - Your own `worktree.link` stays your decision, but it's looked at the same way, with a warning.
 - Plans, `ork verify`, the base-commit run and the setup's trial use the same code.
+
+**As built (2026-12-26): nothing is installed a second time.** An install per job has three things against it that the plan hadn't seen:
+
+- It runs the packages' install scripts outside the sandbox. In a job that goes on from another one's work, a model may have written them.
+- pnpm and uv fill the new folder with hard links to their own store, so a job that changes such a file changes it in all your projects. With copies instead, hono's
+  folder alone is 2 GB a job.
+- It needs the network.
+
+So the job borrows yours, and only what leads back to your code is led to the job's copy: `node_modules` in a workspace is a folder of the job's own, with a link
+for each entry, and Python looks in the job's folders first (`PYTHONPATH`). hono's took 37 links and 85 ms. `src/packages.rs` says how, and
+docs/cli.md what it means for `worktree.link`. ork's own git and `worktree.setup` get none of it: they run outside the sandbox, and a Python program there would load a job's files.
+
+**Found on the way,** and fixed with a test each: ork forgot which folders it had linked when a job went on after an answer, or a plan was resumed. The link would have been committed with the
+job's work, and on Windows removing the job's folder could have gone through it. And between two merges of a plan, cleaning the folder took the link to `node_modules` on Linux.
+
+Still open: a package that has to be built first (`dist/`, not in git) is missing in a job, where its tests ran on your old build before. `worktree.setup` can build it; T04 says so.
 
 **Acceptance:** tests with made-up projects, on all three systems: a job that breaks its code fails, and your folders are byte for byte the same. Then the
 real ones: click, hono, and a uv project.

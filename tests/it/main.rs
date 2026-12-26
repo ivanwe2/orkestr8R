@@ -39,6 +39,7 @@ mod notify;
 mod openrouter;
 mod orders;
 mod output;
+mod packages;
 mod plan_file;
 mod plans;
 mod progress;

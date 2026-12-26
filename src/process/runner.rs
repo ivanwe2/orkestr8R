@@ -96,6 +96,8 @@ pub struct ProcessRunner {
     slots: Option<CommandSlots>,
     /// A job's sandbox (v0.5): every command goes through its helper.
     sandbox: Option<std::sync::Arc<crate::sandbox::Sandbox>>,
+    /// The worktree whose code its commands run, not your checkout's (src/packages.rs).
+    code_of: Option<PathBuf>,
 }
 
 impl ProcessRunner {
@@ -106,12 +108,19 @@ impl ProcessRunner {
             env,
             slots: None,
             sandbox: None,
+            code_of: None,
         }
     }
 
     /// Run every command through `sandbox`'s helper.
     pub fn with_sandbox(mut self, sandbox: crate::sandbox::Sandbox) -> Self {
         self.sandbox = Some(std::sync::Arc::new(sandbox));
+        self
+    }
+
+    /// The commands run the code in `worktree`, whatever the installed packages say about where the code is.
+    pub fn with_code_of(mut self, worktree: &std::path::Path) -> Self {
+        self.code_of = Some(worktree.to_path_buf());
         self
     }
 
@@ -129,7 +138,8 @@ impl ProcessRunner {
         &self.env
     }
 
-    /// The environment a command gets.
+    /// The environment a command gets, but for what's a job's own ([`crate::packages::vars`]). ork's git runs with
+    /// this one: it can start programs of yours (a filter in Python), and those mustn't run a job's code.
     pub fn child_env(&self) -> Vec<(String, String)> {
         let same = |a: &str, b: &str| {
             if cfg!(windows) {
@@ -214,8 +224,14 @@ impl ProcessRunner {
                 command.envs(container.engine_env().iter());
             }
             None => {
+                let code_of = self.code_of.as_deref();
                 command
                     .envs(self.child_env())
+                    .envs(
+                        code_of
+                            .map(|worktree| crate::packages::vars(worktree, &self.env))
+                            .unwrap_or_default(),
+                    )
                     .envs(self.sandbox.iter().flat_map(|s| s.env()));
             }
         }

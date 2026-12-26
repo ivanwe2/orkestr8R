@@ -282,7 +282,7 @@ async fn build(
             .context("no container to build in")?;
         let runner = CheckRunner::new(
             CommandPolicy::new(&config.allow_commands),
-            crate::worktree::job_runner(env, &tree, config).with_sandbox(sandbox.clone()),
+            crate::worktree::setup_runner(env, &tree, config).with_sandbox(sandbox.clone()),
             Duration::from_secs(config.defaults.check_timeout_seconds),
         );
         let commands = [&config.worktree.setup[..], &config.worktree.warm[..]].concat();
