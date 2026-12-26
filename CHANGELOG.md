@@ -3,6 +3,23 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.8 (2026-12-26): it works in your project, or says why not
+
+Twenty projects that aren't ours, from click and Express to gson and cJSON, each with two jobs that cost nothing. With 0.9.7 their tests passed in a job in 12 of them, and
+in the sandbox in 2. Now it's 19 and 15, and where they can't pass ork says so before it asks a model.
+
+- **A job's tests run the job's code.** In a Python project that's installed in place (`pip install -e`), and in workspaces of npm, pnpm, yarn, bun and composer, they ran your
+  checkout's code: a job with broken code could pass. **If you have used ork in such a project, run its tests once on what you applied.**
+- **"All set" means that a test has run.** `ork init` tries your tests in a folder made as a job's is, asks which command runs them when it finds none, and says what's missing. `ork doctor --try`
+  does it again. The first job of a repo where none has passed yet tries first, before a model is paid.
+- **More projects work without a word:** Maven, Gradle, Ruby, PHP, Elixir, Swift and `make` are known by their files, and a job has your submodules, your lock files and the programs of your `.venv`.
+- **The sandbox fits more than Rust.** A job has a home folder of its own, with links to your tools and caches that go with the job, so Go, uv, Maven, Gradle and .NET work in it.
+- **A job that can't pass stops.** When all of a check's compile errors are in files that the order may not change, it ends at its second try and says which files it needs.
+- **Safer:** on macOS a job could get out of the sandbox by putting a link where one of its folders was. On any system ork's git could be led to start a job's program through a submodule's folder. A
+  folder on your PATH like `~/.docker/bin` opened the login beside it. If you use the sandbox, update.
+- **C# projects work on Windows.** A job's commands didn't get `ProgramFiles(x86)`, and NuGet stops without it.
+- Commands no longer run with `NO_COLOR`, which made tests of a project's colours fail.
+
 ## v0.9.7 (2026-12-25): plans in minutes, and a setup that asks about the sandbox
 
 - **A plan's draft takes minutes.** From your notes to a plan that a second model has read and the drafter has corrected: 2.5 to 4
