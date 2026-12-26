@@ -43,7 +43,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 - [x] T04 "All set" means a test has run (#289)
 - [x] T05 A sandbox that fits more than Rust (#290) · explain
 - [x] T06 An order that can't pass stops (#282)
-- [ ] T07 v0.9.8
+- [x] T07 v0.9.8
 
 **Part 2: what it's worth**
 
@@ -248,6 +248,9 @@ the job can fix; and the reason didn't name the files when the repairs ran out f
 
 T03's table with the new version, then the usual release steps. After that Ivan's friend can start. If the rest takes long, T02 is released alone.
 
+**As built (2026-12-26).** Mark 1 is reached: broken code failed in 20 of 20, the checkout stayed as it was in 20 of 20, the first order passed in 19 and ork said why not in the last one, and 15 pass in the
+sandbox. The nineteen orders cost 11 cents. The same projects on GitHub's Windows and Mac machines are in docs/dogfood/v1.0.md; Windows found one more mistake (#299).
+
 ### T08 · The number on wide work
 
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T07 · **Who** Ivan starts the sessions, frontier prepares and measures
@@ -277,6 +280,7 @@ would we call it that today? Old names go on working until 2.0. Found so far:
 - The first screen of `ork --help` lists 32 commands. A newcomer needs six.
 - docs/decisions.md's open question about goblin, grunt and mercenary.
 - **Where a job's folder is** (#295): in your checkout, so that your own vitest or jest runs the jobs' tests too.
+- **What `write_scope` promises** (#298): it binds the model's tools, and what its commands write is committed all the same.
 
 **Acceptance:** a list with a decision for each, in docs/decisions.md, and what was decided is built.
 
