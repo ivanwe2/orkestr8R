@@ -23,6 +23,9 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Other people's code runs on this machine later: no token for it to find.
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
