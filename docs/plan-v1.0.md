@@ -42,7 +42,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 - [ ] T03 Twenty projects nobody here has seen: the trial as a script
 - [x] T04 "All set" means a test has run (#289)
 - [ ] T05 A sandbox that fits more than Rust (#290) · explain
-- [ ] T06 An order that can't pass stops (#282)
+- [x] T06 An order that can't pass stops (#282)
 - [ ] T07 v0.9.8
 
 **Part 2: what it's worth**
@@ -212,9 +212,14 @@ file the order may not write.
 
 - When every error of a failed check is in files the order may not write, the job ends at once: the report names them, and in a plan
   `ork plan retry PLAN ORDER --scope FILE --keep` is ready to copy.
-- A check that also fails without the change, with the same output, gets no repairs: they can't help, and they cost money.
+- ~~A check that also fails without the change, with the same output, gets no repairs.~~ Dropped: an order that fixes a bug starts with a check that fails, and a first try that changes nothing about it
+  is what repairs are for. That nothing can pass in a folder at all is found before the job starts (T04).
 
-**Acceptance:** `cargo test --all-features --test it -- checks:: plans::`; the two orders of v0.9.7, replayed.
+**As built (2026-12-26).** Written by Muse on Ivan's server from one order, in 14 minutes at the first try, with its own tests; the chief corrected it. Four things its tests didn't show: it counted files where rustc
+counts errors, so three errors in one file never stopped a job; a path from inside a container counted as "not in the scope", which would have stopped good jobs; an output that was cut could hide the one error
+the job can fix; and the reason didn't name the files when the repairs ran out first. The job isn't stopped at the first failure but at the second: its own change may be what has to give way.
+
+**Acceptance:** `cargo test --all-features --test it -- blame:: run::`.
 
 ### T07 · v0.9.8
 

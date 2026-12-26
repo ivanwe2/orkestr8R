@@ -7,6 +7,7 @@ mod answer;
 mod apply;
 mod ask;
 mod background;
+mod blame;
 mod cargo_target;
 mod checks;
 mod claims;
