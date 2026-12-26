@@ -294,6 +294,8 @@ Every change was read when it came in. Nobody has read the whole, and v0.9.7's w
 
 - **Each place where trust is decided, read as someone who wants to get past it:** what may be merged, the sandbox, keys, the war room's token, the `ork.json` of a
   cloned repo, the MCP tools, the install scripts. By frontier, and by a second model that knows nothing of ork.
+- **Known already:** the setup's list of what may run cuts a long command at the terminal's edge, and a cloned repo can fill that list; a job's own caches and the files git ignores can make its check pass
+  (docs/ideas.md); `worktree.setup` of an order that goes on from a model's work.
 - **SECURITY.md** says what holds in 1.x, and which versions get fixes.
 - **The licences of what's in the file:** ork contains some 270 packages and React. All may be used, but most ask for their notice to come along, and it doesn't. A file in each
   download, made by the release (Ivan merges the workflow).

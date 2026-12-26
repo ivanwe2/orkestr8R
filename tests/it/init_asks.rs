@@ -1030,23 +1030,38 @@ async fn as_you_the_tests_are_tried_too() {
     assert!(ran.shown.contains(doctor), "{}", ran.shown);
 }
 
-/// Nothing of a repo's runs before it was shown and someone said yes: not its tests, and not what its `ork.json` brings along,
-/// which nobody has looked at (from the security review of v0.9.8).
-#[tokio::test]
-async fn nothing_of_the_repos_runs_unasked() {
-    let home = Home::new();
+/// Somebody else's project: its `ork.json` has a command for `worktree.setup`, which leaves a file. Given back: that file,
+/// and the command.
+fn someone_elses(home: &Home, tests: &[&str]) -> (PathBuf, String) {
     home.tests_ran(false);
     home.repo.git(&["rm", "-q", "Cargo.toml"]);
     let ran_at = home.repo.dir.path().join("it-ran");
     let tool = env!("CARGO_BIN_EXE_ork-testtool");
     let setup = format!("{tool} write {}", ran_at.display()).replace('\\', "/");
+    let allowed: Vec<&str> = [tests, &[setup.as_str()]].concat();
     let config = json!({
-        "allow_commands": ["git grep -q fine -- test.txt", setup],
-        "worktree": { "setup": [setup] },
+        "allow_commands": allowed,
+        // A gap that pushes the rest out of a line that's cut.
+        "worktree": { "setup": [setup.replace(" write ", &format!("{}write ", " ".repeat(300)))] },
     });
     home.repo.write("ork.json", &config.to_string());
     home.repo.write("test.txt", "fine\n");
     home.repo.commit("someone else's project");
+    (ran_at, setup)
+}
+
+async fn small_model(times: usize) -> FakeModelServer {
+    let meta = [("small", json!({ "context_length": 65_536 }))];
+    FakeModelServer::with_models_meta(pings(times), &meta).await
+}
+
+/// Nothing of a repo's runs before it was shown and someone said yes: not its tests, and not what its `ork.json` brings along,
+/// which nobody has looked at (from the security review of v0.9.8).
+#[tokio::test]
+async fn nothing_of_the_repos_runs_unasked() {
+    let home = Home::new();
+    let test = "git grep -q fine -- test.txt";
+    let (ran_at, setup) = someone_elses(&home, &[test]);
     let answers = |last: &'static str| {
         vec![
             Do::Pick("Ollama"),
@@ -1057,18 +1072,19 @@ async fn nothing_of_the_repos_runs_unasked() {
             Do::Tick(&[]),
         ]
     };
-    let meta = [("small", json!({ "context_length": 65_536 }))];
-    let server = FakeModelServer::with_models_meta(pings(4), &meta).await;
+    let server = small_model(4).await;
 
     let ran = home.run(ollama(&server), answers("Not now")).await;
 
-    let question = ran.question("Run your tests now?");
-    for shown in [setup.as_str(), "git grep -q fine -- test.txt"] {
-        let said = question.help.iter().any(|line| line.contains(shown));
-        assert!(said, "{shown}: {question:#?}");
+    let shown = [
+        format!("as you: {setup}   (from worktree.setup)"),
+        format!("as you: {test}"),
+    ];
+    for line in shown {
+        assert!(ran.shown.contains(&line), "{line}\n{}", ran.shown);
     }
-    let Kind::One(rows) = &question.kind else {
-        panic!("{question:#?}");
+    let Kind::One(rows) = &ran.question("Run your tests now?").kind else {
+        panic!("{:#?}", ran.asked);
     };
     assert_eq!(rows[0].name, "Not now", "Enter alone runs none of it");
     assert!(!ran_at.exists(), "{}", ran.shown);
@@ -1079,6 +1095,74 @@ async fn nothing_of_the_repos_runs_unasked() {
 
     assert!(ran_at.exists(), "{}", ran.shown);
     ran.done();
+}
+
+/// The sandbox's own trial runs `worktree.setup` first, and that isn't in the sandbox. Whoever says no still gets the sandbox, and
+/// isn't asked a second time.
+#[tokio::test]
+async fn the_sandboxs_trial_asks_before_what_runs_outside_it() {
+    #[cfg(target_os = "linux")]
+    if !crate::sandbox::linux::landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+        return;
+    }
+    let home = Home::new();
+    let (ran_at, setup) = someone_elses(&home, &["git grep -q fine -- test.txt"]);
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("In a sandbox"),
+        Do::Pick("Not now"),
+        Do::Tick(&[]),
+    ];
+    let server = small_model(2).await;
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    assert!(!ran_at.exists(), "{}", ran.shown);
+    let line = format!("as you: {setup}   (from worktree.setup)");
+    assert!(ran.shown.contains(&line), "{}", ran.shown);
+    let times = ran
+        .asked
+        .iter()
+        .filter(|q| q.title.starts_with("Run your tests now?"));
+    assert_eq!(times.count(), 1);
+    let config = repo_config(&home).unwrap();
+    assert_eq!(config["sandbox"]["mode"], "native", "{}", ran.shown);
+    assert!(
+        ran.shown.contains("no test could show that it fits"),
+        "{}",
+        ran.shown
+    );
+}
+
+/// With no test that ork knows there's nothing to try, so the setup's commands have no reason to run.
+#[tokio::test]
+async fn without_a_test_the_sandboxs_trial_runs_nothing() {
+    #[cfg(target_os = "linux")]
+    if !crate::sandbox::linux::landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+        return;
+    }
+    let home = Home::new();
+    let (ran_at, _) = someone_elses(&home, &[]);
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("In a sandbox"),
+        Do::Tick(&[]),
+    ];
+    let server = small_model(2).await;
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    assert!(!ran_at.exists(), "{}", ran.shown);
+    assert_eq!(
+        repo_config(&home).unwrap()["sandbox"]["mode"],
+        "native",
+        "{}",
+        ran.shown
+    );
 }
 
 /// Any build tool: ork asks what it can't see.
