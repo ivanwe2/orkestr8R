@@ -297,7 +297,7 @@ Details, and how to report a problem: [SECURITY.md](SECURITY.md).
 | [docs/cli.md](docs/cli.md) | the `ork` CLI and MCP contract: commands, orders, reports, events, exit codes |
 | [docs/agent-loop.md](docs/agent-loop.md) | what an agent loop is, one turn on the wire, how the grunt's loop works, a learning path |
 | [docs/dogfood/](docs/dogfood/) | how each version did on real work, with the numbers and the failures |
-| [docs/plan-v0.9.7.md](docs/plan-v0.9.7.md) | what's being built now, task by task; then [v1.0](docs/plan-v1.0.md) (the earlier plans are beside it) |
+| [docs/plan-v1.0.md](docs/plan-v1.0.md) | what's being built now, task by task (the earlier plans are beside it) |
 | [docs/swarm.md](docs/swarm.md) | where it goes next: tiers, plans, parallel grunts, verifiers, merge queue |
 | [docs/landscape.md](docs/landscape.md) | what already exists, what's current (Nov 2026), and what we take from it |
 | [docs/decisions.md](docs/decisions.md) | decisions so far, open questions |

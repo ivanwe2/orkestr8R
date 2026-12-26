@@ -31,11 +31,24 @@ and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the docto
 
 ## From Ivan
 
+### 2026-12-26
+
+From the trial before v1.0's plan (docs/dogfood/v1.0.md):
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **A job's tests can run your checkout's code** (Python installed in place, JavaScript workspaces) | A bug, and the worst kind: "passed" for code that never ran. A folder is linked only when nothing in it leads back; otherwise the job installs its own, which takes seconds. | #288, v1.0 T02 |
+| **"All set" where no order can work** | Only after a test has passed in a job's folder. And ask for the test command when none is found: one question instead of a list of build tools. | #289, v1.0 T04 |
+| **The sandbox fits Rust and plain Node** | Build caches for Go, Maven and Gradle, and a temp folder outside any repo. | #290, v1.0 T05 |
+| **Try ork on twenty projects before each release** | Six orders cost 6 cents and found what none of our own tests had. | v1.0 T03 |
+| **The notices of the packages in `ork`** | MIT and Apache ask for them in every copy, and ours has none. | v1.0 T10 |
+| **Compare with Claude's own cheaper subagents, not only with Claude alone** | It's what everyone will ask, and Ollama's Claude Code plugin makes it as easy with other models. | v1.0 T08 |
+
 ### 2026-12-25
 
 | Idea | Assessment | Where |
 |---|---|---|
-| **The number we have doesn't sell ork** (going through the plan for 1.0): one feature, a dollar cheaper, half an hour slower | ork should be at its best on wide work: the same change in thirty files, tests for many files, several pieces at once. Never measured. Two sessions of Ivan's Claude plan, when he says. | v1.0 T05, before the post |
+| **The number we have doesn't sell ork** (going through the plan for 1.0): one feature, a dollar cheaper, half an hour slower | ork should be at its best on wide work: the same change in thirty files, tests for many files, several pieces at once. Never measured. Two sessions of Ivan's Claude plan, when he says. | v1.0 T08 |
 | **"No money left" with money on the account** (measuring drafts: 16 jobs at once, $1.26 left) | OpenRouter keeps back what each running request could cost at most, and refuses the next. Someone with a few dollars and a plan of several orders meets that. Say it in the error, ask for a shorter reply, or wait for the others to end. | open |
 | **The setup never mentions the sandbox**, and it's off by default | After 1.0 defaults stay. Ask, try the project's checks in it, and turn it on when they pass. | v0.9.7 T04 |
 

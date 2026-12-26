@@ -1,115 +1,284 @@
 # Plan: v1.0, ork for people who aren't us
 
-Drafted 2026-12-24. Ivan: "I think we have quite enough for v1.0". So this plan adds no features. Other people try
-[v0.9.5](plan-v0.9.5.md), what stops them is fixed, then ork promises what will stay the same, and then we tell people.
+Drafted 2026-12-24, and again on 2026-12-26 after a trial that changed it. Ivan: "I think we have quite enough for v1.0", and
+"planning is crucial for this one as it is arguably the most important version". So this plan adds no features. It makes what's there
+hold in projects that aren't ours, says what it's worth, and promises what stays.
 
 **v1.0 is meaningful when this works:**
 
-> Someone who has never heard of ork reads one post. Fifteen minutes later, on their own computer, a cheap model's
-> first change is in their branch. They know from our numbers what ork saves them, and when it doesn't.
+> Someone who has never heard of ork reads one post. Fifteen minutes later, on their own computer and in their own project, a cheap
+> model's first change is in their branch, **and "passed" means that their tests ran on that change**. They know from our numbers what
+> ork saves them, and when it doesn't.
 
-**Why the promise comes after the people:** what they stumble over may need a command, a key or a default to change, and
-after 1.0 those stay as they are. Before it, a change is one line in the changelog.
+## Why this plan
 
-**First v0.9.7** (2026-12-25): while nobody new has tried ork yet, [v0.9.7](plan-v0.9.7.md) makes drafts fast and has the setup ask about the
-sandbox, since defaults stay after 1.0.
+**The trial (2026-12-26, [docs/dogfood/v1.0.md](dogfood/v1.0.md)).** Of the 315 writing jobs on Ivan's laptop, 220 were on ork itself, 60 in repos made
+for trying it and 35 on localdub. So: six well-known projects it had never seen, set up as the README says, for 6 cents.
+
+| What was seen | What it says |
+|---|---|
+| `ork init` ended with "All set" in all six. An order could really work in **one** of them | A stranger's first job fails, for a reason that has nothing to do with the model. T04 |
+| **In a Python project installed in place, and in JavaScript workspaces, a job's tests ran the code in your checkout, not the job's.** Broken on purpose, 46 of 46 still passed | "Verify, don't trust" is the one thing ork is for, and here "passed" was false. T02, before anything else |
+| Without a sandbox, `uv run` in a job changed the project's own environment | A job must not touch what's yours. T02 |
+| The sandbox stopped the tests in four of six: Go's build cache, Maven's folder, a temp folder inside a repo, an environment that leads to the checkout | It was made to fit Rust and plain Node. T05 |
+| Where the tests could run, the model's work passed: three of three | What's missing is around the model |
+| A job's own install took 0.04 to 5 seconds with uv, pnpm, npm, pip and bundler | The cure is cheap |
+
+**What else there is today** (looked up the same day): several small tools hand work from Claude Code to a cheaper model. Of the four closest, two use a
+worktree and three run a test command; none has plans with a merge queue, and **none says what it saves with a measurement**. Ollama's own Claude Code plugin
+(a preview, December) sends Claude's subagents to any model that Ollama serves, in two commands. That's what people will compare ork with, together
+with Claude's own cheaper subagents. The answer has to be: ork proves the work, and here is what it saves. T02 to T05 are the first half, T08 is the second.
 
 ## How to work from this file (agents: read this first)
 
-As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.**
+As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** Only what the marks below need gets in.
 
 ## Progress
 
-- [ ] T01 A first local model (#268)
-- [ ] T02 Strangers try it
-- [ ] T03 What stopped them
-- [ ] T04 What 1.0 promises: the contract, and a test that holds it · explain
-- [ ] T05 The announcement, and v1.0.0
+**Part 1: "passed" is true in a project we've never seen** (released as v0.9.8, before Ivan's friend starts)
+
+- [x] T01 A first local model (#268). Built; somebody new follows it in T12
+- [ ] T02 A job runs its own code (#288) · explain
+- [ ] T03 Twenty projects nobody here has seen: the trial as a script
+- [ ] T04 "All set" means a test has run (#289)
+- [ ] T05 A sandbox that fits more than Rust (#290) · explain
+- [ ] T06 An order that can't pass stops (#282)
+- [ ] T07 v0.9.8
+
+**Part 2: what it's worth**
+
+- [ ] T08 The number on wide work
+
+**Part 3: what we promise**
+
+- [ ] T09 What we'd regret
+- [ ] T10 A look at the whole for safety
+- [ ] T11 v1.0.0-rc.1
+
+**Part 4: people**
+
+- [ ] T12 Strangers try it
+- [ ] T13 What stopped them
+- [ ] T14 The contract, and a test that holds it · explain
+- [ ] T15 The announcement, and v1.0.0
 
 ```mermaid
 flowchart LR
-  T01 --> T02 --> T03 --> T04 --> T05
+  T02 --> T04 --> T07
+  T03 --> T04
+  T02 --> T05 --> T07
+  T06 --> T07
+  T07 --> T08 --> T15
+  T07 --> T09 --> T11
+  T07 --> T10 --> T11
+  T11 --> T12 --> T13 --> T14 --> T15
 ```
+
+**Why the promise comes after the people:** what they stumble over may need a command, a key or a default to change, and
+after 1.0 those stay as they are. **Why the number comes early:** if it's bad, that's a reason to change ork, not a line in a post.
 
 ## Done when
 
-1. **Three people who aren't Ivan** get from the README to a first applied change in 15 minutes with no help, on at
-   least two different systems. (v0.9's fifth mark asks for one.)
-2. **A test fails when something 1.0 promised changes**: a command's JSON, an exit code, a key of `ork.json`, a field
+1. **Twenty well-known projects, in at least seven languages:**
+   - a job whose code is broken on purpose never passes: 20 of 20;
+   - a job changes nothing of yours: 20 of 20;
+   - the first order ends in a change that passed, or ork says what's missing before a model is asked: 20 of 20, and at least 16 passed;
+   - with the sandbox on, the project's tests run in at least 14.
+2. **The README has a number for wide work,** measured against Claude Code alone and against Claude Code with its own cheaper subagents.
+   Whichever way it comes out.
+3. **Three people who aren't Ivan** get from the README to a first applied change in 15 minutes with no help, on at least two different systems.
+4. **A test fails when something 1.0 promised changes**: a command's JSON, an exit code, a key of `ork.json`, a field
    of an order or a report.
-3. **No open bug loses work or keeps ork from starting.**
+5. **No open bug loses work, says "passed" when it isn't so, or keeps ork from starting.**
 
 ## Not in v1.0
 
-- **Vendors' own programs as workers** (#235), **agents that start agents** (#186). A sandbox of macOS's own (#143) moved into v0.9.7.
-- **Package managers** (Homebrew, winget, crates.io): each is one more thing to keep up to date per release. When
-  someone asks.
+- **Vendors' own programs as workers** (#235), **agents that start agents** (#186).
+- **Package managers** (Homebrew, winget, crates.io): each is one more thing to keep up to date per release. When someone asks.
 - **Signed programs** for Windows and macOS: certificates cost money every year. The install line avoids most of it.
+- **Every build tool by name.** ork knows the common ones and asks for the rest: one question works for all of them.
+- **Another name for the command.** At least one other small tool for agents installs an `ork`, too. `orkestr8r` is free on crates.io, npm and Homebrew.
 
 ## Tasks
 
 ### T01 · A first local model (#268)
 
-**Branch** `docs/first-local-model` · **Depends on** v0.9.5 · **Who** frontier
+**Built 2026-12-24:** [docs/local-model.md](local-model.md), a warning when a server keeps too little of a conversation, and where to begin when `ork init`
+finds nothing. Below 24 GB of graphics memory no model we tried was good enough for ork (docs/dogfood/v1.0.md), so the page sends those people to an API key first.
 
-Ivan, 2026-12-24: his friends have no local model yet, and he'd like to introduce them to that first. The README says "a server that
-answers on your machine" and leaves someone who has none alone with it.
+**Acceptance:** the page followed on a computer that had none of it, by someone who hadn't done it before (T12).
 
-- **A page, docs/local-model.md:** what fits on which graphics card, said honestly, also when an API key is the better start;
-  one program to begin with, step by step on Windows; how to see that it's fast enough.
-- **`ork init` and `ork doctor` notice a server that cuts the conversation short.** Ollama's own documentation gives a model 4,096
-  tokens on a card under 24 GB, and ork needs 32,768: the setup's small try passes, and the first job fails. Say it, with the
-  one setting that changes it.
-- `ork init` that finds nothing on the machine says where to begin.
+### T02 · A job runs its own code (#288)
 
-**Built 2026-12-24,** but for the last line: nobody has followed it yet. What came out: below 24 GB of graphics memory no model we tried was good enough
-for ork (docs/dogfood/v1.0.md), so the page sends those people to an API key first.
+**Branch** `fix/own-code` · **Depends on** nothing · **Who** frontier
 
-**Acceptance:** the page followed on a computer that had none of it, by someone who hadn't done it before.
+A worktree has only what git tracks, so a job needs the installed packages from somewhere. ork links your `node_modules` and `.venv` into it. That's quick, and
+wrong when something in there points back at your code: Python writes the path of your `src` into the environment, and a JavaScript workspace links its own
+packages.
 
-### T02 · Strangers try it
+- **ork links a folder only when nothing in it leads back into your checkout.** It looks: links in `node_modules` that end in the checkout, `.pth` files and
+  editable installs in an environment.
+- **Otherwise the job gets its own install,** from the project's lock file: uv, pnpm, npm, yarn, bun, poetry, bundler. As with `worktree.setup`: before the
+  model starts, outside the sandbox, with the network, and shown in the job's events. pnpm always, since it refuses a linked folder.
+- **An environment with no lock file** (plain pip): to try, whether putting the job's own folders first on `PYTHONPATH` is enough. If it isn't, a new
+  environment with what yours has.
+- **Your environment is never written to.** A tool that would (`uv run`) gets one of the job's own.
+- Your own `worktree.link` stays your decision, but it's looked at the same way, with a warning.
+- Plans, `ork verify`, the base-commit run and the setup's trial use the same code.
 
-**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T01 · **Who** Ivan finds them, frontier writes it down
+**Acceptance:** tests with made-up projects, on all three systems: a job that breaks its code fails, and your folders are byte for byte the same. Then the
+real ones: click, hono, and a uv project.
 
-Three people, two systems, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
-Mac with an API key, is the first, and counts as one of the three if it went without help.
+### T03 · Twenty projects nobody here has seen
 
-### T03 · What stopped them
+**Branch** `feat/strangers` · **Depends on** nothing · **Who** frontier
 
-**Branch** one per fix · **Depends on** T02 · **Who** frontier
+The trial of 2026-12-26 as a script, `scripts/strangers/`, so that it can be run before every release.
+
+- **A line for each project:** the repo at a fixed commit, how its own docs say to install it, the command that runs its tests, a line that breaks its code,
+  and one order. Python (pip, uv, poetry), JavaScript (npm, pnpm, yarn, workspaces), Go, Rust, Java (Maven, Gradle), C#, Ruby, PHP, C or C++; big and small.
+- **Two halves.** The first needs no model and no money: install, `ork init`, do the tests run in a job's folder, does a broken copy fail, is the checkout
+  unchanged. The second gives each project one order, with the model the setup suggests. Six orders cost 6 cents, so twenty are some 20 cents.
+- **In containers, as a normal user,** never with the key in reach of a project's own scripts. (As root, cobra's tests fail for reasons of their own.)
+- **The first half also on GitHub's Windows and Mac machines,** by a workflow that's started by hand (Ivan merges it: `.github/workflows/`). A container says
+  nothing about Windows.
+- The table goes to docs/dogfood/v1.0.md: before T04 and T05, and after.
+
+**Acceptance:** one command prints the table.
+
+### T04 · "All set" means a test has run (#289)
+
+**Branch** `feat/proof-of-setup` · **Depends on** T02, T03 · **Who** frontier
+
+- **`ork init` finds no test command: it asks for one,** and tries the answer in a job's folder. It knows Maven, Gradle, Ruby, PHP and `make test` by their files, too.
+- **"All set" only after a check has passed in a job's folder.** If none did: what it said, and what to do, at the end and not in the middle.
+- `ork doctor` has a line for it, with the date. "None allowed" is a ✗.
+- **In a repo where no check has ever passed, the first job runs the project's tests before it asks a model anything.** If they fail, the job ends with the reason,
+  at no cost. Once one has passed, it isn't tried again.
+- **What a job's commands get to know:** `JAVA_HOME`, `GEM_HOME`, `GEM_PATH`, bundler's folders and their like. Names of folders, never a token.
+- A lock file that git ignores is copied into the job's folder.
+- The setup's options stay as they are: agents and scripts use them.
+
+**Acceptance:** mark 1's third line, on T03's twenty.
+
+### T05 · A sandbox that fits more than Rust (#290)
+
+**Branch** `fix/sandbox-fits` · **Depends on** T02 · **Who** frontier
+
+- **Go, Maven, Gradle:** a build cache that a job may write. Not yours, and not one that the next job trusts: what a job leaves in a shared cache, the next one
+  runs. The simplest is one per job, which builds from nothing each time; measure on a big project before doing more.
+- **A job's temp folder outside any repo.** Tests that make a folder of their own must not find themselves in yours.
+- The setup's trial says which file was refused, when the system tells.
+- Windows and macOS get the same, as far as it applies.
+
+**Acceptance:** mark 1's last line; the sandbox's own tests stay as strict as they are.
+
+### T06 · An order that can't pass stops (#282)
+
+**Branch** `feat/hold-early` · **Depends on** nothing · **Who** any, by a plan of ork's
+
+Of the 37 writing jobs on ork itself that failed without being stopped by hand, 20 ran out of turns. In v0.9.7 two orders of three did, for the same reason: the check failed in a
+file the order may not write.
+
+- When every error of a failed check is in files the order may not write, the job ends at once: the report names them, and in a plan
+  `ork plan retry PLAN ORDER --scope FILE --keep` is ready to copy.
+- A check that also fails without the change, with the same output, gets no repairs: they can't help, and they cost money.
+
+**Acceptance:** `cargo test --all-features --test it -- checks:: plans::`; the two orders of v0.9.7, replayed.
+
+### T07 · v0.9.8
+
+**Branch** `release/v0.9.8` · **Depends on** T04, T05, T06 · **Who** frontier
+
+T03's table with the new version, then the usual release steps. After that Ivan's friend can start. If the rest takes long, T02 is released alone.
+
+### T08 · The number on wide work
+
+**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T07 · **Who** Ivan starts the sessions, frontier prepares and measures
+
+What the README has is one feature: a dollar cheaper, half an hour slower. That says when not to use ork. It should be at its best where typing is most of the
+work, and nobody has measured it.
+
+- **The work:** tests for a dozen modules that have none, or the same change in some thirty files, in a public project that isn't ours, so that anyone can do it again.
+- **Three times, from the same commit and the same words:** Claude Code alone; Claude Code told to use its own cheaper subagents; Claude Code with ork. Three
+  sessions of Ivan's Claude plan, when he says.
+- Measured as in v0.9.5's T01: cost, time, and the changes read by two models that don't know which is which.
+- **What would be good:** half the cost of Claude alone, in no more than one and a half times the time, and the reviews see no difference that matters. **If it isn't so:** look at
+  where the money went, one round of work on that, and measure once more. Then the number stands, and the post is about what ork is good at by then.
+
+### T09 · What we'd regret
+
+**Branch** `feat/before-the-promise` · **Depends on** T07 · **Who** frontier proposes, **Ivan decides the names**
+
+After 1.0 nothing goes away until 2.0. So once through all the commands (some fifty, with a plan's), their options, the keys, the fields and the MCP tools, with one question:
+would we call it that today? Old names go on working until 2.0. Found so far:
+
+- **`grunt` has to exist** in every `ork.json`. A newcomer has one model and no reason to know the word. A config with one role should just use that one.
+- **Three ways to go on with a stuck order,** `--keep`, `--same-job` and `--fixed`, and seven words that begin with "re": recheck, refresh, retry, review, and the options resume,
+  revise, recover.
+- **Seconds and minutes in many spellings:** `duration_s`, `seconds`, `timeout_s`, `max_minutes`, `check_timeout_seconds`.
+- The contract test misses an option (`ork update --version`).
+- The first screen of `ork --help` lists 32 commands. A newcomer needs six.
+- docs/decisions.md's open question about goblin, grunt and mercenary.
+
+**Acceptance:** a list with a decision for each, in docs/decisions.md, and what was decided is built.
+
+### T10 · A look at the whole for safety
+
+**Branch** one per fix · **Depends on** T07 · **Who** frontier
+
+Every change was read when it came in. Nobody has read the whole, and v0.9.7's worst mistake was one that every reader of the change had missed.
+
+- **Each place where trust is decided, read as someone who wants to get past it:** what may be merged, the sandbox, keys, the war room's token, the `ork.json` of a
+  cloned repo, the MCP tools, the install scripts. By frontier, and by a second model that knows nothing of ork.
+- **SECURITY.md** says what holds in 1.x, and which versions get fixes.
+- **The licences of what's in the file:** ork contains some 270 packages and React. All may be used, but most ask for their notice to come along, and it doesn't. A file in each
+  download, made by the release (Ivan merges the workflow).
+- The README says that ork sends nothing to us: no statistics, no reports. Check it, then write it down.
+
+**Acceptance:** what was looked at and what was found, in docs/dogfood/v1.0.md; no open finding that matters.
+
+### T11 · v1.0.0-rc.1
+
+**Branch** `release/v1.0.0-rc.1` · **Depends on** T09, T10 · **Who** frontier
+
+A test version with the final names, for T12. `ork update` offers it to nobody who doesn't ask for it by name.
+
+### T12 · Strangers try it
+
+**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T11 · **Who** Ivan finds them, frontier writes it down
+
+Three people, two systems, their own projects, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
+Mac with an API key, may start with v0.9.8 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
+
+### T13 · What stopped them
+
+**Branch** one per fix · **Depends on** T12 · **Who** frontier
 
 Only what stopped someone, or nearly did. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
-released as another v0.9.x and tried by someone new.
+released as another test version and tried by someone new.
 
-### T04 · What 1.0 promises
+### T14 · The contract
 
-**Branch** `feat/contract` · **Depends on** T03 · **Who** any, the promise itself frontier
+**Branch** `feat/contract` · **Depends on** T13 · **Who** any, the promise itself frontier
 
-- docs/cli.md stops being a draft (its second line says "Draft, 2026-11-23"). A section on top says what holds until 2.0:
-  the commands and their options, exit codes, the JSON of `result` and the events, the fields of an order, a plan and a
-  report, `ork.json`'s keys, the MCP tools. New ones may come; none goes away or changes its meaning.
+- A section on top of docs/cli.md says what holds until 2.0: the commands and their options, exit codes, the JSON of `result` and the events, the fields of an
+  order, a plan and a report, `ork.json`'s keys, the MCP tools. New ones may come; none goes away or changes its meaning.
 - And what doesn't hold: messages for people, the dashboard and the war room, the files in `.ork/`, prompts, and
   which model a routed order goes to.
-- **A test that holds it:** a recorded example of each `result`, order, plan and `ork.json`. A field that's gone, or
-  has another type, fails; a new one passes.
-- A repo with v0.9's `.ork/` and `ork.json` works with 1.0: old jobs are listed, an old plan can be read and applied.
-- docs/cli.md is in the order someone looks things up, not by the version that brought them.
-
-**Already there (2026-12-24, while v0.9.5 waits for its release):** the test and the old repo, `tests/it/contract.rs`. It holds what's
-recorded today; what 1.0 promises is recorded again after T03, once strangers have shown what has to change. Until then a
-change is allowed, but nobody makes one without seeing it. docs/cli.md is in its new order, too. Still to do: the section on
-top of it that says what holds until 2.0.
+- **A test that holds it,** `tests/it/contract.rs`: a recorded example of each `result`, order, plan and `ork.json`. A field that's gone, or
+  has another type, fails; a new one passes. It's there since v0.9.5 and holds what's recorded today; it's recorded again after T13.
+- A repo with v0.9's `.ork/` and `ork.json` works with 1.0 (in the same test).
 
 **Acceptance:** `cargo test --all-features --test it -- contract::`.
 
-### T05 · The announcement, and v1.0.0
+### T15 · The announcement, and v1.0.0
 
-**Branch** `release/v1.0.0` · **Depends on** T04 · **Who** Ivan posts, frontier drafts
+**Branch** `release/v1.0.0` · **Depends on** T08, T14 · **Who** Ivan posts, frontier drafts
 
-- **First, the number on wide work** (2026-12-25). What the README has is one feature: a dollar cheaper, half an hour slower. That says when
-  not to use ork. The same change in many files, or tests for many files, with ork and without it, as in v0.9.5's T01: two sessions of
-  Ivan's Claude plan, when he says. Whichever way it comes out, it goes into the post.
-- One post: the problem, what ork does, v0.9.5's number with its limits, how to try it in 15 minutes, what it can't do.
+- **One post:** the problem, what ork does, how "passed" is earned, T08's number with its limits, how to try it in 15 minutes, what it can't do, and why not simply Claude's
+  own subagents or Ollama's plugin.
+- **The README for someone who has a minute:** what it is, the number, three steps. The rest one click away.
 - For whoever follows the link: a recording of a plan at work (under a minute), a picture for links, a description that
   names Antigravity, docs/landscape.md checked again, the plans of old versions in `docs/plans/`.
 - **Ivan decides where and when**, and posts it himself. To pick from: r/LocalLLaMA (the closest to who it's for),
@@ -120,7 +289,10 @@ top of it that says what holds until 2.0.
 
 | Risk | What we do |
 |---|---|
+| An install per job is slow, or fails, in a big project | It's only for projects where a link is wrong. The setup tries it once and says how long it took; `worktree.link` and `setup` stay as the way to say it yourself |
+| Twenty projects download several gigabytes | Slim images, one project at a time, once per release |
+| The number on wide work is bad | T08 says what happens then, before anyone knows it |
 | Three people don't turn up | Ivan's friend and one more, on two systems, and the post says how many tried it |
-| Nobody of ours has a Mac | CI runs every test on one, and the first of T02 has one. Until then the README says it's untried by people |
-| A promise that's too wide ties our hands | T04 says what isn't promised, in the same place |
+| Nobody of ours has a Mac | CI runs every test on one, T03 runs there too, and the first of T12 has one |
+| A promise that's too wide ties our hands | T14 says what isn't promised, in the same place |
 | Many people at once, one maintainer | Issue forms that ask for `ork doctor --json`, and a week without other plans |
