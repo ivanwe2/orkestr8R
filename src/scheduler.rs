@@ -195,6 +195,7 @@ pub async fn run(
     let paths = plans.paths(id);
     let git = Git::new(ProcessRunner::new(env.clone()));
     let secrets = secrets_of(config)?;
+    let fresh = !paths.merge.exists();
     let mut queue =
         MergeQueue::open(&git, root, &state.branch, &state.base_sha, &paths.merge).await?;
 
@@ -213,12 +214,19 @@ pub async fn run(
     warmed?;
     saved?;
     // What each job's folder needs first, this one needs too. (A container's caches have it from the warm build.)
-    // Only while the branch is still at your own commit, whatever became of its folder: after that it has what models
-    // wrote, and this runs outside the sandbox.
-    if queue.tip().await? == state.base_sha
-        && config.sandbox.mode != crate::config::SandboxMode::Docker
-    {
-        crate::work::set_up(root, &paths.merge, &paths.dir, config, env, events, cancel).await?;
+    // This runs outside the sandbox, so only where nothing of a model's has been: a new folder, at your own commit. A
+    // check of merged work leaves files there that git ignores, even when the merge is undone. The note says that it
+    // didn't get done the last time, and then nothing else ran there either.
+    let undone = paths.dir.join("setting-up");
+    if fresh && queue.tip().await? == state.base_sha {
+        std::fs::write(&undone, "")?;
+    }
+    if undone.exists() {
+        if config.sandbox.mode != crate::config::SandboxMode::Docker {
+            crate::work::set_up(root, &paths.merge, &paths.dir, config, env, events, cancel)
+                .await?;
+        }
+        std::fs::remove_file(&undone)?;
     }
     let sandbox = crate::sandbox::prepare(config, env, root, &paths.merge, &paths.dir)?;
     let finish = sandbox.as_ref().map(|sandbox| {

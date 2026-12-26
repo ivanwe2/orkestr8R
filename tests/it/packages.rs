@@ -716,3 +716,99 @@ async fn a_jobs_repository_in_a_submodules_folder_starts_nothing() {
     let changed = repo.git(&["diff", "--name-only", &head, "ork/k7f2"]);
     assert_eq!(changed, ".gitmodules\na.txt\n");
 }
+
+/// A repository that a job makes in its folder isn't committed as a submodule: git would look into it from then on, and
+/// where the name isn't UTF-8 nobody could tell git to leave it out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repository_that_a_job_makes_is_never_committed() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let git = orkestr8r::git::Git::new(ProcessRunner::new(Env::from_process()));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let job = repo.path.join(".ork/worktrees/k7f2");
+    git.worktree_add(&repo.path, &job, "ork/k7f2", &head)
+        .await
+        .unwrap();
+    let in_job = git.in_job(&repo.path, &job).await.unwrap();
+    let make = |place: &Path| {
+        std::fs::create_dir_all(place).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=x",
+                "-c",
+                "user.email=x",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
+        ] {
+            crate::support::temp_repo::git(place, args);
+        }
+    };
+    make(&job.join("nested"));
+    std::fs::write(job.join("a.txt"), "b\n").unwrap();
+
+    in_job.commit_all(&job, "work", &[]).await.unwrap().unwrap();
+
+    let tree = repo.git(&["ls-tree", "-r", "--name-only", "ork/k7f2"]);
+    assert_eq!(tree, "a.txt\n");
+
+    let odd = job.join(std::ffi::OsStr::from_bytes(b"odd\xff"));
+    // Not every filesystem takes such a name (a Mac's doesn't).
+    if std::fs::create_dir_all(&odd).is_err() {
+        return;
+    }
+    make(&odd);
+    for _ in 0..2 {
+        let committed = in_job.commit_all(&job, "work", &[]).await;
+        let why = committed.unwrap_err().to_string();
+        assert!(why.contains("isn't UTF-8"), "{why}");
+    }
+}
+
+/// Which submodules are filled in is your checkout's word, not the commit's: a model may have made it.
+#[tokio::test]
+async fn a_commit_cant_name_a_repository_to_take_files_from() {
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    // A repository of yours inside the checkout, which git doesn't know.
+    let private = repo.path.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    crate::support::temp_repo::git(&private, &["init", "-q"]);
+    std::fs::write(private.join("notes.txt"), "mine\n").unwrap();
+    for args in [
+        &["add", "-A"][..],
+        &[
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x",
+            "commit",
+            "-q",
+            "-m",
+            "x",
+        ],
+    ] {
+        crate::support::temp_repo::git(&private, args);
+    }
+    let commit = crate::support::temp_repo::git(&private, &["rev-parse", "HEAD"]);
+    // A commit that names it, made without your index.
+    let entry = format!("160000,{},private", commit.trim());
+    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    let tree = repo.git(&["write-tree"]);
+    repo.git(&["reset", "-q"]);
+    let made = repo.git(&["commit-tree", "-m", "x", "-p", "HEAD", tree.trim()]);
+    let git = orkestr8r::git::Git::new(ProcessRunner::new(Env::from_process()));
+    let job = repo.path.join(".ork/worktrees/k7f2");
+
+    git.worktree_add(&repo.path, &job, "ork/k7f2", made.trim())
+        .await
+        .unwrap();
+
+    let there: Vec<_> = std::fs::read_dir(job.join("private")).unwrap().collect();
+    assert!(there.is_empty(), "{there:?}");
+}
