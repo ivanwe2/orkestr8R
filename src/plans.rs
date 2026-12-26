@@ -97,9 +97,11 @@ pub fn validate(
     // A check that can't start would only show up after a whole job (or merge): find its program
     // now, the way it will run. Not in docker mode: there the programs are the image's.
     let here = config.sandbox.mode != SandboxMode::Docker;
+    // As a job finds them.
+    let env = crate::packages::with_programs_of(env, root, &config.worktree.link);
     let missing = |cmd: &str| -> Option<String> {
         let argv = policy.check(cmd).ok()?;
-        (here && crate::process::find(&argv[0], env, root).is_none()).then(|| argv[0].clone())
+        (here && crate::process::find(&argv[0], &env, root).is_none()).then(|| argv[0].clone())
     };
     if plan.orders.is_empty() {
         problems.push("orders: a plan needs at least one".to_string());

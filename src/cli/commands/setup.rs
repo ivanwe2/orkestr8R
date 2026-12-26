@@ -23,7 +23,8 @@ use crate::config::{
 use crate::keys;
 use crate::model::{self, ModelClient, format_tokens};
 use crate::openrouter::{self, Catalog};
-use crate::orders::DEFAULT_ROLE;
+use crate::orders::{CheckResult, DEFAULT_ROLE};
+use crate::ready;
 use crate::sandbox::trial::{self, Tried as Trial};
 use crate::skill::{self, Agent, Scope};
 use crate::stats::{self, money};
@@ -110,9 +111,22 @@ pub async fn ask(
         role: DEFAULT_ROLE.into(),
         parallel: None,
         notify: false,
+        try_tests: false,
     };
     let result = doctor::run(ctx, args).await?;
-    if result.exit_code == exit::OK {
+    let root = config::repo_root(&ctx.cwd);
+    let ready = match &root {
+        Some(root) => {
+            let config = config::load(root, &ctx.env)?.config;
+            matches!(ready::state(root, &config), ready::Ready::Yes(_))
+        }
+        None => true,
+    };
+    if result.exit_code == exit::OK && !ready {
+        ctx.say("");
+        ctx.say("Nearly: no test of this project has passed in a job's folder yet, so ork can't tell good work from bad here.");
+        ctx.say("  ork doctor --try runs them there and says what's missing.");
+    } else if result.exit_code == exit::OK {
         ctx.say("");
         ctx.say("All set. Something to try, in a repo:");
         ctx.say("  ork ask \"What does this project do, and where does it start?\"");
@@ -180,7 +194,10 @@ impl Setup<'_> {
                 .say("Not in a git repository: run ork init again in one, for its commands and your agents.");
             return Ok(Some(()));
         };
-        if self.commands(&root)?.is_none() || self.sandbox(&root, false).await?.is_none() {
+        if self.commands(&root)?.is_none()
+            || self.sandbox(&root, false).await?.is_none()
+            || self.tests(&root).await?.is_none()
+        {
             return Ok(None);
         }
         self.agents(&root).await
@@ -227,8 +244,14 @@ impl Setup<'_> {
             (0, _) => self.another_model(&config).await,
             (1, _) => self.usual_model(&config).await,
             (2, _) => self.new_key(&config).await,
-            (3, Some(root)) => self.commands(&root),
-            (4, Some(root)) => self.sandbox(&root, true).await,
+            (3, Some(root)) => match self.commands(&root)? {
+                Some(()) => self.tests(&root).await,
+                None => Ok(None),
+            },
+            (4, Some(root)) => match self.sandbox(&root, true).await? {
+                Some(()) => self.tests(&root).await,
+                None => Ok(None),
+            },
             (_, Some(root)) => self.agents(&root).await,
             _ => Ok(Some(())),
         }
@@ -737,6 +760,9 @@ impl Setup<'_> {
             let list = list.iter().filter_map(Value::as_str);
             list.map(String::from).collect()
         });
+        if found.is_empty() && listed.is_none() {
+            return self.test_command(&path, file);
+        }
         let mut commands = listed.clone().unwrap_or_else(|| found.clone());
         let mut rows: Vec<Row> = commands
             .iter()
@@ -791,6 +817,87 @@ impl Setup<'_> {
             or_none(&chosen),
             path.display()
         ));
+        Ok(Some(()))
+    }
+
+    /// A repo whose build files say nothing to ork: one question works for every build tool.
+    fn test_command(&mut self, path: &Path, mut file: Value) -> Asked<()> {
+        let mut help = vec![
+            "ork found nothing in this repo that says it. A job is judged by it.".to_string(),
+            "For example: make test. Without a shell: no && and no pipes.".to_string(),
+        ];
+        loop {
+            let title = "Which command runs your tests? (Enter alone: none)";
+            let Some(typed) = self.text(title, &strs(&help), false)? else {
+                return Ok(None);
+            };
+            if typed.is_empty() {
+                self.ctx.say("– commands: none, so jobs can only read here (ork init --allow \"make test\" adds one)");
+                return Ok(Some(()));
+            }
+            if let Err(err) = init::check_command(&typed) {
+                help = vec![format!("{err:#}")];
+                continue;
+            }
+            file["allow_commands"] = json!([typed]);
+            init::write_repo_config(path, &file)?;
+            self.saved = true;
+            self.ctx
+                .say(&format!("✓ commands: {typed} (in {})", path.display()));
+            return Ok(Some(()));
+        }
+    }
+
+    /// Do the project's tests pass in a job's folder, as jobs are run from now on (src/ready.rs)? Said at once, not by the
+    /// first job. The sandbox's question may have found out already.
+    async fn tests(&mut self, root: &Path) -> Asked<()> {
+        let env = &self.ctx.env;
+        let config = config::load(root, env)?.config;
+        let tests = trial::checks_of(root, &config, env);
+        if tests.is_empty() || matches!(ready::state(root, &config), ready::Ready::Yes(_)) {
+            return Ok(Some(()));
+        }
+        self.ctx.say(&format!(
+            "trying {} in a fresh copy of your last commit, as a job gets it ...",
+            tests.join(", ")
+        ));
+        let tried = trial::try_here(root, &config, env, &tests, &self.ctx.cancel).await;
+        if self.ctx.cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let tried = match tried {
+            Ok(tried) => tried,
+            Err(err) => {
+                self.ctx.say(&format!("✗ they couldn't be tried: {err:#}"));
+                return Ok(Some(()));
+            }
+        };
+        for here in tried {
+            let test = &here.result.cmd;
+            if let Some(build) = &here.after {
+                self.ctx.say(&format!(
+                    "– {test} passes there only once {build} has run: what it builds isn't in git."
+                ));
+                self.ctx.say(&format!(
+                    "  Give orders both checks, in this order: {build}, {test}"
+                ));
+                if !config.allow_commands.contains(build) {
+                    init::allow(self.ctx, std::slice::from_ref(build))?;
+                }
+                continue;
+            }
+            ready::note(root, ready::Tried::new(&config, &here.result))?;
+            if here.result.exit == 0 {
+                self.ctx.say(&format!("✓ {test} passes there"));
+                continue;
+            }
+            self.ctx.say(&format!(
+                "✗ {test} fails there, so a job's check would too. It said:"
+            ));
+            self.quote(&here.result.tail);
+            self.ctx
+                .say("  what it needs first can go into worktree.setup (docs/cli.md)");
+        }
         Ok(Some(()))
     }
 
@@ -891,14 +998,10 @@ impl Setup<'_> {
         for (check, trial) in checks.iter().zip(&tried) {
             match trial {
                 Trial::Works => self.ctx.say(&format!("✓ {check} passes in the sandbox")),
-                Trial::FailsAnyway(said) => {
-                    self.ctx.say(&format!(
-                        "– {check} fails in a fresh copy of your last commit, sandbox or not. A job's check would too. It said:"
-                    ));
-                    self.quote(said);
-                    self.ctx
-                        .say("  what it needs first can go into worktree.setup (docs/cli.md)");
-                }
+                // Why, and what helps, is said by the next step (`tests`).
+                Trial::FailsAnyway(_) => self.ctx.say(&format!(
+                    "– {check} fails in a fresh copy of your last commit, sandbox or not"
+                )),
                 Trial::Refused(said) => {
                     refused = true;
                     self.ctx.say(&format!(
@@ -909,6 +1012,13 @@ impl Setup<'_> {
             }
         }
         if refused {
+            let passed = |trial: &Trial| matches!(trial, Trial::Refused(_));
+            // They pass as you, and that's how jobs go on.
+            if now == SandboxMode::Off
+                && let Some(refused) = tried.iter().find(|trial| passed(trial))
+            {
+                self.passed_there(root, &checks, &tried, refused)?;
+            }
             self.ctx
                 .say(&format!("sandbox: {}, as before", now.as_str()));
             self.ctx.say(
@@ -919,6 +1029,7 @@ impl Setup<'_> {
         }
         init::write_sandbox(self.ctx, "native", None)?;
         self.saved = true;
+        self.passed_there(root, &checks, &tried, &Trial::Works)?;
         let proven = checks.is_empty() || tried.contains(&Trial::Works);
         self.ctx.say(&format!(
             "✓ sandbox: on{} (ork init --sandbox off turns it off)",
@@ -929,6 +1040,27 @@ impl Setup<'_> {
             }
         ));
         Ok(Some(()))
+    }
+
+    /// What the sandbox's trial showed about jobs as they are run now: a check that came out as `good` passes there.
+    fn passed_there(
+        &self,
+        root: &Path,
+        checks: &[String],
+        tried: &[Trial],
+        good: &Trial,
+    ) -> anyhow::Result<()> {
+        let config = config::load(root, &self.ctx.env)?.config;
+        for (check, _) in checks.iter().zip(tried).filter(|(_, trial)| *trial == good) {
+            let result = CheckResult {
+                cmd: check.clone(),
+                exit: 0,
+                seconds: 0.0,
+                tail: String::new(),
+            };
+            ready::note(root, ready::Tried::new(&config, &result))?;
+        }
+        Ok(())
     }
 
     /// The end of what a program said, without what a terminal would act on.

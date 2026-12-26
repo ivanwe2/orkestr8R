@@ -10,6 +10,7 @@
 //! - **The `result` line** is always written to `events.jsonl`, whatever happened, so whoever
 //!   follows the file (`ork watch`, the TUI) sees the end.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -229,15 +230,12 @@ async fn prepare(
     let worktree = store.worktree_path(id);
     let wanted = &config.worktree;
     let recorded = store.paths(id).links;
-    if !wanted.link.is_empty() || recorded.exists() {
-        let skipped =
-            crate::worktree::make_recorded(store.root(), &worktree, &wanted.link, &recorded)?;
-        for message in skipped {
-            events.emit(&OrkEvent::Warning {
-                code: "link_skipped".into(),
-                message,
-            });
-        }
+    let skipped = crate::worktree::make_recorded(store.root(), &worktree, &wanted.link, &recorded)?;
+    for message in skipped {
+        events.emit(&OrkEvent::Warning {
+            code: "link_skipped".into(),
+            message,
+        });
     }
     // The warm build cache, before the job's first container: built here when it's the first job to
     // need it, waited for when another builds it. No slot is held meanwhile.
@@ -247,14 +245,38 @@ async fn prepare(
         let job_dir = store.paths(id).dir;
         crate::warm::ensure(config, env, store.root(), &job_dir, events, token).await?;
     }
-    if wanted.setup.is_empty() || order.only_reads_code() {
+    if order.only_reads_code() {
+        return Ok(());
+    }
+    set_up(
+        store.root(),
+        &worktree,
+        &store.paths(id).dir,
+        config,
+        env,
+        events,
+        token,
+    )
+    .await
+}
+
+/// `worktree.setup` in `worktree`, a job's or one made like it; `job_dir` is where the job's files are.
+pub(crate) async fn set_up(
+    root: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+    config: &OrkConfig,
+    env: &Env,
+    events: &dyn EventSink,
+    token: &CancellationToken,
+) -> anyhow::Result<()> {
+    let setup = &config.worktree.setup;
+    if setup.is_empty() {
         return Ok(());
     }
     // Docker mode: in a container of its own, network on, removed when `process` goes.
-    let mut process = crate::worktree::setup_runner(env, &worktree, config);
-    if let Some(sandbox) =
-        crate::sandbox::for_setup(config, env, store.root(), &worktree, &store.paths(id).dir)?
-    {
+    let mut process = crate::worktree::setup_runner(env, worktree, config);
+    if let Some(sandbox) = crate::sandbox::for_setup(config, env, root, worktree, job_dir)? {
         sandbox.say_cold(events);
         process = process.with_sandbox(sandbox);
     }
@@ -264,9 +286,7 @@ async fn prepare(
         Duration::from_secs(config.defaults.check_timeout_seconds),
     );
     // The runner's own `check` events aren't wanted: these are `setup` events.
-    let run = runner
-        .run(&wanted.setup, &worktree, &NoEvents, token)
-        .await?;
+    let run = runner.run(setup, worktree, &NoEvents, token).await?;
     for result in &run.results {
         events.emit(&OrkEvent::Setup {
             cmd: result.cmd.clone(),

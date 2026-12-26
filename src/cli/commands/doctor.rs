@@ -61,6 +61,9 @@ pub struct DoctorArgs {
     /// Send one test notification to `notify.url` and report it as a `notify` check
     #[arg(long)]
     pub notify: bool,
+    /// Run the project's tests in a job's folder, to see that a job's checks can pass here
+    #[arg(long = "try")]
+    pub try_tests: bool,
 }
 
 pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandResult> {
@@ -138,11 +141,13 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
     if let Ok(loaded) = &loaded {
         checks.push(check_commands(
             ctx,
+            &loaded.config.worktree.link,
             &loaded.config.allow_commands,
             &loaded.detected,
             &loaded.linked,
         ));
         checks.push(check_sandbox(ctx, &loaded.config));
+        checks.extend(check_tests(ctx, &loaded.config, args.try_tests).await);
     }
     checks.push(check_agents(ctx));
     if args.notify {
@@ -746,8 +751,94 @@ fn check_agents(ctx: &CliContext) -> Check {
     }
 }
 
+/// Whether the project's tests pass in a job's folder (src/ready.rs): what's known, or tried now. `None` outside a repo,
+/// and where ork knows no tests.
+async fn check_tests(
+    ctx: &CliContext,
+    config: &crate::config::OrkConfig,
+    now: bool,
+) -> Option<Check> {
+    use crate::ready::{self, Ready, Tried};
+    use crate::sandbox::trial;
+    let root = crate::config::repo_root(&ctx.cwd)?;
+    let tests = trial::checks_of(&root, config, &ctx.env);
+    if now {
+        if tests.is_empty() {
+            let hint = "say which command runs them: ork init --allow \"make test\"";
+            return Some(Check::fail("tests", "ork knows none in this repo", hint));
+        }
+        ctx.say(&format!(
+            "trying {} in a job's folder ...",
+            tests.join(", ")
+        ));
+        let tried = trial::try_here(&root, config, &ctx.env, &tests, &ctx.cancel).await;
+        let tried = match tried {
+            Ok(tried) => tried,
+            Err(err) => {
+                let hint = "a job's folder is made the same way, so a job would end like this";
+                return Some(Check::fail(
+                    "tests",
+                    format!("couldn't be tried: {err:#}"),
+                    hint,
+                ));
+            }
+        };
+        for here in tried {
+            if let Some(build) = &here.after {
+                let test = &here.result.cmd;
+                return Some(Check::fail(
+                    "tests",
+                    format!("{test} passes in a job's folder only once {build} has run"),
+                    format!(
+                        "what it builds isn't in git. Give orders both checks, in this order: {build}, {test}"
+                    ),
+                ));
+            }
+            if let Err(err) = ready::note(&root, Tried::new(config, &here.result)) {
+                return Some(Check::fail(
+                    "tests",
+                    format!("{err:#}"),
+                    "is .ork/ writable?",
+                ));
+            }
+            if here.result.exit != 0 {
+                break;
+            }
+        }
+    }
+    Some(match ready::state(&root, config) {
+        Ready::Yes(tried) => Check::pass(
+            "tests",
+            format!(
+                "{} passes in a job's folder ({})",
+                tried.check,
+                tried.at.with_timezone(&chrono::Local).format("%Y-%m-%d")
+            ),
+        ),
+        Ready::No(tried) => {
+            let said = crate::text::clean(&crate::checks::last_lines(tried.said.trim_end(), 4));
+            Check::fail(
+                "tests",
+                format!(
+                    "{} fails in a job's folder: {}",
+                    tried.check,
+                    said.replace('\n', " / ")
+                ),
+                "what it needs first can go into worktree.setup (docs/cli.md); ork doctor --try tries again",
+            )
+        }
+        Ready::Unknown if tests.is_empty() => return None,
+        Ready::Unknown if ready::from_old_jobs(&root, config) => {
+            Check::pass("tests", "a job's have passed here")
+        }
+        Ready::Unknown => Check::pass("tests", "not tried in a job's folder yet")
+            .with_hint("ork doctor --try does it now, else the first job does"),
+    })
+}
+
 fn check_commands(
     ctx: &CliContext,
+    links: &[String],
     allow: &[String],
     detected: &[String],
     linked: &[String],
@@ -766,12 +857,16 @@ fn check_commands(
         ))
     };
     if allow.is_empty() {
-        let hint = "orders need at least one check command: none found in this repo's build files; add allow_commands to its ork.json (e.g. \"npm test\")";
+        let hint = "orders need at least one check command: none found in this repo's build files. Say which one runs its tests: ork init --allow \"make test\"";
         let hint = match linked_hint {
             Some(linked) => format!("{hint}; {linked}"),
             None => hint.to_string(),
         };
-        return Check::pass("commands", "none allowed").with_hint(hint);
+        // Outside a repo there's nothing to run.
+        return match crate::config::repo_root(&ctx.cwd) {
+            Some(_) => Check::fail("commands", "none allowed", hint),
+            None => Check::pass("commands", "none allowed").with_hint(hint),
+        };
     }
     let program = |entry: &String| {
         entry
@@ -780,7 +875,11 @@ fn check_commands(
             .unwrap_or_default()
             .to_string()
     };
-    let here = |name: &String| process::find(name, &ctx.env, &ctx.cwd).is_some();
+    let env = match crate::config::repo_root(&ctx.cwd) {
+        Some(root) => crate::packages::with_programs_of(&ctx.env, &root, links),
+        None => ctx.env.clone(),
+    };
+    let here = |name: &String| process::find(name, &env, &ctx.cwd).is_some();
     let mut missing: Vec<String> = Vec::new();
     for name in allow.iter().map(program) {
         if !missing.contains(&name) && !here(&name) {

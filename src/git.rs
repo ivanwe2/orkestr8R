@@ -394,7 +394,43 @@ impl Git {
             &["worktree", "add", "-q", "-b", branch, &path, base_sha],
         )
         .await?;
+        self.fill_submodules(root, Path::new(&*path)).await;
         Ok(())
+    }
+
+    /// The submodules your checkout has, in a new worktree of it: git leaves their folders empty there. Each is a worktree
+    /// of the submodule's own repository, at the commit that this one names, so nothing is cloned or downloaded. One that
+    /// your checkout doesn't have, or not that commit, stays empty.
+    async fn fill_submodules(&self, root: &Path, worktree: &Path) {
+        let mut left = vec![(root.to_path_buf(), worktree.to_path_buf())];
+        while let Some((from, to)) = left.pop() {
+            if !to.join(".gitmodules").is_file() {
+                continue;
+            }
+            let listed = self.run(&to, &["ls-files", "--stage", "-z"]).await;
+            let listed = listed.unwrap_or_default();
+            for line in listed.split('\0') {
+                // `160000 <commit> 0\t<path>`
+                let Some((facts, path)) = line.split_once('\t') else {
+                    continue;
+                };
+                let mut facts = facts.split(' ');
+                let (Some("160000"), Some(commit)) = (facts.next(), facts.next()) else {
+                    continue;
+                };
+                let (yours, here) = (from.join(path), to.join(path));
+                if !yours.join(".git").exists() {
+                    continue;
+                }
+                // What a removed job's left behind is forgotten first, or git takes the place for taken.
+                let _ = self.run(&yours, &["worktree", "prune"]).await;
+                let place = here.to_string_lossy();
+                let add = ["worktree", "add", "-q", "--detach", &place, commit];
+                if self.run(&yours, &add).await.is_ok() {
+                    left.push((yours, here));
+                }
+            }
+        }
     }
 
     /// A worktree at `sha` with no branch: for a look at the base commit (and gone after).
@@ -408,6 +444,27 @@ impl Git {
         let _alone = alone(&root.join(".ork").join("worktrees.lock")).await;
         self.run(root, &["worktree", "add", "-q", "--detach", &path, sha])
             .await?;
+        self.fill_submodules(root, Path::new(&*path)).await;
+        Ok(())
+    }
+
+    /// The worktree `dir` as `commit` has it: what was changed goes back, new files go. Ignored ones (a build cache)
+    /// stay, and so do ork's own links.
+    pub async fn undo_all(
+        &self,
+        dir: &Path,
+        commit: &str,
+        links: &[crate::worktree::Link],
+    ) -> anyhow::Result<()> {
+        self.run(dir, &["reset", "-q", "--hard", commit]).await?;
+        // To git a link named `node_modules` isn't what `node_modules/` in `.gitignore` means.
+        let kept: Vec<String> = links
+            .iter()
+            .map(|link| format!("--exclude=/{}", globset::escape(&link.path)))
+            .collect();
+        let mut args = vec!["clean", "-fdq"];
+        args.extend(kept.iter().map(String::as_str));
+        self.run(dir, &args).await?;
         Ok(())
     }
 

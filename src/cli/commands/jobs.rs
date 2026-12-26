@@ -866,6 +866,10 @@ async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<Comman
         .with_context(|| format!("creating {}", sandbox_dir.display()))?;
     let events = &*ctx.events;
     crate::warm::ensure(&config, &ctx.env, &root, &sandbox_dir, events, &ctx.cancel).await?;
+    if config.sandbox.mode != crate::config::SandboxMode::Docker {
+        let (env, cancel) = (&ctx.env, &ctx.cancel);
+        crate::work::set_up(&root, &worktree, &sandbox_dir, &config, env, events, cancel).await?;
+    }
     let sandbox = crate::sandbox::prepare(&config, &ctx.env, &root, &worktree, &sandbox_dir)?;
     let finish = sandbox.as_ref().map(|sandbox| {
         let cache = crate::worktree::cargo_target(&ctx.env, &worktree);

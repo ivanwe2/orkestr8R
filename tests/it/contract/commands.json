@@ -34,7 +34,8 @@
   "ork doctor": {
     "--notify": "flag",
     "--parallel": "value",
-    "--role": "value"
+    "--role": "value",
+    "--try": "flag"
   },
   "ork drain": {
     "--now": "flag",

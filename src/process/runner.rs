@@ -38,7 +38,7 @@ const PASS_NAMES: &[&str] = &[
     "PATHEXT",
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
-    // toolchains (named one by one: CARGO_* and NUGET_* can carry tokens)
+    // toolchains: where they are, and which version (named one by one: CARGO_* and NUGET_* can carry tokens)
     "CARGO_HOME",
     // a shared build cache: jobs reuse one target dir instead of each building from scratch
     "CARGO_TARGET_DIR",
@@ -48,6 +48,38 @@ const PASS_NAMES: &[&str] = &[
     "GOCACHE",
     "GOMODCACHE",
     "NUGET_PACKAGES",
+    "JAVA_HOME",
+    "MAVEN_HOME",
+    "M2_HOME",
+    "GRADLE_HOME",
+    "GRADLE_USER_HOME",
+    "ANDROID_HOME",
+    "ANDROID_SDK_ROOT",
+    "SDKMAN_DIR",
+    "GEM_HOME",
+    "GEM_PATH",
+    "BUNDLE_PATH",
+    "BUNDLE_APP_CONFIG",
+    "RBENV_ROOT",
+    "RBENV_VERSION",
+    "PYENV_ROOT",
+    "PYENV_VERSION",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "POETRY_VIRTUALENVS_PATH",
+    "NVM_DIR",
+    "PNPM_HOME",
+    "COREPACK_HOME",
+    "VOLTA_HOME",
+    "BUN_INSTALL",
+    "DENO_DIR",
+    "COMPOSER_HOME",
+    "ASDF_DIR",
+    "ASDF_DATA_DIR",
+    "MISE_DATA_DIR",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
 ];
 const PASS_PREFIXES: &[&str] = &["DOTNET_"];
 /// Set for every command: no colours, no prompts, no telemetry.
@@ -192,6 +224,11 @@ impl ProcessRunner {
         };
         let started = Instant::now();
         let name = spec.argv.first().context("no command to run")?;
+        // A job's: its Python environment's programs come first, as when it's active.
+        let env = match &self.code_of {
+            Some(worktree) => crate::packages::with_programs(&self.env, worktree),
+            None => self.env.clone(),
+        };
         // Docker mode: an `exec` into the job's container, the program found in there, not here.
         // Its shell sweeps up after it inside; if ork kills it, the guard does (killing
         // `docker exec` alone wouldn't).
@@ -205,7 +242,7 @@ impl ProcessRunner {
                 (container.engine.clone(), args)
             }
             None => {
-                let program = find(name, &self.env, &spec.cwd)
+                let program = find(name, &env, &spec.cwd)
                     .with_context(|| format!("{name}: not found on PATH"))?;
                 // Through the sandbox's helper when the job has one: it restricts itself, then
                 // becomes the program.
@@ -224,14 +261,13 @@ impl ProcessRunner {
                 command.envs(container.engine_env().iter());
             }
             None => {
+                let path = env.get("PATH").map(|path| ("PATH", path));
                 let code_of = self.code_of.as_deref();
+                let vars = code_of.map(|worktree| crate::packages::vars(worktree, &self.env));
                 command
                     .envs(self.child_env())
-                    .envs(
-                        code_of
-                            .map(|worktree| crate::packages::vars(worktree, &self.env))
-                            .unwrap_or_default(),
-                    )
+                    .envs(path)
+                    .envs(vars.unwrap_or_default())
                     .envs(self.sandbox.iter().flat_map(|s| s.env()));
             }
         }

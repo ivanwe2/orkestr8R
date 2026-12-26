@@ -142,18 +142,102 @@ fn a_package_of_the_project_leads_to_the_jobs_copy_and_an_installed_one_to_yours
     assert_eq!(everything(&repo.path), before);
 }
 
+/// A lock file that git leaves out (a library's), an environment's programs, a submodule: what a checkout has and git doesn't
+/// track is what a job misses.
 #[test]
-fn a_project_whose_packages_lead_nowhere_else_keeps_one_link() {
-    let repo = TempRepo::with_files(&[("package.json", "{}"), (".gitignore", "node_modules/\n")]);
-    repo.write("node_modules/dep/index.js", "dep\n");
+fn a_lock_file_thats_not_in_git_is_there_and_never_committed() {
+    let repo = TempRepo::with_files(&[
+        (".gitignore", "Cargo.lock\n"),
+        ("Cargo.toml", "[package]\n"),
+        ("web/package.json", "{}\n"),
+        ("web/yarn.lock", "tracked\n"),
+    ]);
+    repo.write("Cargo.lock", "yours\n");
+    repo.write("web/yarn.lock", "changed since\n");
     let job = job_folder(&repo, "k7f2");
 
-    let (links, _) = worktree::make(&repo.path, &job, &installed());
+    let (links, skipped) = worktree::make(&repo.path, &job, &[]);
+
+    assert!(skipped.is_empty(), "{skipped:?}");
+    let made: Vec<(&str, LinkKind)> = links.iter().map(|l| (l.path.as_str(), l.kind)).collect();
+    assert_eq!(made, [("Cargo.lock", LinkKind::Copy)]);
+    assert_eq!(
+        std::fs::read_to_string(job.join("Cargo.lock")).unwrap(),
+        "yours\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(job.join("web/yarn.lock")).unwrap(),
+        "tracked\n"
+    );
+}
+
+#[test]
+fn your_environments_programs_come_first_and_never_a_jobs_own() {
+    let repo = TempRepo::with_files(&[(".gitignore", ".venv\n"), ("pyproject.toml", "\n")]);
+    let programs = |dir: &Path| {
+        let name = if cfg!(windows) { "Scripts" } else { "bin" };
+        dir.join(".venv").join(name)
+    };
+    let job = job_folder(&repo, "k7f2");
+    let env = Env::default().with("PATH", "somewhere");
+    let path = |env: &Env| {
+        let env = packages::with_programs(env, &job);
+        std::env::split_paths(env.get("PATH").unwrap()).collect::<Vec<_>>()
+    };
+    std::fs::create_dir_all(programs(&repo.path)).unwrap();
+    repo.write(".venv/pyvenv.cfg", "");
+    assert_eq!(path(&env), [Path::new("somewhere")], "it isn't linked");
+
+    // A job that makes one, with a `pytest` of its own in it, and git wouldn't show it.
+    std::fs::create_dir_all(programs(&job)).unwrap();
+    std::fs::write(job.join(".venv/pyvenv.cfg"), "").unwrap();
+    assert_eq!(path(&env), [Path::new("somewhere")]);
+    std::fs::remove_dir_all(job.join(".venv")).unwrap();
+
+    let (links, _) = worktree::make(&repo.path, &job, &[".venv".to_string()]);
 
     assert_eq!(links.len(), 1);
-    assert_ne!(links[0].kind, LinkKind::Entries);
-    let meta = job.join("node_modules").symlink_metadata().unwrap();
-    assert!(meta.is_symlink(), "one link, as before");
+    let yours = programs(&real(repo.path.clone()));
+    assert_eq!(path(&env), [yours.clone(), "somewhere".into()]);
+    // Active already: once is enough.
+    let active = std::env::join_paths([yours.clone(), "somewhere".into()]).unwrap();
+    assert_eq!(path(&env.with("PATH", active.to_string_lossy())).len(), 2);
+}
+
+#[tokio::test]
+async fn submodules_are_there_and_nothing_is_cloned() {
+    let lib = TempRepo::with_files(&[("data.txt", "one\n")]);
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let from = lib.path.display().to_string();
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &from,
+        "tests/data",
+    ]);
+    repo.git(&["commit", "-q", "-m", "data"]);
+    let git = orkestr8r::git::Git::new(ProcessRunner::new(Env::from_process()));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    // Gone, so nothing could be fetched from it.
+    std::fs::rename(&lib.path, lib.dir.path().join("moved")).unwrap();
+    for id in ["k7f2", "m3x9"] {
+        let job = repo.path.join(".ork/worktrees").join(id);
+
+        git.worktree_add(&repo.path, &job, &format!("ork/{id}"), &head)
+            .await
+            .unwrap();
+
+        let data = std::fs::read_to_string(job.join("tests/data/data.txt"));
+        assert_eq!(data.unwrap().trim(), "one");
+        let status = crate::support::temp_repo::git(&job, &["status", "--porcelain"]);
+        assert_eq!(status, "", "it's as the commit says");
+        git.worktree_remove(&repo.path, &job).await.unwrap();
+        assert!(!job.exists());
+        assert!(repo.path.join("tests/data/data.txt").is_file());
+    }
 }
 
 #[test]

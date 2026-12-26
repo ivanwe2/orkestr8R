@@ -38,6 +38,7 @@ pub mod process;
 pub mod progress;
 pub mod prove;
 pub mod queue;
+pub mod ready;
 pub mod recover;
 pub mod review;
 pub mod routing;

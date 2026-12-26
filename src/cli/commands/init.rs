@@ -93,7 +93,7 @@ pub async fn run(ctx: &CliContext, args: InitArgs) -> anyhow::Result<CommandResu
         data["sandbox"] = write_sandbox(ctx, mode, args.image.as_deref())?;
     }
     if !args.allow.is_empty() {
-        data["allow"] = write_allow(ctx, &args.allow)?;
+        data["allow"] = allow(ctx, &args.allow)?;
     }
     if !picked.is_empty() {
         let root = config::repo_root(&ctx.cwd)
@@ -141,7 +141,7 @@ async fn write_config(
         ctx.emit(OrkEvent::Warning {
             code: "no_allow_commands".into(),
             message: format!(
-                "found no build files (Cargo.toml, go.mod, .sln/.csproj, package.json scripts, pyproject.toml) in {}; add allow_commands to {} by hand",
+                "found no command that runs tests in {}: say which one does (ork init --allow \"make test\"), or add allow_commands to {}",
                 detect_in.display(),
                 path.display()
             ),
@@ -369,7 +369,7 @@ pub(super) fn check_command(command: &str) -> anyhow::Result<()> {
 /// the rest of the file as it is, and creating the file when there's none. A file with no
 /// `allow_commands` yet starts from what `detect_commands` finds, since listing some turns the
 /// guessing off. A rerun changes nothing.
-fn write_allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
+pub(super) fn allow(ctx: &CliContext, commands: &[String]) -> anyhow::Result<Value> {
     for command in commands {
         check_command(command)?;
     }

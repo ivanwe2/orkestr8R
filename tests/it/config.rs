@@ -666,6 +666,60 @@ fn detect_commands_looks_one_folder_down_and_skips_the_built_in_folders() {
 }
 
 #[test]
+fn other_build_tools_are_known_by_their_files() {
+    let commands = |files: &[(&str, &str)]| {
+        let setup = Setup::new();
+        for (name, text) in files {
+            let path = setup.repo().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        config::detect_commands(&setup.repo())
+    };
+    let (mvnw, gradlew) = match cfg!(windows) {
+        true => ("mvnw.cmd", "gradlew.bat"),
+        false => ("mvnw", "gradlew"),
+    };
+    assert_eq!(commands(&[("pom.xml", "")]), ["mvn test", "mvn verify"]);
+    let wrapped = commands(&[("pom.xml", ""), (mvnw, "")]);
+    assert_eq!(
+        wrapped,
+        [format!("./{mvnw} test"), format!("./{mvnw} verify")]
+    );
+    let gradle = commands(&[("build.gradle.kts", ""), (gradlew, "")]);
+    assert_eq!(
+        gradle,
+        [format!("./{gradlew} test"), format!("./{gradlew} check")]
+    );
+    let rspec = commands(&[("Gemfile", ""), ("spec/a_spec.rb", "")]);
+    assert_eq!(rspec, ["bundle exec rspec"]);
+    let rake = commands(&[("Gemfile", ""), ("Rakefile", ""), ("test/a.rb", "")]);
+    assert_eq!(rake, ["bundle exec rake test"]);
+    let php = r#"{"scripts": {"test": ["@phpunit"], "check-types": "phpstan", "fix": "x"}}"#;
+    assert_eq!(
+        commands(&[("composer.json", php), ("phpunit.xml.dist", "")]),
+        [
+            "composer test",
+            "composer run check-types",
+            "vendor/bin/phpunit"
+        ]
+    );
+    let make = "all: build\ntest: all\n\t./run\ntest_flags := x\n";
+    assert_eq!(commands(&[("Makefile", make)]), ["make test"]);
+    // Where the project says it another way, a Makefile adds nothing.
+    let rust = commands(&[("Makefile", make), ("Cargo.toml", "")]);
+    assert!(!rust.contains(&"make test".to_string()), "{rust:?}");
+    assert_eq!(
+        commands(&[("pyproject.toml", ""), ("uv.lock", "")]),
+        ["uv run pytest", "pytest", "python -m pytest"]
+    );
+    assert_eq!(
+        commands(&[("pyproject.toml", ""), ("poetry.lock", "")])[0],
+        "poetry run pytest"
+    );
+}
+
+#[test]
 fn the_lockfile_names_the_package_manager() {
     let setup = Setup::new();
     node_repo(&setup, "pnpm-lock.yaml");

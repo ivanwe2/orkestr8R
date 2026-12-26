@@ -42,6 +42,9 @@ From the trial before v1.0's plan (docs/dogfood/v1.0.md):
 | **The sandbox fits Rust and plain Node** | Build caches for Go, Maven and Gradle, and a temp folder outside any repo. | #290, v1.0 T05 |
 | **Try ork on twenty projects before each release** | Six orders cost 6 cents and found what none of our own tests had. | v1.0 T03 |
 | **The notices of the packages in `ork`** | MIT and Apache ask for them in every copy, and ours has none. | v1.0 T10 |
+| **A job can make its own check pass with files that git ignores** (building T04): a program of its own in `node_modules/.bin`, say. The diff doesn't show it | A plan checks each merge in a folder of its own, so it's caught there. For a single job: run the checks once more in a fresh folder before it counts as passed, or before `ork apply`. | v1.0 T10 |
+| **`worktree.setup` runs outside the sandbox, also for an order that goes on from a model's work** | `npm ci` runs the project's own scripts, and a model may have changed them. Known since v0.5 (SECURITY.md), but nobody has looked at it with plans in mind. | v1.0 T10 |
+| **A job's folder has a dot in its path** (`.ork/worktrees`): Express's own tests fail there, since its file server skips such paths | One of twenty projects. A folder beside the repo would do; most agents' worktrees have the same trouble (`.claude/worktrees`). ork says that the tests fail there. | open |
 | **Compare with Claude's own cheaper subagents, not only with Claude alone** | It's what everyone will ask, and Ollama's Claude Code plugin makes it as easy with other models. | v1.0 T08 |
 
 ### 2026-12-25

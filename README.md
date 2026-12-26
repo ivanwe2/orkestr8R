@@ -117,7 +117,7 @@ It asks one thing at a time, and tries each answer before it goes on:
 - **the API key**, if it needs one. ork keeps it in a file that only you can read, and sends it nowhere else;
 - **which model.** It has to be good at calling tools, with a context of 32k tokens or more. On OpenRouter, the one on top
   does most of ork's own work;
-- **what may run here:** it finds your project's test and build commands itself;
+- **what may run here:** it finds your project's test and build commands itself, or asks which one runs your tests, and tries it in a folder like a job's;
 - **where a model's code may run:** in a sandbox, or as you. It tries your tests in the sandbox before it turns it on;
 - **which agents you use** (Claude Code, OpenCode, Codex, Gemini CLI, Antigravity): they get ork's tools and the rules for
   when to use them.
@@ -216,7 +216,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 |---|---|
 | `ork init` | the setup: it asks, or takes it as options (`--url`, `--model`, `--allow`, `--agent`, `--sandbox`) |
 | `ork key` · `ork key set SERVER` | where each server's API key comes from; keep one |
-| `ork doctor` | is everything in place? config, git, server, tool calling, commands, the sandbox |
+| `ork doctor [--try]` | is everything in place? config, git, server, tool calling, commands, the sandbox; `--try`: do your tests pass in a job's folder? |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…"` | where something is in the code, with the exact lines; with `--path FILE`, a quick answer about those files |
 | `ork run …` | run one order: worktree, grunt loop, checks, report; `--detach` for the background, `--role` for the model |

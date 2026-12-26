@@ -38,7 +38,7 @@ ork init --allow CMD…                      allow commands in the repo's ork.js
 ork init --agent NAME… [--url … --model …] set an agent up for this repo (claude, codex, gemini, antigravity, opencode, other): register
                                            ork mcp with it, write the delegation rules into CLAUDE.md, GEMINI.md or AGENTS.md, install the
                                            skill; each file backed up before it changes, a rerun changes nothing
-ork doctor [--role NAME] [--parallel N] [--notify]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox); --parallel probes what a local server can take; --notify sends one test notification
+ork doctor [--role NAME] [--try] [--parallel N] [--notify]    is everything in place? (config, git, the role's server and tool calling, allow-listed commands, the sandbox, whether the project's tests pass in a job's folder); --try runs them there now (v0.9.8); --parallel probes what a local server can take; --notify sends one test notification
 ork models [--test] [--refresh]            each role's model, server, strength and price; --test sends a tiny request
 ork key [list] · ork key set SERVER · ork key remove SERVER
                                            where each server's API key comes from (v0.9.5), never the key; set keeps one: asks in a terminal,
@@ -224,13 +224,17 @@ examples below leave `ts` out after the first two.
    without the models that can't call tools. Yours is tried: it has to call one. On your own machine it also has to keep 32,768
    tokens of a conversation (v0.9.6); else ork says which setting to change, and looks again.
 4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
-   than what ork finds by itself.
+   than what ork finds by itself. Where it finds none, it asks which command runs your tests (v0.9.8).
 5. **Where a model's code may run** (v0.9.7): in the native sandbox, or as you. Your tests call what a model changed, so it runs there. A yes
    is tried first, as a job would run it: each part's tests (three at most), in a worktree of your last commit, in the sandbox. One
    that fails there runs once more as you. When it passes that way, ork shows what it said in the sandbox and leaves the sandbox off;
    when it fails both ways, in a fresh copy of your last commit, ork shows why: a job's check would fail as well. Otherwise `sandbox.mode: native` goes into the repo's `ork.json`.
    A sandbox that's on already is left alone, and where there can't be one ork says why.
-6. **Which agents you use,** as `ork init --agent` does it.
+6. **Whether your tests pass in a job's folder** (v0.9.8), unless the last question has shown it: nobody is asked, they're run. When they
+   fail ork shows what they said. One that passes once the project's `build` script has run is said so.
+7. **Which agents you use,** as `ork init --agent` does it.
+
+It ends with "All set" only when a test has passed in a job's folder.
 
 It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
 changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
@@ -265,6 +269,15 @@ carries a hint naming both numbers: the role asks for more context than one slot
 way round, when `context_tokens` is at most half of what the server reports (counting at most
 131,072), the check passes with a hint saying the model has room for N tokens and the config uses
 M, and to set `roles.<role>.context_tokens`.
+
+**`tests`** (v0.9.8): whether a test of the project has passed in a job's folder, and when; `ork doctor --try` runs them there now, each part's first one
+(three at most), in a worktree of your last commit made as a job's is: its links, `worktree.setup`, the sandbox. What's known is in `.ork/ready.json`; jobs
+whose tests pass write it too. It holds for the way jobs run now: another `worktree.link`, `setup` or sandbox starts from nothing.
+- **The first job of a repo where nothing is known tries it itself,** before it asks a model: the order's own tests, then the project's, on the code as it
+  is (a `first_job` warning says so). None passes: the job ends as `error`, "no model was asked: …", and costs nothing. Started again, it
+  goes on (`unproven`): tests can be red for a reason of their own. A repo whose tests ork doesn't know isn't tried.
+- **Tests that need the project built first** (`dist/` isn't in git): ork runs the `build` script of `package.json` and tries once more. When that helps, the
+  order needs both checks, in that order. In `worktree.setup` it would build once, and the tests would run on that build, whatever the job changes after.
 
 **`context`** (v0.9.6): how much of a conversation the server really keeps with the model it has loaded, when it says so (Ollama's `/api/ps`, LM Studio's
 `/api/v1/models`; only servers on your own machines are asked). The check fails when that's less than the role's `context_tokens`, with the
@@ -1120,6 +1133,9 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
       set, when `sandbox.mode` is `docker` (a container is another system), or when
       `allow_commands` or `worktree.setup` can install packages (an install in a job would empty
       the linked folder, which is yours). `ork doctor` says which folders it linked.
+  - **What else a job's folder gets by itself** (v0.9.8): your submodules, at the commit the job starts from (each a worktree of the submodule's own repository:
+    nothing is cloned), and copies of lock files that git doesn't track (`Cargo.lock`, `Gemfile.lock`, … of a library), never committed. The programs of a
+    `.venv` or `venv` in the project come first on its commands' `PATH`, as when it's active.
   - `setup`: commands run in the worktree, in order, before the job starts (and before it waits
     for a slot), e.g. `npm ci`. Allowed by `allow_commands` and found on PATH at submit, like
     checks; each gives a `setup` event; one that fails ends the job as `error`

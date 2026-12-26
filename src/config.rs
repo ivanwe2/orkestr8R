@@ -564,7 +564,13 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
 ///   a `.sln`/`.slnx`/`.csproj`: `dotnet build|test`;
 /// - `package.json`: its test, lint, typecheck and check scripts, as `<pm> run <script>` (and
 ///   `<pm> test`), with the package manager its lockfile names (pnpm, yarn, bun, else npm);
-/// - `pyproject.toml`, `setup.py` or `pytest.ini`: `pytest`, `python -m pytest`.
+/// - `pyproject.toml`, `setup.py` or `pytest.ini`: `pytest`, `python -m pytest`, the way its lock file says (`uv run`,
+///   `poetry run`) first;
+/// - `pom.xml`: `mvn test|verify`; Gradle's build file: `gradle test|check`; each by the project's own wrapper when
+///   it has one;
+/// - `Gemfile`: `bundle exec rspec`, `bundle exec rake test`; `composer.json`: its test scripts, PHPUnit or Pest;
+///   `mix.exs`: `mix test`; `Package.swift`: `swift build|test`;
+/// - a `Makefile` with a target `test` or `check`, where nothing else is found.
 pub fn detect_commands(dir: &Path) -> Vec<String> {
     let mut commands: Vec<String> = Vec::new();
     for (_, found) in detected_in(dir) {
@@ -640,26 +646,61 @@ fn detect_one(dir: &Path) -> Vec<String> {
         add(&["dotnet build", "dotnet test"]);
     }
     if has_file("pyproject.toml") || has_file("setup.py") || has_file("pytest.ini") {
+        if has_file("uv.lock") {
+            add(&["uv run pytest"]);
+        } else if has_file("poetry.lock") {
+            add(&["poetry run pytest"]);
+        }
         add(&["pytest", "python -m pytest"]);
     }
     if has_file("package.json") {
         commands.extend(node_commands(dir));
     }
+    // A wrapper brings the version the project wants. On Windows it's a script of its own.
+    let wrapped = |wrapper: &str, windows: &str, program: &str| {
+        let name = if cfg!(windows) { windows } else { wrapper };
+        if has_file(name) {
+            format!("./{name}")
+        } else {
+            program.to_string()
+        }
+    };
+    if has_file("pom.xml") {
+        let mvn = wrapped("mvnw", "mvnw.cmd", "mvn");
+        commands.extend(["test", "verify"].map(|goal| format!("{mvn} {goal}")));
+    }
+    if has_file("build.gradle") || has_file("build.gradle.kts") {
+        let gradle = wrapped("gradlew", "gradlew.bat", "gradle");
+        commands.extend(["test", "check"].map(|task| format!("{gradle} {task}")));
+    }
+    let mut add = |list: &[&str]| commands.extend(list.iter().map(|c| c.to_string()));
+    if has_file("Gemfile") {
+        if has_file(".rspec") || dir.join("spec").is_dir() {
+            add(&["bundle exec rspec"]);
+        }
+        if has_file("Rakefile") && dir.join("test").is_dir() {
+            add(&["bundle exec rake test"]);
+        }
+    }
+    if has_file("mix.exs") {
+        add(&["mix test"]);
+    }
+    if has_file("Package.swift") {
+        add(&["swift build", "swift test"]);
+    }
+    if has_file("composer.json") {
+        commands.extend(php_commands(dir));
+    }
+    if commands.is_empty() {
+        commands.extend(make_commands(dir));
+    }
     commands
 }
 
-/// A Node repo's checks: the scripts that test, lint or type-check, run by its package manager.
-fn node_commands(dir: &Path) -> Vec<String> {
-    let pm = if dir.join("pnpm-lock.yaml").is_file() {
-        "pnpm"
-    } else if dir.join("yarn.lock").is_file() {
-        "yarn"
-    } else if dir.join("bun.lock").is_file() || dir.join("bun.lockb").is_file() {
-        "bun"
-    } else {
-        "npm"
-    };
-    let scripts: Vec<String> = std::fs::read_to_string(dir.join("package.json"))
+/// The scripts in `file` that test, lint or type-check, by name. They come from a cloned file: only plain names (there's no
+/// shell, but still).
+fn check_scripts(file: &Path) -> Vec<String> {
+    let names: Vec<String> = std::fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|json| json.get("scripts")?.as_object().cloned())
@@ -672,19 +713,86 @@ fn node_commands(dir: &Path) -> Vec<String> {
             "test" | "lint" | "typecheck" | "type-check" | "check-types" | "check"
         ) || name == "format:check"
     };
-    // Script names come from a cloned file: only plain ones (there's no shell, but still).
     let plain = |name: &str| {
         name.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'))
     };
-    let mut commands = Vec::new();
-    if scripts.iter().any(|s| s == "test") {
-        commands.push(format!("{pm} test"));
+    names
+        .into_iter()
+        .filter(|name| checks(name) && plain(name))
+        .collect()
+}
+
+/// A PHP project's checks: composer's scripts, and what its test framework's settings say is there.
+fn php_commands(dir: &Path) -> Vec<String> {
+    let scripts = check_scripts(&dir.join("composer.json"));
+    let mut commands: Vec<String> = scripts
+        .iter()
+        .map(|name| match name.as_str() {
+            "test" => "composer test".to_string(),
+            name => format!("composer run {name}"),
+        })
+        .collect();
+    if ["phpunit.xml", "phpunit.xml.dist"]
+        .iter()
+        .any(|file| dir.join(file).is_file())
+    {
+        commands.push("vendor/bin/phpunit".into());
     }
-    for name in scripts.iter().filter(|s| checks(s) && plain(s)) {
-        commands.push(format!("{pm} run {name}"));
+    if dir.join("tests/Pest.php").is_file() {
+        commands.push("vendor/bin/pest".into());
     }
     commands
+}
+
+/// The script that builds the project in `dir`, for tests that need it built (a package whose `dist/` isn't in git).
+pub fn build_command(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+    let json: Value = serde_json::from_str(&text).ok()?;
+    json.get("scripts")?.get("build")?;
+    Some(format!("{} run build", package_manager(dir)))
+}
+
+/// `make test` and `make check`, when the Makefile has them.
+fn make_commands(dir: &Path) -> Vec<String> {
+    let text = ["Makefile", "makefile", "GNUmakefile"]
+        .iter()
+        .find_map(|name| std::fs::read_to_string(dir.join(name)).ok())
+        .unwrap_or_default();
+    let has = |target: &str| {
+        text.lines().any(|line| {
+            let after = line.strip_prefix(target).map(str::trim_start);
+            after.is_some_and(|after| after.starts_with(':') && !after.starts_with(":="))
+        })
+    };
+    ["test", "check"]
+        .into_iter()
+        .filter(|target| has(target))
+        .map(|target| format!("make {target}"))
+        .collect()
+}
+
+/// The one whose lock file is there.
+fn package_manager(dir: &Path) -> &'static str {
+    if dir.join("pnpm-lock.yaml").is_file() {
+        "pnpm"
+    } else if dir.join("yarn.lock").is_file() {
+        "yarn"
+    } else if dir.join("bun.lock").is_file() || dir.join("bun.lockb").is_file() {
+        "bun"
+    } else {
+        "npm"
+    }
+}
+
+/// A Node repo's checks: the scripts that test, lint or type-check, run by its package manager.
+fn node_commands(dir: &Path) -> Vec<String> {
+    let pm = package_manager(dir);
+    let scripts = check_scripts(&dir.join("package.json"));
+    let test = scripts.iter().any(|name| name == "test");
+    let first = test.then(|| format!("{pm} test"));
+    let named = scripts.iter().map(|name| format!("{pm} run {name}"));
+    first.into_iter().chain(named).collect()
 }
 
 /// Whether any command in `commands` can change what's installed. A job that did would do it through
