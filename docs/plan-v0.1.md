@@ -734,7 +734,8 @@ finishes M0, without MCP (moved to v0.2).
     `Env`:
     - `PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TMPDIR`, `TEMP`, `TMP`;
     - Windows: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `SystemRoot`, `SystemDrive`,
-      `windir`, `ComSpec`, `PATHEXT`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`;
+      `windir`, `ComSpec`, `PATHEXT`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`
+      (v0.9.8: your name and where programs are, `USERNAME`, `ProgramFiles(x86)`, …);
     - toolchains: `CARGO_HOME`, `CARGO_TARGET_DIR` (so jobs share a build cache), `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `GOPATH`, `GOCACHE`,
       `GOMODCACHE`, `NUGET_PACKAGES`, and everything starting with `DOTNET_`. (Not all `NUGET_*`
       or `CARGO_*`: those can carry tokens, e.g. `NUGET_AUTH_TOKEN`, `CARGO_REGISTRY_TOKEN`.)
