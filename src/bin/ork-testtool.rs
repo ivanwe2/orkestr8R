@@ -13,6 +13,7 @@
 //! - `session-is SID`: exit 0 when this process's session id is SID (Linux, from /proc)
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
+//! - `fail FILE`: print the file and exit 1
 //! - `--version`: print `ork 99.0.0` (the update tests' fake release)
 
 use std::process::ExitCode;
@@ -53,6 +54,14 @@ fn main() -> ExitCode {
         eprintln!("usage: ork-testtool sleep SECONDS | print LINES | exit CODE | env NAME");
         return ExitCode::from(2);
     };
+
+    if command == "fail" {
+        match std::fs::read_to_string(value) {
+            Ok(text) => print!("{text}"),
+            Err(err) => eprintln!("fail {value}: {err}"),
+        }
+        return ExitCode::from(1);
+    }
 
     match command.as_str() {
         "sleep" => {

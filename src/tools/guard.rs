@@ -66,6 +66,22 @@ impl PathGuard {
             .unwrap_or_default()
     }
 
+    /// `path` from the root, with `/`, when it's a file of the worktree that the order may not write. `None` for one it may
+    /// write, and for one that isn't there under that name: a compiler that runs in another folder or in a container names
+    /// files its own way, and nobody can say which one it means.
+    pub fn off_limits(&self, path: &str) -> Option<String> {
+        let full = normalize(&self.root.join(path));
+        let rel = to_slash(&relative_to(&full, &self.root)?);
+        (full.is_file() && !self.scope.is_match(&rel)).then_some(rel)
+    }
+
+    /// Remembers each of `paths` (relative to the root, with `/`) as a refused write.
+    pub fn needs(&self, paths: &[String]) {
+        for path in paths {
+            self.remember_refused(path);
+        }
+    }
+
     /// Remembers `path` as a refused write, once, up to [`MAX_REFUSED`].
     fn remember_refused(&self, path: &str) {
         if let Ok(mut refused) = self.refused.lock()

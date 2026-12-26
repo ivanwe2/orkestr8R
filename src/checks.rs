@@ -41,6 +41,11 @@ pub struct CheckFailure {
     pub output: String,
 }
 
+/// Whether a failure's `output` is all that the check said, or only the end of it.
+pub fn is_whole(output: &str) -> bool {
+    output.lines().count() < FEEDBACK_LINES && output.len() < HEAD_TAIL_MAX
+}
+
 /// Whether two runs of a check failed the same way: the same exit code and the same last 10
 /// non-empty lines, once every word with a digit in it is set aside (times, counts, process ids,
 /// a temp file's random name: they differ between two runs of the same failure).

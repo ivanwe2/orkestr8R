@@ -11,7 +11,7 @@ use chrono::Utc;
 use tokio_util::sync::CancellationToken;
 
 use crate::answer::{AnswerForm, FormJudge};
-use crate::checks::{CheckRun, CheckRunner};
+use crate::checks::{CheckFailure, CheckRun, CheckRunner};
 use crate::config::{OrkConfig, RoleConfig};
 use crate::critic::Critic;
 use crate::draft::Drafter;
@@ -138,6 +138,8 @@ impl RunService<'_> {
             root: ctx.root.clone(),
             events,
             cancel: cancel.clone(),
+            guard: ctx.guard.clone(),
+            elsewhere: Vec::new(),
             max_repairs: order
                 .max_repairs
                 .unwrap_or(self.config.defaults.max_repairs),
@@ -335,6 +337,18 @@ impl RunService<'_> {
             LoopEnd::GaveUp => (JobStatus::GaveUp, outcome.reason.clone()),
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
             LoopEnd::Waiting => (JobStatus::Waiting, outcome.reason.clone()),
+        };
+        // Nothing that this order may write could have helped: the reason says what could.
+        let elsewhere = judge.as_ref().map(|judge| judge.elsewhere.join(", "));
+        let reason = match (reason, elsewhere) {
+            (Some(reason), Some(files))
+                if status == JobStatus::FailedChecks && !files.is_empty() =>
+            {
+                Some(format!(
+                    "{reason}: every error is in files the order may not write: {files}"
+                ))
+            }
+            (reason, _) => reason,
         };
         // The revision after the critic's findings gave up: the kept draft is the one that's
         // kept, and the job still passes.
@@ -1183,6 +1197,9 @@ struct Judge<'a> {
     root: PathBuf,
     events: &'a dyn EventSink,
     cancel: CancellationToken,
+    guard: crate::tools::PathGuard,
+    /// The files that the last failure's errors are in, when the order may write none of them.
+    elsewhere: Vec<String>,
     max_repairs: u32,
     repairs_used: u32,
     /// The latest round of checks.
@@ -1252,24 +1269,51 @@ impl FinishHandler for Judge<'_> {
             .as_ref()
             .and_then(|failure| self.base.get(&failure.cmd))
             .is_some_and(Option::is_some);
-        match &run.failure {
-            None => FinishVerdict::Accept,
-            Some(failure) if self.repairs_used < self.max_repairs => {
-                self.repairs_used += 1;
-                self.events.emit(&OrkEvent::Repair {
-                    attempt: self.repairs_used,
-                });
-                let mut message = format!(
-                    "Checks failed. {} exited {}:\n{}\nFix the problem, then call finish again.",
-                    failure.cmd, failure.exit, failure.output
-                );
-                if fails_on_base {
-                    message.push_str(&format!("\n\n{FAILS_ON_BASE}"));
-                }
-                FinishVerdict::Reject(message)
-            }
-            Some(_) => FinishVerdict::Accept,
+        let before = std::mem::take(&mut self.elsewhere);
+        let Some(failure) = &run.failure else {
+            return FinishVerdict::Accept;
+        };
+        self.elsewhere = self.off_limits(failure);
+        let stuck = !self.elsewhere.is_empty();
+        // It was told, and it's still so: more tries would only cost.
+        let told = stuck && !before.is_empty();
+        if told || self.repairs_used >= self.max_repairs {
+            self.guard.needs(&self.elsewhere);
+            return FinishVerdict::Accept;
         }
+        self.repairs_used += 1;
+        self.events.emit(&OrkEvent::Repair {
+            attempt: self.repairs_used,
+        });
+        let mut message = format!(
+            "Checks failed. {} exited {}:\n{}\nFix the problem, then call finish again.",
+            failure.cmd, failure.exit, failure.output
+        );
+        if fails_on_base {
+            message.push_str(&format!("\n\n{FAILS_ON_BASE}"));
+        }
+        if stuck {
+            message.push_str(&format!(
+                "\n\nEvery error is in files that this order may not change: {}. If your own change can be made so \
+                 that they still compile, do that. If not, call finish again at once: the job then ends, and whoever \
+                 gave the order is told which files it needs.",
+                self.elsewhere.join(", ")
+            ));
+        }
+        FinishVerdict::Reject(message)
+    }
+}
+
+impl Judge<'_> {
+    /// The files that a check's compile errors are in, when the order may write none of them; else nothing.
+    fn off_limits(&self, failure: &CheckFailure) -> Vec<String> {
+        let whole = crate::checks::is_whole(&failure.output);
+        let files = crate::blame::compile_errors(&failure.output, whole);
+        let known: Option<Vec<String>> = files
+            .iter()
+            .map(|file| self.guard.off_limits(file))
+            .collect();
+        known.unwrap_or_default()
     }
 }
 
