@@ -5,8 +5,8 @@
 //! - **A directory** is linked, not copied: a symlink on Unix; on Windows a junction, which needs
 //!   no admin rights or developer mode (a symlink does). Both point at the real directory: the
 //!   grunt's `npm test` uses your installed packages, and nothing is copied.
-//! - **A directory that leads back to your code** (a workspace's `node_modules`) is a directory of the job's own, with
-//!   a link for each entry (src/packages.rs): through one link the job's tests would run your copy of the code (#288).
+//! - **`node_modules`** is a directory of the job's own, with a link for each entry (src/packages.rs): through one link
+//!   a job's tests could run your copy of the code (#288), and tools would keep their caches in yours.
 //! - **A file** is copied: a link to a file could let the job's edits reach your checkout.
 //! - **Removal** takes the links out first (`remove_file` on a symlink, `remove_dir` on a
 //!   junction: neither follows it), then `git worktree remove --force`: a recursive delete must
@@ -241,6 +241,17 @@ fn make_beside(
             }
         }
     }
+    // A lock file that git doesn't track, silently: nobody asked for it, and it's never committed.
+    for rel in crate::packages::lock_files(root, worktree) {
+        let (from, to) = (root.join(&rel), worktree.join(&rel));
+        if outside(root, &from).is_none()
+            && stays_in(worktree, &to)
+            && std::fs::copy(&from, &to).is_ok()
+        {
+            let kind = LinkKind::Copy;
+            links.push(Link { path: rel, kind });
+        }
+    }
     // A workspace's packages have a `node_modules` of their own beside the one at the top.
     let tops: Vec<String> = links
         .iter()
@@ -305,7 +316,7 @@ fn make_one(root: &Path, worktree: &Path, from: &Path, to: &Path) -> anyhow::Res
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     if from.is_dir() {
-        match crate::packages::layout(root, from) {
+        match crate::packages::layout(from) {
             crate::packages::Layout::Whole => link_dir(from, to),
             layout => {
                 crate::packages::make(root, worktree, from, to, layout)?;

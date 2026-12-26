@@ -74,7 +74,7 @@ pub struct MergeQueue {
     worktree: PathBuf,
     lock_path: PathBuf,
     /// The worktree's links and copies, which cleaning it leaves alone ([`MergeQueue::keep`]).
-    kept: Vec<String>,
+    kept: Vec<crate::worktree::Link>,
     /// Held for the queue's life: the OS frees it if the process dies (no stale lock to clean).
     _lock: File,
 }
@@ -166,11 +166,9 @@ impl MergeQueue {
         })
     }
 
-    /// What ork linked or copied into the worktree stays there from one merge to the next. To git a link named
-    /// `node_modules` isn't what `node_modules/` in `.gitignore` means, so cleaning would take it, and the
-    /// next merge's checks would miss their packages.
+    /// What ork linked or copied into the worktree stays there from one merge to the next: the next one's checks need it.
     pub fn keep(&mut self, links: &[crate::worktree::Link]) {
-        self.kept = links.iter().map(|link| link.path.clone()).collect();
+        self.kept = links.to_vec();
     }
 
     pub fn branch(&self) -> &str {
@@ -455,18 +453,7 @@ impl MergeQueue {
     /// The branch and the worktree back to `commit`: tracked files as they were, untracked ones
     /// gone. Ignored ones (a build cache) stay.
     async fn reset(&self, commit: &str) -> anyhow::Result<()> {
-        self.git
-            .run(&self.worktree, &["reset", "-q", "--hard", commit])
-            .await?;
-        let kept: Vec<String> = self
-            .kept
-            .iter()
-            .map(|path| format!("--exclude=/{}", globset::escape(path)))
-            .collect();
-        let mut args = vec!["clean", "-fdq"];
-        args.extend(kept.iter().map(String::as_str));
-        self.git.run(&self.worktree, &args).await?;
-        Ok(())
+        self.git.undo_all(&self.worktree, commit, &self.kept).await
     }
 
     /// Removes the worktree; the branch stays (it's what the merges were for).

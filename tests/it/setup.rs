@@ -67,7 +67,7 @@ async fn a_linked_directory_is_there_and_removing_the_worktree_leaves_it_alone()
     let store = JobStore::new(&ws.repo);
     let linked = store.worktree_path(&id).join("node_modules");
     assert!(
-        linked.symlink_metadata().unwrap().file_type().is_symlink(),
+        linked.join("pkg").symlink_metadata().unwrap().is_symlink(),
         "a link (a junction on Windows), not a copy"
     );
     assert_eq!(
@@ -277,7 +277,7 @@ async fn a_job_sees_installed_packages_linked_by_itself() {
         .worktree_path(&id)
         .join("web/node_modules");
     assert!(
-        linked.symlink_metadata().unwrap().file_type().is_symlink(),
+        linked.join("pkg").symlink_metadata().unwrap().is_symlink(),
         "linked by itself, not a copy"
     );
     assert_eq!(

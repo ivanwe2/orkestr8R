@@ -108,9 +108,9 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   commands: the repo's `ork.json` `allow_commands`, else the ones its build files imply, like a
   Node repo's `npm run test` and `npm run lint`). No shell: no pipes, `&&` or redirects; the words
   are split as a shell would, so quote an argument with spaces (`git grep -q "## Usage" --
-  README.md`). Prefer narrow, fast checks (one test project, not the whole suite): they run after
-  every attempt. Run each check once yourself before you send the order: one that can't run (a
-  typo, a flag in the wrong place) fails every attempt, whatever the grunt writes.
+  README.md`). Prefer narrow, fast checks (one test project, not the whole suite): they run after every
+  attempt. Tests that need a build get it as a check before them: a job has only what's in git. Run each
+  once yourself first: one that can't run (a typo, a wrong flag) fails every attempt, whatever the grunt writes.
 - `--readonly` (`"mode": "readonly"`): an investigation. No writing tools; the answer comes back in
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
@@ -362,7 +362,7 @@ conversation.
   with it, writes short delegation rules into the file it reads (CLAUDE.md, GEMINI.md or AGENTS.md),
   installs the skill. A rerun changes nothing.
 - `ork doctor`: is everything in place (config, git, server, tool calling, allowed commands)? Run it
-  when something looks off. `ork doctor --role R --parallel N` probes what a local server can take
+  when something looks off; `--try` runs the project's tests as a job would. `ork doctor --role R --parallel N` probes what a local server can take
   (1, 2, 4, … requests at once) and advises a `max_concurrent` for the user config; local only.
 - `ork models [--test]`: each role's model and server, its strength, what a typical job costs, and its speed.
 - `ork update [--check]`: replace ork with the latest release, or only say whether there is one.

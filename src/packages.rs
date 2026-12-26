@@ -4,9 +4,10 @@
 //! *is* your folder: what in there says "the code is over there" means your checkout. A job's tests then run your copy of
 //! the code, and pass on it, whatever the job wrote. That's how it's kept from happening:
 //!
-//! - **`node_modules` in a workspace** links the project's own packages (`@ws/a` → `../../packages/a`). The job gets a
-//!   `node_modules` of its own there, whose entries are links one by one: what's installed leads to yours, a package of the
-//!   project leads to the job's copy. The same for composer's `vendor`, whose `autoload.php` goes by where it lies.
+//! - **`node_modules`** links a workspace's own packages (`@ws/a` → `../../packages/a`). The job gets a `node_modules`
+//!   of its own, whose entries are links one by one: what's installed leads to yours, a package of the project leads to
+//!   the job's copy. What tools keep in there (`.cache`, `.vite`) is the job's own too. The same for composer's `vendor`,
+//!   whose `autoload.php` goes by where it lies.
 //! - **A Python environment** names the folder of a project that's installed in place (`pip install -e .`, `uv sync`), or
 //!   has an older copy of it. The job's own folders come first for its commands: `PYTHONPATH`, which Python looks through
 //!   before what's installed ([`vars`]).
@@ -23,7 +24,7 @@ use crate::env::Env;
 /// How a folder of your checkout is made in a worktree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
-    /// One link to it: nothing in it leads back into your checkout.
+    /// One link to it.
     Whole,
     /// `node_modules`: a folder of the job's own, its entries links.
     Node,
@@ -31,25 +32,39 @@ pub enum Layout {
     Composer,
 }
 
-/// Caches that tools keep in `node_modules`: a job starts its own.
-const CACHES: [&str; 6] = [".cache", ".vite", ".vite-temp", ".vitest", ".tmp", ".turbo"];
+/// The folders with a dot in `node_modules` that have packages in them. The others are what tools keep there: a job starts
+/// its own, and yours stays as it is.
+const INSTALLED: [&str; 5] = [".bin", ".bun", ".pnpm", ".prisma", ".store"];
+
+/// Files that say which versions are installed. A library's is often left out of git, and without it a job's tools would
+/// choose again, and ask the network.
+const LOCKS: [&str; 9] = [
+    "Cargo.lock",
+    "Gemfile.lock",
+    "composer.lock",
+    "mix.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "yarn.lock",
+];
 
 /// How deep a workspace's packages are looked for.
 const DEEP: usize = 5;
 
-/// What `folder`, a folder of the checkout `root`, needs.
-pub fn layout(root: &Path, folder: &Path) -> Layout {
+/// What `folder` needs.
+pub fn layout(folder: &Path) -> Layout {
     if folder.join("autoload.php").is_file() && folder.join("composer").is_dir() {
         return Layout::Composer;
     }
-    if folder.file_name().is_none_or(|name| name != "node_modules") {
-        return Layout::Whole;
+    if folder
+        .file_name()
+        .is_some_and(|name| name == "node_modules")
+    {
+        return Layout::Node;
     }
-    // pnpm takes no `node_modules` that is a link.
-    let own = folder.join(".pnpm").is_dir()
-        || folder.parent().is_some_and(is_workspace)
-        || leads_back(root, folder);
-    if own { Layout::Node } else { Layout::Whole }
+    Layout::Whole
 }
 
 /// Whether the packages of the project in `dir` are linked to each other: npm, yarn and bun say so in `package.json`,
@@ -61,22 +76,6 @@ fn is_workspace(dir: &Path) -> bool {
         Some(json.get("workspaces").is_some())
     };
     dir.join("pnpm-workspace.yaml").is_file() || listed().unwrap_or_default()
-}
-
-/// Whether an entry of `folder` is a link to code of the checkout itself (`"lib": "file:../lib"`).
-fn leads_back(root: &Path, folder: &Path) -> bool {
-    let Ok(root) = dunce::canonicalize(root) else {
-        return false;
-    };
-    entries(folder).iter().any(|(name, kind)| {
-        let path = folder.join(name);
-        if kind.is_dir() && name.starts_with('@') {
-            return leads_back(&root, &path);
-        }
-        kind.is_symlink()
-            && dunce::canonicalize(&path)
-                .is_ok_and(|target| of_the_project(&root, &target).is_some())
-    })
 }
 
 /// The names in `folder` and what each is, a link as a link; in order.
@@ -154,7 +153,8 @@ pub fn make(
             Layout::Composer => !["composer", "bin"].contains(&name.as_str()),
             _ => name.starts_with('@') || name == ".bin",
         };
-        if CACHES.contains(&name.as_str()) {
+        let kept = layout == Layout::Node && kind.is_dir() && name.starts_with('.');
+        if kept && !INSTALLED.contains(&name.as_str()) {
             continue;
         } else if kind.is_dir() && in_parts {
             std::fs::create_dir_all(&place)
@@ -248,6 +248,78 @@ pub fn unlink(folder: &Path) {
     }
 }
 
+/// The lock files that your checkout has and `worktree` doesn't, by their path from the repo's root with `/`.
+pub fn lock_files(root: &Path, worktree: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for (folder, path) in project_folders(root) {
+        for name in LOCKS {
+            let rel = match folder.as_str() {
+                "." => name.to_string(),
+                folder => format!("{folder}/{name}"),
+            };
+            let to = worktree.join(&rel);
+            let missing = to.symlink_metadata().is_err() && to.parent().is_some_and(Path::is_dir);
+            if missing && path.join(name).is_file() {
+                out.push(rel);
+            }
+        }
+    }
+    out
+}
+
+/// `env` with the programs of your Python environments first on the PATH, those that are linked into `worktree`, as when
+/// they're active: an agent's shell rarely has them. By their place in your checkout, never the job's: a job could put a
+/// program of its own there, named like the check's, and git wouldn't show it.
+pub fn with_programs(env: &Env, worktree: &Path) -> Env {
+    let Some(root) = checkout_of(worktree) else {
+        return env.clone();
+    };
+    let borrowed = |place: &String| {
+        let link = worktree.join(place).symlink_metadata();
+        link.is_ok_and(|meta| meta.is_symlink())
+    };
+    let places = project_folders(&root)
+        .into_iter()
+        .flat_map(|(folder, _)| [".venv", "venv"].map(|name| format!("{folder}/{name}")));
+    first_on_path(env, &root, places.filter(borrowed))
+}
+
+/// The same before there's a worktree: what a job of the checkout `root` will find, by the folders it will be linked to.
+pub fn with_programs_of(env: &Env, root: &Path, links: &[String]) -> Env {
+    first_on_path(env, root, links.iter().cloned())
+}
+
+/// The programs of those of `places` in `root` that are Python environments, before what `env` has on the PATH.
+fn first_on_path(env: &Env, root: &Path, places: impl Iterator<Item = String>) -> Env {
+    let programs = if cfg!(windows) { "Scripts" } else { "bin" };
+    let path = env.get("PATH").unwrap_or_default();
+    let now: Vec<PathBuf> = std::env::split_paths(path).collect();
+    // By its components: `./.venv` is `.venv`.
+    let place = |place: String| -> PathBuf { root.join(place).components().collect() };
+    let mut all: Vec<PathBuf> = places
+        .map(place)
+        .filter(|place| place.join("pyvenv.cfg").is_file())
+        .map(|place| place.join(programs))
+        .filter(|place| !now.contains(place))
+        .collect();
+    if all.is_empty() {
+        return env.clone();
+    }
+    all.extend(now);
+    match std::env::join_paths(all) {
+        Ok(path) => env.clone().with("PATH", path.to_string_lossy()),
+        Err(_) => env.clone(),
+    }
+}
+
+/// The checkout that `worktree` was made from: every one of ork's is under its `.ork`.
+fn checkout_of(worktree: &Path) -> Option<PathBuf> {
+    let ork = worktree
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == ".ork"))?;
+    dunce::canonicalize(ork.parent()?).ok()
+}
+
 /// What a job's commands get to know so that they run the job's code, and leave what's installed as it is. For commands
 /// that run in the job's sandbox (or as you, without one): what's in these folders may be a model's, so neither ork's git
 /// nor `worktree.setup` gets them.
@@ -280,11 +352,7 @@ pub fn vars(worktree: &Path, env: &Env) -> Vec<(String, String)> {
 /// The job's folders that Python looks through first: where your environment has something of the checkout installed in
 /// place, and where projects usually keep their code, whatever the environment says.
 fn python_folders(worktree: &Path, env: &Env) -> Vec<PathBuf> {
-    let checkout = worktree
-        .ancestors()
-        .find(|dir| dir.file_name().is_some_and(|name| name == ".ork"))
-        .and_then(Path::parent)
-        .and_then(|root| dunce::canonicalize(root).ok());
+    let checkout = checkout_of(worktree);
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |dir: PathBuf| {
         if dir.is_dir() && !out.contains(&dir) {

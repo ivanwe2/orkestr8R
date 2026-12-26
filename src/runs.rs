@@ -157,6 +157,12 @@ impl RunService<'_> {
             },
         };
 
+        let mut judge = judge;
+        if order.mode == OrderMode::Write && order.answer.is_none() && !order.checks.is_empty() {
+            self.first_job(store, order, &mut judge, &ctx.git(), &links)
+                .await?;
+        }
+
         let mut settings = LoopSettings::new(order, self.config, self.role);
         settings.price = self.token_price(&settings).await;
         let transcript = Transcript::new(store.paths(&job.id).transcript);
@@ -466,6 +472,7 @@ impl RunService<'_> {
             proof,
         };
         store.write_report(&job.id, &report)?;
+        crate::ready::note_job(store.root(), self.config, &report.checks);
         // The escalation ladder: the next rung exists and is linked before this job's status is
         // final, so whoever sees this job end also sees where it went (`ork wait` follows it).
         if let Err(err) = crate::escalation::climb(
@@ -515,6 +522,104 @@ impl RunService<'_> {
             });
         }
         Ok(report)
+    }
+}
+
+impl RunService<'_> {
+    /// A repo where no check is known to have passed in a job's folder: the order's checks, then the project's own tests, on
+    /// the code as it is, until one passes. None does: the job ends here, and nobody has paid for work that can't be
+    /// checked. Only once (src/ready.rs), and not where ork knows no tests of the project: an order's own check is
+    /// often about something that isn't there yet.
+    async fn first_job(
+        &self,
+        store: &JobStore,
+        order: &Order,
+        judge: &mut Judge<'_>,
+        git: &Git,
+        links: &[crate::worktree::Link],
+    ) -> anyhow::Result<()> {
+        use crate::ready::{self, Ready, Tried};
+        use crate::sandbox::trial::{self, Here};
+        let root = store.root();
+        let known = ready::state(root, self.config);
+        if matches!(known, Ready::Yes(_)) || ready::from_old_jobs(root, self.config) {
+            return Ok(());
+        }
+        let tests = trial::checks_of(root, self.config, self.env);
+        let Some(test) = tests.first() else {
+            return Ok(());
+        };
+        // Work that's there already (a job that goes on after an answer) isn't touched.
+        let linked = |path: &String| {
+            let under = |link: &str| path == link || path.starts_with(&format!("{link}/"));
+            links.iter().any(|link| under(&link.path))
+        };
+        if !git.dirty_paths(&judge.root).await?.iter().all(linked) {
+            return Ok(());
+        }
+        // That a linter passes says nothing about whether tests can run here.
+        let mut checks = order.checks.clone();
+        checks.retain(|check| trial::is_test(check));
+        if !checks.contains(test) {
+            checks.push(test.clone());
+        }
+        self.events.emit(&OrkEvent::Warning {
+            code: "first_job".into(),
+            message: format!(
+                "no check has passed in a job's folder here yet, so before a model is asked, on the code as it is: {}",
+                checks.join(", ")
+            ),
+        });
+        let mut last = None;
+        for check in checks {
+            let process = judge.runner.process().clone();
+            let at = &judge.root;
+            let here =
+                trial::try_one(root, self.config, process, &check, at, &judge.cancel).await?;
+            let passed = here.result.exit == 0;
+            // The same as on the base commit: this is what's there.
+            if here.after.is_none() {
+                let failed = (!passed).then(|| here.result.clone());
+                judge.base.insert(check, failed);
+            }
+            last = Some(here);
+            if passed {
+                break;
+            }
+        }
+        // What the tests wrote over isn't the job's work.
+        git.undo_all(&judge.root, "HEAD", links).await?;
+        let Some(Here {
+            result: last,
+            after,
+        }) = last
+        else {
+            return Ok(());
+        };
+        let mut tried = Tried::new(self.config, &last);
+        if let Some(build) = after.filter(|build| !order.checks.contains(build)) {
+            // It would fail whatever the model writes, and pass on an old build if ork built it once.
+            anyhow::bail!(ready::needs_a_build(&last.cmd, &build));
+        }
+        if tried.passed || trial::timed_out(&last) {
+            return match tried.passed {
+                true => ready::note(root, tried),
+                false => Ok(()),
+            };
+        }
+        if matches!(&known, Ready::No(before) if before.stopped) {
+            self.events.emit(&OrkEvent::Warning {
+                code: "unproven".into(),
+                message: format!(
+                    "`{}` still fails on the code as it is; going on, as asked",
+                    last.cmd
+                ),
+            });
+            return Ok(());
+        }
+        tried.stopped = true;
+        ready::note(root, tried)?;
+        anyhow::bail!(ready::stopped(&last))
     }
 }
 
@@ -575,15 +680,22 @@ impl BaseRun<'_> {
         // the job's files, and a later check of the job would reuse it (#83).
         // The same cache its runner is given (this process, this env).
         let cache = crate::worktree::cargo_target(self.env, &dir);
+        let job_dir = self.root.join(".ork").join("jobs").join(self.job_id);
         let run = async {
+            // What the job's folder needed first, this one needs too.
+            crate::work::set_up(
+                &self.root,
+                &dir,
+                &job_dir,
+                self.config,
+                self.env,
+                &Quiet,
+                cancel,
+            )
+            .await?;
             let mut process = crate::worktree::job_runner(self.env, &dir, self.config);
             if let Some(sandbox) = &self.sandbox {
-                let file = self
-                    .root
-                    .join(".ork")
-                    .join("jobs")
-                    .join(self.job_id)
-                    .join("sandbox-base.json");
+                let file = job_dir.join("sandbox-base.json");
                 process =
                     process.with_sandbox(sandbox.for_worktree(&dir, cache.as_deref(), &file)?);
             }

@@ -45,6 +45,7 @@ mod plans;
 mod progress;
 mod prove;
 mod queue;
+mod ready;
 mod report;
 mod review;
 mod routing;

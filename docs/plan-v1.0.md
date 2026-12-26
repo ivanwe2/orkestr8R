@@ -40,7 +40,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 - [x] T01 A first local model (#268). Built; somebody new follows it in T12
 - [x] T02 A job runs its own code (#288) · explain
 - [ ] T03 Twenty projects nobody here has seen: the trial as a script
-- [ ] T04 "All set" means a test has run (#289)
+- [x] T04 "All set" means a test has run (#289)
 - [ ] T05 A sandbox that fits more than Rust (#290) · explain
 - [ ] T06 An order that can't pass stops (#282)
 - [ ] T07 v0.9.8
@@ -174,6 +174,20 @@ The trial of 2026-12-26 as a script, `scripts/strangers/`, so that it can be run
 - **What a job's commands get to know:** `JAVA_HOME`, `GEM_HOME`, `GEM_PATH`, bundler's folders and their like. Names of folders, never a token.
 - A lock file that git ignores is copied into the job's folder.
 - The setup's options stay as they are: agents and scripts use them.
+
+**As built (2026-12-26).** What T03's first runs showed went in with it, since a job's folder missed more than packages:
+
+- **Submodules** (tomlkit's test data), at the right commit and without cloning. **Lock files that git leaves out** (rack). **The programs of a project's `.venv`**, first on the PATH.
+- **A project that has to be built first** (hono, eslint/rewrite: `dist/` isn't in git). ork finds out by running its `build` script and trying again, and says that the order needs both checks.
+  Building once in `worktree.setup`, as this plan first had it, would test an old build whatever the job changes: "passed" for code that never ran, again.
+- **`node_modules` is always a folder of the job's own** (T02 did it for workspaces and pnpm only): a test runner kept its cache in immer's. A thousand links take half a second on Windows.
+- **Your environment's programs come first by their place in your checkout,** never by the one in the job's folder: a model could put a `pytest` of its own there, and git wouldn't show it.
+- **The first job of a repo is stopped once,** not for good: whoever gave the order may know that the tests are red. And only where ork knows the project's tests; an order's own check often
+  fails at first because it's about something new.
+- `ork doctor --try` is new.
+- **An old way out of the sandbox is closed,** which filling submodules would have made easier (from the security review of the commit): git asks a submodule for its state by running in its folder, with the
+  settings its `.git` leads to, and a job can write there. ork's own git runs outside the sandbox. It never looks into a submodule of a job's folder now, and what ork puts there is files, no repository.
+- `worktree.setup` now also runs in the folders where a plan's work is merged and where a failed check is looked at on the base commit. Without it their checks failed in a project that needs it.
 
 **Acceptance:** mark 1's third line, on T03's twenty.
 

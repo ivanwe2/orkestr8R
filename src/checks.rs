@@ -84,6 +84,11 @@ impl CheckRunner {
         }
     }
 
+    /// What its commands run with.
+    pub fn process(&self) -> &ProcessRunner {
+        &self.runner
+    }
+
     /// Runs `checks` in order in `root`, stopping at the first failure, and emits a `check` event
     /// for each. A refused, missing or timed-out command is a failure (exit -1). Only a cancel is
     /// an error.

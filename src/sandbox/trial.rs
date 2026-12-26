@@ -18,6 +18,7 @@ use crate::config::{self, OrkConfig, SandboxMode};
 use crate::env::Env;
 use crate::events::{EventSink, OrkEvent};
 use crate::git::Git;
+use crate::orders::CheckResult;
 use crate::process::{CommandPolicy, ProcessRunner};
 
 /// At most so many checks, one for each part of a project.
@@ -44,6 +45,7 @@ impl EventSink for Quiet {
 /// The tests of each part of the project in `root`, as a check runs them: from the root. Only what may run there.
 pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
     let allowed = CommandPolicy::new(&config.allow_commands);
+    let env = &crate::packages::with_programs_of(env, root, &config.worktree.link);
     let mut out: Vec<String> = Vec::new();
     for (folder, commands) in config::detected_in(root) {
         let tests = commands
@@ -55,8 +57,30 @@ pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
         });
         out.extend(runnable.next());
     }
+    // Nothing found by itself: what someone allowed because it runs the tests.
+    if out.is_empty() {
+        let tests = config
+            .allow_commands
+            .iter()
+            .filter(|command| is_test(command));
+        out.extend(tests.take(1).cloned());
+    }
     out.truncate(MOST);
     out
+}
+
+/// Whether `command` runs tests, by its words: that a linter passes says little about whether tests can run.
+pub fn is_test(command: &str) -> bool {
+    const RUNNERS: [&str; 15] = [
+        "test", "tests", "spec", "rspec", "pytest", "unittest", "phpunit", "pest", "vitest",
+        "jest", "mocha", "ava", "ctest", "nextest", "verify",
+    ];
+    // The system's own `test -f FILE` tests no code.
+    if command.split(' ').next() == Some("test") {
+        return false;
+    }
+    let words = command.split([' ', ':', '/', '-', '.', '_']);
+    words.into_iter().any(|word| RUNNERS.contains(&word)) || command.ends_with(" check")
 }
 
 /// `command` when it runs tests, said so that it works from the repository's root.
@@ -69,7 +93,9 @@ fn in_folder(command: &str, folder: &str) -> Option<String> {
         "dotnet test" | "pytest" | "python -m pytest" if here => Some(command.into()),
         "dotnet test" | "pytest" | "python -m pytest" => Some(format!("{command} {folder}")),
         "npm test" if !here => Some(format!("{command} --prefix {folder}")),
-        "npm test" | "pnpm test" | "yarn test" | "bun test" if here => Some(command.into()),
+        "cargo build" | "cargo clippy" | "cargo fmt" | "go build" | "go vet" => None,
+        // As the project says it, from its own folder. A script's other name for the same isn't tried twice.
+        _ if here && is_test(command) => Some(command.into()),
         _ => None,
     }
 }
@@ -85,6 +111,101 @@ pub async fn try_out(
 ) -> anyhow::Result<Vec<Tried>> {
     let mut config = config.clone();
     config.sandbox.mode = SandboxMode::Native;
+    in_a_folder(root, &config, env, async |worktree, job_dir| {
+        run_all(root, &config, env, checks, cancel, worktree, job_dir).await
+    })
+    .await
+}
+
+/// What came of one of the project's tests in a job's folder, as jobs are run now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Here {
+    pub result: CheckResult,
+    /// It failed, and passes once this has run: the result is the second one.
+    pub after: Option<String>,
+}
+
+/// Runs each of `checks` as a job of `root` would with `config` as it is, in the sandbox or not (v0.9.8 T04).
+pub async fn try_here(
+    root: &Path,
+    config: &OrkConfig,
+    env: &Env,
+    checks: &[String],
+    cancel: &CancellationToken,
+) -> anyhow::Result<Vec<Here>> {
+    in_a_folder(root, config, env, async |worktree, job_dir| {
+        crate::work::set_up(root, worktree, job_dir, config, env, &Quiet, cancel).await?;
+        let mut process = crate::worktree::job_runner(env, worktree, config);
+        let sandbox = super::prepare(config, env, root, worktree, job_dir)?;
+        if let Some(sandbox) = &sandbox {
+            process = process.with_sandbox(sandbox.clone());
+        }
+        let mut out = Vec::new();
+        for check in checks {
+            out.push(try_one(root, config, process.clone(), check, worktree, cancel).await?);
+        }
+        if let Some(sandbox) = &sandbox {
+            let cache = crate::worktree::cargo_target(env, worktree);
+            super::Finish::new(sandbox, worktree, cache).close();
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// `check` in `worktree`, and when it fails there, once more after the project has been built, if it has a script for that:
+/// what's built isn't in git, so a job doesn't have it.
+pub(crate) async fn try_one(
+    root: &Path,
+    config: &OrkConfig,
+    process: ProcessRunner,
+    check: &str,
+    worktree: &Path,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Here> {
+    let build = config::build_command(root);
+    let mut allowed = config.allow_commands.clone();
+    allowed.extend(build.clone());
+    let timeout = Duration::from_secs(config.defaults.check_timeout_seconds);
+    let runner = CheckRunner::new(CommandPolicy::new(&allowed), process, timeout);
+    let run = async |command: &str| -> anyhow::Result<CheckResult> {
+        let run = runner
+            .run(&[command.to_string()], worktree, &Quiet, cancel)
+            .await?;
+        run.results.into_iter().next_back().context("nothing ran")
+    };
+    let first = run(check).await?;
+    // Built by that check already, or nothing to build.
+    let build = build.filter(|build| first.exit != 0 && !timed_out(&first) && check != build);
+    if let Some(build) = build
+        && run(&build).await?.exit == 0
+    {
+        let second = run(check).await?;
+        if second.exit == 0 {
+            return Ok(Here {
+                result: second,
+                after: Some(build),
+            });
+        }
+    }
+    Ok(Here {
+        result: first,
+        after: None,
+    })
+}
+
+/// Whether a check was stopped for taking too long: that says nothing about the project.
+pub fn timed_out(result: &CheckResult) -> bool {
+    result.exit == -1 && result.tail.contains("timed out after ")
+}
+
+/// Makes a worktree of HEAD as a job's is made, for `work` (it, and the folder for the job's files), and removes both.
+async fn in_a_folder<T>(
+    root: &Path,
+    config: &OrkConfig,
+    env: &Env,
+    work: impl AsyncFnOnce(&Path, &Path) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let git = Git::new(ProcessRunner::new(env.clone()));
     git.claim_ork_dir(root).await?;
     let sha = git
@@ -110,14 +231,14 @@ pub async fn try_out(
     let (links, _) = crate::worktree::make(root, &worktree, &config.worktree.link);
     crate::worktree::save(&job_dir.join("links.json"), &links)?;
 
-    let tried = run_all(root, &config, env, checks, cancel, &worktree, &job_dir).await;
+    let done = work(&worktree, &job_dir).await;
 
     let gone = crate::worktree::remove(&git, root, &worktree, &links, cache.clone()).await;
     if gone.is_err() {
         super::unlabel(&worktree, cache.as_deref());
     }
     let _ = std::fs::remove_dir_all(&job_dir);
-    tried
+    done
 }
 
 async fn run_all(

@@ -131,7 +131,31 @@ impl Home {
             .with("ORK_STATE_DIR", format!("{home}/state"))
             .with("ORK_OPENROUTER_URL", DEAD.to_string())
             .with("ORK_EXE", env!("CARGO_BIN_EXE_ork"));
-        Self { repo, env }
+        repo.write(".git/info/exclude", ".ork/\n");
+        let home = Self { repo, env };
+        home.tests_ran(true);
+        home
+    }
+
+    /// Whether the project's tests are known to pass in a job's folder, with the sandbox and without. Most of what's asked
+    /// here isn't about them, and running them takes a while.
+    fn tests_ran(&self, passed: bool) {
+        use orkestr8r::config::{OrkConfig, SandboxMode};
+        let file = self.repo.path.join(".ork/ready.json");
+        let _ = std::fs::remove_file(file);
+        let modes = [SandboxMode::Off, SandboxMode::Native];
+        for mode in modes.into_iter().filter(|_| passed) {
+            let mut config = OrkConfig::default();
+            config.sandbox.mode = mode;
+            let result = orkestr8r::orders::CheckResult {
+                cmd: "cargo test".into(),
+                exit: 0,
+                seconds: 1.0,
+                tail: String::new(),
+            };
+            let tried = orkestr8r::ready::Tried::new(&config, &result);
+            orkestr8r::ready::note(&self.repo.path, tried).unwrap();
+        }
     }
 
     fn with(mut self, name: &str, value: &str) -> Self {
@@ -803,6 +827,7 @@ fn project_that(body: &str) -> Option<Home> {
     home.repo
         .write("src/lib.rs", &format!("#[test]\nfn works() {{ {body} }}\n"));
     home.repo.commit("a test");
+    home.tests_ran(false);
     Some(home)
 }
 
@@ -940,15 +965,18 @@ async fn a_test_that_fails_anyway_says_nothing_about_the_sandbox() {
 
     let ran = home.run(ollama(&server), answers).await;
 
-    ran.done();
-    assert!(
-        ran.shown
-            .contains("cargo test fails in a fresh copy of your last commit, sandbox or not"),
-        "{}",
-        ran.shown
-    );
-    // Why, and without what a terminal would act on.
-    assert!(ran.shown.contains("broken"), "{}", ran.shown);
+    // Until v0.9.8 it ended with "All set." all the same (#289).
+    assert_ne!(ran.result.unwrap().exit_code, 0, "{}", ran.shown);
+    assert!(!ran.shown.contains("All set."), "{}", ran.shown);
+    for said in [
+        "cargo test fails in a fresh copy of your last commit, sandbox or not",
+        // Why, and without what a terminal would act on.
+        "✗ cargo test fails there, so a job's check would too",
+        "broken",
+        "✗ tests         cargo test fails in a job's folder",
+    ] {
+        assert!(ran.shown.contains(said), "{said}: {}", ran.shown);
+    }
     assert!(!ran.shown.contains('\x1b'), "{:?}", ran.shown);
     // It's what they chose, and ork doesn't say that it was shown to work.
     assert!(
@@ -957,6 +985,75 @@ async fn a_test_that_fails_anyway_says_nothing_about_the_sandbox() {
         ran.shown
     );
     assert_eq!(repo_config(&home).unwrap()["sandbox"]["mode"], "native");
+}
+
+/// Without the sandbox the project's tests are tried all the same, and that's when it says "All set".
+#[tokio::test]
+async fn as_you_the_tests_are_tried_too() {
+    let Some(home) = project_that("") else {
+        return;
+    };
+    let server = FakeModelServer::with_models_meta(
+        pings(2),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("As you"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    assert!(
+        ran.shown.contains("✓ cargo test passes there"),
+        "{}",
+        ran.shown
+    );
+    let doctor = "✓ tests         cargo test passes in a job's folder";
+    assert!(ran.shown.contains(doctor), "{}", ran.shown);
+}
+
+/// Any build tool: ork asks what it can't see.
+#[tokio::test]
+async fn a_repo_that_says_nothing_about_its_tests_is_asked_about() {
+    let home = Home::new();
+    home.tests_ran(false);
+    home.repo.git(&["rm", "-q", "Cargo.toml"]);
+    home.repo.write("test.txt", "fine\n");
+    home.repo.commit("something else");
+    let server = FakeModelServer::with_models_meta(
+        pings(2),
+        &[("small", json!({ "context_length": 65_536 }))],
+    )
+    .await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        say("git grep fine && echo"),
+        say("git grep -q fine -- test.txt"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    ran.done();
+    let asked = ran
+        .asked
+        .iter()
+        .filter(|q| q.title.starts_with("Which command runs your tests?"));
+    assert_eq!(asked.count(), 2, "a shell's && isn't one");
+    let config = repo_config(&home).unwrap();
+    assert_eq!(
+        config["allow_commands"],
+        json!(["git grep -q fine -- test.txt"])
+    );
+    let tried = "✓ git grep -q fine -- test.txt passes there";
+    assert!(ran.shown.contains(tried), "{}", ran.shown);
 }
 
 /// A setup that was killed in the middle of a trial left its worktree, with a link into the checkout's own folder.

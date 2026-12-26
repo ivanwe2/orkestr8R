@@ -668,6 +668,57 @@ async fn a_plan_stopped_mid_merge_is_resumed_and_checked_again() {
     assert_eq!(log.lines().count(), 1, "{log}");
 }
 
+/// `worktree.setup` runs outside the sandbox. In the plan's own folder that's only while the folder is new and at your
+/// commit: after that a model's work has been there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plans_setup_runs_only_before_a_models_work() {
+    let (ws, _servers) = plan_workspace(vec![writes("src/a.txt", "AAA\n")]).await;
+    let config = std::fs::read_to_string(&ws.config_path).unwrap();
+    let mut config: Value = serde_json::from_str(&config).unwrap();
+    config["worktree"] = json!({ "setup": ["git grep -q base"] });
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+    let setups = |events: &[Value]| events.iter().filter(|e| e["event"] == "setup").count();
+    let plan = json!({ "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])] });
+
+    let (code, events, stderr) = run_plan(&ws, plan, &[]).await;
+
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(setups(&events), 1, "{events:#?}");
+    let id = events.last().unwrap()["data"]["plan"]["id"].as_str();
+    let id = id.unwrap().to_string();
+    let path = ws.repo.join(format!(".ork/plans/{id}/state.json"));
+    let done: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let base = done["base_sha"].as_str().unwrap().to_string();
+    let resume = async || {
+        let mut state = done.clone();
+        state["status"] = json!("running");
+        state["orders"][0]["status"] = json!("merging");
+        state["orders"][0]["tip_before"] = json!(base);
+        state["orders"][0]["commit"] = Value::Null;
+        std::fs::write(&path, state.to_string()).unwrap();
+        let args = ["plan", "run", "--resume", &id, "--json"];
+        let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        setups(&json_lines(&out.stdout))
+    };
+
+    // The folder is gone, and the branch has the job's work.
+    let branch = format!("ork/{id}");
+    assert_ne!(git(&ws.repo, &["rev-parse", &branch]).trim(), base);
+    assert!(!path.with_file_name("merge").exists());
+    assert_eq!(resume().await, 0, "it ran on merged work");
+
+    // The branch is back at your commit, but the folder isn't new.
+    git(&ws.repo, &["branch", "-f", &branch, &base]);
+    let merge = path.with_file_name("merge").display().to_string();
+    git(&ws.repo, &["worktree", "add", "-q", &merge, &branch]);
+    assert_eq!(resume().await, 0, "it ran in a folder that had been used");
+
+    // New, and at your commit.
+    git(&ws.repo, &["branch", "-f", &branch, &base]);
+    assert_eq!(resume().await, 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cost_under_a_cent_shows_to_four_places() {
     // The v0.6 dogfood: jobs of $0.0023 showed as $0.00 in `ork plan status`.

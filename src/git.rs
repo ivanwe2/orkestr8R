@@ -122,7 +122,9 @@ impl Git {
     /// following the worktree's `.git` file, and runs no hooks and no fsmonitor. The job's
     /// commands can rewrite that file to point git at a repository of theirs, whose settings
     /// (`core.fsmonitor`, hooks) would run a program the next time ork runs git there: outside
-    /// any sandbox the commands were in.
+    /// any sandbox the commands were in. The same goes for a `.git` that they put into a submodule's folder, so git
+    /// never looks into one here: `status` and `diff` are told on the command line, which nothing in the worktree
+    /// can overrule (`.gitmodules` overrules the config), and [`Git::commit_all`] leaves them out by name.
     pub async fn in_job(&self, repo: &Path, worktree: &Path) -> anyhow::Result<Git> {
         let common = PathBuf::from(
             self.plain()
@@ -244,9 +246,15 @@ impl Git {
                 .args(["-c", "core.fsmonitor=false"]);
             job_env.push(("GIT_DIR", &job.git_dir));
             job_env.push(("GIT_WORK_TREE", &job.work_tree));
+            command.args(["-c", "submodule.recurse=false"]);
+        }
+        let (first, rest) = args.split_at(args.len().min(1));
+        command.args(first);
+        if self.job.is_some() && matches!(first, ["status" | "diff"]) {
+            command.arg("--ignore-submodules=all");
         }
         command
-            .args(args)
+            .args(rest)
             .current_dir(dir)
             .env_clear()
             .envs(self.runner.child_env())
@@ -394,7 +402,66 @@ impl Git {
             &["worktree", "add", "-q", "-b", branch, &path, base_sha],
         )
         .await?;
+        self.fill_submodules(root, Path::new(&*path), base_sha)
+            .await;
         Ok(())
+    }
+
+    /// The files of the submodules your checkout has, in a new worktree of it at `commit`: git leaves their folders empty
+    /// there. They come from the submodule's own repository, at the commit that this one names, so nothing is cloned or
+    /// downloaded. One that your checkout doesn't have, or not that commit, stays empty.
+    ///
+    /// - Only the files, with no `.git` among them: git asks a submodule for its state by running in its folder, with
+    ///   the settings that the folder's `.git` leads to, and a job can write there ([`Git::in_job`]).
+    /// - Only the submodules that your own checkout has. The commit may be a model's: it says which version, never where
+    ///   to look. A path of its choosing could be another job's folder.
+    async fn fill_submodules(&self, root: &Path, worktree: &Path, commit: &str) {
+        let mut left = vec![(
+            root.to_path_buf(),
+            worktree.to_path_buf(),
+            commit.to_string(),
+        )];
+        while let Some((from, to, commit)) = left.pop() {
+            let index = ["ls-files", "--stage", "-z"];
+            let index = self.run(&from, &index).await.unwrap_or_default();
+            let yours: Vec<&str> = submodules_in(&index).map(|(path, _)| path).collect();
+            if yours.is_empty() {
+                continue;
+            }
+            let tree = ["ls-tree", "-r", "-z", "--end-of-options", &commit];
+            let listed = self.run(&from, &tree).await.unwrap_or_default();
+            for (path, commit) in submodules_in(&listed) {
+                let (known, here) = (yours.contains(&path), to.join(path));
+                let yours = from.join(path);
+                if !known || !yours.join(".git").exists() {
+                    continue;
+                }
+                let place = here.to_string_lossy();
+                let no_hooks = format!(
+                    "core.hooksPath={}",
+                    yours.join(".git/ork-no-hooks").display()
+                );
+                let add = [
+                    "-c",
+                    &no_hooks,
+                    "-c",
+                    "core.fsmonitor=false",
+                    "worktree",
+                    "add",
+                    "-q",
+                    "--detach",
+                    &place,
+                    commit,
+                ];
+                if self.run(&yours, &add).await.is_err() {
+                    continue;
+                }
+                let _ = std::fs::remove_file(here.join(".git"));
+                // It isn't a worktree any more: git forgets it.
+                let _ = self.run(&yours, &["worktree", "prune"]).await;
+                left.push((yours, here, commit.to_string()));
+            }
+        }
     }
 
     /// A worktree at `sha` with no branch: for a look at the base commit (and gone after).
@@ -408,6 +475,27 @@ impl Git {
         let _alone = alone(&root.join(".ork").join("worktrees.lock")).await;
         self.run(root, &["worktree", "add", "-q", "--detach", &path, sha])
             .await?;
+        self.fill_submodules(root, Path::new(&*path), sha).await;
+        Ok(())
+    }
+
+    /// The worktree `dir` as `commit` has it: what was changed goes back, new files go. Ignored ones (a build cache)
+    /// stay, and so do ork's own links.
+    pub async fn undo_all(
+        &self,
+        dir: &Path,
+        commit: &str,
+        links: &[crate::worktree::Link],
+    ) -> anyhow::Result<()> {
+        self.run(dir, &["reset", "-q", "--hard", commit]).await?;
+        // To git a link named `node_modules` isn't what `node_modules/` in `.gitignore` means.
+        let kept: Vec<String> = links
+            .iter()
+            .map(|link| format!("--exclude=/{}", globset::escape(&link.path)))
+            .collect();
+        let mut args = vec!["clean", "-fdq"];
+        args.extend(kept.iter().map(String::as_str));
+        self.run(dir, &args).await?;
         Ok(())
     }
 
@@ -425,7 +513,27 @@ impl Git {
         message: &str,
         leave_out: &[String],
     ) -> anyhow::Result<Option<String>> {
-        self.run(dir, &["add", "-A"]).await?;
+        // git looks into the folder of a submodule it knows, and what's in there is the job's ([`Git::in_job`]): they're
+        // left out, by name. A repository that the job made in a folder of its own would become one: it never does.
+        let known = self.submodules(dir).await?;
+        let left: Vec<String> = known
+            .iter()
+            .map(|path| format!(":(top,exclude,literal){path}"))
+            .collect();
+        let mut add = vec!["add", "-A", "--", ":(top)"];
+        add.extend(left.iter().map(String::as_str));
+        self.run(dir, &add).await?;
+        let mut new = self.submodules(dir).await?;
+        new.retain(|path| !known.contains(path));
+        if !new.is_empty() {
+            let mut args = vec!["rm", "-q", "-f", "--cached", "--"];
+            let places: Vec<String> = new
+                .iter()
+                .map(|path| format!(":(top,literal){path}"))
+                .collect();
+            args.extend(places.iter().map(String::as_str));
+            self.run(dir, &args).await?;
+        }
         if !leave_out.is_empty() {
             let mut args = vec!["rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--"];
             args.extend(leave_out.iter().map(String::as_str));
@@ -437,6 +545,19 @@ impl Git {
         self.run(dir, &["commit", "-q", "--no-verify", "-m", message])
             .await?;
         Ok(Some(self.head_sha(dir).await?))
+    }
+
+    /// The submodules that the index of `dir` has. An error when one's name can't be given back to git as it is: it
+    /// couldn't be left out then, and nobody names a submodule like that by accident.
+    async fn submodules(&self, dir: &Path) -> anyhow::Result<Vec<String>> {
+        let index = self.run(dir, &["ls-files", "--stage", "-z"]).await?;
+        let paths: Vec<String> = submodules_in(&index)
+            .map(|(path, _)| path.to_string())
+            .collect();
+        if let Some(odd) = paths.iter().find(|path| path.contains('\u{FFFD}')) {
+            bail!("nothing is committed: there's a repository in {odd:?}, a name that isn't UTF-8");
+        }
+        Ok(paths)
     }
 
     /// What changed from `base_sha` to `branch`, per file. Binary files count as 0/0.
@@ -963,6 +1084,17 @@ pub(crate) fn job_worktree_repo(top: &Path) -> Option<PathBuf> {
     let is_orks =
         id.parent()?.file_name()? == kind && ork.file_name()? == ".ork" && record.exists();
     is_orks.then(|| ork.parent().map(Path::to_path_buf))?
+}
+
+/// The path and the commit of each submodule in what `ls-files --stage -z` says (`160000 <commit> 0\t<path>`), or
+/// `ls-tree -z` (`160000 commit <commit>\t<path>`).
+fn submodules_in(listed: &str) -> impl Iterator<Item = (&str, &str)> {
+    listed.split('\0').filter_map(|line| {
+        let (facts, path) = line.split_once('\t')?;
+        let facts = facts.strip_prefix("160000 ")?;
+        let commit = facts.trim_start_matches("commit ").split(' ').next()?;
+        Some((path, commit))
+    })
 }
 
 /// Held (the file `lock`) while git adds or removes one of a repo's worktrees, so only one ork process does at a time.

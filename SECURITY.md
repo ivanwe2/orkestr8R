@@ -47,8 +47,8 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   into your terminal, and have no network if you say so. On macOS (Seatbelt, v0.9.7) the same, but that they can read
   everything outside home folders, other volumes, temp folders and your checkout; the keychain is out of reach. In `docker` mode they see only what's
   mounted, with `.git` read-only, and nothing outlives a command. On Windows, natively, they
-  can't write outside the job's folders. Git in a job's worktree can't be redirected by the job
-  and runs no hooks.
+  can't write outside the job's folders. Git in a job's worktree can't be redirected by the job,
+  runs no hooks and never looks into a submodule's folder there (before v0.9.8 a job could use one to start a program outside the sandbox).
 
 **It doesn't:**
 - **Sandbox by default.** `ork init` asks (v0.9.7), and tries your tests in it first. Without `sandbox`, the command allow-list stops accidents (`git push`,
