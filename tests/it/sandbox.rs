@@ -204,6 +204,28 @@ pub(crate) mod linux {
         }
     }
 
+    /// Where `sandbox.write` opens the folder above one of the job's, the job can put a link in its place.
+    #[test]
+    fn a_link_where_the_jobs_folder_was_gives_no_right() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let (mine, yours) = (root.join("mine"), root.join("yours"));
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&yours).unwrap();
+        let policy = policy(true, &[&mine]);
+        let file = mine.join("x").display().to_string();
+        assert!(sandboxed(&temp, &policy, &["write", &file]));
+
+        std::fs::remove_dir_all(&mine).unwrap();
+        std::os::unix::fs::symlink(&yours, &mine).unwrap();
+
+        assert!(!sandboxed(&temp, &policy, &["write", &file]));
+        assert!(!yours.join("x").exists());
+    }
+
     #[test]
     fn the_helper_lets_commands_write_only_where_the_policy_says() {
         if !landlock_at_least(1) {
@@ -1429,6 +1451,8 @@ fn the_macos_profile_hides_first_and_lets_the_job_back_in() {
     assert!(writes.starts_with(
         "(allow file-write* file-ioctl\n  (subpath \"/Users/me/repo/.ork/worktrees/ab12\"))"
     ));
+    let stays = "(deny file-write-unlink (literal \"/Users/me/repo/.ork/worktrees/ab12\"))";
+    assert!(writes.contains(stays), "{text}");
     assert!(text.starts_with("(version 1)\n(deny default)"), "{text}");
     assert!(!text.contains("(allow network-outbound"), "{text}");
     assert_eq!(
@@ -1461,6 +1485,33 @@ fn the_macos_profile_hides_first_and_lets_the_job_back_in() {
     // Nothing to write: no rule, since one without a filter holds for everything.
     policy.write = vec![];
     assert!(!profile(&policy).contains("(allow file-write* file-ioctl\n"));
+}
+
+/// On macOS a right goes by the path. A folder that has become a link since the job began, maybe by the job, gives none.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_became_a_link_gives_no_right() {
+    use orkestr8r::sandbox::{Policy, macos::resolved};
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    let dir = |name: &str| {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        root.join(name)
+    };
+    let (cache, home, yours) = (dir("cache"), dir("home"), dir("yours"));
+    let policy = Policy {
+        write: vec![cache.clone(), home.clone()],
+        hide: vec![yours.clone()],
+        ..Policy::default()
+    };
+    assert_eq!(resolved(&policy).write, [cache.clone(), home.clone()]);
+
+    std::fs::remove_dir(&cache).unwrap();
+    std::os::unix::fs::symlink(&yours, &cache).unwrap();
+
+    let now = resolved(&policy);
+    assert_eq!(now.write, [home]);
+    assert!(now.hide.contains(&yours));
 }
 
 /// The same promises as on Linux, on a real Mac: GitHub's, since none of us has one (#143).
@@ -1535,11 +1586,50 @@ mod macos {
         lines.join("\n")
     }
 
+    /// As ork puts a path into a policy: `/var` is a link here.
+    fn real(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap()
+    }
+
+    /// A job that could take one of its folders away could put a link to one of yours there, for the next command.
+    #[test]
+    fn a_job_cant_take_its_folders_away() {
+        let temp = TempDir::new().unwrap();
+        let (mine, yours) = (temp.path().join("mine"), temp.path().join("yours"));
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&yours).unwrap();
+        let policy = policy(true, &[&mine]);
+        let done = |program: &[&str]| {
+            let out = run(&temp, &policy, temp.path(), program, &[]);
+            eprintln!("{program:?}: {out:?}");
+            out.status.success()
+        };
+        let at = |path: &Path| path.to_str().unwrap().to_string();
+
+        assert!(!done(&["/bin/rmdir", &at(&mine)]));
+        assert!(!done(&[
+            "/bin/mv",
+            &at(&mine),
+            &at(&temp.path().join("away"))
+        ]));
+        assert!(mine.is_dir());
+        // In it, it does as it likes.
+        let inner = mine.join("a");
+        assert!(done(&["/bin/mkdir", &at(&inner)]), "{}", refusals());
+        assert!(done(&["/bin/rmdir", &at(&inner)]), "{}", refusals());
+
+        // Had it managed to, the link would give nothing.
+        std::fs::remove_dir(&mine).unwrap();
+        std::os::unix::fs::symlink(&yours, &mine).unwrap();
+        assert!(!works(&temp, &policy, &["write", &at(&mine.join("x"))]));
+        assert!(!yours.join("x").exists());
+    }
+
     fn policy(network: bool, write: &[&Path]) -> Policy {
         Policy {
             network,
-            read: vec![Path::new(TOOL).parent().unwrap().to_path_buf()],
-            write: write.iter().map(|p| p.to_path_buf()).collect(),
+            read: vec![real(Path::new(TOOL).parent().unwrap())],
+            write: write.iter().map(|p| real(p)).collect(),
             ..Policy::default()
         }
     }

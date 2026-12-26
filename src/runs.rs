@@ -636,7 +636,7 @@ impl RunService<'_> {
         }
         tried.stopped = true;
         ready::note(root, tried)?;
-        anyhow::bail!(ready::stopped(&last))
+        anyhow::bail!(ready::stopped(&last, self.config))
     }
 }
 

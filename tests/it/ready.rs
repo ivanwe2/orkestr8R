@@ -138,6 +138,20 @@ async fn what_the_tests_write_isnt_the_jobs_work() {
     assert_eq!(changed, "src/calc.rs\n");
 }
 
+/// In a sandbox what was refused is the reason, and tools go on talking after it.
+#[test]
+fn what_was_refused_is_said_first() {
+    let end = "a\nb\nc\nd\n";
+    assert_eq!(ready::in_short(end), "a / b / c / d");
+    let refused = format!("start\n  open /x: Permission denied\nmore\n{end}");
+    assert_eq!(
+        ready::in_short(&refused),
+        "open /x: Permission denied / … / a / b / c / d"
+    );
+    let at_the_end = "a\nb\nEACCES: /x";
+    assert_eq!(ready::in_short(at_the_end), "a / b / EACCES: /x");
+}
+
 /// A check of the order's that hangs would hang after the change too. That all of the project's tests take too long says
 /// nothing about an order with a smaller check.
 #[tokio::test]

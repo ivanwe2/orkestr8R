@@ -374,6 +374,10 @@ async fn commands_run_in_ci_mode() {
 
     assert_eq!(result.output, "true");
 
+    // A project's tests may be about its colours: hono's fail with `NO_COLOR` (v0.9.8).
+    let names = runner().child_env();
+    assert!(names.iter().all(|(name, _)| name != "NO_COLOR"));
+
     // `CI` alone would turn cargo's incremental cache off.
     let spec = spec(&["env", "CARGO_INCREMENTAL"], Duration::from_secs(30));
     let result = runner().run(spec, &CancellationToken::new()).await.unwrap();

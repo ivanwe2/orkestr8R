@@ -137,16 +137,17 @@ pub async fn try_here(
         crate::work::set_up(root, worktree, job_dir, config, env, &Quiet, cancel).await?;
         let mut process = crate::worktree::job_runner(env, worktree, config);
         let sandbox = super::prepare(config, env, root, worktree, job_dir)?;
-        if let Some(sandbox) = &sandbox {
-            process = process.with_sandbox(sandbox.clone());
+        // Cleans up however this ends.
+        let _finish = sandbox.as_ref().map(|sandbox| {
+            let cache = crate::worktree::cargo_target(env, worktree);
+            super::Finish::new(sandbox, worktree, cache)
+        });
+        if let Some(sandbox) = sandbox {
+            process = process.with_sandbox(sandbox);
         }
         let mut out = Vec::new();
         for check in checks {
             out.push(try_one(root, config, process.clone(), check, worktree, cancel).await?);
-        }
-        if let Some(sandbox) = &sandbox {
-            let cache = crate::worktree::cargo_target(env, worktree);
-            super::Finish::new(sandbox, worktree, cache).close();
         }
         Ok(out)
     })
@@ -267,14 +268,16 @@ async fn run_all(
             anyhow::bail!("setup: {} exited {}", failure.cmd, failure.exit);
         }
     }
-    let prepare = || {
+    // A new sandbox, and what cleans up after it however this ends.
+    let prepare = || -> anyhow::Result<(CheckRunner, super::Finish)> {
         let sandbox = super::prepare(config, env, root, worktree, job_dir)?;
-        sandbox.context("the sandbox is off")
+        let sandbox = sandbox.context("the sandbox is off")?;
+        let cache = crate::worktree::cargo_target(env, worktree);
+        let finish = super::Finish::new(&sandbox, worktree, cache);
+        let process = crate::worktree::job_runner(env, worktree, config);
+        Ok((runner(process.with_sandbox(sandbox)), finish))
     };
-    let sandbox = prepare()?;
-    let cache = crate::worktree::cargo_target(env, worktree);
-    let process = crate::worktree::job_runner(env, worktree, config);
-    let inside = runner(process.with_sandbox(sandbox.clone()));
+    let (mut inside, mut finish) = prepare()?;
     let mut out = Vec::new();
     for check in checks {
         let check = std::slice::from_ref(check);
@@ -284,9 +287,9 @@ async fn run_all(
             continue;
         }
         // Windows: a program built inside is labeled low, and runs as confined as that, whoever starts it.
-        super::unlabel(worktree, cache.as_deref());
+        finish.close();
         let as_you = outside.run(check, worktree, &Quiet, cancel).await?;
-        prepare()?;
+        (inside, finish) = prepare()?;
         if let Some(failure) = as_you.failure {
             out.push(Tried::FailsAnyway(failure.output));
             continue;
@@ -297,6 +300,6 @@ async fn run_all(
             Some(failure) => Tried::Refused(failure.output),
         });
     }
-    super::Finish::new(&sandbox, worktree, cache).close();
+    finish.close();
     Ok(out)
 }

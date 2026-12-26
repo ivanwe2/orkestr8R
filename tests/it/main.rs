@@ -29,6 +29,7 @@ mod follow;
 mod git;
 mod grunt;
 mod guide;
+mod home;
 mod init;
 mod init_asks;
 mod jobs;

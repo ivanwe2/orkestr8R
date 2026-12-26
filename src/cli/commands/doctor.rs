@@ -816,14 +816,10 @@ async fn check_tests(
             ),
         ),
         Ready::No(tried) => {
-            let said = crate::text::clean(&crate::checks::last_lines(tried.said.trim_end(), 4));
+            let said = crate::ready::in_short(&tried.said);
             Check::fail(
                 "tests",
-                format!(
-                    "{} fails in a job's folder: {}",
-                    tried.check,
-                    said.replace('\n', " / ")
-                ),
+                format!("{} fails in a job's folder: {}", tried.check, said),
                 "what it needs first can go into worktree.setup (docs/cli.md); ork doctor --try tries again",
             )
         }

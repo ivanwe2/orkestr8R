@@ -1388,6 +1388,7 @@ dependencies = [
  "ratatui",
  "reqwest",
  "rmcp",
+ "rustix",
  "seccompiler",
  "serde",
  "serde_ignored",

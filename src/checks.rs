@@ -96,9 +96,33 @@ impl CheckRunner {
 
     /// Runs `checks` in order in `root`, stopping at the first failure, and emits a `check` event
     /// for each. A refused, missing or timed-out command is a failure (exit -1). Only a cancel is
-    /// an error.
+    /// an error. In the sandbox they start in a new home folder: what the model's commands left in it could make them pass.
     pub async fn run(
         &self,
+        checks: &[String],
+        root: &Path,
+        events: &dyn EventSink,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<CheckRun> {
+        let own = match self.runner.sandbox() {
+            Some(sandbox) => sandbox.for_checks()?,
+            None => None,
+        };
+        let runner = match &own {
+            Some(sandbox) => self.runner.clone().with_sandbox(sandbox.clone()),
+            None => self.runner.clone(),
+        };
+        let found = self.run_with(&runner, checks, root, events, cancel).await;
+        if let Some(home) = own.and_then(|sandbox| sandbox.home) {
+            // What it leaves goes with the job.
+            let _ = crate::sandbox::home::clear(&home.dir);
+        }
+        found
+    }
+
+    async fn run_with(
+        &self,
+        runner: &ProcessRunner,
         checks: &[String],
         root: &Path,
         events: &dyn EventSink,
@@ -114,7 +138,7 @@ impl CheckRunner {
                         cwd: root.to_path_buf(),
                         timeout: self.timeout,
                     };
-                    match self.runner.run(spec, cancel).await {
+                    match runner.run(spec, cancel).await {
                         Ok(result) if result.timed_out => (
                             -1,
                             result.seconds,
