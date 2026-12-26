@@ -228,15 +228,16 @@ async fn prepare(
 ) -> anyhow::Result<()> {
     let worktree = store.worktree_path(id);
     let wanted = &config.worktree;
-    if !wanted.link.is_empty() {
-        let (links, skipped) = crate::worktree::make(store.root(), &worktree, &wanted.link);
+    let recorded = store.paths(id).links;
+    if !wanted.link.is_empty() || recorded.exists() {
+        let skipped =
+            crate::worktree::make_recorded(store.root(), &worktree, &wanted.link, &recorded)?;
         for message in skipped {
             events.emit(&OrkEvent::Warning {
                 code: "link_skipped".into(),
                 message,
             });
         }
-        crate::worktree::save(&store.paths(id).links, &links)?;
     }
     // The warm build cache, before the job's first container: built here when it's the first job to
     // need it, waited for when another builds it. No slot is held meanwhile.
@@ -250,7 +251,7 @@ async fn prepare(
         return Ok(());
     }
     // Docker mode: in a container of its own, network on, removed when `process` goes.
-    let mut process = crate::worktree::job_runner(env, &worktree, config);
+    let mut process = crate::worktree::setup_runner(env, &worktree, config);
     if let Some(sandbox) =
         crate::sandbox::for_setup(config, env, store.root(), &worktree, &store.paths(id).dir)?
     {

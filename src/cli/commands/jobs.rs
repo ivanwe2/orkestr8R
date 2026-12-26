@@ -858,6 +858,7 @@ async fn apply_queue(ctx: &CliContext, args: ApplyArgs) -> anyhow::Result<Comman
     // own build cache, the sandbox (they run the grunts' code).
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
     let (links, _) = crate::worktree::make(&root, &worktree, &config.worktree.link);
+    queue.keep(&links);
     let mut process = crate::worktree::job_runner(&ctx.env, &worktree, &config);
     // The sandbox's own files go beside the worktree, not in it: each merge cleans the worktree.
     let sandbox_dir = root.join(".ork").join("apply").join(format!("{suffix}.d"));

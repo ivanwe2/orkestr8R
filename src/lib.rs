@@ -29,6 +29,7 @@ pub mod model;
 pub mod notify;
 pub mod openrouter;
 pub mod orders;
+pub mod packages;
 pub mod places;
 pub mod plan_file;
 pub mod plan_report;

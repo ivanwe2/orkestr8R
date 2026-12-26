@@ -248,6 +248,24 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
         env.push(("GIT_CONFIG_VALUE_0".into(), autocrlf.clone()));
     }
     env.push(("CARGO_TARGET_DIR".into(), TARGET.into()));
+    // The job's code before a copy of the project that the image or an environment has, as natively
+    // (src/packages.rs). Not for `worktree.setup`, which installs.
+    if inputs.role != Role::Setup {
+        let folders: Vec<String> = crate::packages::source_folders(&inputs.worktree)
+            .iter()
+            .filter_map(|folder| inside(&map, folder))
+            .collect();
+        if !folders.is_empty() {
+            env.push(("PYTHONPATH".into(), folders.join(":")));
+        }
+        if inputs
+            .links
+            .iter()
+            .any(|(path, _)| path.ends_with("node_modules"))
+        {
+            env.push(("pnpm_config_verify_deps_before_run".into(), "false".into()));
+        }
+    }
 
     let user = match (inputs.keep_id, inputs.user) {
         (false, Some((uid, gid))) if uid != 0 => Some(format!("{uid}:{gid}")),

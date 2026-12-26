@@ -139,7 +139,7 @@ async fn run_all(
     let outside = runner(crate::worktree::job_runner(env, worktree, config));
     // The commands your config has for every job, outside as always (`npm ci`).
     if !config.worktree.setup.is_empty() {
-        let setup = outside
+        let setup = runner(crate::worktree::setup_runner(env, worktree, config))
             .run(&config.worktree.setup, worktree, &Quiet, cancel)
             .await?;
         if let Some(failure) = setup.failure {

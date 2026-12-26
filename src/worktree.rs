@@ -5,6 +5,8 @@
 //! - **A directory** is linked, not copied: a symlink on Unix; on Windows a junction, which needs
 //!   no admin rights or developer mode (a symlink does). Both point at the real directory: the
 //!   grunt's `npm test` uses your installed packages, and nothing is copied.
+//! - **A directory that leads back to your code** (a workspace's `node_modules`) is a directory of the job's own, with
+//!   a link for each entry (src/packages.rs): through one link the job's tests would run your copy of the code (#288).
 //! - **A file** is copied: a link to a file could let the job's edits reach your checkout.
 //! - **Removal** takes the links out first (`remove_file` on a symlink, `remove_dir` on a
 //!   junction: neither follows it), then `git worktree remove --force`: a recursive delete must
@@ -98,8 +100,18 @@ pub fn cargo_env(env: &Env, worktree: &Path) -> Env {
 
 /// The runner for a job's commands (its setup, the grunt's `run` tool, the checks): the worktree's
 /// build cache, and one of the machine's command slots (`defaults.max_concurrent_commands`) when
-/// there's a state dir to keep them in.
+/// there's a state dir to keep them in. They run the job's code, not yours ([`crate::packages::vars`]).
 pub fn job_runner(
+    env: &Env,
+    worktree: &Path,
+    config: &crate::config::OrkConfig,
+) -> crate::process::ProcessRunner {
+    setup_runner(env, worktree, config).with_code_of(worktree)
+}
+
+/// The same for `worktree.setup`: outside the sandbox, so nothing in the worktree is put in the way of the programs it
+/// starts. A job that goes on from another one's work has what a model wrote in there.
+pub fn setup_runner(
     env: &Env,
     worktree: &Path,
     config: &crate::config::OrkConfig,
@@ -128,6 +140,8 @@ pub enum LinkKind {
     Symlink,
     Junction,
     Copy,
+    /// A directory of the worktree's own, its entries linked one by one (src/packages.rs).
+    Entries,
 }
 
 /// What's wrong with a `worktree.link` entry, for the config check: it must stay inside the repo
@@ -167,10 +181,38 @@ pub fn link_problem(path: &str) -> Option<String> {
 /// Makes each of `paths` in `worktree` from the same path in `root`. A path the checkout doesn't
 /// have, or the worktree has already (a tracked file), is skipped, with a warning.
 pub fn make(root: &Path, worktree: &Path, paths: &[String]) -> (Vec<Link>, Vec<String>) {
-    let mut links = Vec::new();
+    make_beside(root, worktree, paths, Vec::new())
+}
+
+/// [`make`] for a worktree that may have its links already (a job that goes on after an answer, a plan that's
+/// resumed), recorded in `file`: those stay, and stay recorded. A link that nobody knows of would be committed
+/// with the job's work, and a removal would go through it into your folder. What was skipped, and why.
+pub fn make_recorded(
+    root: &Path,
+    worktree: &Path,
+    paths: &[String],
+    file: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let mut had = load(file);
+    had.retain(|link| worktree.join(&link.path).symlink_metadata().is_ok());
+    let (links, skipped) = make_beside(root, worktree, paths, had);
+    save(file, &links)?;
+    Ok(skipped)
+}
+
+fn make_beside(
+    root: &Path,
+    worktree: &Path,
+    paths: &[String],
+    had: Vec<Link>,
+) -> (Vec<Link>, Vec<String>) {
+    let mut links = had;
     let mut skipped = Vec::new();
     for path in paths {
         let rel = path.trim_end_matches(['/', '\\']).replace('\\', "/");
+        if links.iter().any(|link| link.path == rel) {
+            continue;
+        }
         let from = root.join(&rel);
         let to = worktree.join(&rel);
         if !from.exists() {
@@ -187,12 +229,60 @@ pub fn make(root: &Path, worktree: &Path, paths: &[String]) -> (Vec<Link>, Vec<S
             skipped.push(format!("{rel}: the worktree has it already (tracked)"));
             continue;
         }
-        match make_one(&from, &to) {
+        if !stays_in(worktree, &to) {
+            skipped.push(format!("{rel}: a link in the worktree leads out of it"));
+            continue;
+        }
+        match make_one(root, worktree, &from, &to) {
             Ok(kind) => links.push(Link { path: rel, kind }),
-            Err(err) => skipped.push(format!("{rel}: {err:#}")),
+            Err(err) => {
+                crate::packages::remove(&to);
+                skipped.push(format!("{rel}: {err:#}"));
+            }
+        }
+    }
+    // A workspace's packages have a `node_modules` of their own beside the one at the top.
+    let tops: Vec<String> = links
+        .iter()
+        .filter(|link| link.kind == LinkKind::Entries)
+        .filter_map(|link| Some(link.path.strip_suffix("node_modules")?.to_string()))
+        .collect();
+    for top in tops {
+        for member in crate::packages::members(&root.join(&top)) {
+            let rel = format!("{top}{member}/node_modules");
+            let (from, to) = (root.join(&rel), worktree.join(&rel));
+            // Not in a package that this commit doesn't have.
+            let there = to.parent().is_some_and(Path::is_dir) && stays_in(worktree, &to);
+            if !there || to.symlink_metadata().is_ok() || outside(root, &from).is_some() {
+                continue;
+            }
+            let layout = crate::packages::Layout::Node;
+            match crate::packages::make(root, worktree, &from, &to, layout) {
+                Ok(()) => links.push(Link {
+                    path: rel,
+                    kind: LinkKind::Entries,
+                }),
+                Err(err) => {
+                    crate::packages::remove(&to);
+                    skipped.push(format!("{rel}: {err:#}"));
+                }
+            }
         }
     }
     (links, skipped)
+}
+
+/// Whether `to` is really in `worktree`: what a model committed there, or left there before it asked, may be a link to
+/// one of your folders, and ork writes outside the sandbox.
+fn stays_in(worktree: &Path, to: &Path) -> bool {
+    let nearest = to.ancestors().skip(1).find(|dir| dir.exists());
+    let (Some(Ok(nearest)), Ok(worktree)) = (
+        nearest.map(dunce::canonicalize),
+        dunce::canonicalize(worktree),
+    ) else {
+        return false;
+    };
+    nearest.starts_with(worktree)
 }
 
 /// Why the real `from` can't be linked: outside the repo, or inside `.git` or `.ork`.
@@ -209,13 +299,19 @@ fn outside(root: &Path, from: &Path) -> Option<&'static str> {
     None
 }
 
-fn make_one(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
+fn make_one(root: &Path, worktree: &Path, from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
     if from.is_dir() {
-        link_dir(from, to)
+        match crate::packages::layout(root, from) {
+            crate::packages::Layout::Whole => link_dir(from, to),
+            layout => {
+                crate::packages::make(root, worktree, from, to, layout)?;
+                Ok(LinkKind::Entries)
+            }
+        }
     } else {
         std::fs::copy(from, to).with_context(|| format!("copying {}", from.display()))?;
         Ok(LinkKind::Copy)
@@ -223,13 +319,13 @@ fn make_one(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
 }
 
 #[cfg(unix)]
-fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
+pub(crate) fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
     std::os::unix::fs::symlink(from, to).context("making a symlink")?;
     Ok(LinkKind::Symlink)
 }
 
 #[cfg(windows)]
-fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
+pub(crate) fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
     junction::create(from, to).context("making a junction")?;
     Ok(LinkKind::Junction)
 }
@@ -239,17 +335,21 @@ fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
 pub fn unlink(worktree: &Path, links: &[Link]) {
     for link in links {
         let path = worktree.join(&link.path);
-        let is_link = path
-            .symlink_metadata()
-            .is_ok_and(|m| m.file_type().is_symlink());
-        if !is_link {
-            continue;
+        match path.symlink_metadata() {
+            Ok(meta) if meta.file_type().is_symlink() => remove_link(&path),
+            Ok(meta) if meta.is_dir() && link.kind == LinkKind::Entries => {
+                crate::packages::unlink(&path);
+            }
+            _ => {}
         }
-        // A directory symlink or junction on Windows goes with remove_dir; on Unix a symlink is
-        // a file, whatever it points to.
-        if std::fs::remove_file(&path).is_err() {
-            let _ = std::fs::remove_dir(&path);
-        }
+    }
+}
+
+/// Removes the link `path`, not what it leads to. A directory symlink or junction on Windows goes with
+/// `remove_dir`; on Unix a symlink is a file, whatever it points to.
+pub(crate) fn remove_link(path: &Path) {
+    if std::fs::remove_file(path).is_err() {
+        let _ = std::fs::remove_dir(path);
     }
 }
 

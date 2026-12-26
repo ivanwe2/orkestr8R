@@ -200,8 +200,9 @@ pub async fn run(
 
     // The plan's checks run in the merge worktree the way a job's checks run in its worktree:
     // its links, its own build cache, the sandbox (they run the grunts' code).
-    let (links, _) = crate::worktree::make(root, &paths.merge, &config.worktree.link);
-    crate::worktree::save(&paths.links, &links)?;
+    crate::worktree::make_recorded(root, &paths.merge, &config.worktree.link, &paths.links)?;
+    let links = crate::worktree::load(&paths.links);
+    queue.keep(&links);
     crate::worktree::record_cache(&paths.cache, env)?;
     let mut process = crate::worktree::job_runner(env, &paths.merge, config);
     state.preparing = Some("the shared build cache".to_string());

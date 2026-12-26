@@ -1214,7 +1214,10 @@ fn can_install_packages_names_the_installers() {
         "bun add",
         "npm update",
         "npm --prefix web",
-        "uv run pytest", // brings .venv in line with the lock file first
+        "uv run",
+        "uv run --with x pytest",
+        "composer",
+        "composer install",
         // A launcher can start any of them, and yarn has more words than anyone lists.
         "npm exec",
         "npx",
@@ -1240,6 +1243,8 @@ fn can_install_packages_names_the_installers() {
         "pip list",
         "python -m pytest",
         "poetry run pytest",
+        "uv run pytest", // in a job it installs nothing (packages::vars)
+        "composer test",
         "npm run",
         "yarn run lint",
         "npx vitest",

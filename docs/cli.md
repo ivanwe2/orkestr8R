@@ -1106,7 +1106,15 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     removed before the worktree (by apply, discard and the read-only cleanup), so what they point
     to is never touched; they're recorded in `.ork/jobs/<id>/links.json`. The check on the base
     commit (`failing_before`) gets them too.
-    - When `link` is empty, ork fills it in by itself: `node_modules` beside a `package.json`, and
+    - **What in a linked folder leads back to your code leads to the job's copy** (v0.9.8; until then a job's tests could run yours, #288):
+      - `node_modules` in a workspace, with a package from a folder of the repo (`file:../lib`), or made by pnpm is a folder of the job's own,
+        with a link for each entry: an installed package leads to yours, one of the project's own to the job's. The packages of a workspace get theirs with
+        it. composer's `vendor` the same way, with its own copy of `autoload.php` and `composer/`. Caches in there (`.cache`, `.vite`) start empty.
+      - A Python job's commands look in the job's folders first (`PYTHONPATH`): `src`, or the project's folder without one, and whatever an environment in
+        use (`.venv`, an active one, the one `python` belongs to) has installed in place from your checkout.
+      - Nothing gets installed into yours: `uv run` and `pnpm test` don't install first there (`UV_NO_SYNC`, `pnpm_config_verify_deps_before_run`).
+      - By hand in a job's folder none of this holds: `ork recheck JOB` runs its checks as the job did.
+    - When `link` is empty, ork fills it in by itself: `node_modules` beside a `package.json`, `vendor` beside a `composer.json`, and
       `.venv` or `venv` beside a `pyproject.toml`, `setup.py` or `requirements.txt`, in the root
       and each folder directly below it, when the folder is there. It is off when `ORK_CONFIG` is
       set, when `sandbox.mode` is `docker` (a container is another system), or when

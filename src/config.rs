@@ -713,7 +713,8 @@ fn changes_packages(tokens: &[&str]) -> bool {
         ] => {
             return matches!(*script, "ci" | "install" | "i");
         }
-        ["poetry", "run", rest @ ..] | ["npx" | "bunx", rest @ ..] => {
+        // A job's uv is told not to install the project first (src/packages.rs).
+        ["poetry" | "uv", "run", rest @ ..] | ["npx" | "bunx", rest @ ..] => {
             // A flag first (`npx -y npm ci`) hides what's started.
             let hidden = rest.first().is_none_or(|word| word.starts_with('-'));
             return hidden || changes_packages(rest);
@@ -726,6 +727,7 @@ fn changes_packages(tokens: &[&str]) -> bool {
         ["npm" | "pnpm" | "yarn" | "bun", ..] => &["test", "t", "run", "run-script", "start"],
         ["poetry", ..] => &["check"],
         ["uv", ..] => &["version"],
+        ["composer", ..] => &["test", "run", "run-script", "validate"],
         _ => return false,
     };
     tokens.get(1).is_none_or(|word| !harmless.contains(word))
@@ -734,7 +736,7 @@ fn changes_packages(tokens: &[&str]) -> bool {
 /// The installed-package folders to link into a worktree, relative to `dir` with `/`: the root
 /// and each folder directly below it ([`project_folders`]). `node_modules`
 /// when it has a `package.json` beside it, and `.venv` or `venv` when it has a `pyproject.toml`,
-/// `setup.py` or `requirements.txt` beside it. Only folders that are there.
+/// `setup.py` or `requirements.txt` beside it, and composer's `vendor`. Only folders that are there.
 pub fn detect_links(dir: &Path) -> Vec<String> {
     let mut links = Vec::new();
     for (name, path) in project_folders(dir) {
@@ -745,6 +747,9 @@ pub fn detect_links(dir: &Path) -> Vec<String> {
         };
         if path.join("package.json").is_file() && path.join("node_modules").is_dir() {
             links.push(format!("{prefix}node_modules"));
+        }
+        if path.join("composer.json").is_file() && path.join("vendor/autoload.php").is_file() {
+            links.push(format!("{prefix}vendor"));
         }
         if path.join("pyproject.toml").is_file()
             || path.join("setup.py").is_file()
