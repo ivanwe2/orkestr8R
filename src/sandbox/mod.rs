@@ -609,13 +609,16 @@ pub fn policy_for(
     let of_a_tool = |dir: &Path| -> Vec<PathBuf> {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let private = dir.parent() == home.as_deref() && name.starts_with('.');
-        let whole = tools.iter().chain(&named).chain(&cargo_home).chain(&local);
+        let whole = tools.iter().chain(&cargo_home).chain(&local);
         let known = whole.into_iter().any(|known| known == dir);
         let in_parts = tools.iter().any(|part| part.starts_with(dir));
         if known || !(private || in_parts) {
             return vec![dir.to_path_buf()];
         }
-        let parts = ["bin", "lib", "lib64", "libexec", "share"];
+        // The last three: Maven's own, and where bundler puts gems.
+        let parts = [
+            "bin", "lib", "lib64", "libexec", "share", "boot", "conf", "ruby",
+        ];
         parts.iter().map(|part| dir.join(part)).collect()
     };
     // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
@@ -637,7 +640,8 @@ pub fn policy_for(
             None => wanted.extend(home_raw.as_ref().map(|h| (h.join(default), true))),
         }
     }
-    wanted.extend(tools.iter().chain(&named).map(|p| (p.clone(), true)));
+    let named = named.iter().flat_map(|dir| of_a_tool(dir));
+    wanted.extend(named.chain(tools.clone()).map(|p| (p, true)));
     wanted.extend(cargo_home.clone().map(|p| (p, true)));
     wanted.extend(env.get("GOROOT").map(|p| (PathBuf::from(p), true)));
     wanted.extend(local.clone().map(|p| (p, true)));

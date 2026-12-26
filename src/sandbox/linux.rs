@@ -19,11 +19,13 @@
 //!   `seccompiler` crates wrap them, and `no_new_privs` (needed by both) comes with Landlock's.
 
 use std::collections::BTreeMap;
+use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, LandlockStatus, Ruleset,
-    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+    ABI, Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, LandlockStatus,
+    PathBeneath, Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope,
 };
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
@@ -48,17 +50,11 @@ pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
         // TCP connect and bind, where the kernel has network rules (6.7); seccomp covers the rest.
         ruleset = ruleset.handle_access(AccessNet::from_all(ASKED))?;
     }
-    let existing = |paths: &[std::path::PathBuf]| -> Vec<std::path::PathBuf> {
-        paths.iter().filter(|p| p.exists()).cloned().collect()
-    };
     let status = ruleset
         .create()?
-        .add_rules(path_beneath_rules(existing(&policy.read), read))?
-        .add_rules(path_beneath_rules(
-            existing(&policy.list),
-            AccessFs::ReadDir,
-        ))?
-        .add_rules(path_beneath_rules(existing(&policy.write), all))?
+        .add_rules(rules(&policy.read, read))?
+        .add_rules(rules(&policy.list, AccessFs::ReadDir.into()))?
+        .add_rules(rules(&policy.write, all))?
         .restrict_self()
         .context("applying Landlock")?;
     deny_sockets(policy.network)?;
@@ -83,6 +79,40 @@ pub fn enforce(policy: &Policy) -> anyhow::Result<Probe> {
         missing,
         blocked: vec![],
     })
+}
+
+/// A rule for each of `paths` that's there. They were resolved when the job began: one that is a link now, or is below one, may
+/// be the job's doing (where `sandbox.write` opens the folder above it), and gives no right.
+fn rules(
+    paths: &[PathBuf],
+    access: BitFlags<AccessFs>,
+) -> impl Iterator<Item = Result<PathBeneath<OwnedFd>, RulesetError>> {
+    let folders = paths.iter().filter_map(|path| open(path));
+    folders.map(move |(folder, is_dir)| {
+        // What only a folder has (listing it, making files in it) isn't a right on a file.
+        let access = match is_dir {
+            true => access,
+            false => access & AccessFs::from_file(ASKED),
+        };
+        Ok(PathBeneath::new(folder, access))
+    })
+}
+
+/// `path`, with no link anywhere on the way, and whether it's a folder. The kernel does it in one step, so nothing can be put
+/// in between.
+fn open(path: &Path) -> Option<(OwnedFd, bool)> {
+    use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, fstat, openat, openat2};
+    use rustix::io::Errno;
+    let (only_to_name, no_links) = (OFlags::PATH | OFlags::CLOEXEC, ResolveFlags::NO_SYMLINKS);
+    let folder = match openat2(CWD, path, only_to_name, Mode::empty(), no_links) {
+        // An old container engine doesn't let a program ask that way: then in two steps.
+        Err(Errno::NOSYS | Errno::PERM) if dunce::canonicalize(path).ok()? == path => {
+            openat(CWD, path, only_to_name, Mode::empty()).ok()?
+        }
+        opened => opened.ok()?,
+    };
+    let is_dir = FileType::from_raw_mode(fstat(&folder).ok()?.st_mode) == FileType::Directory;
+    Some((folder, is_dir))
 }
 
 fn none() -> Probe {

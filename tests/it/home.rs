@@ -124,6 +124,37 @@ fn a_login_beside_a_program_on_the_path_stays_private() {
     }
 }
 
+/// A variable that's meant for a tool's folder can name one with a login in it.
+#[test]
+fn a_variable_doesnt_open_a_login_either() {
+    let mut machine = machine(&[
+        ".bundle/config",
+        ".bundle/ruby/3.4.0/gems/rack/rack.rb",
+        ".m2/settings.xml",
+        ".m2/repository/junit/x",
+        "jdk/lib/modules",
+        "jdk/release",
+    ]);
+    for (var, dir) in [
+        ("BUNDLE_PATH", ".bundle"),
+        ("M2_HOME", ".m2"),
+        ("JAVA_HOME", "jdk"),
+    ] {
+        let dir = machine.home.join(dir);
+        machine.env = machine.env.with(var, dir.to_string_lossy());
+    }
+
+    let policy = machine.policy(&SandboxConfig::default());
+
+    let open = |path: &str| reads(&policy, &machine.home.join(path));
+    assert!(open(".bundle/ruby/3.4.0/gems/rack/rack.rb"));
+    assert!(open(".m2/repository/junit/x"));
+    assert!(open("jdk/lib/modules") && open("jdk/release"));
+    for private in [".bundle/config", ".m2/settings.xml"] {
+        assert!(!open(private), "{private}: {:?}", policy.read);
+    }
+}
+
 /// Tools look in the folders above theirs, and some stop at a file they can't read. One that the job has too says nothing new.
 #[test]
 fn a_file_of_your_checkout_that_the_job_has_too_can_be_read() {

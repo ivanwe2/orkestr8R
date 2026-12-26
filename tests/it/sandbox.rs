@@ -204,6 +204,28 @@ pub(crate) mod linux {
         }
     }
 
+    /// Where `sandbox.write` opens the folder above one of the job's, the job can put a link in its place.
+    #[test]
+    fn a_link_where_the_jobs_folder_was_gives_no_right() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let (mine, yours) = (root.join("mine"), root.join("yours"));
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::create_dir_all(&yours).unwrap();
+        let policy = policy(true, &[&mine]);
+        let file = mine.join("x").display().to_string();
+        assert!(sandboxed(&temp, &policy, &["write", &file]));
+
+        std::fs::remove_dir_all(&mine).unwrap();
+        std::os::unix::fs::symlink(&yours, &mine).unwrap();
+
+        assert!(!sandboxed(&temp, &policy, &["write", &file]));
+        assert!(!yours.join("x").exists());
+    }
+
     #[test]
     fn the_helper_lets_commands_write_only_where_the_policy_says() {
         if !landlock_at_least(1) {

@@ -230,7 +230,7 @@ pub fn tools(env: &Env) -> Vec<PathBuf> {
     out
 }
 
-/// The folders that variables name, for a tool alone: a job may read all of each.
+/// The folders that variables name. For a tool alone, or so it's meant: `BUNDLE_PATH` can be `~/.bundle`, with your logins in it.
 pub fn named(env: &Env) -> Vec<PathBuf> {
     let vars = PLACES.iter().chain(&["NUGET_PACKAGES"]);
     let mut out: Vec<PathBuf> = vars
@@ -416,9 +416,14 @@ pub fn private_in(dir: &Path, prefix: &str) -> std::io::Result<PathBuf> {
 
 /// Makes a folder that only you can look into. An error when there's something already.
 pub fn private(dir: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
+        builder.mode(0o700);
+        builder
+    };
     builder.create(dir)
 }
 
