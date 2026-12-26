@@ -1,4 +1,4 @@
-//! What 1.0 will promise not to change (docs/plan-v1.0.md, T03), held by examples in tests/it/contract/:
+//! What 1.0 will promise not to change (docs/plan-v1.0.md, T14), held by examples in tests/it/contract/:
 //! what's in them has to be there tomorrow, with the same name and type. Something new passes.
 //!
 //! - **Written by hand:** an order, a plan, a report, an `ork.json` and one of each event, with every field

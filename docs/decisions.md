@@ -2,6 +2,12 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-26
+
+- **v1.0 begins with projects that aren't ours** (docs/plan-v1.0.md, drafted again). The first plan went from a page about local models straight to strangers. A
+  trial on six projects showed what they would have met: one of six worked, and in one "passed" was false. So that's fixed first, and tried on twenty.
+- **The number on wide work comes before the promise,** not with the announcement. If it's bad, it says what to change.
+
 ## 2026-12-25
 
 - **Nobody asks GitHub's API any more** (v0.9.7 T05): not the install scripts, not `ork update`. It answers 60 times an hour per network. The
