@@ -39,7 +39,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 
 - [x] T01 A first local model (#268). Built; somebody new follows it in T12
 - [x] T02 A job runs its own code (#288) · explain
-- [ ] T03 Twenty projects nobody here has seen: the trial as a script
+- [x] T03 Twenty projects nobody here has seen: the trial as a script
 - [x] T04 "All set" means a test has run (#289)
 - [ ] T05 A sandbox that fits more than Rust (#290) · explain
 - [x] T06 An order that can't pass stops (#282)
@@ -162,6 +162,14 @@ The trial of 2026-12-26 as a script, `scripts/strangers/`, so that it can be run
 
 **Acceptance:** one command prints the table.
 
+**As built (2026-12-26).** `node scripts/strangers/run.mjs --ork PATH`, some 40 minutes for all twenty, packages included.
+
+- **A stand-in for the model** (`servers.mjs`) does the edit that the order names and calls `finish`. So every job is a real one, and the first half costs nothing.
+- **What's broken on purpose has to fail,** with the sandbox and without. That's the line that found #288.
+- **The key never enters a container** (from the security review): they run other people's code. ork talks to a small server outside, which has the key and stops at a limit in dollars.
+- It found more than it was made for: a check that hangs (Express) was only noticed after a model had been paid, now before; and your own vitest runs the tests in jobs' folders (#295).
+- Windows and Mac machines come in a PR of their own, since Ivan merges workflows.
+
 ### T04 · "All set" means a test has run (#289)
 
 **Branch** `feat/proof-of-setup` · **Depends on** T02, T03 · **Who** frontier
@@ -255,6 +263,7 @@ would we call it that today? Old names go on working until 2.0. Found so far:
 - The contract test misses an option (`ork update --version`).
 - The first screen of `ork --help` lists 32 commands. A newcomer needs six.
 - docs/decisions.md's open question about goblin, grunt and mercenary.
+- **Where a job's folder is** (#295): in your checkout, so that your own vitest or jest runs the jobs' tests too.
 
 **Acceptance:** a list with a decision for each, in docs/decisions.md, and what was decided is built.
 

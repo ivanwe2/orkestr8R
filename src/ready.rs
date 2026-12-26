@@ -172,6 +172,14 @@ pub fn needs_a_build(check: &str, build: &str) -> String {
 
 /// Why a job didn't start, for its reason.
 pub fn stopped(failed: &CheckResult) -> String {
+    if crate::sandbox::trial::timed_out(failed) {
+        return format!(
+            "no model was asked: `{}` didn't end within {:.0} s in a job's folder, on the code as it is. Give the order a \
+             check that runs less, or raise defaults.check_timeout_seconds. If only a first build takes that long, start \
+             the order again: it goes on then",
+            failed.cmd, failed.seconds
+        );
+    }
     let said = crate::checks::last_lines(failed.tail.trim_end(), 4);
     let said = crate::text::clean(&said).replace('\n', " / ");
     format!(

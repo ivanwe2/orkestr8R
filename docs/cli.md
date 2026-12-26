@@ -275,7 +275,8 @@ M, and to set `roles.<role>.context_tokens`.
 whose tests pass write it too. It holds for the way jobs run now: another `worktree.link`, `setup` or sandbox starts from nothing.
 - **The first job of a repo where nothing is known tries it itself,** before it asks a model: the order's own tests, then the project's, on the code as it
   is (a `first_job` warning says so). None passes: the job ends as `error`, "no model was asked: …", and costs nothing. Started again, it
-  goes on (`unproven`): tests can be red for a reason of their own. A repo whose tests ork doesn't know isn't tried.
+  goes on (`unproven`): tests can be red for a reason of their own. A check of the order's that doesn't end in time ends the job the same way;
+  that all the project's tests take too long doesn't. A repo whose tests ork doesn't know isn't tried.
 - **Tests that need the project built first** (`dist/` isn't in git): ork runs the `build` script of `package.json` and tries once more. When that helps, the
   order needs both checks, in that order. In `worktree.setup` it would build once, and the tests would run on that build, whatever the job changes after.
 
