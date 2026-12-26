@@ -274,6 +274,7 @@ fn what_runs_tests_is_known_by_its_words() {
         "npm run build",
         "cargo clippy",
         "git grep -q x",
+        "test -f dist/tests.js",
     ] {
         assert!(!trial::is_test(no), "{no}");
     }

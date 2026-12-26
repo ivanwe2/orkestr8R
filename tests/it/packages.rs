@@ -234,6 +234,10 @@ async fn submodules_are_there_and_nothing_is_cloned() {
         assert_eq!(data.unwrap().trim(), "one");
         let status = crate::support::temp_repo::git(&job, &["status", "--porcelain"]);
         assert_eq!(status, "", "it's as the commit says");
+        assert!(
+            !job.join("tests/data/.git").exists(),
+            "files, not a repository"
+        );
         git.worktree_remove(&repo.path, &job).await.unwrap();
         assert!(!job.exists());
         assert!(repo.path.join("tests/data/data.txt").is_file());
@@ -634,4 +638,81 @@ async fn a_job_that_was_answered_doesnt_commit_the_link() {
         worktree::load(&JobStore::new(&ws.repo).paths(&id).links).len(),
         1
     );
+}
+
+/// git asks a submodule for its state by running in its folder, with the settings its `.git` leads to. A job can write
+/// there, and ork's git runs outside the sandbox: nothing of the job's may start (from a security review).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_jobs_repository_in_a_submodules_folder_starts_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let lib = TempRepo::with_files(&[("data.txt", "one\n")]);
+    let repo = TempRepo::with_files(&[("a.txt", "a\n")]);
+    let from = lib.path.display().to_string();
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &from,
+        "data",
+    ]);
+    repo.git(&["commit", "-q", "-m", "data"]);
+    let git = orkestr8r::git::Git::new(ProcessRunner::new(Env::from_process()));
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let job = repo.path.join(".ork/worktrees/k7f2");
+    git.worktree_add(&repo.path, &job, "ork/k7f2", &head)
+        .await
+        .unwrap();
+
+    // What a sandboxed command could do: a repository of its own, whose settings start a program.
+    let its = TempRepo::with_files(&[("data.txt", "one\n")]);
+    let (program, ran) = (its.dir.path().join("run.sh"), its.dir.path().join("ran"));
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch {}\ncat\n", ran.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Not `core.fsmonitor`: ork's git turns that off for the folder's too.
+    its.git(&["config", "filter.x.clean", &program.display().to_string()]);
+    let place = job.join("data");
+    its.git(&["config", "core.worktree", &place.display().to_string()]);
+    std::fs::write(
+        place.join(".git"),
+        format!("gitdir: {}/.git\n", its.path.display()),
+    )
+    .unwrap();
+    // The one setting that would overrule the config's.
+    let own = [
+        "config",
+        "-f",
+        ".gitmodules",
+        "submodule.data.ignore",
+        "none",
+    ];
+    crate::support::temp_repo::git(&job, &own);
+    std::fs::write(place.join(".gitattributes"), "* filter=x\n").unwrap();
+    std::fs::write(place.join("data.txt"), "two\n").unwrap();
+    let status = ["status", "--porcelain"];
+    crate::support::temp_repo::git(&job, &status);
+    assert!(ran.exists(), "the trick works on a git that isn't told");
+    std::fs::remove_file(&ran).unwrap();
+
+    let in_job = git.in_job(&repo.path, &job).await.unwrap();
+    // As long as what's committed there: only then does git read it, through the filter.
+    for (a, data) in [("b\n", "two\n"), ("c\n", "six\n")] {
+        std::fs::write(job.join("a.txt"), a).unwrap();
+        std::fs::write(place.join("data.txt"), data).unwrap();
+        let dirty = in_job.dirty_paths(&job).await.unwrap();
+        assert!(dirty.contains(&"a.txt".to_string()), "{dirty:?}");
+        assert!(!in_job.is_clean(&job).await.unwrap());
+        in_job.commit_all(&job, "work", &[]).await.unwrap().unwrap();
+        in_job.undo_all(&job, "HEAD", &[]).await.unwrap();
+    }
+
+    assert!(!ran.exists(), "ork's git started a program of the job's");
+    let changed = repo.git(&["diff", "--name-only", &head, "ork/k7f2"]);
+    assert_eq!(changed, ".gitmodules\na.txt\n");
 }

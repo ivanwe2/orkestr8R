@@ -1133,8 +1133,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
       set, when `sandbox.mode` is `docker` (a container is another system), or when
       `allow_commands` or `worktree.setup` can install packages (an install in a job would empty
       the linked folder, which is yours). `ork doctor` says which folders it linked.
-  - **What else a job's folder gets by itself** (v0.9.8): your submodules, at the commit the job starts from (each a worktree of the submodule's own repository:
-    nothing is cloned), and copies of lock files that git doesn't track (`Cargo.lock`, `Gemfile.lock`, … of a library), never committed. The programs of a
+  - **What else a job's folder gets by itself** (v0.9.8): the files of your submodules, at the commit the job starts from (from the submodule's own repository:
+    nothing is cloned; what a job changes there isn't part of its work), and copies of lock files that git doesn't track (`Cargo.lock`, `Gemfile.lock`, … of a library), never committed. The programs of a
     `.venv` or `venv` in the project come first on its commands' `PATH`, as when it's active.
   - `setup`: commands run in the worktree, in order, before the job starts (and before it waits
     for a slot), e.g. `npm ci`. Allowed by `allow_commands` and found on PATH at submit, like

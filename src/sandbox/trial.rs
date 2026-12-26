@@ -75,6 +75,10 @@ pub fn is_test(command: &str) -> bool {
         "test", "tests", "spec", "rspec", "pytest", "unittest", "phpunit", "pest", "vitest",
         "jest", "mocha", "ava", "ctest", "nextest", "verify",
     ];
+    // The system's own `test -f FILE` tests no code.
+    if command.split(' ').next() == Some("test") {
+        return false;
+    }
     let words = command.split([' ', ':', '/', '-', '.', '_']);
     words.into_iter().any(|word| RUNNERS.contains(&word)) || command.ends_with(" check")
 }
