@@ -342,10 +342,14 @@ pub(crate) fn link_dir(from: &Path, to: &Path) -> anyhow::Result<LinkKind> {
 }
 
 /// Takes the links out of `worktree` (copies stay: `git worktree remove` deletes them with the
-/// rest). Never follows a link: what it points to is left alone.
+/// rest). Never follows a link: what it points to is left alone. Nor does it go where a folder above has become one: a job
+/// that put a link to your `packages` in the place of its own would have yours emptied.
 pub fn unlink(worktree: &Path, links: &[Link]) {
     for link in links {
         let path = worktree.join(&link.path);
+        if !stays_in(worktree, &path) {
+            continue;
+        }
         match path.symlink_metadata() {
             Ok(meta) if meta.file_type().is_symlink() => remove_link(&path),
             Ok(meta) if meta.is_dir() && link.kind == LinkKind::Entries => {

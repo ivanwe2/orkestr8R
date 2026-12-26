@@ -812,3 +812,46 @@ async fn a_commit_cant_name_a_repository_to_take_files_from() {
     let there: Vec<_> = std::fs::read_dir(job.join("private")).unwrap().collect();
     assert!(there.is_empty(), "{there:?}");
 }
+
+/// ork takes its links out of a job's folder before that goes, outside any sandbox. A job may have put a link to a folder of
+/// yours where its own was: nothing of yours is touched.
+#[cfg(unix)]
+#[test]
+fn what_a_job_linked_to_isnt_cleaned_up() {
+    let repo = TempRepo::with_files(&[
+        (".gitignore", "node_modules\n"),
+        ("package.json", r#"{ "workspaces": ["packages/*"] }"#),
+        ("packages/a/package.json", "{}"),
+        ("packages/b/package.json", "{}"),
+    ]);
+    let store = repo.dir.path().join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    for member in ["a", "b"] {
+        let modules = repo.path.join(format!("packages/{member}/node_modules"));
+        std::fs::create_dir_all(&modules).unwrap();
+        std::os::unix::fs::symlink(&store, modules.join("dep")).unwrap();
+    }
+    let job = job_folder(&repo, "k7f2");
+    for member in ["a", "b"] {
+        std::fs::create_dir_all(job.join("packages").join(member)).unwrap();
+    }
+    let names = ["packages/a/node_modules", "packages/b/node_modules"].map(String::from);
+    let (links, skipped) = worktree::make(&repo.path, &job, &names);
+    assert_eq!(links.len(), 2, "{skipped:?}");
+
+    // One of its packages is your folder now, the other is as ork made it.
+    std::fs::rename(job.join("packages/a"), job.join("away")).unwrap();
+    std::os::unix::fs::symlink(repo.path.join("packages/a"), job.join("packages/a")).unwrap();
+    worktree::unlink(&job, &links);
+
+    let there = |path: PathBuf| path.symlink_metadata().is_ok();
+    assert!(
+        there(repo.path.join("packages/a/node_modules/dep")),
+        "yours"
+    );
+    assert!(
+        there(repo.path.join("packages/b/node_modules/dep")),
+        "yours"
+    );
+    assert!(!there(job.join("packages/b/node_modules/dep")), "the job's");
+}
