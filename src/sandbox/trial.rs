@@ -44,6 +44,21 @@ impl EventSink for Quiet {
 
 /// The tests of each part of the project in `root`, as a check runs them: from the root. Only what may run there.
 pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
+    let mut out = detected(root, config, env);
+    // Nothing found by itself: what someone allowed because it runs the tests.
+    if out.is_empty() {
+        let tests = config
+            .allow_commands
+            .iter()
+            .filter(|command| is_test(command));
+        out.extend(tests.take(1).cloned());
+    }
+    out.truncate(MOST);
+    out
+}
+
+/// Those that ork knows from the project's build files. Any other is the word of whoever wrote `allow_commands`.
+pub fn detected(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
     let allowed = CommandPolicy::new(&config.allow_commands);
     let env = &crate::packages::with_programs_of(env, root, &config.worktree.link);
     let mut out: Vec<String> = Vec::new();
@@ -57,15 +72,6 @@ pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
         });
         out.extend(runnable.next());
     }
-    // Nothing found by itself: what someone allowed because it runs the tests.
-    if out.is_empty() {
-        let tests = config
-            .allow_commands
-            .iter()
-            .filter(|command| is_test(command));
-        out.extend(tests.take(1).cloned());
-    }
-    out.truncate(MOST);
     out
 }
 
@@ -154,8 +160,14 @@ pub async fn try_here(
     .await
 }
 
-/// `check` in `worktree`, and when it fails there, once more after the project has been built, if it has a script for that:
-/// what's built isn't in git, so a job doesn't have it.
+/// The project's `build` script, when nobody has allowed it: named, never run.
+pub fn build_not_allowed(root: &Path, config: &OrkConfig) -> Option<String> {
+    let policy = CommandPolicy::new(&config.allow_commands);
+    config::build_command(root).filter(|build| policy.check(build).is_err())
+}
+
+/// `check` in `worktree`, and when it fails there, once more after the project has been built, if it has a script for that
+/// and it's allowed: what's built isn't in git, so a job doesn't have it.
 pub(crate) async fn try_one(
     root: &Path,
     config: &OrkConfig,
@@ -164,11 +176,10 @@ pub(crate) async fn try_one(
     worktree: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Here> {
-    let build = config::build_command(root);
-    let mut allowed = config.allow_commands.clone();
-    allowed.extend(build.clone());
+    let policy = CommandPolicy::new(&config.allow_commands);
+    let build = config::build_command(root).filter(|build| policy.check(build).is_ok());
     let timeout = Duration::from_secs(config.defaults.check_timeout_seconds);
-    let runner = CheckRunner::new(CommandPolicy::new(&allowed), process, timeout);
+    let runner = CheckRunner::new(policy, process, timeout);
     let run = async |command: &str| -> anyhow::Result<CheckResult> {
         let run = runner
             .run(&[command.to_string()], worktree, &Quiet, cancel)

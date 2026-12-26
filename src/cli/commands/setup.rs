@@ -24,6 +24,7 @@ use crate::keys;
 use crate::model::{self, ModelClient, format_tokens};
 use crate::openrouter::{self, Catalog};
 use crate::orders::{CheckResult, DEFAULT_ROLE};
+use crate::process::shown;
 use crate::ready;
 use crate::sandbox::trial::{self, Tried as Trial};
 use crate::skill::{self, Agent, Scope};
@@ -94,6 +95,8 @@ pub async fn ask(
         file: read(&path)?,
         path,
         saved: false,
+        typed: Vec::new(),
+        may_try: MayTry::Unasked,
     };
     let done = match setup.file["roles"][DEFAULT_ROLE].is_object() {
         true => setup.change_one_thing().await?,
@@ -174,6 +177,18 @@ struct Setup<'a> {
     path: PathBuf,
     /// Something was written.
     saved: bool,
+    /// Commands they typed themselves, just now.
+    typed: Vec<String>,
+    may_try: MayTry,
+}
+
+/// What they said to "Run your tests now?": nobody is asked twice about the same.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MayTry {
+    Unasked,
+    Later,
+    /// The tests, and a build they need, where jobs run in this mode.
+    Yes(SandboxMode),
 }
 
 /// `None` all the way up: they stopped.
@@ -753,6 +768,8 @@ impl Setup<'_> {
 
     /// What ork may run in the repo. Written only when it isn't what ork finds by itself anyway.
     fn commands(&mut self, root: &Path) -> Asked<()> {
+        // A yes was for the commands as they were.
+        self.may_try = MayTry::Unasked;
         let path = root.join("ork.json");
         let mut file = read(&path)?;
         let found = config::detect_commands(root);
@@ -800,6 +817,7 @@ impl Setup<'_> {
             help = match init::check_command(&typed) {
                 Ok(()) => {
                     chosen.push(typed.clone());
+                    self.typed.push(typed.clone());
                     vec![format!("{typed}: added. Another one?")]
                 }
                 Err(err) => vec![format!("{err:#}")],
@@ -840,6 +858,7 @@ impl Setup<'_> {
                 continue;
             }
             file["allow_commands"] = json!([typed]);
+            self.typed.push(typed.clone());
             init::write_repo_config(path, &file)?;
             self.saved = true;
             self.ctx
@@ -848,15 +867,96 @@ impl Setup<'_> {
         }
     }
 
+    /// Asks before anything of the repo's runs, and shows all of it: its `ork.json` may bring commands for `worktree.setup`,
+    /// and its tests are its own too. Whoever only looks at someone's project hasn't said yes to that. `in_trial`: it's the
+    /// sandbox's own trial that wants to know. The answer is in `self.may_try`.
+    fn ask_to_try(
+        &mut self,
+        root: &Path,
+        config: &OrkConfig,
+        tests: &[String],
+        in_trial: bool,
+    ) -> Asked<()> {
+        let mode = match in_trial {
+            true => SandboxMode::Native,
+            false => config.sandbox.mode,
+        };
+        let (first, place) = match mode {
+            SandboxMode::Off => ("as you", "as you"),
+            SandboxMode::Native => ("as you", "in the sandbox"),
+            SandboxMode::Docker => ("in a container", "in a container"),
+        };
+        let again = match in_trial {
+            true => ", and as you if it fails there",
+            false => "",
+        };
+        // Printed, not in the question: that cuts a line at the terminal's edge, and what's cut may be what matters. What ork
+        // says about a command comes before it, so nothing in the command can pass for it.
+        self.ctx
+            .say("in a fresh copy of your last commit, ork would run");
+        for command in &config.worktree.setup {
+            self.ctx.say(&format!(
+                "  {first} (from worktree.setup): {}",
+                shown(command)
+            ));
+        }
+        for test in tests {
+            self.ctx.say(&format!("  {place}{again}: {}", shown(test)));
+        }
+        if let Some(build) = build_of(root, tests) {
+            self.ctx.say(&format!(
+                "  {place}, only when a test fails without it: {}",
+                shown(&build)
+            ));
+        }
+        let help = [
+            "Jobs are judged by your tests. They may take minutes.",
+            "This is the project's own code: in one you don't trust, not now.",
+        ];
+        let now = Row::new("Run them now", "all of the commands above");
+        let later = Row::new("Not now", "the first job does it, or ork doctor --try");
+        // What only the repo's `ork.json` names needs a closer look: then it's not the answer that Enter gives.
+        let known = trial::detected(root, config, &self.ctx.env);
+        let theirs = |test: &String| !known.contains(test) && !self.typed.contains(test);
+        let careful = !config.worktree.setup.is_empty() || tests.iter().any(theirs);
+        let rows = if careful {
+            vec![later, now]
+        } else {
+            vec![now, later]
+        };
+        let Some(choice) = self.one("Run your tests now?", &help, rows)? else {
+            return Ok(None);
+        };
+        self.may_try = match (choice == 0) != careful {
+            true => MayTry::Yes(mode),
+            false => MayTry::Later,
+        };
+        Ok(Some(()))
+    }
+
     /// Do the project's tests pass in a job's folder, as jobs are run from now on (src/ready.rs)? Said at once, not by the
     /// first job. The sandbox's question may have found out already.
     async fn tests(&mut self, root: &Path) -> Asked<()> {
-        let env = &self.ctx.env;
-        let config = config::load(root, env)?.config;
-        let tests = trial::checks_of(root, &config, env);
+        let mut config = config::load(root, &self.ctx.env)?.config;
+        let tests = trial::checks_of(root, &config, &self.ctx.env);
         if tests.is_empty() || matches!(ready::state(root, &config), ready::Ready::Yes(_)) {
             return Ok(Some(()));
         }
+        let mode = config.sandbox.mode;
+        let asked = [MayTry::Later, MayTry::Yes(mode)].contains(&self.may_try);
+        if !asked && self.ask_to_try(root, &config, &tests, false)?.is_none() {
+            return Ok(None);
+        }
+        if self.may_try == MayTry::Later {
+            self.ctx
+                .say("– tests: not tried in a job's folder yet (ork doctor --try)");
+            return Ok(Some(()));
+        }
+        let build = build_of(root, &tests);
+        // They said yes to that one too.
+        let allowed = config.allow_commands.clone();
+        config.allow_commands.extend(build);
+        let env = &self.ctx.env;
         self.ctx.say(&format!(
             "trying {} in a fresh copy of your last commit, as a job gets it ...",
             tests.join(", ")
@@ -881,7 +981,7 @@ impl Setup<'_> {
                 self.ctx.say(&format!(
                     "  Give orders both checks, in this order: {build}, {test}"
                 ));
-                if !config.allow_commands.contains(build) {
+                if !allowed.contains(build) {
                     init::allow(self.ctx, std::slice::from_ref(build))?;
                 }
                 continue;
@@ -946,14 +1046,7 @@ impl Setup<'_> {
         let mut help =
             vec!["Your tests call what a model changed, so its code runs here.".to_string()];
         if !checks.is_empty() {
-            help.push(
-                "ork first tries your own tests in the sandbox. That may take minutes:".into(),
-            );
-            help.extend(checks.iter().map(|check| format!("  {check}")));
-            // Someone who picks the sandbox doesn't expect anything outside it: said before they choose.
-            help.push(
-                "One that fails there runs once more as you, to see if the sandbox is why.".into(),
-            );
+            help.push("Before the sandbox is on, ork can try your own tests in it.".into());
         }
         let rows = vec![
             Row::new(
@@ -978,10 +1071,18 @@ impl Setup<'_> {
             self.ctx.say("✓ sandbox: off");
             return Ok(Some(()));
         }
-        if !checks.is_empty() {
-            self.ctx.say(&format!("trying {} ...", checks.join(", ")));
+        // Not all of it runs in the sandbox: `worktree.setup` doesn't, and neither does a test's second try.
+        if !checks.is_empty() && self.ask_to_try(root, &config, &checks, true)?.is_none() {
+            return Ok(None);
         }
-        let tried = trial::try_out(root, &config, env, &checks, &self.ctx.cancel).await;
+        // Without a test there's nothing to try, and the setup's commands alone show nothing.
+        let tried = if checks.is_empty() || self.may_try == MayTry::Later {
+            Ok(Vec::new())
+        } else {
+            self.ctx.say(&format!("trying {} ...", checks.join(", ")));
+            let (env, cancel) = (&self.ctx.env, &self.ctx.cancel);
+            trial::try_out(root, &config, env, &checks, cancel).await
+        };
         if self.ctx.cancel.is_cancelled() {
             return Ok(None);
         }
@@ -1246,6 +1347,11 @@ fn free_name(wanted: &str, taken: impl Fn(&str) -> bool) -> String {
         true => names.find(|name| !taken(name)).unwrap_or_default(),
         false => wanted.to_string(),
     }
+}
+
+/// The project's build, unless it's one of its `tests`.
+fn build_of(root: &Path, tests: &[String]) -> Option<String> {
+    config::build_command(root).filter(|build| !tests.contains(build))
 }
 
 fn or_none(commands: &[String]) -> String {

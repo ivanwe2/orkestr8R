@@ -636,7 +636,9 @@ impl RunService<'_> {
         }
         tried.stopped = true;
         ready::note(root, tried)?;
-        anyhow::bail!(ready::stopped(&last, self.config))
+        let build = trial::build_not_allowed(root, self.config);
+        let build = build.filter(|build| !order.checks.contains(build));
+        anyhow::bail!(ready::stopped(&last, self.config, build.as_deref()))
     }
 }
 

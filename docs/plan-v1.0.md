@@ -193,6 +193,8 @@ The trial of 2026-12-26 as a script, `scripts/strangers/`, so that it can be run
 - **The first job of a repo is stopped once,** not for good: whoever gave the order may know that the tests are red. And only where ork knows the project's tests; an order's own check often
   fails at first because it's about something new.
 - `ork doctor --try` is new.
+- **v0.9.8's setup ran the tests without asking,** and what the repo's `worktree.setup` has with them; a `build` script nobody had allowed ran too. Found by the security review right after the release.
+  Since then it shows every command and asks, and a build that isn't allowed is only named.
 - **An old way out of the sandbox is closed,** which filling submodules would have made easier (from the security review of the commit): git asks a submodule for its state by running in its folder, with the
   settings its `.git` leads to, and a job can write there. ork's own git runs outside the sandbox. It never looks into a submodule of a job's folder now, and what ork puts there is files, no repository.
 - `worktree.setup` now also runs in the folders where a plan's work is merged and where a failed check is looked at on the base commit. Without it their checks failed in a project that needs it.
@@ -292,6 +294,8 @@ Every change was read when it came in. Nobody has read the whole, and v0.9.7's w
 
 - **Each place where trust is decided, read as someone who wants to get past it:** what may be merged, the sandbox, keys, the war room's token, the `ork.json` of a
   cloned repo, the MCP tools, the install scripts. By frontier, and by a second model that knows nothing of ork.
+- **Known already:** the setup's list of what may run cuts a long command at the terminal's edge, and a cloned repo can fill that list; a job's own caches and the files git ignores can make its check pass
+  (docs/ideas.md); `worktree.setup` of an order that goes on from a model's work.
 - **SECURITY.md** says what holds in 1.x, and which versions get fixes.
 - **The licences of what's in the file:** ork contains some 270 packages and React. All may be used, but most ask for their notice to come along, and it doesn't. A file in each
   download, made by the release (Ivan merges the workflow).

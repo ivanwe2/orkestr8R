@@ -820,7 +820,12 @@ async fn check_tests(
             Check::fail(
                 "tests",
                 format!("{} fails in a job's folder: {}", tried.check, said),
-                "what it needs first can go into worktree.setup (docs/cli.md); ork doctor --try tries again",
+                match trial::build_not_allowed(&root, config) {
+                    Some(build) => format!(
+                        "if the tests need the project built: ork init --allow \"{build}\", then ork doctor --try again"
+                    ),
+                    None => "what it needs first can go into worktree.setup (docs/cli.md); ork doctor --try tries again".into(),
+                },
             )
         }
         Ready::Unknown if tests.is_empty() => return None,

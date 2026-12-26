@@ -195,8 +195,9 @@ pub fn in_short(tail: &str) -> String {
     crate::text::clean(&said).replace('\n', " / ")
 }
 
-/// Why a job didn't start, for its reason.
-pub fn stopped(failed: &CheckResult, config: &OrkConfig) -> String {
+/// Why a job didn't start, for its reason. `build`: the project's script for that, which nobody has allowed, so ork didn't try
+/// whether it helps.
+pub fn stopped(failed: &CheckResult, config: &OrkConfig, build: Option<&str>) -> String {
     if crate::sandbox::trial::timed_out(failed) {
         return format!(
             "no model was asked: `{}` didn't end within {:.0} s in a job's folder, on the code as it is. Give the order a \
@@ -210,10 +211,19 @@ pub fn stopped(failed: &CheckResult, config: &OrkConfig) -> String {
         crate::config::SandboxMode::Off => "",
         _ => " What the sandbox keeps from it, sandbox.read and sandbox.write can open.",
     };
+    let build = build.map(|build| {
+        format!(
+            " If the tests need the project built: ork init --allow \"{build}\". Give the order both checks, in this order: \
+             `{build}`, `{}`.",
+            failed.cmd
+        )
+    });
     format!(
         "no model was asked: `{}` fails in a job's folder on the code as it is (exit {}: {said}), and no check has \
-         passed there yet. What it needs first can go into worktree.setup (ork doctor --try tries again).{sandbox} If it's \
-         meant to fail, start the order again: it goes on then",
-        failed.cmd, failed.exit
+         passed there yet.{} What it needs first can go into worktree.setup (ork doctor --try tries again).{sandbox} If \
+         it's meant to fail, start the order again: it goes on then",
+        failed.cmd,
+        failed.exit,
+        build.unwrap_or_default()
     )
 }

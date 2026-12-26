@@ -96,3 +96,10 @@ fn a_programs_output_loses_its_terminal_codes_and_nothing_else() {
     assert_eq!(clean("a\u{1b}[1;3\nb\u{1b}"), "a\nb");
     assert_eq!(clean("a\u{1b}]0;title\nb"), "a\nb");
 }
+
+/// "Trojan source": text that's shown as something else than it is.
+#[test]
+fn clean_escapes_what_turns_the_reading_direction_around() {
+    let shown = orkestr8r::text::clean("npm ci \u{202e}tset mpn\u{2069} שלום");
+    assert_eq!(shown, "npm ci \\u{202e}tset mpn\\u{2069} שלום");
+}
