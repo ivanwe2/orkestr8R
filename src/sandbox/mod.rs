@@ -603,32 +603,44 @@ pub fn policy_for(
     // Beside a program's folder is what it needs, and in a folder with a dot right in your home folder maybe your login
     // too: `~/.docker/bin` and `~/.fly/bin` are on many PATHs. Of one that ork doesn't know, only the usual parts, and of
     // one with more in it than a job may read (`~/go`) none but those.
-    let real_ones =
-        |dirs: Vec<PathBuf>| -> Vec<PathBuf> { dirs.iter().filter_map(|dir| canon(dir)).collect() };
-    let (tools, named) = (real_ones(home::tools(env)), real_ones(home::named(env)));
-    let of_a_tool = |dir: &Path| -> Vec<PathBuf> {
-        let name = dir.file_name().unwrap_or_default().to_string_lossy();
-        let private = dir.parent() == home.as_deref() && name.starts_with('.');
+    let tools: Vec<PathBuf> = home::tools(env)
+        .iter()
+        .filter_map(|dir| canon(dir))
+        .collect();
+    let of_a_tool = |written: &Path| -> Vec<PathBuf> {
+        let Some(dir) = canon(written) else {
+            return vec![];
+        };
+        // By either name: whoever keeps their settings in a repo has links to it. `~/.config` is full of them, one each.
+        let private = |dir: &Path| {
+            let above = dir.parent().and_then(canon);
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            let config = home.as_ref().map(|home| home.join(".config"));
+            above.is_some() && ((above == home && name.starts_with('.')) || above == config)
+        };
         let whole = tools.iter().chain(&cargo_home).chain(&local);
-        let known = whole.into_iter().any(|known| known == dir);
-        let in_parts = tools.iter().any(|part| part.starts_with(dir));
-        if known || !(private || in_parts) {
-            return vec![dir.to_path_buf()];
+        let known = whole.into_iter().any(|known| *known == dir);
+        let in_parts = tools.iter().any(|part| part.starts_with(&dir));
+        if known || !(private(written) || private(&dir) || in_parts) {
+            return vec![dir];
         }
-        // The last three: Maven's own, and where bundler puts gems.
-        let parts = [
-            "bin", "lib", "lib64", "libexec", "share", "boot", "conf", "ruby",
-        ];
+        // The last one: where bundler puts gems.
+        let parts = ["bin", "lib", "lib64", "libexec", "share", "ruby"];
         parts.iter().map(|part| dir.join(part)).collect()
     };
     // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
     if let Some(path) = env.get("PATH") {
-        for dir in std::env::split_paths(path) {
-            let Some(dir) = dir.is_absolute().then(|| canon(&dir)).flatten() else {
+        for written in std::env::split_paths(path) {
+            let Some(dir) = written.is_absolute().then(|| canon(&written)).flatten() else {
                 continue;
             };
             if let Some(parent) = dir.parent() {
-                wanted.extend(of_a_tool(parent).into_iter().map(|part| (part, true)));
+                // The name you know the folder by, when it's the same one.
+                let name = written
+                    .parent()
+                    .filter(|name| canon(name).as_deref() == Some(parent));
+                let parts = of_a_tool(name.unwrap_or(parent));
+                wanted.extend(parts.into_iter().map(|part| (part, true)));
             }
             wanted.push((dir, true));
         }
@@ -640,6 +652,7 @@ pub fn policy_for(
             None => wanted.extend(home_raw.as_ref().map(|h| (h.join(default), true))),
         }
     }
+    let named = home::named(env);
     let named = named.iter().flat_map(|dir| of_a_tool(dir));
     wanted.extend(named.chain(tools.clone()).map(|p| (p, true)));
     wanted.extend(cargo_home.clone().map(|p| (p, true)));

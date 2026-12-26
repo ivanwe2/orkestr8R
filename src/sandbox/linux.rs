@@ -19,7 +19,7 @@
 //!   `seccompiler` crates wrap them, and `no_new_privs` (needed by both) comes with Landlock's.
 
 use std::collections::BTreeMap;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -105,9 +105,11 @@ fn open(path: &Path) -> Option<(OwnedFd, bool)> {
     use rustix::io::Errno;
     let (only_to_name, no_links) = (OFlags::PATH | OFlags::CLOEXEC, ResolveFlags::NO_SYMLINKS);
     let folder = match openat2(CWD, path, only_to_name, Mode::empty(), no_links) {
-        // An old container engine doesn't let a program ask that way: then in two steps.
-        Err(Errno::NOSYS | Errno::PERM) if dunce::canonicalize(path).ok()? == path => {
-            openat(CWD, path, only_to_name, Mode::empty()).ok()?
+        // An old container engine doesn't let a program ask that way: then the kernel says where it ended up.
+        Err(Errno::NOSYS | Errno::PERM) => {
+            let folder = openat(CWD, path, only_to_name, Mode::empty()).ok()?;
+            let opened = format!("/proc/self/fd/{}", folder.as_raw_fd());
+            (std::fs::read_link(opened).ok()? == path).then_some(folder)?
         }
         opened => opened.ok()?,
     };

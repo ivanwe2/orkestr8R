@@ -124,6 +124,40 @@ fn a_login_beside_a_program_on_the_path_stays_private() {
     }
 }
 
+/// Whoever keeps their settings in a repo has links there.
+#[cfg(unix)]
+#[test]
+fn a_login_is_private_by_either_name() {
+    let machine = machine(&[
+        "dotfiles/docker/bin/docker-ai",
+        "dotfiles/docker/config.json",
+        "dotfiles/bundle/config",
+        "dotfiles/bundle/ruby/x",
+        ".config/composer/bin/x",
+        ".config/composer/auth.json",
+    ])
+    .on_path(&[".docker/bin", ".config/composer/bin"]);
+    let at = |path: &str| machine.home.join(path);
+    std::os::unix::fs::symlink(at("dotfiles/docker"), at(".docker")).unwrap();
+    std::os::unix::fs::symlink(at("dotfiles/bundle"), at(".bundle")).unwrap();
+    let env = machine.env.clone();
+    let env = env.with("BUNDLE_PATH", at(".bundle").to_string_lossy());
+    let machine = Machine { env, ..machine };
+
+    let policy = machine.policy(&SandboxConfig::default());
+
+    let open = |path: &str| reads(&policy, &machine.home.join(path));
+    assert!(open("dotfiles/docker/bin/docker-ai") && open("dotfiles/bundle/ruby/x"));
+    assert!(open(".config/composer/bin/x"));
+    for private in [
+        "dotfiles/docker/config.json",
+        "dotfiles/bundle/config",
+        ".config/composer/auth.json",
+    ] {
+        assert!(!open(private), "{private}: {:?}", policy.read);
+    }
+}
+
 /// A variable that's meant for a tool's folder can name one with a login in it.
 #[test]
 fn a_variable_doesnt_open_a_login_either() {
@@ -304,7 +338,9 @@ fn maven_gradle_and_nuget_get_a_store_of_their_own_with_yours_behind_it() {
     let gradle = own.join(".gradle");
     assert_eq!(told(&home, "GRADLE_USER_HOME"), gradle.to_str());
     let caches = yours.join(".gradle/caches");
-    assert_eq!(told(&home, "GRADLE_RO_DEP_CACHE"), caches.to_str());
+    // As paths: on Windows a slash is as good as the other one.
+    let told_path = told(&home, "GRADLE_RO_DEP_CACHE").map(Path::new);
+    assert_eq!(told_path, Some(caches.as_path()));
     // A daemon would outlive the job; and yours may have a password.
     let settings = std::fs::read_to_string(gradle.join("gradle.properties")).unwrap();
     assert_eq!(settings, "org.gradle.daemon=false\n");
