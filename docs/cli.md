@@ -230,10 +230,10 @@ examples below leave `ts` out after the first two.
    that fails there runs once more as you. When it passes that way, ork shows what it said in the sandbox and leaves the sandbox off;
    when it fails both ways, in a fresh copy of your last commit, ork shows why: a job's check would fail as well. Otherwise `sandbox.mode: native` goes into the repo's `ork.json`.
    A sandbox that's on already is left alone, and where there can't be one ork says why.
-6. **Whether to run your tests now,** in a job's folder (v0.9.8), unless the last question has shown that they pass there. It prints every command that would run, whole, and where: the tests, the
-   `build` script that's tried when they fail, and what `worktree.setup` has, which may be the repo's. The sandbox's own trial asks the same before it runs `worktree.setup`, which is outside the
-   sandbox; a "Not now" there turns the sandbox on without a trial. (v0.9.8 itself ran them without asking.) When they
-   fail ork shows what they said. One that passes once the project's `build` script has run is said so.
+6. **Whether to run your tests now,** in a job's folder (v0.9.8), unless the last question has shown that they pass there. It prints every command that would run, as its arguments are read, and where: the tests, the
+   `build` script that's tried when they fail, and what `worktree.setup` has, which may be the repo's. Enter alone means "Run them now" only when ork found all of them itself or you typed them. The
+   sandbox's own trial asks the same first, since `worktree.setup` and a test's second try are outside the sandbox; a "Not now" there turns the sandbox on without a trial. (v0.9.8 itself ran them
+   without asking.) When they fail ork shows what they said. One that passes once the project's `build` script has run is said so.
 7. **Which agents you use,** as `ork init --agent` does it.
 
 It ends with "All set" only when a test has passed in a job's folder.

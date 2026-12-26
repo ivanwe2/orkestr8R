@@ -35,6 +35,42 @@ fn split_handles_quotes_and_the_escape() {
     assert_eq!(split("").unwrap(), Vec::<String>::new());
 }
 
+/// Someone decides by it whether a command may run, so it has to say what runs: found by the security review of v0.9.8.
+#[test]
+fn a_command_is_shown_as_it_will_run() {
+    let shown = orkestr8r::process::shown;
+    let gap = " ".repeat(300);
+    assert_eq!(shown(&format!("npm{gap}run\u{a0}test")), "npm run test");
+    // Spaces inside an argument are part of it.
+    assert_eq!(shown(r#"rm "a  b" --x="c d""#), "rm 'a  b' '--x=c d'");
+    assert_eq!(shown(r#"x "" y"#), "x '' y");
+    assert_eq!(
+        shown(r"C:\work\tool.exe grüße שלום 日本"),
+        r"C:\work\tool.exe grüße שלום 日本"
+    );
+    for (hidden, number) in [
+        ('\u{200b}', "200b"),
+        ('\u{202e}', "202e"),
+        ('\u{3164}', "3164"),
+        ('\u{ad}', "ad"),
+        ('\u{2013}', "2013"),
+        ('\u{1b}', "1b"),
+        ('\u{e0041}', "e0041"),
+    ] {
+        let said = shown(&format!("npm te{hidden}st"));
+        assert_eq!(said, format!("npm te\\u{{{number}}}st"));
+    }
+    assert_eq!(
+        shown("echo 'a\u{202e}"),
+        "echo 'a\\u{202e}",
+        "it never runs"
+    );
+    // Read again, it's the same command.
+    for command in [r#"a "it's" 'say "hi"'"#, r#"a 'b\' "c d\e" '' "'""#] {
+        assert_eq!(split(&shown(command)).unwrap(), split(command).unwrap());
+    }
+}
+
 #[test]
 fn an_unclosed_quote_is_an_error() {
     assert!(split(r#"echo "a b"#).is_err());

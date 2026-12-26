@@ -885,13 +885,12 @@ async fn the_sandbox_is_turned_on_once_the_projects_tests_pass_in_it() {
     let ran = home.run(ollama(&server), answers).await;
 
     ran.done();
-    let question = ran.question("Where may a model's code run");
-    assert!(
-        question.help.iter().any(|line| line.trim() == "cargo test"),
-        "{question:?}"
-    );
-    let said = question.help.join(" ");
-    assert!(said.contains("once more as you"), "{said}");
+    let line = "in the sandbox, and as you if it fails there: cargo test";
+    assert!(ran.shown.contains(line), "{}", ran.shown);
+    let Kind::One(rows) = &ran.question("Run your tests now?").kind else {
+        panic!("{:#?}", ran.asked);
+    };
+    assert_eq!(rows[0].name, "Run them now", "ork found it by itself");
     assert!(
         ran.shown.contains("✓ cargo test passes in the sandbox"),
         "{}",
@@ -1077,7 +1076,7 @@ async fn nothing_of_the_repos_runs_unasked() {
     let ran = home.run(ollama(&server), answers("Not now")).await;
 
     let shown = [
-        format!("as you: {setup}   (from worktree.setup)"),
+        format!("as you (from worktree.setup): {setup}"),
         format!("as you: {test}"),
     ];
     for line in shown {
@@ -1120,7 +1119,7 @@ async fn the_sandboxs_trial_asks_before_what_runs_outside_it() {
     let ran = home.run(ollama(&server), answers).await;
 
     assert!(!ran_at.exists(), "{}", ran.shown);
-    let line = format!("as you: {setup}   (from worktree.setup)");
+    let line = format!("as you (from worktree.setup): {setup}");
     assert!(ran.shown.contains(&line), "{}", ran.shown);
     let times = ran
         .asked
@@ -1134,6 +1133,50 @@ async fn the_sandboxs_trial_asks_before_what_runs_outside_it() {
         "{}",
         ran.shown
     );
+}
+
+/// A test that only the repo's `ork.json` names runs outside the sandbox too when it fails in it, so it's shown and asked about
+/// even with no `worktree.setup`, and Enter alone doesn't run it. A yes counts for the step after, too.
+#[tokio::test]
+async fn a_test_that_only_the_repo_names_isnt_what_enter_runs() {
+    #[cfg(target_os = "linux")]
+    if !crate::sandbox::linux::landlock_at_least(orkestr8r::sandbox::MIN_ABI) {
+        return;
+    }
+    let home = Home::new();
+    let test = "git grep -q missing -- test.txt";
+    let (ran_at, _) = someone_elses(&home, &[test]);
+    home.repo
+        .write("ork.json", &json!({ "allow_commands": [test] }).to_string());
+    home.repo.commit("no setup");
+    let answers = |last: &'static str| {
+        vec![
+            Do::Pick("Ollama"),
+            Do::Pick("small"),
+            Do::AsItIs,
+            Do::Pick("In a sandbox"),
+            Do::Pick(last),
+            Do::Tick(&[]),
+        ]
+    };
+    let server = small_model(2).await;
+
+    let ran = home.run(ollama(&server), answers("Run them now")).await;
+
+    let line = format!("in the sandbox, and as you if it fails there: {test}");
+    assert!(ran.shown.contains(&line), "{}", ran.shown);
+    let asked: Vec<_> = ran
+        .asked
+        .iter()
+        .filter(|q| q.title.starts_with("Run your tests now?"))
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:#?}");
+    let Kind::One(rows) = &asked[0].kind else {
+        panic!("{asked:#?}");
+    };
+    assert_eq!(rows[0].name, "Not now", "Enter alone runs none of it");
+    assert!(ran.shown.contains("sandbox or not"), "{}", ran.shown);
+    assert!(!ran_at.exists());
 }
 
 /// With no test that ork knows there's nothing to try, so the setup's commands have no reason to run.

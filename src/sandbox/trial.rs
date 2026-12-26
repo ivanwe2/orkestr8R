@@ -44,6 +44,21 @@ impl EventSink for Quiet {
 
 /// The tests of each part of the project in `root`, as a check runs them: from the root. Only what may run there.
 pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
+    let mut out = detected(root, config, env);
+    // Nothing found by itself: what someone allowed because it runs the tests.
+    if out.is_empty() {
+        let tests = config
+            .allow_commands
+            .iter()
+            .filter(|command| is_test(command));
+        out.extend(tests.take(1).cloned());
+    }
+    out.truncate(MOST);
+    out
+}
+
+/// Those that ork knows from the project's build files. Any other is the word of whoever wrote `allow_commands`.
+pub fn detected(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
     let allowed = CommandPolicy::new(&config.allow_commands);
     let env = &crate::packages::with_programs_of(env, root, &config.worktree.link);
     let mut out: Vec<String> = Vec::new();
@@ -57,15 +72,6 @@ pub fn checks_of(root: &Path, config: &OrkConfig, env: &Env) -> Vec<String> {
         });
         out.extend(runnable.next());
     }
-    // Nothing found by itself: what someone allowed because it runs the tests.
-    if out.is_empty() {
-        let tests = config
-            .allow_commands
-            .iter()
-            .filter(|command| is_test(command));
-        out.extend(tests.take(1).cloned());
-    }
-    out.truncate(MOST);
     out
 }
 

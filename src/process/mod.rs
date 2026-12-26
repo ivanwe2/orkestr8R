@@ -13,5 +13,5 @@ pub mod truncate;
 pub use find::find;
 pub use policy::CommandPolicy;
 pub use runner::{ProcessResult, ProcessRunner, ProcessSpec};
-pub use split::split;
+pub use split::{shown, split};
 pub use truncate::{HEAD_TAIL_MAX, head_tail};
