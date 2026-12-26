@@ -41,7 +41,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 - [x] T02 A job runs its own code (#288) · explain
 - [x] T03 Twenty projects nobody here has seen: the trial as a script
 - [x] T04 "All set" means a test has run (#289)
-- [ ] T05 A sandbox that fits more than Rust (#290) · explain
+- [x] T05 A sandbox that fits more than Rust (#290) · explain
 - [x] T06 An order that can't pass stops (#282)
 - [ ] T07 v0.9.8
 
@@ -210,6 +210,19 @@ The trial of 2026-12-26 as a script, `scripts/strangers/`, so that it can be run
 - Windows and macOS get the same, as far as it applies.
 
 **Acceptance:** mark 1's last line; the sandbox's own tests stay as strict as they are.
+
+**As built (2026-12-26).** A variable for each tool would never have been enough, so a job gets **a home folder of its own**.
+
+- **What a job may read of yours is there as a link, what it may not isn't there.** "Permission denied" was half of the trouble: Maven stops at a `settings.xml` that it can't read, bundler at its config, and
+  both go on when there's none.
+- **Caches start empty and go with the job.** Measured: a job's first `go test` takes 12 s instead of 2 in cobra, and 61 s instead of 5 in gin. Maven, Gradle and NuGet have a setting for a store that's only read, so theirs needn't be downloaded again.
+- **Each round of checks has a home folder of its own** (from the security review): a model could have left a line in `~/.npmrc` that makes every test pass.
+- **A way out of the Mac's sandbox is closed,** there since v0.9.7: rights go by the path, so a job could remove a folder of its own and put a link to `~/.ssh` there, and the next command could write in it.
+- **Tighter than before:** `~/.docker/bin` on the PATH had opened `~/.docker`, login included, and Go projects in `~/go/src` could be read by any job.
+- **`NO_COLOR` is gone** for every command, sandbox or not: a project's tests of its colours failed. ork takes the codes out of the output itself.
+- The temp folder is in the system's own. A file of the checkout that the job has as well can be read (`nuget.config`), and the names of the checkout's files can be listed (npm and yarn look there).
+- **Left as it is:** Unix sockets stay refused, since Docker's is one and Linux can't tell them apart yet. So gin's two tests of them fail in the sandbox, and petclinic's with Mockito; .NET builds with one
+  process. The setup says so and leaves the sandbox off.
 
 ### T06 · An order that can't pass stops (#282)
 

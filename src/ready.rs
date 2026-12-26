@@ -170,8 +170,33 @@ pub fn needs_a_build(check: &str, build: &str) -> String {
     )
 }
 
+/// What a failed test said, in a line: the end of it, and before that the line where something was refused, if there's one.
+/// In a sandbox that's the reason, and tools go on talking after it.
+pub fn in_short(tail: &str) -> String {
+    const REFUSED: [&str; 5] = [
+        "permission denied",
+        "eacces",
+        "operation not permitted",
+        "eperm",
+        "access is denied",
+    ];
+    let refused = tail.lines().find(|line| {
+        let line = line.to_lowercase();
+        REFUSED.iter().any(|word| line.contains(word))
+    });
+    let end = crate::checks::last_lines(tail.trim_end(), 4);
+    let said = match refused.map(str::trim) {
+        Some(line) if !end.contains(line) => {
+            let line: String = line.chars().take(300).collect();
+            format!("{line}\n…\n{end}")
+        }
+        _ => end,
+    };
+    crate::text::clean(&said).replace('\n', " / ")
+}
+
 /// Why a job didn't start, for its reason.
-pub fn stopped(failed: &CheckResult) -> String {
+pub fn stopped(failed: &CheckResult, config: &OrkConfig) -> String {
     if crate::sandbox::trial::timed_out(failed) {
         return format!(
             "no model was asked: `{}` didn't end within {:.0} s in a job's folder, on the code as it is. Give the order a \
@@ -180,11 +205,14 @@ pub fn stopped(failed: &CheckResult) -> String {
             failed.cmd, failed.seconds
         );
     }
-    let said = crate::checks::last_lines(failed.tail.trim_end(), 4);
-    let said = crate::text::clean(&said).replace('\n', " / ");
+    let said = in_short(&failed.tail);
+    let sandbox = match config.sandbox.mode {
+        crate::config::SandboxMode::Off => "",
+        _ => " What the sandbox keeps from it, sandbox.read and sandbox.write can open.",
+    };
     format!(
         "no model was asked: `{}` fails in a job's folder on the code as it is (exit {}: {said}), and no check has \
-         passed there yet. What it needs first can go into worktree.setup (ork doctor --try tries again). If it's \
+         passed there yet. What it needs first can go into worktree.setup (ork doctor --try tries again).{sandbox} If it's \
          meant to fail, start the order again: it goes on then",
         failed.cmd, failed.exit
     )

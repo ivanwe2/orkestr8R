@@ -78,3 +78,21 @@ fn room_does_not_overflow_on_a_huge_window() {
 
     assert!(chars >= 48_000 && lines >= 400);
 }
+
+#[test]
+fn a_programs_output_loses_its_terminal_codes_and_nothing_else() {
+    let clean = orkestr8r::text::without_codes;
+    assert_eq!(
+        clean("\u{1b}[1;31mFAIL\u{1b}[0m a.ts\n\u{1b}[2K\rdone"),
+        "FAIL a.ts\n\rdone"
+    );
+    // A link in the terminal, ended by a bell or by `ESC \\`, and the letters' set.
+    assert_eq!(
+        clean("\u{1b}]8;;http://x\u{7}here\u{1b}]8;;\u{1b}\\ \u{1b}(Bnow"),
+        "here now"
+    );
+    assert_eq!(clean("a[0m · ünï"), "a[0m · ünï");
+    // Cut in the middle: no more than its own line is lost.
+    assert_eq!(clean("a\u{1b}[1;3\nb\u{1b}"), "a\nb");
+    assert_eq!(clean("a\u{1b}]0;title\nb"), "a\nb");
+}

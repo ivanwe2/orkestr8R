@@ -82,12 +82,12 @@ const PASS_NAMES: &[&str] = &[
     "XDG_DATA_HOME",
 ];
 const PASS_PREFIXES: &[&str] = &["DOTNET_"];
-/// Set for every command: no colours, no prompts, no telemetry.
+/// Set for every command: no prompts, no telemetry. Not `NO_COLOR`: a project's tests may be about its colours. The codes
+/// are taken out of the output ([`crate::text::without_codes`]).
 pub(crate) const SET: &[(&str, &str)] = &[
     ("CI", "true"),
     // `CI` turns cargo's incremental cache off, and a job builds again after every edit (v0.7 T05).
     ("CARGO_INCREMENTAL", "1"),
-    ("NO_COLOR", "1"),
     ("TERM", "dumb"),
     ("CARGO_TERM_COLOR", "never"),
     ("DOTNET_CLI_TELEMETRY_OPTOUT", "1"),
@@ -385,6 +385,6 @@ impl Capture {
             bytes.extend_from_slice(format!("\n…[{} bytes cut]…\n", self.dropped).as_bytes());
         }
         bytes.extend(self.tail.iter());
-        String::from_utf8_lossy(&bytes).into_owned()
+        crate::text::without_codes(&String::from_utf8_lossy(&bytes))
     }
 }

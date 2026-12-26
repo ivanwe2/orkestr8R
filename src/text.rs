@@ -33,6 +33,56 @@ pub fn clean(text: &str) -> String {
     out
 }
 
+/// `text` without the codes that a program sends a terminal: colours, moving the cursor, the window's title. A command's output
+/// is read by a model and by people, and the program can't be asked to leave them out: `NO_COLOR` changes what a project's own
+/// tests of its colours see (hono's, v0.9.8).
+pub fn without_codes(text: &str) -> String {
+    if !text.contains('\u{1b}') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            // `ESC [ 1 ; 31 m`: up to a letter (or another of `@` to `~`). A line's end means it was cut.
+            Some('[') => {
+                while let Some(&c) = chars.peek() {
+                    if c == '\n' {
+                        break;
+                    }
+                    chars.next();
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            // `ESC ] 8 ; ; URL BEL`: up to a bell, or `ESC \`.
+            Some(']') => {
+                while let Some(&c) = chars.peek() {
+                    if c == '\n' {
+                        break;
+                    }
+                    chars.next();
+                    if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            // `ESC ( B`: which letters it uses.
+            Some('(' | ')') => {
+                chars.next();
+            }
+            Some('\n') => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The model's context window at which orkestr8R's caps were set: at or below it, the caps are
 /// what `ork` has always cut at, so a small window behaves exactly as today.
 const BASE_WINDOW: u32 = 32_768;

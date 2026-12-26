@@ -113,6 +113,13 @@ fn of_the_project(root: &Path, target: &Path) -> Option<PathBuf> {
 
 /// The packages of the workspace in `dir` that have a `node_modules` of their own, each by its path from `dir` with `/`.
 pub fn members(dir: &Path) -> Vec<String> {
+    let mut all = workspace(dir);
+    all.retain(|member| dir.join(member).join("node_modules").is_dir());
+    all
+}
+
+/// The folders with a `package.json` in the workspace in `dir`, each by its path from `dir` with `/`.
+pub fn workspace(dir: &Path) -> Vec<String> {
     fn look(dir: &Path, prefix: &str, deep: usize, out: &mut Vec<String>) {
         let skipped = ["node_modules", "target", "dist", "build", "vendor"];
         for (name, kind) in entries(dir) {
@@ -121,7 +128,7 @@ pub fn members(dir: &Path) -> Vec<String> {
             }
             let path = dir.join(&name);
             let rel = format!("{prefix}{name}");
-            if path.join("package.json").is_file() && path.join("node_modules").is_dir() {
+            if path.join("package.json").is_file() {
                 out.push(rel.clone());
             }
             if deep > 1 {

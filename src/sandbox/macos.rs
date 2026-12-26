@@ -113,6 +113,12 @@ pub fn profile(policy: &Policy) -> String {
     out.push_str("(allow file-read-metadata)\n");
     let mut write = policy.write.iter().map(|p| p.as_path());
     folders(&mut out, "allow file-write* file-ioctl", &mut write);
+    // A right goes by the path, whatever is there. So the job can't take one of these folders away and put a link to a folder
+    // of yours in its place.
+    for folder in &policy.write {
+        let folder = quoted(folder);
+        out.push_str(&format!("(deny file-write-unlink (literal {folder}))\n"));
+    }
     out.push_str(DEVICES);
     if policy.network {
         out.push_str(NETWORK);
@@ -135,18 +141,27 @@ fn quoted(path: &Path) -> String {
     out
 }
 
-/// `policy` with every path as the kernel sees it; what isn't there is left out.
-#[cfg(target_os = "macos")]
+/// `policy` with what's there now. Its paths were resolved when the job began. One that leads somewhere else since then has
+/// become a link, or is below one, and maybe the job made it: it gives no right. What's hidden stays so, by both names.
 pub fn resolved(policy: &Policy) -> Policy {
-    let real = |paths: &[std::path::PathBuf]| -> Vec<std::path::PathBuf> {
-        paths.iter().filter_map(|p| p.canonicalize().ok()).collect()
+    let real = |path: &std::path::PathBuf| dunce::canonicalize(path).ok();
+    let same = |paths: &[std::path::PathBuf]| -> Vec<std::path::PathBuf> {
+        let there = paths
+            .iter()
+            .filter(|path| real(path).as_ref() == Some(path));
+        there.cloned().collect()
     };
     Policy {
         network: policy.network,
-        read: real(&policy.read),
-        write: real(&policy.write),
-        list: real(&policy.list),
-        hide: real(&policy.hide),
+        read: same(&policy.read),
+        write: same(&policy.write),
+        list: same(&policy.list),
+        hide: policy
+            .hide
+            .iter()
+            .cloned()
+            .chain(policy.hide.iter().filter_map(real))
+            .collect(),
     }
 }
 

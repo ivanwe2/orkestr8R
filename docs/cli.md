@@ -1182,22 +1182,32 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     `.ork/jobs/<id>/sandbox.json`.
   - `ork init --sandbox native|docker|off [--image IMAGE]` writes it into the repo's `ork.json` (a
     rerun changes nothing); `ork doctor` shows what this machine enforces.
+  - **A home folder of its own** (v0.9.8): on Linux and macOS a job's `HOME` is a new folder, removed when the job ends (in ork's state
+    folder, `~/.local/state/orkestr8r/homes`). What a job may read of yours is there as a link: installed languages and their versions, downloaded packages, browsers
+    for tests, what's on your `PATH`, your `sandbox.read`. What it may not (`~/.npmrc`, `~/.ssh`) isn't there at all, so tools go on without it instead of stopping.
+    - **The build caches are the job's own** and start empty, since what one job leaves in a shared cache the next one runs: Go's, uv's, npm's, Deno's.
+      Maven, Gradle and NuGet get a store of their own with yours behind it, read only (Maven from 3.9). A cache in `sandbox.write` stays yours: faster, and every job can change it.
+    - **Every round of checks has another one,** where nothing of the job's has been, with the same caches. A line in `~/.npmrc` can make any test pass.
+    - git commits there as `ork`, with nothing of your global config. Every JVM prints `Picked up JAVA_TOOL_OPTIONS`: Java doesn't go by `HOME`.
+    - On Windows, where only writes are limited, `HOME` stays and the caches and stores move.
+  - **The temp folder** (`TMPDIR`, `TEMP`, `TMP`) is a new one in the system's own, not in your checkout (v0.9.8): tests that look for a git repo above it found yours.
+  - **What doesn't work in the native sandbox:** Unix sockets (below), so no Testcontainers, no Mockito 5 that isn't set up as an agent, and .NET builds with
+    one process; a tool that has to open folders above the job's. `ork init` and `ork doctor --try` find out. `docker` mode has its own of all that.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
-    the job's temp dir (`.ork/jobs/<id>/tmp`, as `TMPDIR`, `TEMP` and `TMP`), its build cache and
+    the job's home and temp folders, its caches and
     `/dev/null` and friends. They may read the system folders; of your checkout, its `.git` and
     the folders the worktree links to (`worktree.link`), not the rest (its `.env`); each folder
-    on `PATH` and its parent (never `/`, your home folder or a folder above it); and the
-    toolchains' homes (`RUSTUP_HOME` or `~/.rustup`, `NVM_DIR` or `~/.nvm`, `GOPATH` or `~/go`,
-    `GOROOT`; of `CARGO_HOME` or `~/.cargo` only `bin`, `registry`, `git` and its config, not
-    `credentials.toml`; of `~/.local` only `bin` and `lib`). The rest of your home folder
+    on `PATH` and what lies beside it (never `/`, your home folder or a folder above it; beside one in a folder with a dot in your home,
+    `~/.docker/bin`, only `lib`, `libexec` and `share`: your login is often there too); and the parts of your home folder with languages and packages in them
+    (`src/sandbox/home.rs` has the list; of `~/go` only `bin` and `pkg`, of `~/.cargo` not
+    `credentials.toml`, of `~/.m2` not `settings.xml`). The rest of your home folder
     (`~/.ssh`, `~/.aws`) isn't readable. Above the worktree (it's inside your checkout,
     `.ork/worktrees/<id>`), only the files tools look for in parent folders are readable where
-    they are: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `package.json`,
+    they are: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `package.json` (each of a workspace),
     `go.work`, `go.mod`, `pyproject.toml`, `setup.cfg`, `pytest.ini`, `tox.ini`, .NET's
     `Directory.*.props` and `global.json` (cargo stops when it can't read your checkout's
-    `Cargo.toml`). Beside a `Cargo.toml` there, `src`, `tests`, `benches` and `examples` can be listed: the names, not what's in the files (v0.9.7; cargo
-    looks for the benches it names). git's global config is set to none (`GIT_CONFIG_GLOBAL=/dev/null`): your home
-    isn't readable anyway, and git would warn on every call. Landlock's rules don't take on every
+    `Cargo.toml`); and any file right in your checkout that the job has with the same content (v0.9.8). What your checkout's files and folders are called can be listed, not
+    what's in them. Landlock's rules don't take on every
     filesystem: on a folder Docker Desktop shares from Windows (9p) everything would be refused,
     so ork checks that the job's folders can be used once the rules are on, and refuses the job
     (an `error` result) when they can't; keep the repo on a Linux filesystem, or use `docker`.
@@ -1217,7 +1227,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     toolchains' homes, the folders on `PATH`, the checkout's `.git`, the files above the worktree). What's there and what it's called can be
     seen everywhere, not what's in it. The network is on or off as a whole, localhost included; Unix sockets are out of reach either way, but for the one that
     looks up names. Of the system's services only a few can be talked to: not the keychain, not the ones that open apps or
-    control them, not the clipboard. A program that runs as root (`ps`, `sudo`) doesn't start. Apple calls `sandbox-exec`
+    control them, not the clipboard. A folder the job may write can't be removed or renamed by it, and one that has become a link gives no right (v0.9.8): rights go by the path there. A program that runs as root (`ps`, `sudo`) doesn't start. Apple calls `sandbox-exec`
     deprecated and has nothing in its place; when it's gone, or ork runs in a sandbox itself, the job is refused and says why.
   - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
     keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every

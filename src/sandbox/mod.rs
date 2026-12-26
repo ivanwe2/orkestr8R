@@ -24,6 +24,7 @@ use crate::config::{OrkConfig, SandboxConfig, SandboxMode};
 use crate::env::Env;
 
 pub mod container;
+pub mod home;
 #[cfg(target_os = "linux")]
 pub mod linux;
 // Its profile is text: written, and tested, everywhere.
@@ -105,8 +106,11 @@ pub struct Sandbox {
     pub exe: PathBuf,
     pub policy: Policy,
     pub policy_file: PathBuf,
-    /// The job's temp dir, as `TMPDIR`, `TEMP` and `TMP`.
+    /// The job's temp dir, as `TMPDIR`, `TEMP` and `TMP`. In the system's own: a test that looks for a git repository
+    /// above its temp folder mustn't find yours (fd's and ripgrep's do, v0.9.8).
     pub tmp: PathBuf,
+    /// The job's home folder ([`home`]). Not in docker mode: a container has one.
+    pub home: Option<home::Home>,
     pub probe: Probe,
     /// Docker mode: the job's container, which every command is an `exec` into. Shared by the
     /// clones; the last one dropped removes it.
@@ -137,11 +141,7 @@ impl Sandbox {
             ("TMP".into(), tmp),
             ("GIT_OPTIONAL_LOCKS".into(), "0".into()),
         ];
-        // Your home isn't readable (but on Windows), so git would warn about `~/.gitconfig` on every call; it
-        // can't read it either way.
-        if cfg!(unix) {
-            vars.push(("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()));
-        }
+        vars.extend(self.home.iter().flat_map(|home| home.vars.iter().cloned()));
         vars
     }
 
@@ -170,15 +170,39 @@ impl Sandbox {
             note.push('.');
             return note;
         }
-        let mut note =
-            "Commands run in a sandbox: they can write only inside the worktree and its \
-                        temp dir"
-                .to_string();
+        let mut note = "Commands run in a sandbox: they can write only inside the worktree, its temp dir and a home \
+                        folder of its own"
+            .to_string();
         if !self.policy.network {
             note.push_str("; the network is off");
         }
         note.push('.');
         note
+    }
+
+    /// The same sandbox for one round of checks, with a home folder that nothing of the job's has been in. `None` in docker
+    /// mode.
+    pub fn for_checks(&self) -> anyhow::Result<Option<Sandbox>> {
+        let Some(first) = &self.home else {
+            return Ok(None);
+        };
+        let mut home = first.another()?;
+        let mut policy = self.policy.clone();
+        policy.write.retain(|dir| dir != &first.dir);
+        policy.write.push(home.dir.clone());
+        let name = self.policy_file.file_stem().unwrap_or_default();
+        let name = format!("{}-checks.json", name.to_string_lossy());
+        let policy_file = self.policy_file.with_file_name(name);
+        write_policy(&policy_file, &policy)?;
+        #[cfg(windows)]
+        windows::label_low(&home.dir)?;
+        home.fill_again()?;
+        Ok(Some(Sandbox {
+            policy,
+            policy_file,
+            home: Some(home),
+            ..self.clone()
+        }))
     }
 
     /// The same sandbox for another worktree of the job (a failing check's run on the base
@@ -197,10 +221,13 @@ impl Sandbox {
             });
         }
         let mut policy = self.policy.clone();
-        policy.write.push(worktree.to_path_buf());
-        if let Some(cache) = cache {
-            let _ = std::fs::create_dir_all(cache);
-            policy.write.push(cache.to_path_buf());
+        let _ = cache.map(std::fs::create_dir_all);
+        // Resolved, as every path of a policy: on macOS one that has become a link gives no right.
+        for dir in std::iter::once(worktree).chain(cache) {
+            let real = dunce::canonicalize(dir);
+            policy
+                .write
+                .push(real.unwrap_or_else(|_| dir.to_path_buf()));
         }
         write_policy(file, &policy)?;
         // Windows: the base worktree and its cache get the low label too, or a check there can't
@@ -302,8 +329,8 @@ pub fn prepare(
     if sandbox.mode == SandboxMode::Docker {
         return docker(config, env, repo, worktree, job_dir, container::Role::Job).map(Some);
     }
-    let tmp = job_dir.join("tmp");
-    std::fs::create_dir_all(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let tmp = new_tmp(env)?;
+    let mut own_home = new_home(env, job_dir)?;
     let cache = crate::worktree::cargo_target(env, worktree);
     if let Some(cache) = &cache {
         let _ = std::fs::create_dir_all(cache);
@@ -314,7 +341,11 @@ pub fn prepare(
         .filter(|link| link.kind != crate::worktree::LinkKind::Copy)
         .map(|link| repo.join(&link.path))
         .collect();
-    let policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref(), &links);
+    let mut policy = policy_for(sandbox, env, repo, worktree, &tmp, cache.as_deref(), &links);
+    // Not the folder with both in it: the checks' home folders come beside them.
+    policy
+        .write
+        .extend([own_home.dir.clone(), own_home.cache()]);
     let policy_file = job_dir.join("sandbox.json");
     write_policy(&policy_file, &policy)?;
     // Windows: the folders the commands may write get the low label (Linux needs no marks: the
@@ -323,6 +354,8 @@ pub fn prepare(
     for dir in policy.write.iter().filter(|dir| dir.is_dir()) {
         windows::label_low(dir)?;
     }
+    // Once it's labeled, so that nothing yours it links to is.
+    own_home.fill(env, &policy, repo, &tmp)?;
     let probe = run_probe(env, Some(&policy_file))?;
     if let Some(dir) = probe.blocked.first() {
         bail!(
@@ -338,9 +371,33 @@ pub fn prepare(
         policy,
         policy_file,
         tmp,
+        home: Some(own_home),
         probe,
         container: None,
     }))
+}
+
+/// A new temp folder for a job, in the system's own. Its name is short (a project's tests print paths, and wrap them) and nobody
+/// can take it before.
+fn new_tmp(env: &Env) -> anyhow::Result<PathBuf> {
+    let system = ["TMPDIR", "TEMP", "TMP"]
+        .iter()
+        .find_map(|var| env.get(var));
+    let system = system.map(PathBuf::from).filter(|dir| dir.is_dir());
+    let system = system.unwrap_or_else(std::env::temp_dir);
+    home::private_in(&system, "ork-")
+        .with_context(|| format!("creating a folder in {}", system.display()))
+}
+
+/// The home folder of the job of `job_dir`: with ork's other files, on a disk (a system's temp folder can be in memory, and
+/// builds fill gigabytes), and not in your checkout.
+fn new_home(env: &Env, job_dir: &Path) -> anyhow::Result<home::Home> {
+    let state = crate::queue::state_dir(env);
+    let state = state
+        .context("no place for the job's home folder: neither HOME nor ORK_STATE_DIR is set")?;
+    let id = job_dir.file_name().unwrap_or_default().to_string_lossy();
+    let name = format!("{id}-{}", crate::queue::repo_key(job_dir));
+    home::Home::new(&state.join("homes"), &name)
 }
 
 /// `worktree.setup`'s sandbox: in docker mode a container of its own, with the network on (setup
@@ -407,6 +464,7 @@ fn docker(
         policy,
         policy_file,
         tmp: job_dir.join("tmp"),
+        home: None,
         probe: Probe {
             enforced: "full".into(),
             abi: 0,
@@ -459,10 +517,7 @@ pub fn policy_for(
 ) -> Policy {
     let canon = |path: &Path| dunce::canonicalize(path).ok();
     // `~/` is HOME, or on Windows USERPROFILE.
-    let home_raw = env
-        .get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
-        .map(PathBuf::from);
+    let home_raw = home::yours(env);
     let home = home_raw.as_deref().and_then(canon);
     let expand = |p: &str| -> PathBuf {
         match (p.strip_prefix("~/"), &home_raw) {
@@ -516,12 +571,28 @@ pub fn policy_for(
     // A real file where it says, not a link nor under a linked folder: a cloned repo can commit a
     // `Cargo.toml` that links to your `~/.aws/credentials` (from the security review).
     let mut list: Vec<PathBuf> = Vec::new();
+    let real = |path: &Path| canon(path).as_deref() == Some(path);
+    let project_files = |dir: &Path| -> Vec<(PathBuf, bool)> {
+        let files = ABOVE.iter().map(|name| dir.join(name));
+        files
+            .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()) && real(file))
+            .map(|file| (file, true))
+            .collect()
+    };
     for dir in worktree.ancestors().skip(1).filter_map(canon) {
-        let real = |path: &Path| canon(path).as_deref() == Some(path);
-        for name in ABOVE {
-            let file = dir.join(name);
-            if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) && real(&file) {
-                wanted.push((file, true));
+        wanted.extend(project_files(&dir));
+        // Tools look in the folders above for more than this list (`nuget.config`, `.yarnrc`, `.eslintrc.js`), and some
+        // stop at one they can't read. What your checkout's folder has just as the job's own says nothing new.
+        if canon(repo).as_deref() == Some(dir.as_path()) {
+            wanted.extend(
+                the_same(worktree, &dir)
+                    .into_iter()
+                    .map(|file| (file, true)),
+            );
+            // yarn asks what's in there, and npm which folders its workspace has, and what each is called.
+            list.push(dir.clone());
+            for folder in crate::packages::workspace(&dir) {
+                wanted.extend(project_files(&dir.join(folder)));
             }
         }
         if dir.join("Cargo.toml").is_file() {
@@ -529,6 +600,24 @@ pub fn policy_for(
             list.extend(folders.filter(|folder| folder.is_dir() && real(folder)));
         }
     }
+    // Beside a program's folder is what it needs, and in a folder with a dot right in your home folder maybe your login
+    // too: `~/.docker/bin` and `~/.fly/bin` are on many PATHs. Of one that ork doesn't know, only the usual parts, and of
+    // one with more in it than a job may read (`~/go`) none but those.
+    let real_ones =
+        |dirs: Vec<PathBuf>| -> Vec<PathBuf> { dirs.iter().filter_map(|dir| canon(dir)).collect() };
+    let (tools, named) = (real_ones(home::tools(env)), real_ones(home::named(env)));
+    let of_a_tool = |dir: &Path| -> Vec<PathBuf> {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let private = dir.parent() == home.as_deref() && name.starts_with('.');
+        let whole = tools.iter().chain(&named).chain(&cargo_home).chain(&local);
+        let known = whole.into_iter().any(|known| known == dir);
+        let in_parts = tools.iter().any(|part| part.starts_with(dir));
+        if known || !(private || in_parts) {
+            return vec![dir.to_path_buf()];
+        }
+        let parts = ["bin", "lib", "lib64", "libexec", "share"];
+        parts.iter().map(|part| dir.join(part)).collect()
+    };
     // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
     if let Some(path) = env.get("PATH") {
         for dir in std::env::split_paths(path) {
@@ -536,22 +625,19 @@ pub fn policy_for(
                 continue;
             };
             if let Some(parent) = dir.parent() {
-                wanted.push((parent.to_path_buf(), true));
+                wanted.extend(of_a_tool(parent).into_iter().map(|part| (part, true)));
             }
             wanted.push((dir, true));
         }
     }
     // The toolchains' homes.
-    for (var, default) in [
-        ("RUSTUP_HOME", ".rustup"),
-        ("NVM_DIR", ".nvm"),
-        ("GOPATH", "go"),
-    ] {
+    for (var, default) in [("RUSTUP_HOME", ".rustup"), ("NVM_DIR", ".nvm")] {
         match env.get(var) {
             Some(dir) => wanted.push((PathBuf::from(dir), true)),
             None => wanted.extend(home_raw.as_ref().map(|h| (h.join(default), true))),
         }
     }
+    wanted.extend(tools.iter().chain(&named).map(|p| (p.clone(), true)));
     wanted.extend(cargo_home.clone().map(|p| (p, true)));
     wanted.extend(env.get("GOROOT").map(|p| (PathBuf::from(p), true)));
     wanted.extend(local.clone().map(|p| (p, true)));
@@ -597,6 +683,27 @@ pub fn policy_for(
         list,
         hide: home.iter().cloned().chain(canon(repo)).collect(),
     }
+}
+
+/// The files right in `dir` that `worktree` has with the same name and the same content.
+fn the_same(worktree: &Path, dir: &Path) -> Vec<PathBuf> {
+    // A real file, not a link to somewhere else, and none that takes long to compare.
+    let small = |path: &Path| {
+        let meta = path.symlink_metadata().ok()?;
+        (meta.is_file() && meta.len() <= 1024 * 1024).then_some(meta.len())
+    };
+    let entries = std::fs::read_dir(worktree).into_iter().flatten().flatten();
+    entries
+        .map(|entry| (entry.path(), dir.join(entry.file_name())))
+        .filter(|(job, yours)| {
+            let sizes = (small(job), small(yours));
+            sizes.0.is_some()
+                && sizes.0 == sizes.1
+                && std::fs::read(job)
+                    .is_ok_and(|job| std::fs::read(yours).is_ok_and(|yours| job == yours))
+        })
+        .map(|(_, yours)| yours)
+        .collect()
 }
 
 /// The end of a run or a recheck: what the job's commands could write stops being writable to
@@ -660,10 +767,11 @@ fn finish((sandbox, worktree, cache): (Sandbox, PathBuf, Option<PathBuf>)) -> Ve
             ));
         }
     }
-    if let Err(err) = std::fs::remove_dir_all(&sandbox.tmp)
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        failed.push(format!("removing {}: {err}", sandbox.tmp.display()));
+    let home = sandbox.home.as_ref().map(|home| home.root());
+    for dir in std::iter::once(sandbox.tmp.as_path()).chain(home) {
+        if let Err(err) = home::clear(dir) {
+            failed.push(format!("{err:#}"));
+        }
     }
     failed
 }

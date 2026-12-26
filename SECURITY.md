@@ -43,11 +43,13 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   characters in everything shown in your terminal.
 - With `sandbox` on (v0.5; off by default), confine the model's commands and the checks. On Linux
   (Landlock and seccomp) they can write only the job's folders, read only system and toolchain
-  folders and the repo's `.git`, can't use Unix sockets (the Docker socket) or push keystrokes
+  folders and the repo's `.git` (and see the names of the files in your checkout), can't use Unix sockets (the Docker socket) or push keystrokes
   into your terminal, and have no network if you say so. On macOS (Seatbelt, v0.9.7) the same, but that they can read
   everything outside home folders, other volumes, temp folders and your checkout; the keychain is out of reach. In `docker` mode they see only what's
   mounted, with `.git` read-only, and nothing outlives a command. On Windows, natively, they
-  can't write outside the job's folders. Git in a job's worktree can't be redirected by the job,
+  can't write outside the job's folders. A job has a home folder and build caches of its own, new for each job, and the checks
+  have a home folder that the model's commands haven't touched (v0.9.8). A job's own caches and the files that git ignores in its worktree are
+  shared by both: a model that sets out to fool a check still can, so read the diff. Git in a job's worktree can't be redirected by the job,
   runs no hooks and never looks into a submodule's folder there (before v0.9.8 a job could use one to start a program outside the sandbox).
 
 **It doesn't:**
