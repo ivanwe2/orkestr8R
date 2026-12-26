@@ -58,6 +58,18 @@ impl Asker for List {
         if title.starts_with("Where may a model's code run") && !about_it {
             return Ok(Some(Answer::One(1)));
         }
+        // The same for this one: whoever has a project with tests lets them run.
+        let about_it = matches!(
+            self.answers.front(),
+            Some(Do::Pick("Run them now" | "Not now"))
+        );
+        if title.starts_with("Run your tests now?") && !about_it {
+            let Kind::One(rows) = &question.kind else {
+                panic!("{question:#?}");
+            };
+            let now = rows.iter().position(|row| row.name == "Run them now");
+            return Ok(Some(Answer::One(now.unwrap())));
+        }
         let answer = self.answers.pop_front();
         let answer = answer.unwrap_or_else(|| panic!("no answer left for {question:#?}"));
         let at = |rows: &[Row], name: &str| {
@@ -1016,6 +1028,57 @@ async fn as_you_the_tests_are_tried_too() {
     );
     let doctor = "✓ tests         cargo test passes in a job's folder";
     assert!(ran.shown.contains(doctor), "{}", ran.shown);
+}
+
+/// Nothing of a repo's runs before it was shown and someone said yes: not its tests, and not what its `ork.json` brings along,
+/// which nobody has looked at (from the security review of v0.9.8).
+#[tokio::test]
+async fn nothing_of_the_repos_runs_unasked() {
+    let home = Home::new();
+    home.tests_ran(false);
+    home.repo.git(&["rm", "-q", "Cargo.toml"]);
+    let ran_at = home.repo.dir.path().join("it-ran");
+    let tool = env!("CARGO_BIN_EXE_ork-testtool");
+    let setup = format!("{tool} write {}", ran_at.display()).replace('\\', "/");
+    let config = json!({
+        "allow_commands": ["git grep -q fine -- test.txt", setup],
+        "worktree": { "setup": [setup] },
+    });
+    home.repo.write("ork.json", &config.to_string());
+    home.repo.write("test.txt", "fine\n");
+    home.repo.commit("someone else's project");
+    let answers = |last: &'static str| {
+        vec![
+            Do::Pick("Ollama"),
+            Do::Pick("small"),
+            Do::AsItIs,
+            Do::Pick("As you"),
+            Do::Pick(last),
+            Do::Tick(&[]),
+        ]
+    };
+    let meta = [("small", json!({ "context_length": 65_536 }))];
+    let server = FakeModelServer::with_models_meta(pings(4), &meta).await;
+
+    let ran = home.run(ollama(&server), answers("Not now")).await;
+
+    let question = ran.question("Run your tests now?");
+    for shown in [setup.as_str(), "git grep -q fine -- test.txt"] {
+        let said = question.help.iter().any(|line| line.contains(shown));
+        assert!(said, "{shown}: {question:#?}");
+    }
+    let Kind::One(rows) = &question.kind else {
+        panic!("{question:#?}");
+    };
+    assert_eq!(rows[0].name, "Not now", "Enter alone runs none of it");
+    assert!(!ran_at.exists(), "{}", ran.shown);
+    assert!(!ran.shown.contains("All set."), "{}", ran.shown);
+
+    std::fs::remove_file(home.config_path()).unwrap();
+    let ran = home.run(ollama(&server), answers("Run them now")).await;
+
+    assert!(ran_at.exists(), "{}", ran.shown);
+    ran.done();
 }
 
 /// Any build tool: ork asks what it can't see.

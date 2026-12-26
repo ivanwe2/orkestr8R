@@ -230,7 +230,8 @@ examples below leave `ts` out after the first two.
    that fails there runs once more as you. When it passes that way, ork shows what it said in the sandbox and leaves the sandbox off;
    when it fails both ways, in a fresh copy of your last commit, ork shows why: a job's check would fail as well. Otherwise `sandbox.mode: native` goes into the repo's `ork.json`.
    A sandbox that's on already is left alone, and where there can't be one ork says why.
-6. **Whether your tests pass in a job's folder** (v0.9.8), unless the last question has shown it: nobody is asked, they're run. When they
+6. **Whether to run your tests now,** in a job's folder (v0.9.8), unless the last question has shown that they pass there. It shows every command that would run, and where: the tests, the
+   `build` script that's tried when they fail, and what `worktree.setup` has, which may be the repo's. (v0.9.8 itself ran them without asking.) When they
    fail ork shows what they said. One that passes once the project's `build` script has run is said so.
 7. **Which agents you use,** as `ork init --agent` does it.
 
@@ -277,7 +278,7 @@ whose tests pass write it too. It holds for the way jobs run now: another `workt
   is (a `first_job` warning says so). None passes: the job ends as `error`, "no model was asked: …", and costs nothing. Started again, it
   goes on (`unproven`): tests can be red for a reason of their own. A check of the order's that doesn't end in time ends the job the same way;
   that all the project's tests take too long doesn't. A repo whose tests ork doesn't know isn't tried.
-- **Tests that need the project built first** (`dist/` isn't in git): ork runs the `build` script of `package.json` and tries once more. When that helps, the
+- **Tests that need the project built first** (`dist/` isn't in git): when the `build` script of `package.json` is allowed, ork runs it and tries once more; else it names it. When that helps, the
   order needs both checks, in that order. In `worktree.setup` it would build once, and the tests would run on that build, whatever the job changes after.
 
 **`context`** (v0.9.6): how much of a conversation the server really keeps with the model it has loaded, when it says so (Ollama's `/api/ps`, LM Studio's

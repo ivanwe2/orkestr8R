@@ -154,8 +154,14 @@ pub async fn try_here(
     .await
 }
 
-/// `check` in `worktree`, and when it fails there, once more after the project has been built, if it has a script for that:
-/// what's built isn't in git, so a job doesn't have it.
+/// The project's `build` script, when nobody has allowed it: named, never run.
+pub fn build_not_allowed(root: &Path, config: &OrkConfig) -> Option<String> {
+    let policy = CommandPolicy::new(&config.allow_commands);
+    config::build_command(root).filter(|build| policy.check(build).is_err())
+}
+
+/// `check` in `worktree`, and when it fails there, once more after the project has been built, if it has a script for that
+/// and it's allowed: what's built isn't in git, so a job doesn't have it.
 pub(crate) async fn try_one(
     root: &Path,
     config: &OrkConfig,
@@ -164,11 +170,10 @@ pub(crate) async fn try_one(
     worktree: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Here> {
-    let build = config::build_command(root);
-    let mut allowed = config.allow_commands.clone();
-    allowed.extend(build.clone());
+    let policy = CommandPolicy::new(&config.allow_commands);
+    let build = config::build_command(root).filter(|build| policy.check(build).is_ok());
     let timeout = Duration::from_secs(config.defaults.check_timeout_seconds);
-    let runner = CheckRunner::new(CommandPolicy::new(&allowed), process, timeout);
+    let runner = CheckRunner::new(policy, process, timeout);
     let run = async |command: &str| -> anyhow::Result<CheckResult> {
         let run = runner
             .run(&[command.to_string()], worktree, &Quiet, cancel)

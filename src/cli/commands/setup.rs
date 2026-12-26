@@ -848,15 +848,64 @@ impl Setup<'_> {
         }
     }
 
+    /// Asks before anything of the repo's runs, and shows all of it: its `ork.json` may bring commands for `worktree.setup`,
+    /// and its tests are its own too. Whoever only looks at someone's project hasn't said yes to that.
+    fn may_try(
+        &mut self,
+        config: &OrkConfig,
+        tests: &[String],
+        build: Option<&str>,
+    ) -> Asked<bool> {
+        let (place, setup) = match config.sandbox.mode {
+            SandboxMode::Off => ("as you", "as you"),
+            SandboxMode::Native => ("in the sandbox", "as you, not in the sandbox"),
+            SandboxMode::Docker => ("in a container", "in a container"),
+        };
+        let mut help = vec![
+            "Jobs are judged by them. ork runs this in a fresh copy of your last commit; it may take minutes:"
+                .to_string(),
+        ];
+        let first = config.worktree.setup.iter();
+        help.extend(first.map(|cmd| format!("  {cmd}   ({setup}; from worktree.setup)")));
+        help.extend(tests.iter().map(|test| format!("  {test}   ({place})")));
+        help.extend(
+            build.map(|build| format!("  {build}   ({place}; only when a test fails without it)")),
+        );
+        let now = Row::new("Run them now", "");
+        let later = Row::new("Not now", "the first job does it, or ork doctor --try");
+        // What isn't a test needs a closer look: then it's not the answer that Enter gives.
+        let careful = !config.worktree.setup.is_empty();
+        let rows = if careful {
+            vec![later, now]
+        } else {
+            vec![now, later]
+        };
+        let choice = self.one("Run your tests now?", &strs(&help), rows)?;
+        Ok(choice.map(|choice| (choice == 0) != careful))
+    }
+
     /// Do the project's tests pass in a job's folder, as jobs are run from now on (src/ready.rs)? Said at once, not by the
     /// first job. The sandbox's question may have found out already.
     async fn tests(&mut self, root: &Path) -> Asked<()> {
-        let env = &self.ctx.env;
-        let config = config::load(root, env)?.config;
-        let tests = trial::checks_of(root, &config, env);
+        let mut config = config::load(root, &self.ctx.env)?.config;
+        let tests = trial::checks_of(root, &config, &self.ctx.env);
         if tests.is_empty() || matches!(ready::state(root, &config), ready::Ready::Yes(_)) {
             return Ok(Some(()));
         }
+        let build = config::build_command(root).filter(|build| !tests.contains(build));
+        match self.may_try(&config, &tests, build.as_deref())? {
+            Some(true) => {}
+            Some(false) => {
+                self.ctx
+                    .say("– tests: not tried in a job's folder yet (ork doctor --try)");
+                return Ok(Some(()));
+            }
+            None => return Ok(None),
+        }
+        // They said yes to that one too.
+        let allowed = config.allow_commands.clone();
+        config.allow_commands.extend(build);
+        let env = &self.ctx.env;
         self.ctx.say(&format!(
             "trying {} in a fresh copy of your last commit, as a job gets it ...",
             tests.join(", ")
@@ -881,7 +930,7 @@ impl Setup<'_> {
                 self.ctx.say(&format!(
                     "  Give orders both checks, in this order: {build}, {test}"
                 ));
-                if !config.allow_commands.contains(build) {
+                if !allowed.contains(build) {
                     init::allow(self.ctx, std::slice::from_ref(build))?;
                 }
                 continue;
@@ -950,6 +999,11 @@ impl Setup<'_> {
                 "ork first tries your own tests in the sandbox. That may take minutes:".into(),
             );
             help.extend(checks.iter().map(|check| format!("  {check}")));
+            // They come from `worktree.setup`, maybe the repo's.
+            let first = config.worktree.setup.iter();
+            help.extend(
+                first.map(|cmd| format!("Before that, as you and not in the sandbox: {cmd}")),
+            );
             // Someone who picks the sandbox doesn't expect anything outside it: said before they choose.
             help.push(
                 "One that fails there runs once more as you, to see if the sandbox is why.".into(),

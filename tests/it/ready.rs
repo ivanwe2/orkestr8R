@@ -245,13 +245,31 @@ async fn a_project_that_has_to_be_built_first_is_found_out() {
         assert!(env.get("CI").is_none(), "GitHub's machines have npm");
         return;
     }
-    let config = OrkConfig {
+    let mut config = OrkConfig {
         allow_commands: vec!["npm test".into()],
         ..Default::default()
     };
     let tests = trial::checks_of(&repo.path, &config, &env);
     assert_eq!(tests, ["npm test"]);
     let cancel = CancellationToken::new();
+
+    // Nobody has allowed the build: it's named, not run.
+    let tried = trial::try_here(&repo.path, &config, &env, &tests, &cancel)
+        .await
+        .unwrap();
+    assert_ne!(tried[0].result.exit, 0, "{tried:?}");
+    assert_eq!(tried[0].after, None);
+    let build = trial::build_not_allowed(&repo.path, &config);
+    assert_eq!(build.as_deref(), Some("npm run build"));
+    let why = ready::stopped(&tried[0].result, &config, build.as_deref());
+    assert!(why.contains(r#"ork init --allow "npm run build""#), "{why}");
+    assert!(
+        why.contains("both checks, in this order: `npm run build`, `npm test`"),
+        "{why}"
+    );
+
+    config.allow_commands.push("npm run build".into());
+    assert_eq!(trial::build_not_allowed(&repo.path, &config), None);
 
     let tried = trial::try_here(&repo.path, &config, &env, &tests, &cancel)
         .await
