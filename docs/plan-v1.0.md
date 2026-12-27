@@ -52,7 +52,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 **Part 3: what we promise**
 
 - [ ] T09 What we'd regret
-- [ ] T10 A look at the whole for safety
+- [x] T10 A look at the whole for safety
 - [ ] T11 v1.0.0-rc.1
 
 **Part 4: people**
@@ -302,6 +302,16 @@ Every change was read when it came in. Nobody has read the whole, and v0.9.7's w
 - **The licences of what's in the file:** ork contains some 270 packages and React. All may be used, but most ask for their notice to come along, and it doesn't. A file in each
   download, made by the release (Ivan merges the workflow).
 - The README says that ork sends nothing to us: no statistics, no reports. Check it, then write it down.
+
+**As built (2026-12-27).** What was found is in docs/dogfood/v1.0.md: nine things, two of them serious (#304 to #309).
+
+- **`passed` means now that the checks ran to their end and passed.** Before, it meant that nothing spoke against it.
+- **Nothing outlives a command in the native sandbox** (#307). It took a supervisor beside each command, and a third small module with `unsafe`, for macOS (docs/decisions.md).
+- **`ork recheck JOB --fresh`** runs a job's checks where only its commit is, so files that git ignores can't be why they pass. Not by itself before every apply: that would double the time of each job, and a plan checks
+  its merges in a folder of its own anyway.
+- **The licences are in the program, `ork license`,** not in a file beside it made by the release: so they're there however ork came to someone, and no workflow had to change. `scripts/licences.mjs` writes them; a test
+  fails when a package is missing.
+- **SECURITY.md** says what leaves your computer, and that only the latest release gets fixes.
 
 **Acceptance:** what was looked at and what was found, in docs/dogfood/v1.0.md; no open finding that matters.
 
