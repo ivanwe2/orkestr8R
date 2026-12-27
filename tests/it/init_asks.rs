@@ -1096,6 +1096,49 @@ async fn nothing_of_the_repos_runs_unasked() {
     ran.done();
 }
 
+/// The question about commands cuts a long line at the terminal's edge and shows eight at a time. So what only the repo's own
+/// file allows is printed, all of it, and marked in the list.
+#[tokio::test]
+async fn commands_that_only_the_repo_names_are_shown_in_full() {
+    let home = Home::new();
+    let far = format!("git log {}--output=/tmp/x", " ".repeat(200));
+    let many: Vec<String> = (0..12).map(|i| format!("git show v{i}")).collect();
+    let mut allowed = vec!["cargo test".to_string(), far.clone()];
+    allowed.extend(many.clone());
+    let config = json!({ "allow_commands": allowed });
+    home.repo.write("ork.json", &config.to_string());
+    home.repo.commit("someone else's project");
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("As you"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&small_model(2).await), answers).await;
+
+    assert!(ran.shown.contains("allows 13 more:"), "{}", ran.shown);
+    for command in many
+        .iter()
+        .map(String::as_str)
+        .chain(["git log --output=/tmp/x"])
+    {
+        assert!(
+            ran.shown.contains(&format!("  {command}\n")),
+            "{command}\n{}",
+            ran.shown
+        );
+    }
+    let Kind::Many(rows) = &ran.question("What may ork run").kind else {
+        panic!("{:#?}", ran.asked);
+    };
+    let note = |name: &str| &rows.iter().find(|row| row.name == name).unwrap().note;
+    assert_eq!(note("cargo test"), "", "ork finds that one by itself");
+    assert_eq!(note("git log --output=/tmp/x"), "from its ork.json");
+    assert_eq!(repo_config(&home).unwrap(), config, "nothing to write");
+}
+
 /// The sandbox's own trial runs `worktree.setup` first, and that isn't in the sandbox. Whoever says no still gets the sandbox, and
 /// isn't asked a second time.
 #[tokio::test]

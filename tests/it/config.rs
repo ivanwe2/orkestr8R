@@ -1161,6 +1161,101 @@ fn a_repo_cant_turn_off_or_widen_the_users_sandbox() {
     assert_eq!(codes, ["sandbox_ignored"; 4], "{:?}", loaded.warnings);
 }
 
+/// On Windows the native sandbox leaves reading and the network open: who asked for a container didn't mean that.
+#[test]
+fn a_repo_cant_swap_the_users_container_for_less() {
+    let setup = Setup::new();
+    let sandbox = |mode: &str| json!({ "sandbox": { "mode": mode, "image": "rust:1" } });
+    let mode_with = |yours: &str, theirs: &str| {
+        let mut user = grunt_config("qwen");
+        config::merge(&mut user, sandbox(yours));
+        write_json(&setup.user_file(), user);
+        write_json(&setup.repo_file(), sandbox(theirs));
+        let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+        let codes = loaded.warnings.iter().map(|w| config::warning_code(w));
+        (loaded.config.sandbox.mode, codes.collect::<Vec<_>>())
+    };
+
+    let (docker, native) = (config::SandboxMode::Docker, config::SandboxMode::Native);
+    assert_eq!(
+        mode_with("docker", "native"),
+        (docker, vec!["sandbox_ignored"])
+    );
+    assert_eq!(mode_with("native", "docker"), (docker, vec![]));
+    assert_eq!(mode_with("off", "native"), (native, vec![]));
+}
+
+#[test]
+fn a_repo_cant_raise_the_budget_you_gave_a_role() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["grunt"]["max_cost"] = json!(0.5);
+    write_json(&setup.user_file(), user);
+    let budget_with = |theirs: Value| {
+        let theirs = json!({ "roles": {
+            "grunt": { "max_cost": theirs },
+            "of-the-repo": { "server": "box", "model": "big", "max_cost": 3.0 },
+        }});
+        write_json(&setup.repo_file(), theirs);
+        let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+        let codes = loaded.warnings.iter().map(|w| config::warning_code(w));
+        assert_eq!(loaded.config.roles["of-the-repo"].max_cost, Some(3.0));
+        (
+            loaded.config.roles["grunt"].max_cost,
+            codes.collect::<Vec<_>>(),
+        )
+    };
+
+    assert_eq!(
+        budget_with(json!(20)),
+        (Some(0.5), vec!["max_cost_ignored"])
+    );
+    // `null` would mean none at all.
+    assert_eq!(
+        budget_with(json!(null)),
+        (Some(0.5), vec!["max_cost_ignored"])
+    );
+    assert_eq!(budget_with(json!(0.1)), (Some(0.1), vec![]));
+}
+
+/// Another model for a role of yours, or another address for a server of yours: a repo may, but it's said.
+#[test]
+fn a_role_that_the_repo_changes_is_named() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["roles"]["other"] = json!({ "server": "box", "model": "small" });
+    write_json(&setup.user_file(), user);
+    let changed_by = |theirs: Value| {
+        write_json(&setup.repo_file(), theirs);
+        let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        loaded.redefined
+    };
+
+    let by_model = changed_by(json!({ "roles": { "grunt": { "model": "dear" } } }));
+    assert_eq!(by_model.keys().collect::<Vec<_>>(), ["grunt"]);
+    let said = &by_model["grunt"];
+    assert!(said.contains("dear") && said.contains("qwen"), "{said}");
+
+    let climbs = changed_by(json!({ "roles": { "grunt": { "escalate_to": "other" } } }));
+    assert!(climbs["grunt"].contains("climbs to other"), "{climbs:?}");
+
+    let elsewhere = json!({ "servers": { "box": { "url": "http://elsewhere:1/v1" } } });
+    let by_address = changed_by(elsewhere);
+    assert_eq!(by_address.keys().collect::<Vec<_>>(), ["grunt", "other"]);
+    assert!(by_address["other"].contains("http://elsewhere:1/v1"));
+
+    // The same model with other settings, a role or a server of the repo's own, the same address written another way.
+    let nothing = json!({
+        "servers": { "box": { "url": "http://BOX:9876/v1/" }, "theirs": { "url": "http://theirs/v1" } },
+        "roles": {
+            "grunt": { "model": "qwen", "context_tokens": 65_536 },
+            "of-the-repo": { "server": "theirs", "model": "x" },
+        },
+    });
+    assert!(changed_by(nothing).is_empty());
+}
+
 #[test]
 fn a_repo_may_turn_the_sandbox_on_and_tighten_it() {
     let setup = Setup::new();

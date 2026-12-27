@@ -239,8 +239,10 @@ fn check_config<'a>(
             let problems = loaded.config.validate();
             if problems.is_empty() {
                 let mut check = Check::pass("config", from.join(" + "));
-                if !loaded.warnings.is_empty() {
-                    check = check.with_hint(loaded.warnings.join("; "));
+                let said = loaded.warnings.iter().chain(loaded.redefined.values());
+                let said: Vec<&str> = said.map(String::as_str).collect();
+                if !said.is_empty() {
+                    check = check.with_hint(said.join("; "));
                 }
                 checks.push(check);
                 Some(&loaded.config)

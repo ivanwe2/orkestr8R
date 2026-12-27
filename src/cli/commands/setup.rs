@@ -781,14 +781,34 @@ impl Setup<'_> {
             return self.test_command(&path, file);
         }
         let mut commands = listed.clone().unwrap_or_else(|| found.clone());
+        // What only the repo's file says. The question cuts a long line at the terminal's edge and shows eight at a time, so
+        // these are printed too: all of them, and all of each.
+        let theirs = |command: &String| !found.contains(command) && !self.typed.contains(command);
+        let from_file: Vec<&String> = commands.iter().filter(|command| theirs(command)).collect();
+        if !from_file.is_empty() {
+            self.ctx.say(&format!(
+                "besides what ork finds by itself, this repo's ork.json allows {} more:",
+                from_file.len()
+            ));
+            for command in &from_file {
+                self.ctx.say(&format!("  {}", shown(command)));
+            }
+        }
         let mut rows: Vec<Row> = commands
             .iter()
-            .map(|command| Row::new(command, "").ticked(true))
+            .map(|command| {
+                let note = if theirs(command) {
+                    "from its ork.json"
+                } else {
+                    ""
+                };
+                Row::new(shown(command), note).ticked(true)
+            })
             .collect();
         for command in &found {
             if !commands.contains(command) {
                 commands.push(command.clone());
-                rows.push(Row::new(command, "found in this repo"));
+                rows.push(Row::new(shown(command), "found in this repo"));
             }
         }
         rows.push(Row::new("Another one", "you type it"));
@@ -1357,7 +1377,10 @@ fn build_of(root: &Path, tests: &[String]) -> Option<String> {
 fn or_none(commands: &[String]) -> String {
     match commands.is_empty() {
         true => "none".to_string(),
-        false => commands.join(", "),
+        false => {
+            let shown: Vec<String> = commands.iter().map(|command| shown(command)).collect();
+            shown.join(", ")
+        }
     }
 }
 

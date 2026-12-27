@@ -21,7 +21,8 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - Pass commands a scrubbed environment: a short list of named variables (PATH, HOME, toolchain
   paths), no API keys or tokens.
 - Send an API key only to a server whose URL and key variable your own user config names, so a
-  cloned repo's `ork.json` can't redirect it.
+  cloned repo's `ork.json` can't redirect it. It can't raise a role's budget either, widen your sandbox or choose which roles get your
+  orders. It may put a role of yours on another model or address, and then ork says so when you use that role.
 - Keep a key you give it (`ork key set`, v0.9.5) in a file that only you can read, by the server's address: it goes nowhere
   else, and it's never printed, logged or written into a report. On Windows the file has a label that stops programs
   at the low integrity level from reading it, which is where a sandboxed job's commands run. It isn't encrypted: a
