@@ -252,6 +252,11 @@ impl RunService<'_> {
         }
         let earlier = earlier.and_then(|(_, report)| report);
         let outcome = grunt.run(order, &ctx, &mut handler).await;
+        // Nothing of the job's runs any more when ork, which isn't in the sandbox, works in its folder.
+        ctx.runner
+            .settled()
+            .await
+            .context("the job's folder is left as it is")?;
         // The findings went back and no valid plan came after them, whatever stopped it (three bad
         // tries, no turns or money left): the draft that was valid when the critic ran is kept.
         let mut kept_outcome = None;

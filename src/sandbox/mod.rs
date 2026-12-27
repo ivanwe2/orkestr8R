@@ -1,8 +1,9 @@
 //! The sandbox (v0.5): where a job's commands run, the model's `run` tool and the checks.
 //!
-//! Each command goes through a helper, `ork __sandbox --policy FILE -- PROGRAM ARGS…`, that
-//! restricts itself and then becomes the program (`exec`), so the program and everything it
-//! starts inherit the restrictions and can't undo them. The policy is a file in the job's dir,
+//! Each command goes through a helper, `ork __sandbox --policy FILE -- PROGRAM ARGS…`. It starts itself
+//! once more, and that one restricts itself and then becomes the program (`exec`), so the program and everything it
+//! starts inherit the restrictions and can't undo them. The first stays beside it and ends whatever is left of it afterwards
+//! ([`leftovers`]). The policy is a file in the job's dir,
 //! written when the job starts: the folders the commands may read and write, and the network.
 //!
 //! - Linux ([`linux`]): Landlock for files, seccomp for the network.
@@ -26,10 +27,14 @@ use crate::env::Env;
 
 pub mod container;
 pub mod home;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod leftovers;
 #[cfg(target_os = "linux")]
 pub mod linux;
 // Its profile is text: written, and tested, everywhere.
 pub mod macos;
+#[cfg(target_os = "macos")]
+mod marks;
 pub mod trial;
 #[cfg(windows)]
 pub mod windows;
@@ -150,11 +155,18 @@ impl Sandbox {
             "__sandbox".to_string(),
             "--policy".to_string(),
             self.policy_file.display().to_string(),
-            "--".to_string(),
-            program.display().to_string(),
         ];
+        if self.is_supervised() {
+            argv.push("--held".into());
+        }
+        argv.extend(["--".to_string(), program.display().to_string()]);
         argv.extend(args.iter().cloned());
         (self.exe.clone(), argv)
+    }
+
+    /// Whether each command has a supervisor, which ends all of it once its stdin is closed ([`leftovers`]).
+    pub fn is_supervised(&self) -> bool {
+        self.container.is_none() && cfg!(any(target_os = "linux", target_os = "macos"))
     }
 
     /// What a sandboxed command's environment adds: its temp dir, and `git status` that doesn't
@@ -879,18 +891,22 @@ pub fn run_probe(env: &Env, policy_file: Option<&Path>) -> anyhow::Result<Probe>
     })
 }
 
-/// `ork __sandbox [--policy FILE] [--probe] [-- PROGRAM ARGS…]`, before anything else in `ork`
-/// starts (no async runtime, one thread): restricts this process and becomes the program, or,
-/// with `--probe`, prints what it could enforce as JSON. Returns only on a probe or an error.
+/// `ork __sandbox [--policy FILE] [--probe] [--held] [-- PROGRAM ARGS…]`, before anything else in `ork`
+/// starts (no async runtime, one thread): runs the program restricted, and ends what it leaves. With `--held` it ends
+/// all of it when its stdin closes. With `--probe` it prints what it could enforce as JSON. `--inside` is how it calls
+/// itself on Linux: this one restricts itself and becomes the program.
 pub fn helper_main(args: Vec<String>) -> ExitCode {
     let mut policy_file = None;
     let mut probe = false;
+    let (mut held, mut inside) = (false, false);
     let mut rest = args.into_iter();
     let mut program: Vec<String> = Vec::new();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--policy" => policy_file = rest.next(),
             "--probe" => probe = true,
+            "--held" => held = true,
+            "--inside" => inside = true,
             "--" => {
                 program = rest.collect();
                 break;
@@ -922,6 +938,22 @@ pub fn helper_main(args: Vec<String>) -> ExitCode {
     if !probe && program.is_empty() {
         eprintln!("ork __sandbox: no program to run");
         return ExitCode::from(125);
+    }
+    // Linux's first one: this program again, by a name that holds also when `ork update` has replaced the file.
+    #[cfg(target_os = "linux")]
+    if !probe && !inside {
+        let mut command = std::process::Command::new("/proc/self/exe");
+        command.args(["__sandbox", "--inside"]);
+        if let Some(file) = &policy_file {
+            command.args(["--policy", file]);
+        }
+        command.arg("--").args(&program);
+        return leftovers::supervise(command, held, "");
+    }
+    let _ = (held, inside);
+    #[cfg(target_os = "macos")]
+    if !probe {
+        return supervised(&policy, held, &program);
     }
     enforce_and_run(&policy, probe, &program)
 }
@@ -1001,26 +1033,44 @@ fn enforce_and_run(_policy: &Policy, probe: bool, program: &[String]) -> ExitCod
     }
 }
 
-/// macOS: this process becomes `sandbox-exec`, which applies the profile and becomes the program.
+/// macOS: `sandbox-exec` applies the profile and becomes the program. The profile has a mark of this command's own.
 #[cfg(target_os = "macos")]
-fn enforce_and_run(policy: &Policy, probe: bool, program: &[String]) -> ExitCode {
-    use std::os::unix::process::CommandExt;
-    let profile = macos::profile(&macos::resolved(policy));
-    if probe {
-        let refused = macos::try_out(&profile).err();
-        let found = Probe {
-            enforced: if refused.is_none() { "full" } else { "none" }.to_string(),
-            abi: 0,
-            missing: refused.into_iter().collect(),
-            blocked: vec![],
-        };
-        println!("{}", serde_json::to_string(&found).unwrap_or_default());
-        return ExitCode::SUCCESS;
+fn supervised(policy: &Policy, held: bool, program: &[String]) -> ExitCode {
+    let mut bytes = [0u8; 16];
+    if let Err(err) = getrandom::fill(&mut bytes) {
+        eprintln!("ork __sandbox: the system's random numbers: {err}");
+        return ExitCode::from(125);
     }
-    // Only when it couldn't be started: otherwise it's the program now.
-    let err = macos::command(&profile, program).exec();
-    eprintln!("ork __sandbox: starting {}: {err}", macos::SANDBOX_EXEC);
-    ExitCode::from(125)
+    let mark = format!("ork.{:032x}", u128::from_ne_bytes(bytes));
+    let profile = macos::profile(&macos::resolved(policy)) + &marks::allowing(&mark);
+    leftovers::supervise(macos::command(&profile, program), held, &mark)
+}
+
+/// macOS, only for the probe: whether a profile holds here.
+#[cfg(target_os = "macos")]
+fn enforce_and_run(policy: &Policy, _probe: bool, _program: &[String]) -> ExitCode {
+    let profile = macos::profile(&macos::resolved(policy));
+    let refused = macos::try_out(&profile).err();
+    let enforced = match (&refused, marks::there()) {
+        (Some(_), _) => "none",
+        (None, true) => "full",
+        (None, false) => "partial",
+    };
+    let mut missing: Vec<String> = refused.into_iter().collect();
+    if enforced == "partial" {
+        missing.push(
+            "ending what a command leaves running (macOS can't say which processes those are)"
+                .into(),
+        );
+    }
+    let found = Probe {
+        enforced: enforced.to_string(),
+        abi: 0,
+        missing,
+        blocked: vec![],
+    };
+    println!("{}", serde_json::to_string(&found).unwrap_or_default());
+    ExitCode::SUCCESS
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

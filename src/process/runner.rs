@@ -146,7 +146,26 @@ pub struct ProcessRunner {
     sandbox: Option<std::sync::Arc<crate::sandbox::Sandbox>>,
     /// The worktree whose code its commands run, not your checkout's (src/packages.rs).
     code_of: Option<PathBuf>,
+    /// Shared by its clones: held for reading while a sandboxed command, or anything it started, may still run.
+    running: Arc<tokio::sync::RwLock<()>>,
+    /// Something of one couldn't be ended.
+    stuck: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// How long a supervisor may take to end what a command started. It takes milliseconds, unless something forks faster than that.
+const TO_END: Duration = Duration::from_secs(10);
+
+/// Something that a sandboxed command started is still running, and may change files under ork's hands: the job ends here.
+#[derive(Debug)]
+pub struct StillRunning;
+
+impl std::fmt::Display for StillRunning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("something that the command started couldn't be ended")
+    }
+}
+
+impl std::error::Error for StillRunning {}
 
 impl ProcessRunner {
     /// `env` is where `ork` runs: the program is looked up on its PATH, and the allowed variables
@@ -157,6 +176,18 @@ impl ProcessRunner {
             slots: None,
             sandbox: None,
             code_of: None,
+            running: Arc::default(),
+            stuck: Arc::default(),
+        }
+    }
+
+    /// Waits until nothing of a sandboxed command runs any more: before ork itself works in its folder. An error when something
+    /// can't be ended.
+    pub async fn settled(&self) -> anyhow::Result<()> {
+        let _none = self.running.write().await;
+        match self.stuck.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(StillRunning.into()),
+            false => Ok(()),
         }
     }
 
@@ -215,6 +246,38 @@ impl ProcessRunner {
     /// Runs the command to the end, or until the timeout (killed; `timed_out`), or until `cancel`
     /// (killed; an error). Not finding the program is an error too.
     pub async fn run(
+        &self,
+        spec: ProcessSpec,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<ProcessResult> {
+        if !self
+            .sandbox()
+            .is_some_and(|sandbox| sandbox.is_supervised())
+        {
+            return self.run_here(spec, cancel).await;
+        }
+        // In a task of its own: a caller that doesn't wait any longer (the job's time is up) drops this future, and the command
+        // has to be ended in order all the same. [`ProcessRunner::settled`] waits for that.
+        let running = self.running.clone().read_owned().await;
+        let stop = cancel.child_token();
+        let _when_dropped = stop.clone().drop_guard();
+        let this = self.clone();
+        let ran = tokio::spawn(async move {
+            let ran = this.run_here(spec, &stop).await;
+            if ran.as_ref().is_err_and(|err| err.is::<StillRunning>()) {
+                this.stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            drop(running);
+            ran
+        });
+        let ran = ran.await.context("running the command")?;
+        if ran.as_ref().is_err_and(|err| err.is::<StillRunning>()) {
+            cancel.cancel();
+        }
+        ran
+    }
+
+    async fn run_here(
         &self,
         spec: ProcessSpec,
         cancel: &CancellationToken,
@@ -287,8 +350,15 @@ impl ProcessRunner {
                     .envs(self.sandbox.iter().flat_map(|s| s.env()));
             }
         }
+        // A supervisor's stdin is how it's told to end everything: it closes, also when ork itself is gone.
+        let supervised = self
+            .sandbox()
+            .is_some_and(|sandbox| sandbox.is_supervised());
         command
-            .stdin(Stdio::null())
+            .stdin(match supervised {
+                true => Stdio::piped(),
+                false => Stdio::null(),
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -307,11 +377,16 @@ impl ProcessRunner {
         }
         #[cfg(windows)]
         wrapped.wrap(JobObject);
-        wrapped.wrap(KillOnDrop);
+        // Not a supervisor: killed, it couldn't end what's left.
+        if !supervised {
+            wrapped.wrap(KillOnDrop);
+        }
         let mut child = wrapped
             .spawn()
             .with_context(|| format!("starting {}", exe.display()))?;
 
+        // Taken out: waiting for a child closes its stdin first, and for a supervisor that means "stop".
+        let held = child.stdin().take();
         // Read both pipes while it runs (a full pipe would block it), into one buffer, in the
         // order the output arrives.
         let capture = Arc::new(Mutex::new(Capture::default()));
@@ -333,7 +408,19 @@ impl ProcessRunner {
             _ = tokio::time::sleep(spec.timeout) => End::TimedOut,
             _ = cancel.cancelled() => End::Cancelled,
         };
-        if !matches!(end, End::Exited(_)) {
+        if supervised {
+            // Over: it says so itself, once nothing is left. Else it's told now, and gets the time for it.
+            if !matches!(end, End::Exited(_)) {
+                drop(held);
+                if tokio::time::timeout(TO_END, child.wait()).await.is_err() {
+                    let _ = Box::into_pin(child.kill()).await;
+                    return Err(StillRunning.into());
+                }
+            } else if matches!(end, End::Exited(-1)) {
+                // Killed: nobody has ended what's left. Before Linux 6.12 a command can do that.
+                return Err(StillRunning.into());
+            }
+        } else if !matches!(end, End::Exited(_)) {
             let _ = Box::into_pin(child.kill()).await;
         } else if let Some(guard) = guard.take() {
             guard.disarm();

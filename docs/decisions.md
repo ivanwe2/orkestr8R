@@ -2,6 +2,18 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-27
+
+- **Each command in the native sandbox has a supervisor, and nothing outlives a command** (v1.0 T10). A process that a command left running stayed
+  confined, but ork, which isn't, went on working in the same folder. It could put a link to one of your files in the way at the right moment, and
+  ork read or wrote that. Opening files more carefully would have mended the model's tools, not git, which ork runs there too. So the
+  processes go: on Linux they become the supervisor's own children (a subreaper), on macOS the command's profile has a mark to find them by.
+- **A third module may use `unsafe`:** src/sandbox/marks.rs, macOS only. Asking the kernel whose sandbox a process is in takes one C function with
+  no Rust wrapper, which Apple doesn't document (browsers use it). Without it a command's process group is still killed, and `ork doctor` says what's
+  missing. The other two are Windows'.
+- **`worktree.setup` runs in the sandbox where a model has worked.** Who typed a command isn't who wrote what it runs.
+- **A repo's `ork.json` may put a role of yours on another model, and ork says so.** Refusing it would have broken teams' files, and our own.
+
 ## 2026-12-26
 
 - **v1.0 begins with projects that aren't ours** (docs/plan-v1.0.md, drafted again). The first plan went from a page about local models straight to strangers. A
