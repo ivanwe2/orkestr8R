@@ -155,7 +155,9 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let roles: Vec<String> = if args.roles.len() > 1 {
         args.roles.clone()
     } else {
-        vec![order.role_name().to_string()]
+        // Not routed when the order has other problems: the role isn't one of them.
+        let role = order.role.clone();
+        vec![role.unwrap_or_else(|| config.default_role().to_string())]
     };
     for (i, role_name) in roles.iter().enumerate() {
         if role_name == crate::routing::AUTO {
@@ -614,6 +616,9 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
     ));
     if !report.summary.is_empty() {
         ctx.say(&report.summary);
+    }
+    if !report.outside_scope.is_empty() {
+        ctx.say(&super::jobs::outside_line(&report.outside_scope));
     }
     for entry in &report.summary_unbacked {
         ctx.say(&format!("the summary names {entry}, which didn't change"));

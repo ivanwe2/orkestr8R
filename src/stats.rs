@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::events::{EventLine, OrkEvent};
 use crate::jobs::{AskRecord, JobState};
 use crate::orders::{JobStatus, Order, OrderMode, Report};
+use crate::tools::Tool;
 
 /// A cost in US dollars: $1.23, and four decimals under a cent ($0.0033), where a cheap cloud
 /// model's jobs often are. Two decimals would show them all as $0.00.
@@ -202,7 +203,7 @@ pub struct JobStats {
     pub last_ts: Option<DateTime<Utc>>,
     /// The files `read_file` read, each once, in the order first read.
     pub files_read: Vec<String>,
-    /// The files `write_file` and `edit_file` changed, each once, in the order first changed.
+    /// The files that the model's tools changed or deleted, each once, in the order first changed.
     pub files_changed: Vec<String>,
     /// Waiting for a slot on a full server: its last `queued` event, until a `slot` or a request.
     pub waiting: Option<Waiting>,
@@ -282,7 +283,7 @@ impl JobStats {
                     self.files_read.push(path.to_string());
                 }
                 if *ok
-                    && (name == "write_file" || name == "edit_file")
+                    && Tool::from_name(name).is_some_and(Tool::changes_a_file)
                     && let Some(path) = args.as_ref().and_then(|a| a["path"].as_str())
                     && !self.files_changed.iter().any(|p| p == path)
                 {

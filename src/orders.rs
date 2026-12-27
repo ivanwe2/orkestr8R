@@ -427,6 +427,10 @@ pub struct Report {
     /// what the order may have needed (#203).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_writes: Vec<String>,
+    /// Files of its change that are outside its `write_scope`: a command it ran made or changed them (#298). They're in the
+    /// commit, since a check may have passed because of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_scope: Vec<String>,
     /// The scoped plain files the summary names that did not change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub summary_unbacked: Vec<String>,

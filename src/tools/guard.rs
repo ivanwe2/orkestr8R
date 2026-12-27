@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Context;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
+use crate::orders::FileChange;
 use crate::secrets::Secrets;
 
 /// How many refused writes a guard remembers (the report's `refused_writes`).
@@ -23,6 +24,19 @@ pub struct PathGuard {
     /// The paths a write was refused for, outside the scope: each once, in the order first tried.
     /// Shared, so a clone of the guard (the context's) sees what the tools recorded.
     refused: Arc<Mutex<Vec<String>>>,
+}
+
+/// The files of a job's change that its order's `write_scope` doesn't name. Its tools don't write there, so a command did.
+pub fn outside_scope(write_scope: &[String], changed: &[FileChange]) -> Vec<String> {
+    // A scope that can't be read was refused before the job began.
+    let Ok(scope) = scope_set(write_scope) else {
+        return Vec::new();
+    };
+    let paths = changed.iter().map(|file| file.path.as_str());
+    paths
+        .filter(|path| !scope.is_match(path))
+        .map(String::from)
+        .collect()
 }
 
 /// An order's `write_scope` as a matcher for paths relative to the root, with `/`.
@@ -73,6 +87,12 @@ impl PathGuard {
         let full = normalize(&self.root.join(path));
         let rel = to_slash(&relative_to(&full, &self.root)?);
         (full.is_file() && !self.scope.is_match(&rel)).then_some(rel)
+    }
+
+    /// Whether `path` is a link itself, and not only leads through one.
+    pub fn is_link(&self, path: &str) -> bool {
+        let found = std::fs::symlink_metadata(normalize(&self.root.join(path)));
+        found.is_ok_and(|found| found.file_type().is_symlink())
     }
 
     /// Remembers each of `paths` (relative to the root, with `/`) as a refused write.

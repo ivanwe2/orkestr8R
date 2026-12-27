@@ -185,10 +185,10 @@ The `result` line carries the `report`:
 - `files_changed`, `checks` (each with its exit code and last lines; over MCP only a failed one's), `repairs_used`, `turns`,
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
   read-only orders
-- `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the
-  diff before you retry it
+- `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the diff before a retry
 - `open_questions`: what the model needed to know; `reason`: why it stopped, when it didn't pass
 - `refused_writes`: files it tried to change outside its `write_scope`; it was refused, and told so
+- `outside_scope`: files in its change that a command it ran made or changed, outside its `write_scope`: look at them first
 - `summary_unbacked`: files its summary names that it could have changed and didn't: maybe a false claim
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.

@@ -298,6 +298,7 @@ pub(crate) fn job(
         failing_before: vec![],
         failing_alike: false,
         refused_writes: vec![],
+        outside_scope: vec![],
         summary_unbacked: vec![],
         tokens: TokenCount {
             input: 100,

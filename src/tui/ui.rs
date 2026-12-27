@@ -897,6 +897,13 @@ fn draw_detail(frame: &mut Frame, app: &App, area: Rect) {
                 ),
             ]));
         }
+        if !report.outside_scope.is_empty() {
+            let line = crate::cli::commands::jobs::outside_line(&report.outside_scope);
+            head.push(Line::from(vec![
+                Span::styled("OUTSIDE  ", t.kicker()),
+                Span::styled(crate::text::clean(&line), t.fg(t.amber)),
+            ]));
+        }
         for finding in &report.findings {
             head.push(Line::from(vec![
                 Span::styled("FINDING   ", t.kicker()),

@@ -67,7 +67,7 @@ async fn three_malformed_calls_in_a_row_give_up() {
     let script = Script::new()
         .malformed_args("read_file", r#"{"path": "src/calc.rs""#)
         .tool_call("read_file", json!({ "where": "src/calc.rs" }))
-        .tool_call("delete_file", json!({ "path": "src/calc.rs" }))
+        .tool_call("format_disk", json!({ "path": "src/calc.rs" }))
         .tool_call("finish", finish("never"));
 
     let run = run_loop(script, &mut AcceptAll, Options::default()).await;

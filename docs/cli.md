@@ -642,6 +642,10 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
   when that's still so at its next `finish` it ends as `failed_checks`, repairs left or not, and its `reason` names them. Only
   errors of a compiler or type checker count (rustc, tsc, go, gcc, clang, javac, Maven, mypy), not failing tests, and only when all of
   them are known. A plan offers `ork plan retry PLAN ORDER --scope FILE --keep`.
+- `outside_scope` (v1.0, left out when empty): the files of its change that its `write_scope` doesn't name. The scope binds the model's
+  tools; a command it runs, or a check, may make or change others (a coverage file, a lock file). They're in the
+  commit, since a check may have passed because of them: look at them before you apply. For a plan, `ork plan wait` says them at
+  the end (`data.outside_scope`: per order).
 - `summary_unbacked` (left out when empty): the plain files in the order's `write_scope` that
   the summary names, by whole path or by file name alone, but that did not change (`src/x/mod.rs` doesn't name another
   `mod.rs`). Write orders only; it changes no status or exit code. `ork run` and `ork status JOB` print one line per

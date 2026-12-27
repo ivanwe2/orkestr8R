@@ -91,6 +91,8 @@ pub struct ReportView {
     pub open_questions: Vec<String>,
     /// Files the job tried to change outside its scope (#203).
     pub refused_writes: Vec<String>,
+    /// Files of its change that a command made or changed outside its scope.
+    pub outside_scope: Vec<String>,
     /// What a reviewer made of the change (`ork review`, v0.9).
     pub findings: Vec<crate::review::Finding>,
     /// A gave-up job whose leftovers passed the checks.
@@ -774,6 +776,7 @@ impl App {
                     summary: report.summary,
                     open_questions: report.open_questions,
                     refused_writes: report.refused_writes,
+                    outside_scope: report.outside_scope,
                     checks_pass: report.checks_pass,
                 });
         }

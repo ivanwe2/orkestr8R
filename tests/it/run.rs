@@ -577,6 +577,50 @@ async fn role_picks_the_model_and_server_that_run_the_order() {
     );
 }
 
+/// No role has to be called `grunt`: the only one there is does the work, of an order and of a plan's.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_role_by_any_name_does_the_work() {
+    let adds = |script: Script| {
+        let script = script.tool_call("edit_file", add_sum());
+        script.tool_call("finish", json!({ "summary": "Added Sum" }))
+    };
+    let server = FakeModelServer::start(adds(adds(Script::new()))).await;
+    let mut config = json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "fast": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git grep"],
+    });
+    let ws = Workspace::with_config(config.clone());
+    ws.write("src/calc.rs", CALC);
+    ws.commit("initial");
+
+    let out = run_cli(&run_args(&["--json"]), &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}\n{}", out.stdout, out.stderr);
+    let events = json_lines(&out.stdout);
+    assert_eq!(events[0]["role"], "fast");
+    assert_eq!(events.last().unwrap()["report"]["role"], "fast");
+
+    let plan = json!({ "orders": [
+        { "id": "sum", "goal": "Add Sum", "write_scope": ["src/**"], "checks": [CHECK] },
+    ]});
+    let path = ws.dir().join("plan.json");
+    std::fs::write(&path, plan.to_string()).unwrap();
+    let args = ["plan", "run", path.to_str().unwrap(), "--json"];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}\n{}", out.stdout, out.stderr);
+
+    // With a pool, an order that has a problem isn't told about a role that nobody named.
+    config["roles"]["slow"] = config["roles"]["fast"].clone();
+    config["routing"] = json!({ "pool": ["slow", "fast"] });
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+    let bad = [
+        "run", "--goal", "x", "--scope", "src/**", "--check", "rm x", "--json",
+    ];
+    let out = run_cli(&bad, &ws.repo, ws.env.clone()).await;
+    let error = json_lines(&out.stdout).pop().unwrap()["error"].to_string();
+    assert!(error.contains("rm x") && !error.contains("role"), "{error}");
+}
+
 #[tokio::test]
 async fn an_unknown_role_or_kind_is_a_problem_with_the_order() {
     let a = FakeModelServer::start(Script::new()).await;
@@ -633,6 +677,49 @@ async fn a_readonly_order_is_an_investigation_unless_it_says_otherwise() {
         Some("grunt"),
         "none was named: the usual one"
     );
+}
+
+/// What a command leaves outside the scope is in the change all the same (#298): the report says so. The model can take it away.
+#[tokio::test]
+async fn what_a_command_leaves_outside_the_scope_is_said_or_deleted() {
+    let log = json!({ "command": "git log -1 --output=cover.txt" });
+    let job = |script: Script| {
+        script
+            .tool_call("run", log.clone())
+            .tool_call("edit_file", add_sum())
+    };
+    let done = |script: Script| script.tool_call("finish", json!({ "summary": "Added Sum" }));
+    let clean = |script: Script| script.tool_call("delete_file", json!({ "path": "cover.txt" }));
+    let script = done(clean(job(done(job(done(job(Script::new())))))));
+    let server = FakeModelServer::start(script).await;
+    let ws = Workspace::new(&server.base_url(), &["git grep", "git log"]);
+    ws.write("src/calc.rs", CALC);
+    ws.commit("initial");
+
+    let out = run_cli(&run_args(&["--json"]), &ws.repo, ws.env.clone()).await;
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(result["report"]["outside_scope"], json!(["cover.txt"]));
+    let status = run_cli(
+        &["status", result["job"].as_str().unwrap()],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+    let said = "outside its scope: cover.txt (by a command it ran, or by hand)";
+    assert!(status.stdout.contains(said), "{}", status.stdout);
+
+    let out = run_cli(&run_args(&[]), &ws.repo, ws.env.clone()).await;
+    assert!(out.stdout.contains(said), "{}", out.stdout);
+
+    let out = run_cli(&run_args(&["--json"]), &ws.repo, ws.env.clone()).await;
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(
+        result["report"]["files_changed"].as_array().unwrap().len(),
+        1
+    );
+    assert!(result["report"].get("outside_scope").is_none());
 }
 
 #[tokio::test]
