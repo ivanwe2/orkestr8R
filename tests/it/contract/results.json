@@ -582,6 +582,16 @@
     "status": "ok",
     "ts": "string"
   },
+  "ork plan merge": {
+    "data": {
+      "order": "string",
+      "plan": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
   "ork plan report": {
     "data": {
       "branch": "string",
@@ -626,6 +636,44 @@
     "event": "string",
     "exit_code": 0,
     "status": "ok",
+    "ts": "string"
+  },
+  "ork plan resume": {
+    "data": {
+      "next": "string",
+      "plan": {
+        "base": "string",
+        "base_sha": "string",
+        "branch": "string",
+        "created_at": "string",
+        "finished_at": "string",
+        "id": "string",
+        "orders": [
+          {
+            "detail": "string",
+            "id": "string",
+            "job": "string",
+            "jobs": [
+              "string"
+            ],
+            "reason": "string",
+            "status": "string"
+          }
+        ],
+        "reason": "string",
+        "status": "string",
+        "updated_at": "string",
+        "width": {
+          "average": "number",
+          "job_s": "number",
+          "share_3": "number",
+          "wall_s": "number"
+        }
+      }
+    },
+    "event": "string",
+    "exit_code": 3,
+    "status": "waiting",
     "ts": "string"
   },
   "ork plan retry": {

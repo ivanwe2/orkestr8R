@@ -294,9 +294,7 @@ fn say_failed(
         }
         (Some(plan), Some(order)) => vec![
             format!("ork plan retry {plan} {order}"),
-            format!(
-                "ork plan retry {plan} {order} --fixed, once you've finished it in its worktree"
-            ),
+            format!("ork plan merge {plan} {order}, once you've finished it in its worktree"),
             format!("ork diff {id}"),
         ],
         // It never got to a report: there's nothing to check again.
@@ -1395,7 +1393,43 @@ async fn run_checks_again(
     Ok(result)
 }
 
-/// `ork plan retry … --fixed`: someone finished the job by hand, in its worktree. What's there is
+/// Whether someone worked in the job's folder since it ended: something there isn't committed, or its branch has a
+/// commit from after that. What ork put there isn't theirs.
+pub(crate) async fn worked_on(ctx: &CliContext, job: Option<&str>) -> anyhow::Result<bool> {
+    let (git, root, store) = open(ctx).await?;
+    let Some(first) = job else {
+        return Ok(false);
+    };
+    let (id, _) = store.last_rung(first)?;
+    let (state, worktree) = (store.load(&id)?, store.worktree_path(&id));
+    if !worktree.exists() {
+        return Ok(false);
+    }
+    let in_job = git.in_job(&root, &worktree).await?;
+    let links = crate::worktree::load(&store.paths(&id).links);
+    let dirty = in_job.dirty_paths(&worktree).await?;
+    if dirty.iter().any(|path| !under_a_link(path, &links)) {
+        return Ok(true);
+    }
+    let tip = format!("refs/heads/{}", state.branch);
+    let committed = git
+        .run(
+            &root,
+            &["log", "-1", "--format=%ct", "--end-of-options", &tip],
+        )
+        .await?;
+    let committed: i64 = committed.trim().parse().unwrap_or(i64::MAX);
+    Ok(state
+        .finished_at
+        .is_none_or(|ended| committed > ended.timestamp()))
+}
+
+fn under_a_link(path: &str, links: &[crate::worktree::Link]) -> bool {
+    let under = |link: &str| path == link || path.starts_with(&format!("{link}/"));
+    links.iter().any(|link| under(&link.path))
+}
+
+/// `ork plan merge`: someone finished the job by hand, in its worktree. What's there is
 /// committed on its branch, and its checks decide, as they did for the model. When they fail nothing
 /// is lost: the commit and the worktree stay.
 pub(crate) async fn take_fixed(
@@ -1427,12 +1461,8 @@ pub(crate) async fn take_fixed(
     // What ork linked or copied there isn't the job's.
     let links = crate::worktree::load(&store.paths(id).links);
     let leave_out: Vec<String> = links.iter().map(|l| l.path.clone()).collect();
-    let linked = |path: &str| {
-        let under = |link: &String| path == link || path.starts_with(&format!("{link}/"));
-        leave_out.iter().any(under)
-    };
     let mut left = in_job.dirty_paths(&worktree).await?;
-    left.retain(|path| !linked(path));
+    left.retain(|path| !under_a_link(path, &links));
     let secrets = crate::secrets::Secrets::new(&config.secrets.deny, &config.secrets.allow)?;
     let secret: Vec<&str> = left
         .iter()

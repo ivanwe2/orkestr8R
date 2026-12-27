@@ -4,7 +4,7 @@
 //!
 //! - **A state machine on disk.** Each order is `pending` → `running` → `merging` → `merged`, or
 //!   `held` (with why). After every step the plan's `state.json` is written. The process can die
-//!   anywhere and lose nothing: `ork plan run --resume` reads the file and carries on. Jobs keep
+//!   anywhere and lose nothing: `ork plan resume` reads the file and carries on. Jobs keep
 //!   their own files; a job that ended while nobody watched is handled as if just seen.
 //! - **Polling, not a daemon.** The loop looks at its jobs' state files twice a second. Jobs are
 //!   the v0.2 background workers (`ork __work`); the plan process only starts them and reads how
@@ -23,7 +23,7 @@
 //! - **Broken work is held, not fixed.** A failed job (after its escalation ladder), a conflict, or
 //!   plan checks that break after the merge hold that order (Ivan: "stop it, ask the chief"). The
 //!   orders that don't need it go on; when nothing else can move the plan is `waiting` (exit 3).
-//!   With `recover`, what a merge broke is tried once or twice more first (src/recover.rs).
+//!   With `auto_retries`, what a merge broke is tried once or twice more first (src/recover.rs).
 
 use std::path::Path;
 use std::time::Duration;
@@ -1113,7 +1113,7 @@ async fn broke_merge(
         }),
     }
     let recovered = state.order(order_id).map_or(0, |o| o.recovered);
-    if recovered < plan.recover {
+    if recovered < plan.auto_retries {
         match recovery(root, git, secrets, plan, state, job, tip, &broke).await {
             Ok(context) => {
                 if let Some(o) = state.order_mut(order_id) {

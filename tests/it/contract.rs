@@ -17,6 +17,7 @@ use orkestr8r::cli::{self, exit};
 use orkestr8r::config;
 use orkestr8r::events::OrkEvent;
 use orkestr8r::orders::{Order, Report};
+use orkestr8r::plan_file::{Format, PlanFile};
 use orkestr8r::plans::Plan;
 use serde::de::{DeserializeOwned, Visitor};
 use serde_json::{Map, Value, json};
@@ -217,8 +218,15 @@ fn survives<T: DeserializeOwned + serde::Serialize>(what: &str, example: &Value)
 fn an_order_keeps_its_fields() {
     let example = read("order.json");
     survives::<Order>("order.json", &example);
-    // ork's own, for the jobs that draft, look for places and review: not for an order someone writes.
-    let own = ["answer", "draft", "critic", "critic_role", "continues"];
+    // ork's own, for the jobs that draft, look for places and review: not for an order someone writes. And an old name.
+    let own = [
+        "answer",
+        "draft",
+        "critic",
+        "critic_role",
+        "continues",
+        "max_tokens",
+    ];
     complete::<Order>("order.json", &example, &own);
 }
 
@@ -226,7 +234,58 @@ fn an_order_keeps_its_fields() {
 fn a_plan_keeps_its_fields() {
     let example = read("plan.json");
     survives::<Plan>("plan.json", &example);
-    complete::<Plan>("plan.json", &example, &[]);
+    complete::<Plan>("plan.json", &example, &["recover"]);
+}
+
+/// Names that changed before 1.0: what someone wrote with them means the same until 2.0, also beside today's.
+#[test]
+fn old_names_are_still_read() {
+    let order: Order = serde_json::from_value(json!({ "goal": "g", "max_tokens": 7 })).unwrap();
+    assert_eq!(order.max_total_tokens, Some(7));
+
+    let plan = r#"{ "recover": 2, "defaults": { "max_tokens": 7 }, "orders": [
+        { "id": "a", "goal": "g" }, { "id": "b", "goal": "g", "max_tokens": 8 },
+        { "id": "c", "goal": "g", "max_total_tokens": 9 } ] }"#;
+    let plan = PlanFile::parse(plan, Format::Json).unwrap().plan().unwrap();
+    assert_eq!(plan.auto_retries, 2);
+    let budgets: Vec<_> = plan
+        .orders
+        .iter()
+        .map(|o| o.order.max_total_tokens)
+        .collect();
+    assert_eq!(budgets, [Some(7), Some(8), Some(9)]);
+    // As ork itself wrote it down for a plan that was at work.
+    let left: Plan = serde_json::from_value(json!({
+        "recover": 1, "orders": [{ "id": "a", "goal": "g", "max_tokens": 7 }],
+    }))
+    .unwrap();
+    assert_eq!(
+        (left.auto_retries, left.orders[0].order.max_total_tokens),
+        (1, Some(7))
+    );
+
+    // Your file has the old name, the repo's today's, or the other way round.
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, home) = (dir.path().join("repo"), dir.path().join("home"));
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let env = orkestr8r::env::Env::default().with("APPDATA", home.display().to_string());
+    let env = env.with("XDG_CONFIG_HOME", home.display().to_string());
+    let own = config::user_path(&env).unwrap();
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    for (yours, theirs) in [
+        ("max_tokens", "max_total_tokens"),
+        ("max_total_tokens", "max_tokens"),
+    ] {
+        std::fs::write(&own, json!({ "defaults": { yours: 9 } }).to_string()).unwrap();
+        std::fs::write(
+            repo.join("ork.json"),
+            json!({ "defaults": { theirs: 5 } }).to_string(),
+        )
+        .unwrap();
+        let loaded = config::load(&repo, &env).unwrap();
+        assert_eq!(loaded.config.defaults.max_total_tokens, Some(5));
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    }
 }
 
 #[test]
@@ -287,7 +346,7 @@ fn ork_json_keeps_its_keys() {
     complete::<config::OrkConfig>("ork.json", &example, &[]);
     complete::<config::ServerConfig>("servers", &example["servers"]["router"], &[]);
     complete::<config::RoleConfig>("roles", &example["roles"]["mercenary"], &[]);
-    complete::<config::DefaultsConfig>("defaults", &example["defaults"], &[]);
+    complete::<config::DefaultsConfig>("defaults", &example["defaults"], &["max_tokens"]);
     complete::<config::SecretsConfig>("secrets", &example["secrets"], &[]);
     complete::<config::WorktreeConfig>("worktree", &example["worktree"], &[]);
     complete::<config::ChiefConfig>("chief", &example["chief"], &[]);
@@ -305,10 +364,10 @@ fn the_exit_codes_stay() {
 // --- recorded -----------------------------------------------------------------------------------
 
 /// Each command by its whole name, with its arguments and options: a `flag`, or one that takes a `value`,
-/// and whether it has to be given.
+/// and whether it has to be given. An old name that `--help` doesn't show is promised as well.
 fn commands(command: &Command, name: &str, into: &mut Map<String, Value>) {
     let mut own = Map::new();
-    for arg in command.get_arguments().filter(|arg| !arg.is_hide_set()) {
+    for arg in command.get_arguments() {
         let id = match arg.get_long() {
             Some(long) => format!("--{long}"),
             None => arg.get_id().to_string().to_uppercase(),
@@ -326,6 +385,9 @@ fn commands(command: &Command, name: &str, into: &mut Map<String, Value>) {
             true => format!("{kind}, required"),
             false => kind.to_string(),
         };
+        for old in arg.get_all_aliases().unwrap_or_default() {
+            own.insert(format!("--{old}"), json!(kind));
+        }
         own.insert(id, json!(kind));
     }
     into.insert(name.to_string(), Value::Object(own));
@@ -667,6 +729,14 @@ async fn a_plan() -> Said {
         store.load(&id).unwrap().status != orkestr8r::plans::PlanStatus::Running
     })
     .await;
+    said.ork(&ws, "ork plan resume", &["plan", "resume", &id])
+        .await;
+    let job = store.load(&id).unwrap().orders[0].job.clone().unwrap();
+    ws.write(&format!(".ork/worktrees/{job}/src/f.txt"), "FFF\n");
+    said.ork(&ws, "ork plan merge", &["plan", "merge", &id, "f"])
+        .await;
+    let wait = ["plan", "wait", &id, "--timeout", "90"];
+    run_cli(&wait, &ws.repo, ws.env.clone()).await;
     said.ork(&ws, "ork plan discard", &["plan", "discard", &id])
         .await;
     said

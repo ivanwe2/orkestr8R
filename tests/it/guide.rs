@@ -42,6 +42,39 @@ fn every_command_is_in_the_guide_and_in_docs_cli_md() {
     }
 }
 
+/// `ork --help` lists the commands in groups: a new one has to be put into one, and into one only.
+#[tokio::test]
+async fn the_help_has_every_command_once() {
+    let grouped = cli::GROUPS.iter().flat_map(|(_, names)| names.iter());
+    let mut grouped: Vec<String> = grouped.map(|name| name.to_string()).collect();
+    let mut names = command_names();
+    grouped.sort();
+    names.sort();
+    assert_eq!(grouped, names);
+
+    let help = async |args: &[&str]| run_cli(args, &std::env::temp_dir(), Env::default()).await;
+    let out = help(&["--help"]).await;
+    assert_eq!(out.code, exit::OK);
+    let first = "Start here:\n  init     Set ork up";
+    assert!(out.stdout.contains(first), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("\nA job:\n  jobs     Every job"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("--version"), "{}", out.stdout);
+    // Without a command it's the same list; a command's own help is clap's.
+    assert_eq!(
+        help(&[]).await.stderr.trim(),
+        help(&["-h"]).await.stdout.trim()
+    );
+    let run = help(&["run", "--help"]).await.stdout;
+    assert!(
+        run.contains("--max-total-tokens") && !run.contains("Start here"),
+        "{run}"
+    );
+}
+
 #[test]
 fn the_v0_1_commands_are_all_there() {
     let names = command_names();
@@ -69,8 +102,8 @@ fn the_skill_points_to_ork_guide() {
 fn the_guide_covers_the_v0_7_plan_features() {
     for needle in [
         "ork plan draft",
-        "recover",
-        "--same-job",
+        "auto_retries",
+        "ork plan merge",
         "worktree.warm",
         "notify",
         "--parallel",

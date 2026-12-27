@@ -1,8 +1,8 @@
 # ork: the guide for AI agents
 
 orkestr8R (`ork`) runs coding work on a local or a cheaper cloud model. You, the chief, write an
-order: a goal, the files it may change, and the commands that prove it's done. A "grunt" does the
-work in its own git worktree; orkestr8R runs the checks itself, gives the grunt a couple of tries to
+order: a goal, the files it may change, and the commands that prove it's done. A cheaper or local model does the
+work in its own git worktree; orkestr8R runs the checks itself, gives the model a couple of tries to
 fix failures, and reports back. Nothing reaches your branch until you run `ork apply`.
 
 ## What changed
@@ -10,9 +10,10 @@ fix failures, and reports back. Nothing reaches your branch until you run `ork a
 Notes you kept about ork may be older than it is. This is 0.9.10:
 - "the checks couldn't run": the job didn't pass, its work is kept. Mend what it says, then `ork recheck JOB`.
 - "no model was asked: …": the tests can't pass in a job's folder yet. Do what it says; `ork doctor --try` tries again.
-- Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan in minutes (`~ assumed`:
-  what the drafter settled itself); `max_parallel` in it limits the orders at once; `ork plan wait` ends with all you need next;
-  `ork drain SERVER --now` gives a server back while jobs run, `ork move JOB` one job; `ork key` keeps API keys.
+- New names, the old ones still work: `ork plan merge ID ORDER` (`retry --fixed`, `--same-job`), `ork plan resume ID`
+  (`run --resume`), `auto_retries` (`recover`), `max_total_tokens` (`max_tokens`). A config needs no role called `grunt`.
+- Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan in minutes; `max_parallel` in it
+  limits the orders at once; `ork drain SERVER --now` gives a server back while jobs run, `ork move JOB` one job.
 
 ## When to delegate
 
@@ -28,7 +29,7 @@ One goal per order, an explicit scope, at least one check. Small orders pass far
 ones: split a feature into orders the way you'd split it into commits.
 
 The checks prove only what the tests test. Name the edge cases you care about in the order (and ask
-for tests of them), then still read the diff: a grunt's code can pass its own tests and be wrong.
+for tests of them), then still read the diff: a model's code can pass its own tests and be wrong.
 Say the repo's conventions too, e.g. "run `cargo fmt` before you call finish" when a check is
 `cargo fmt --check`.
 
@@ -45,7 +46,7 @@ fields are the same as below.
 2. Read the report in the result. `ork_result` with `include_diff` shows the changes.
 3. `ork_apply`, or `ork_discard` (several ids at once: a comparison's losers).
 
-A report whose status is `waiting`: the grunt asked a question; `ork_answer` it. Several orders
+A report whose status is `waiting`: the model asked a question; `ork_answer` it. Several orders
 that land together: `ork_plan` (see Plans); the job tools take its id (`p-…`), and `ork_plan_act`
 makes your moves on it. `ork_verify` has another model try to break a passed job. `ork_review`
 has another model read a finished job's change (`job`, or `since` for your own branch) and say
@@ -98,11 +99,11 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 ```
 
 - `goal`: one task, in plain words. Say what done looks like.
-- `context`: constraints, conventions, names to use. The grunt knows only the repo and this order.
+- `context`: constraints, conventions, names to use. The model knows only the repo and this order.
 - `paths` (`--path`): files to show it up front, relative to where you are or to the repo root
   (stored relative to the root; in an order file, relative to the root). Saves it turns.
   `--scope` globs are always relative to the repo root. Secret files (`.env`, keys, `.npmrc`) are
-  refused here and by the grunt's tools.
+  refused here and by the model's tools.
 - `write_scope` (`--scope`): globs of the files it may change. Every other write is refused.
 - `checks` (`--check`): commands that must exit 0. Each must be allowed (`ork doctor` lists the
   commands: the repo's `ork.json` `allow_commands`, else the ones its build files imply, like a
@@ -110,7 +111,7 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   are split as a shell would, so quote an argument with spaces (`git grep -q "## Usage" --
   README.md`). Prefer narrow, fast checks (one test project, not the whole suite): they run after every
   attempt. Tests that need a build get it as a check before them: a job has only what's in git. Run each
-  once yourself first: one that can't run (a typo, a wrong flag) fails every attempt, whatever the grunt writes.
+  once yourself first: one that can't run (a typo, a wrong flag) fails every attempt, whatever the model writes.
 - `--readonly` (`"mode": "readonly"`): an investigation. No writing tools; the answer comes back in
   the summary, and `files_read` says what it looked at. Checks are optional. Its worktree is
   removed when it ends: there's nothing to apply or discard.
@@ -118,7 +119,7 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   the config, an order with no role goes to the cheapest role that is up and free (the local model
   when it's idle), and the `routed` event says why; `ork route` shows where one would go now. Use a
   bigger or paid role for harder orders, a small one for trivial ones. `ork stats --kind KIND` shows
-  how each model has done on that kind of order here. Repeat it (`--role grunt --role mercenary`) to
+  how each model has done on that kind of order here. Repeat it (`--role A --role B`) to
   run the same order on each, side by side in the background: `ork wait` them (or add `--wait`),
   read each diff, apply the best and discard the rest.
 - `--kind KIND`: `test`, `fix`, `feature`, `refactor`, `docs`, `chore` or `investigate`; it feeds
@@ -127,21 +128,20 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   applied). Apply them in order: the parent first. Left out, a job starts from your working tree
   when it has uncommitted changes, else from HEAD (`--base head` to leave them out).
 - `--escalate` (`"escalate": true`): when the job fails its checks or gives up, ork starts it again,
-  fresh from the same base, on the role's `escalate_to` in the config (e.g. the grunt's is a
-  mercenary), once by default (`defaults.max_escalations`), with a note on how the attempt ended.
-  Wait on the id you got: `ork wait` follows the climb and returns the last job's result, with
+  fresh from the same base, on the role's `escalate_to` in the config, once by default (`defaults.max_escalations`), with
+  a note on how the attempt ended. Wait on the id you got: `ork wait` follows the climb and returns the last job's result, with
   `data.escalated`. With a `routing.pool`, a role with no `escalate_to` climbs to a stronger model
   from the pool (a step up in strength, not its same-strength cloud twin). Use it for orders worth a paid retry; it never climbs on `error`,
   nor when its change made no difference to the failing check (`failing_alike`: it fails on the
   base commit the same way; look at the environment or the check).
 - Limits: `max_turns` 40, `max_repairs` 2, `max_minutes` 20 unless the config or the order says
-  otherwise. `max_tokens` (`--max-tokens N`): a token budget, in + out over every request; at 80%
-  the grunt is told to finish, at the budget it stops (`gave_up`, `max_tokens`). Worth setting on
+  otherwise. `max_total_tokens` (`--max-total-tokens N`): a token budget, in + out over every request; at 80%
+  the model is told to finish, at the budget it stops (`gave_up`, `max_total_tokens`). Worth setting on
   paid roles. `max_cost` (`--max-cost DOLLARS`): a budget in dollars, from the cost the server
   reports per request; better than tokens for paid roles, where cached input is cheap. A role can
   set its own (`roles.<name>.max_cost`); the order's wins.
 - **In a sandbox** (`sandbox` in the config; `ork doctor` shows it, and so does the `sandbox` event
-  after `start`): the grunt's commands and the checks can write only in the worktree, its temp dir
+  after `start`): the model's commands and the checks can write only in the worktree, its temp dir
   and its build cache, so don't ask for anything that writes elsewhere (a global install, a file
   in your home). With `sandbox.network: false` they have no network (on Linux not even
   localhost): a check that downloads or starts a server needs it on. In `docker` mode they run in
@@ -179,31 +179,31 @@ longer want.
 ## Reading the result
 
 The `result` line carries the `report`:
-- `status`: `passed`, `failed_checks`, `gave_up`, `error`, or `waiting` (exit 3): the grunt asked
+- `status`: `passed`, `failed_checks`, `gave_up`, `error`, or `waiting` (exit 3): the model asked
   you a question
-- `summary`: what the grunt says it did (the checks are what count)
+- `summary`: what the model says it did (the checks are what count)
 - `files_changed`, `checks` (each with its exit code and last lines; over MCP only a failed one's), `repairs_used`, `turns`,
   `tokens`, `duration_s` (wall time), `tool_calls` and `failed_tool_calls`; `files_read` for
   read-only orders
 - `checks_pass`: it ran out before it was finished, but its checks pass on what it left: look at the
   diff before you retry it
-- `open_questions`: what the grunt needed to know; `reason`: why it stopped, when it didn't pass
+- `open_questions`: what the model needed to know; `reason`: why it stopped, when it didn't pass
 - `refused_writes`: files it tried to change outside its `write_scope`; it was refused, and told so
 - `summary_unbacked`: files its summary names that it could have changed and didn't: maybe a false claim
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.
 
-- `waiting`: the grunt asked a question it can't answer from the repo and the order: it's in
+- `waiting`: the model asked a question it can't answer from the repo and the order: it's in
   `open_questions`. Answer with `ork answer JOB "…"` (`ork_answer`): the job goes on from where it
   stopped, the same conversation, then `ork wait` again. An order nobody will answer says
   `"ask": false`.
 - `failed_checks`: read the check's tail. If `failing_before` lists it, it fails on the base commit
-  too: the grunt didn't break it (fix the repo first, or pick another check). Otherwise a narrower
+  too: the model didn't break it (fix the repo first, or pick another check). Otherwise a narrower
   order, more context or a better `--path` often fixes it; or apply it anyway with `--force` and
   finish it yourself.
 - `gave_up`: the reason says why. `no_tool_calls` or `malformed_tool_calls` usually means the model
   or its chat template (`ork doctor`), or a `max_output_tokens` too small for its tool calls (the
-  server then can't parse them: `bad_tool_call` warnings); `max_turns`, `max_minutes`, `max_tokens` or `max_cost` means
+  server then can't parse them: `bad_tool_call` warnings); `max_turns`, `max_minutes`, `max_total_tokens` or `max_cost` means
   the order was too big.
 - `error`: the run itself failed (server down, git trouble); the `error` field says what.
 
@@ -308,28 +308,28 @@ ID`, `ork plan list`.
 
 ## When a plan is stuck
 
-`ork plan wait` ends `waiting` (exit 3): an order is held, or its grunt asked. `ork plan status ID`
+`ork plan wait` ends `waiting` (exit 3): an order is held, or its model asked. `ork plan status ID`
 says which and what to do; `ork status JOB` has the job's report.
 - **held: `failed_checks` or `gave_up`**: its job's report says why. `ork plan retry ID ORDER
   --context "what to do differently"` (`--role` for another model). When the report names
   `refused_writes` that the order really needs, allow them and go on from its work instead:
   `ork plan retry ID ORDER --scope FILE --keep`. Often the shortest way is to finish it yourself in
-  its worktree (`ork plan status ID` says where), then `ork plan retry ID ORDER --fixed`: ork runs
+  its worktree (`ork plan status ID` says where), then `ork plan merge ID ORDER`: ork runs
   its checks and merges it. A file it had no business changing is a reason to say so in `--context`.
 - **held: `conflict` or `plan_checks`**: it broke something merged before it. Retry it with
   context about what it collided with; or `ork plan add ID FIX.json` a fix and `ork plan retry ID
   ORDER --needs FIX`.
 - **held: `environment`**, or the plan itself waits for it: a plan check fails without the order's
   change too, so a new job won't help. Fix what the check needs (or give another check with
-  `--plan-check "CMD"`), then `ork plan retry ID ORDER --same-job` merges the job it has. With no
+  `--plan-check "CMD"`), then `ork plan merge ID ORDER` merges the job it has. With no
   order held, `ork plan retry ID` carries on.
 - **held: `verifier`**: read the verifier's test (`ork diff VERIFIER`). A real bug: retry the order
   with the test in the context, or add the test as an order it then `--needs`. A wrong test (it
   changed the code under test, or tests the wrong thing): retry the order (a new verifier starts
   fresh), or drop it and do that part yourself.
-- **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it. A grunt
+- **asks**: `ork answer JOB "…"` (`ork_answer`): the job goes on, and the plan with it. A model
   that asked whether it may change a file outside its scope: `ork answer JOB "yes" --scope FILE`.
-- **`"recover": N`** (0 to 2) in the plan (or `ork plan run --recover N`) has ork retry a `conflict`,
+- **`"auto_retries": N`** (0 to 2) in the plan (or `ork plan run --auto-retries N`) has ork retry a `conflict`,
   `plan_checks` or `verifier` up to N times by itself before it holds the order, telling the new job
   what broke and what the last attempt changed. Never for `environment` or a job's own failed checks.
   Its next job, yours too, may change the files the others changed, and runs the check that failed.
@@ -337,7 +337,7 @@ says which and what to do; `ork status JOB` has the job's report.
 - `ork plan drop ID ORDER` gives up on an order and those that need it.
 
 Then `ork plan wait` again. Orders that don't need a held one go on meanwhile. A plan whose process
-died (`ork plan status` says so) carries on with `ork plan run --resume ID`.
+died (`ork plan status` says so) carries on with `ork plan resume ID`.
 
 In `docker` mode, `worktree.warm` in `ork.json` lists commands that build the repo's HEAD once, so
 every job starts on that build cache instead of building cold. It does nothing outside `docker`.
@@ -367,7 +367,7 @@ conversation.
 - `ork models [--test]`: each role's model and server, its strength, what a typical job costs, and its speed.
 - `ork update [--check]`: replace ork with the latest release, or only say whether there is one.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` (e.g. 131072).
-  With too small a context a model can reread trimmed files in circles (`reread_nudge`). A grunt that
+  With too small a context a model can reread trimmed files in circles (`reread_nudge`). A model that
   reads for 12 turns without writing a file is nudged once (`write_nudge`), every job is told at 80%
   of its turns to bring it to an end (`turn_budget`), and one that keeps making the same calls
   without changing a file is told so, then stopped (`circling`).
@@ -397,4 +397,4 @@ conversation.
 - 0: done (for `run`: the checks passed)
 - 1: error (a bad order, the server down, git trouble)
 - 3: waiting for you: a job asked, or a plan has an order held
-- 4: finished, but the checks failed or the grunt gave up; the report says which
+- 4: finished, but the checks failed or the model gave up; the report says which

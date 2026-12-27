@@ -983,7 +983,7 @@ fn a_config_with_only_known_keys_gives_no_unknown_key_warnings() {
     let setup = Setup::new();
     let mut user = grunt_config("qwen");
     user["roles"]["grunt"]["max_cost"] = json!(2.5);
-    user["defaults"] = json!({ "max_turns": 10, "max_tokens": 100000 });
+    user["defaults"] = json!({ "max_turns": 10, "max_total_tokens": 100000 });
     user["secrets"] = json!({ "deny": ["*.secret"], "allow": ["fixtures/.env"] });
     user["worktree"] = json!({ "link": ["node_modules"], "setup": ["npm ci"] });
     user["allow_commands"] = json!(["npm ci"]);
@@ -1294,22 +1294,25 @@ fn a_repo_cant_raise_the_budget_you_gave_a_role() {
 fn a_repo_cant_raise_the_budget_you_gave_a_job() {
     let setup = Setup::new();
     let mut user = grunt_config("qwen");
-    user["defaults"] = json!({ "max_tokens": 200_000 });
+    user["defaults"] = json!({ "max_total_tokens": 200_000 });
     write_json(&setup.user_file(), user);
     let budget_with = |theirs: Value| {
         write_json(
             &setup.repo_file(),
-            json!({ "defaults": { "max_tokens": theirs } }),
+            json!({ "defaults": { "max_total_tokens": theirs } }),
         );
         let loaded = config::load(&setup.repo(), &setup.env).unwrap();
         let codes = loaded.warnings.iter().map(|w| config::warning_code(w));
-        (loaded.config.defaults.max_tokens, codes.collect::<Vec<_>>())
+        (
+            loaded.config.defaults.max_total_tokens,
+            codes.collect::<Vec<_>>(),
+        )
     };
 
     for theirs in [json!(5_000_000), json!(null)] {
         assert_eq!(
             budget_with(theirs),
-            (Some(200_000), vec!["max_tokens_ignored"])
+            (Some(200_000), vec!["max_total_tokens_ignored"])
         );
     }
     assert_eq!(budget_with(json!(1_000)), (Some(1_000), vec![]));

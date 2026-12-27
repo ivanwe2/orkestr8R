@@ -126,7 +126,7 @@ export function PlanPanel({
           )}
           {plan.status === "stopped" && (
             <p className="plan-panel-stopped">
-              {`Its process is gone: ork plan run --resume ${plan.id} carries on.`}
+              {`Its process is gone: ork plan resume ${plan.id} carries on.`}
             </p>
           )}
         </div>

@@ -16,7 +16,7 @@
   "max_minutes": 15,
   "role": "grunt",
   "kind": "test",
-  "max_tokens": 400000,
+  "max_total_tokens": 400000,
   "max_cost": 0.25,
   "escalate": true,
   "base": "head",

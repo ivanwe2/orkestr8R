@@ -261,8 +261,8 @@ pub struct DefaultsConfig {
     pub check_timeout_seconds: u64,
     pub request_timeout_seconds: u64,
     /// A job's token budget (tokens in + out over all its requests); `None` = no budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<u64>,
+    #[serde(alias = "max_tokens", skip_serializing_if = "Option::is_none")]
+    pub max_total_tokens: Option<u64>,
     /// How many of the jobs' commands (setup, the grunt's `run` tool, checks) run at once on this
     /// machine, over every repo; each is often a build.
     pub max_concurrent_commands: u32,
@@ -279,7 +279,7 @@ impl Default for DefaultsConfig {
             tool_timeout_seconds: 300,
             check_timeout_seconds: 600,
             request_timeout_seconds: 600,
-            max_tokens: None,
+            max_total_tokens: None,
             max_concurrent_commands: 2,
             max_escalations: 1,
         }
@@ -346,8 +346,11 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
     for (file, is_trusted) in &files {
         let text =
             std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-        let value: Value = serde_json::from_str(&text)
+        let mut value: Value = serde_json::from_str(&text)
             .with_context(|| format!("{} is not valid JSON", file.display()))?;
+        if let Some(file) = value.as_object_mut() {
+            crate::names::renew_defaults(file);
+        }
         // Keys ork doesn't know: a typo (`max_cots`) would silently drop a setting. One warning
         // per key per file, before the merge, so it names the file the key came from. `extra_body`
         // is free-form: serde consumes it whole, so nothing inside it is ever reported. A file
@@ -508,11 +511,12 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
             ));
         }
     }
-    let own = trusted.defaults.max_tokens;
-    if own.is_some_and(|own| config.defaults.max_tokens.is_none_or(|theirs| theirs > own)) {
-        config.defaults.max_tokens = own;
+    let own = trusted.defaults.max_total_tokens;
+    let theirs = config.defaults.max_total_tokens;
+    if own.is_some_and(|own| theirs.is_none_or(|theirs| theirs > own)) {
+        config.defaults.max_total_tokens = own;
         warnings.push(
-            "defaults.max_tokens: the repo's ork.json can't raise the budget that your user file gives a job"
+            "defaults.max_total_tokens: the repo's ork.json can't raise the budget that your user file gives a job"
                 .to_string(),
         );
     }
@@ -597,8 +601,8 @@ pub fn warning_code(warning: &str) -> &'static str {
         "extra_body_ignored"
     } else if warning.contains(".max_cost") {
         "max_cost_ignored"
-    } else if warning.starts_with("defaults.max_tokens") {
-        "max_tokens_ignored"
+    } else if warning.starts_with("defaults.max_total_tokens") {
+        "max_total_tokens_ignored"
     } else {
         "key_ignored"
     }
@@ -958,7 +962,7 @@ pub fn detect_links(dir: &Path) -> Vec<String> {
 
 /// The nearest directory, from `cwd` up, with a `.git` entry (a directory, or a file in a
 /// worktree). In a worktree of ork's own it's the repo that has the job: what that folder says about
-/// commands and the sandbox is the job's word, or nothing at all, and `ork plan retry --fixed` is run from there.
+/// commands and the sandbox is the job's word, or nothing at all, and `ork plan merge` is run from there.
 pub fn repo_root(cwd: &Path) -> Option<PathBuf> {
     let top = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
     Some(crate::git::job_worktree_repo(top).unwrap_or_else(|| top.to_path_buf()))
@@ -1120,8 +1124,8 @@ impl OrkConfig {
 
         let d = &self.defaults;
         positive(&mut problems, "defaults.max_turns", d.max_turns.into());
-        if let Some(budget) = d.max_tokens {
-            positive(&mut problems, "defaults.max_tokens", budget);
+        if let Some(budget) = d.max_total_tokens {
+            positive(&mut problems, "defaults.max_total_tokens", budget);
         }
         positive(&mut problems, "defaults.max_minutes", d.max_minutes.into());
         positive(

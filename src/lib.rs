@@ -27,6 +27,7 @@ pub mod keys;
 pub mod mcp;
 pub mod merge;
 pub mod model;
+pub mod names;
 pub mod notify;
 pub mod openrouter;
 pub mod orders;

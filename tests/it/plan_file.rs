@@ -33,7 +33,7 @@ fn every_default_is_folded_in() {
         "max_turns": 5,
         "max_repairs": 1,
         "max_minutes": 10,
-        "max_tokens": 1000,
+        "max_total_tokens": 1000,
         "max_cost": 0.5,
         "escalate": true,
         "ask": false,

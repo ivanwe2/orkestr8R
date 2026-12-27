@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{anyhow, bail};
 use serde_json::{Map, Value};
 
+use crate::names;
 use crate::plans::{Plan, PlanOrder};
 
 /// The keys an order may take from `defaults`.
@@ -18,7 +19,7 @@ pub const DEFAULTS: [&str; 13] = [
     "max_turns",
     "max_repairs",
     "max_minutes",
-    "max_tokens",
+    "max_total_tokens",
     "max_cost",
     "escalate",
     "ask",
@@ -34,7 +35,7 @@ const ROOT_KEYS: [&str; 11] = [
     "base",
     "verify",
     "review",
-    "recover",
+    "auto_retries",
     "max_parallel",
     "checks",
     "context",
@@ -108,7 +109,11 @@ impl PlanFile {
     /// Reads a plan file. The error keeps the parser's own text, which names the line.
     pub fn parse(text: &str, format: Format) -> anyhow::Result<PlanFile> {
         match parse_value(text, format)? {
-            Value::Object(map) => Ok(PlanFile(map)),
+            Value::Object(mut map) => {
+                names::renew(&mut map, names::PLAN);
+                names::renew_defaults(&mut map);
+                Ok(PlanFile(map))
+            }
             _ => bail!("a plan file is an object"),
         }
     }
@@ -155,6 +160,7 @@ impl PlanFile {
         let Value::Object(mut fields) = order else {
             return order;
         };
+        names::renew(&mut fields, names::ORDER);
         if let Some(Value::Object(defaults)) = self.0.get("defaults") {
             for (key, value) in defaults {
                 if !fields.contains_key(key) {

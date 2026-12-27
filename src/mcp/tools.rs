@@ -140,7 +140,7 @@ pub struct DelegateArgs {
     pub goal: String,
     /// Constraints and conventions; name the functions, files and tests
     pub context: Option<String>,
-    /// Files to show the grunt up front
+    /// Files to show the model up front
     #[serde(default)]
     pub paths: Vec<String>,
     /// Globs of the files it may change, e.g. "src/**" (required to write)
@@ -207,6 +207,7 @@ pub struct PlanDraftArgs {
 #[serde(rename_all = "snake_case")]
 pub enum PlanAction {
     Retry,
+    Merge,
     Drop,
     Add,
     Fix,
@@ -217,10 +218,11 @@ pub enum PlanAction {
 pub struct PlanActArgs {
     /// The plan id (p-…)
     pub plan: String,
-    /// retry (a held order runs again), drop (an order and what needs it), add (a new order),
-    /// fix (one order fixing the findings picked, or a note alone), cancel (the plan)
+    /// retry (a model does a held order again), merge (a held order as it is in its job's folder, with what you did
+    /// there: ork commits that and runs its checks first, which takes as long as they do), drop (an order and what
+    /// needs it), add (a new order), fix (one order fixing the findings picked, or a note alone), cancel (the plan)
     pub action: PlanAction,
-    /// The order's id (retry, drop). A retry without it is for a plan whose own checks fail before
+    /// The order's id (retry, merge, drop). A retry without it is for a plan whose own checks fail before
     /// any merge: it carries on
     pub order: Option<String>,
     /// retry: run it on this role instead
@@ -230,11 +232,10 @@ pub struct PlanActArgs {
     /// retry: orders it needs merged first, too (one you added)
     #[serde(default)]
     pub needs: Vec<String>,
-    /// retry: merge the job it has, which passed, with no new one (what stopped the merge is fixed)
+    /// The old name of merge, for a job that passed
     #[serde(default)]
     pub same_job: bool,
-    /// retry: you finished it yourself in its job's worktree: ork commits what's there, runs its
-    /// checks (this takes as long as they do), and merges it when they pass
+    /// The old name of merge, for a job that you finished yourself
     #[serde(default)]
     pub fixed: bool,
     /// retry: more files (globs) its next job may change
@@ -243,7 +244,7 @@ pub struct PlanActArgs {
     /// retry: start from the work of its last job, not from the plan's branch
     #[serde(default)]
     pub keep: bool,
-    /// retry: the plan's checks from now on, instead of the ones it has
+    /// retry, merge: the plan's checks from now on, instead of the ones it has
     #[serde(default)]
     pub plan_checks: Vec<String>,
     /// add: the new order (an order's fields plus "id" and "needs")
@@ -329,7 +330,7 @@ pub struct DiscardArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AnswerArgs {
-    /// The job whose grunt asked (its status is waiting; its report's open_questions has the
+    /// The job that asked (its status is waiting; its report's open_questions has the
     /// question)
     pub job: String,
     /// The answer
@@ -369,7 +370,7 @@ pub struct AskArgs {
     /// The files it's about; leave it out and ork finds the code itself
     #[serde(default)]
     pub paths: Vec<String>,
-    /// The role that answers: a role from the config, or leave it out (ork picks from routing.pool, else grunt)
+    /// The role that answers: a role from the config, or leave it out (ork picks one)
     pub role: Option<String>,
     /// Without paths: the most lines of code to return (400)
     pub lines: Option<usize>,
@@ -582,8 +583,8 @@ impl OrkServer {
         tool_result(self.draft_plan(args).await)
     }
 
-    /// Your moves on a plan that waits: retry a held order (with context, a role, needs; or merge the
-    /// same job again), drop an order and what needs it, add an order (a fix), fix the findings you
+    /// Your moves on a plan that waits: retry a held order (with context, a role, needs), merge it as it is in its
+    /// job's folder (you finished it there, or what stopped it is mended), drop an order and what needs it, add an order (a fix), fix the findings you
     /// pick (or a note alone), or cancel the plan.
     /// A held order's report says which files it wanted (refused_writes): retry with those as scope,
     /// and keep.
@@ -612,6 +613,19 @@ impl OrkServer {
                         },
                     )
                     .await
+                }
+                PlanAction::Merge => {
+                    if order.is_empty() {
+                        return Err(missing_order());
+                    }
+                    let plan_checks = args.plan_checks.clone();
+                    let plan = args.plan.clone();
+                    let merge_args = plan::MergeArgs {
+                        plan,
+                        order,
+                        plan_checks,
+                    };
+                    plan::merge(&ctx, merge_args).await
                 }
                 PlanAction::Drop => {
                     if order.is_empty() {
@@ -665,7 +679,7 @@ impl OrkServer {
         tool_result(brief_result(result))
     }
 
-    /// Answer a job whose grunt asked a question (status waiting): it goes on from where it stopped
+    /// Answer a job that asked a question (status waiting): it goes on from where it stopped
     /// (`ork answer`). Then ork_wait it again.
     #[tool]
     async fn ork_answer(&self, Parameters(args): Parameters<AnswerArgs>) -> CallToolResult {
@@ -789,7 +803,7 @@ impl OrkServer {
                 file: Some(file),
                 detach: true,
                 resume: None,
-                recover: None,
+                auto_retries: None,
             };
             plan::run_plan(&ctx, run_args).await
         })

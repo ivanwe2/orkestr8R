@@ -60,7 +60,8 @@ const REASONS: Record<string, string> = {
   // why a job stopped
   max_turns: "It used up its turns before it was finished.",
   max_minutes: "It ran out of time before it was finished.",
-  max_tokens: "It used up its tokens before it was finished.",
+  max_total_tokens: "It used up its tokens before it was finished.",
+  max_tokens: "It used up its tokens before it was finished.", // until v0.9.10
   max_cost: "It reached its cost limit before it was finished.",
   repeating: "It kept repeating the same step.",
   no_tool_calls: "It only wrote text and did nothing.",

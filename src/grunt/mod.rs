@@ -227,7 +227,7 @@ impl LoopSettings {
                 _ => role.reply_tokens(),
             },
             context_tokens: role.context_tokens,
-            token_budget: order.max_tokens.or(config.defaults.max_tokens),
+            token_budget: order.max_total_tokens.or(config.defaults.max_total_tokens),
             cost_budget: order.max_cost.or(role.max_cost),
             price: None,
             write_nudge_after: writes.then_some(WRITE_NUDGE_AFTER),
@@ -590,7 +590,7 @@ impl<'a> GruntLoop<'a> {
                 let used = tally.tokens_in + tally.tokens_out;
                 if used >= budget {
                     self.push(&mut messages, turn, reply.to_message());
-                    return tally.end(LoopEnd::GaveUp, "max_tokens");
+                    return tally.end(LoopEnd::GaveUp, "max_total_tokens");
                 }
                 if !budget_nudged && used.saturating_mul(5) >= budget.saturating_mul(4) {
                     (budget_nudged, nudge_now) = (true, true);

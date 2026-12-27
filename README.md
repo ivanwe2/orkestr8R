@@ -165,15 +165,15 @@ can judge. Leave `ork` open in another terminal to watch, or `ork serve` in a br
 ```mermaid
 flowchart LR
   chief([chief<br>Claude Code / OpenCode]) -- "ork run --json" --> wt[a worktree<br>on ork/&lt;id&gt;]
-  wt --> grunt[grunt loop<br>read · list · grep<br>write · edit · run]
-  grunt <--> model[(your local model<br>any OpenAI-compatible server)]
-  grunt -- finish --> checks{checks<br>exit codes}
-  checks -- "failed: a repair turn" --> grunt
+  wt --> loop[agent loop<br>read · list · grep<br>write · edit · run]
+  loop <--> model[(a cheaper or local model<br>any OpenAI-compatible server)]
+  loop -- finish --> checks{checks<br>exit codes}
+  checks -- "failed: a repair turn" --> loop
   checks -- "passed, or out of repairs" --> report([report]) --> chief
   report -. "ork apply" .-> branch[your branch]
 ```
 
-- The grunt acts only through its tools, inside the worktree: paths are checked, writes must match
+- The model acts only through its tools, inside the worktree: paths are checked, writes must match
   the order's scope, commands must be on the allow-list and run without a shell.
 - `finish` doesn't end the job; the checks do. The model saying "done" counts for nothing.
 - Guards catch the ways local models get stuck (text instead of tool calls, broken calls, the same
@@ -219,7 +219,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 | `ork doctor [--try]` | is everything in place? config, git, server, tool calling, commands, the sandbox; `--try`: do your tests pass in a job's folder? |
 | `ork models [--test]` | which model does each role, on which server; how fast |
 | `ork ask "…"` | where something is in the code, with the exact lines; with `--path FILE`, a quick answer about those files |
-| `ork run …` | run one order: worktree, grunt loop, checks, report; `--detach` for the background, `--role` for the model |
+| `ork run …` | run one order: a model in a folder of its own, checks, a report; `--detach` for the background, `--role` for the model |
 | `ork wait JOB…` · `ork watch JOB` · `ork cancel JOB` | block until jobs end; follow one live; stop one |
 | `ork drain SERVER --now` · `ork move JOB` | give your graphics card back while jobs run: they go on with another model; the same for one job |
 | `ork jobs` · `ork status JOB` | every job; one job |
@@ -227,7 +227,7 @@ passed · 5 turns · 1 repair · 37.1k in / 947 out
 | `ork diff JOB` · `ork logs JOB` | the changes; the whole conversation with the model |
 | `ork apply JOB…` · `ork discard JOB` | land it in your branch (a merge, one commit, or uncommitted changes; several through the merge queue); drop it |
 | `ork plan run PLAN.json` · `ork plan status/wait/retry/drop/add/apply ID` | plans: orders with needs, merged one at a time into one branch with checks after each |
-| `ork answer JOB "…"` · `ork verify JOB` | answer a grunt's question; have another model try to break a passed job |
+| `ork answer JOB "…"` · `ork verify JOB` | answer a job's question; have another model try to break a passed job |
 | `ork refresh JOB` · `ork recheck JOB` | bring a stale job up to date; run its checks again |
 | `ork eval --role A --role B` | the eval suite on several roles, judged by hidden checks: a table |
 | `ork mcp` | the MCP server agents start (eleven tools; MCP Tasks for `ork_delegate`, `ork_plan` and `ork_plan_draft`) |
@@ -284,7 +284,7 @@ time `ork serve` starts. [SECURITY.md](SECURITY.md) has the details.
 
 Every job runs in its own worktree, paths are guarded, commands are allow-listed and get a scrubbed
 environment without your keys, and API keys only go to servers your own config names. But the allow-list isn't a
-sandbox: checks run code the grunt wrote. Turn the sandbox on to contain them (`docker` for
+sandbox: checks run code the model wrote. Turn the sandbox on to contain them (`docker` for
 the most), and otherwise use orkestr8R on code whose tests you'd run yourself.
 
 **ork sends nothing to us:** no statistics, no error reports, no check for a new version by itself. Your orders and the code that a model

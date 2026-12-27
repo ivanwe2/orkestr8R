@@ -134,7 +134,7 @@ pub fn everything(
         let gone = plan.status == PlanStatus::Error || plans.is_stale(plan);
         if gone {
             let detail = format!("{}its process is gone", named(plan));
-            let next = format!("ork plan run --resume {}", plan.id);
+            let next = format!("ork plan resume {}", plan.id);
             add("stuck", &plan.id, detail, next);
         } else if !held.is_empty() {
             let detail = format!("{}{}", named(plan), held.join(", "));

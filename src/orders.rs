@@ -83,15 +83,16 @@ pub struct Order {
     pub max_repairs: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_minutes: Option<u32>,
-    /// The role (a name in the config's `roles`) that runs it; `None` → `grunt`.
+    /// The role (a name in the config's `roles`) that runs it; `None` → ork picks one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// What kind of work it is, one of [`KINDS`], for the scoreboard; never sent to the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// The job's token budget, tokens in + out over all its requests; `None` → the config's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<u64>,
+    /// The job's token budget, tokens in + out over all its requests; `None` → the config's. `max_tokens` until v0.9.10,
+    /// which means one reply everywhere else.
+    #[serde(alias = "max_tokens", skip_serializing_if = "Option::is_none")]
+    pub max_total_tokens: Option<u64>,
     /// The job's budget in US dollars, from the cost the server reports per reply; `None` → the
     /// role's.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -233,7 +234,7 @@ pub fn validate_but(
         }
         if order.write_scope.is_empty() {
             problems.push(
-                "write_scope: required: the files the grunt may change (--scope 'src/**')"
+                "write_scope: required: the files the model may change (--scope 'src/**')"
                     .to_string(),
             );
         }
@@ -271,8 +272,8 @@ pub fn validate_but(
             problems.push(format!("continues: {continues:?} is not a job id"));
         }
     }
-    if order.max_tokens == Some(0) {
-        problems.push("max_tokens: must be more than 0".to_string());
+    if order.max_total_tokens == Some(0) {
+        problems.push("max_total_tokens: must be more than 0".to_string());
     }
     if let Some(max_cost) = order.max_cost
         && (max_cost.is_nan() || max_cost <= 0.0)

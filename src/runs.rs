@@ -1281,7 +1281,7 @@ impl Judge<'_> {
                 self.events.emit(&OrkEvent::Warning {
                     code: "already_failing".into(),
                     message: format!(
-                        "`{}` fails on the base commit too: the grunt didn't break it",
+                        "`{}` fails on the base commit too: the model didn't break it",
                         failure.cmd
                     ),
                 });
@@ -1489,7 +1489,7 @@ impl FinishHandler for ProofJudge<'_> {
 fn at_limit_reason(reason: Option<&str>) -> bool {
     matches!(
         reason,
-        Some("max_turns" | "max_minutes" | "max_tokens" | "max_cost" | "repeating")
+        Some("max_turns" | "max_minutes" | "max_total_tokens" | "max_cost" | "repeating")
     ) || reason.is_some_and(|reason| reason.starts_with("circling"))
 }
 

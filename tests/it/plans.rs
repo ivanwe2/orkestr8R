@@ -647,12 +647,7 @@ async fn a_plan_stopped_mid_merge_is_resumed_and_checked_again() {
     state["orders"][0]["commit"] = Value::Null;
     std::fs::write(&path, serde_json::to_string_pretty(&state).unwrap()).unwrap();
 
-    let out = run_cli(
-        &["plan", "run", "--resume", &id, "--json"],
-        &ws.repo,
-        ws.env.clone(),
-    )
-    .await;
+    let out = run_cli(&["plan", "resume", &id, "--json"], &ws.repo, ws.env.clone()).await;
 
     let events = json_lines(&out.stdout);
     let result = events.last().unwrap();
@@ -1134,7 +1129,7 @@ async fn a_plan_check_that_fails_before_any_merge_makes_the_plan_wait() {
     let plan = json!({
         "checks": [MISSING],
         // Not for this: another job can't fix what the check needs.
-        "recover": 1,
+        "auto_retries": 1,
         "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
     });
 
@@ -1176,7 +1171,8 @@ async fn a_plan_check_that_fails_before_any_merge_makes_the_plan_wait() {
             .contains("without this change too")
     );
     let out = run_cli(&["plan", "status", id], &ws.repo, ws.env.clone()).await;
-    assert!(out.stdout.contains("--same-job"), "{}", out.stdout);
+    let merge = format!("next: ork plan merge {id} a, once what the check needs");
+    assert!(out.stdout.contains(&merge), "{}", out.stdout);
     // Now it's an order that waits: a retry names it.
     let (code, result, _) = ork(&ws, &["plan", "retry", id]).await;
     assert_eq!(code, 1);
@@ -1186,7 +1182,7 @@ async fn a_plan_check_that_fails_before_any_merge_makes_the_plan_wait() {
     );
 
     // The check was the problem: another one, and the job it has.
-    let args = ["plan", "retry", id, "a", "--same-job", "--plan-check", BASE];
+    let args = ["plan", "merge", id, "a", "--plan-check", BASE];
     let (code, _, stderr) = ork(&ws, &args).await;
     assert_eq!(code, 0, "{stderr}");
     let state = wait_done(&ws, id).await;
@@ -1268,21 +1264,62 @@ async fn a_change_that_breaks_the_plans_check_is_held_for_it_and_its_job_can_be_
     let (code, _, stderr) = ork(&ws, &["plan", "drop", &id, "f"]).await;
     assert_eq!(code, 0, "{stderr}");
     let other = "git grep -q --untracked other -- src/base.txt";
-    let args = [
-        "plan",
-        "retry",
-        &id,
-        "breaks",
-        "--same-job",
-        "--plan-check",
-        other,
-    ];
+    let args = ["plan", "merge", &id, "breaks", "--plan-check", other];
     let (code, _, stderr) = ork(&ws, &args).await;
     assert_eq!(code, 0, "{stderr}");
     let state = wait_done(&ws, &id).await;
     let breaks = &state["orders"][0];
     assert_eq!(breaks["status"], "merged");
     assert_eq!(breaks["jobs"].as_array().unwrap().len(), 1, "{breaks}");
+}
+
+/// A job that passed and is held for what it broke: what someone mends in its folder is merged with it, committed or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passed_order_mended_in_its_folder_is_merged_with_that() {
+    for committed in [false, true] {
+        let (ws, _servers) = plan_workspace(vec![rewrites_base("other")]).await;
+        let breaks = order("breaks", "grunt", "src/base.txt", "other", &[]);
+        let id = held_plan(&ws, json!({ "checks": [BASE], "orders": [breaks] })).await;
+        let job = PlanStore::new(&ws.repo).load(&id).unwrap().orders[0]
+            .job
+            .clone()
+            .unwrap();
+        let folder = ws.repo.join(".ork/worktrees").join(&job);
+        std::fs::write(folder.join("src/base.txt"), "base and other\n").unwrap();
+        if committed {
+            // Later than the job's end, in whole seconds.
+            let later = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=me",
+                    "-c",
+                    "user.email=me@example.com",
+                    "commit",
+                    "-qam",
+                    "mended",
+                ])
+                .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
+                .current_dir(&folder)
+                .status();
+            assert!(later.unwrap().success());
+        }
+
+        let (code, result, stderr) = ork(&ws, &["plan", "merge", &id, "breaks"]).await;
+
+        assert_eq!(code, 0, "{result:#}\n{stderr}");
+        let state = wait_done(&ws, &id).await;
+        assert_eq!(state["orders"][0]["jobs"].as_array().unwrap().len(), 1);
+        let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/base.txt")]);
+        assert_eq!(landed.trim(), "base and other");
+        let store = orkestr8r::jobs::JobStore::new(&ws.repo);
+        assert!(
+            store.load_report(&job).unwrap().unwrap().rechecked,
+            "its checks ran again"
+        );
+        let (_, refused, _) = ork(&ws, &["plan", "merge", &id, "breaks"]).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("only a held order can be merged"), "{error}");
+    }
 }
 
 // Its check is ork-testtool's sleep, which is only built with --features testtool.
@@ -1349,7 +1386,7 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
     breaks["context"] = json!("Keep it short.");
     let plan = json!({
         "checks": [BASE],
-        "recover": 1,
+        "auto_retries": 1,
         "orders": [breaks, order("side", "b", "src/side.txt", "SIDE", &[])],
     });
 
@@ -1453,7 +1490,7 @@ async fn an_order_that_breaks_the_merge_again_is_held() {
         "orders": [order("breaks", "grunt", "src/base.txt", "other", &[])],
     });
 
-    let (code, events, stderr) = run_plan(&ws, plan, &["--recover", "1"]).await;
+    let (code, events, stderr) = run_plan(&ws, plan, &["--auto-retries", "1"]).await;
 
     let result = events.last().unwrap();
     assert_eq!(code, 3, "{result:#}\n{stderr}");
@@ -1491,7 +1528,7 @@ async fn a_verifiers_finding_is_recovered_from_with_its_test() {
     .await;
     let plan = json!({
         "verify": { "role": "b" },
-        "recover": 2,
+        "auto_retries": 2,
         "orders": [order("a", "grunt", "src/a.txt", "AAA", &[])],
     });
 
@@ -1529,7 +1566,7 @@ async fn a_plan_stopped_before_the_new_job_started_starts_it_once() {
     // As if its process died right after it decided to try again.
     let store = PlanStore::new(&ws.repo);
     let mut plan = store.load_plan(&id).unwrap();
-    plan.recover = 1;
+    plan.auto_retries = 1;
     store.save_plan(&id, &plan).unwrap();
     let mut state = store.load(&id).unwrap();
     state.status = orkestr8r::plans::PlanStatus::Running;
@@ -1538,7 +1575,7 @@ async fn a_plan_stopped_before_the_new_job_started_starts_it_once() {
     state.orders[0].recovery = Some("What broke.".into());
     store.save(&mut state).unwrap();
 
-    let (code, result, stderr) = ork(&ws, &["plan", "run", "--resume", &id]).await;
+    let (code, result, stderr) = ork(&ws, &["plan", "resume", &id]).await;
 
     assert_eq!(code, 0, "{result:#}\n{stderr}");
     let breaks = &result["data"]["plan"]["orders"][0];
@@ -1558,7 +1595,7 @@ async fn a_plan_says_the_most_it_can_cost_and_refuses_more_than_two_recoveries()
     let b = order("b", "grunt", "src/b.rs", "x", &[]);
     let check = async |recover: u32| {
         let file = ws.dir().join("plan.json");
-        let plan = json!({ "recover": recover, "orders": [a, b] });
+        let plan = json!({ "auto_retries": recover, "orders": [a, b] });
         std::fs::write(&file, plan.to_string()).unwrap();
         run_cli(
             &["plan", "check", file.to_str().unwrap()],
@@ -1578,7 +1615,11 @@ async fn a_plan_says_the_most_it_can_cost_and_refuses_more_than_two_recoveries()
     );
     let out = check(3).await;
     assert_eq!(out.code, 1);
-    assert!(out.stderr.contains("recover: 0 to 2"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("auto_retries: 0 to 2"),
+        "{}",
+        out.stderr
+    );
 }
 
 // --- Landing a plan (T05) ------------------------------------------------------------------------
@@ -1851,10 +1892,15 @@ async fn a_verifier_that_finds_something_holds_the_order() {
     assert!(a["detail"].as_str().unwrap().contains("src/a.txt"), "{a:#}");
     assert_eq!(a["verifiers"].as_array().unwrap().len(), 1);
     // The same job can't be merged past the verifier's test.
-    let (code, refused, _) = ork(&ws, &["plan", "retry", &id, "a", "--same-job"]).await;
-    assert_eq!(code, 1);
-    let error = refused["error"].as_str().unwrap_or_default();
-    assert!(error.contains("a verifier's test fails"), "{error}");
+    for same in [
+        &["plan", "merge", &id, "a"][..],
+        &["plan", "retry", &id, "a", "--same-job"],
+    ] {
+        let (code, refused, _) = ork(&ws, same).await;
+        assert_eq!(code, 1);
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("a verifier's test fails"), "{error}");
+    }
     // Nothing merged: the branch is where it started.
     let state = &result["data"]["plan"];
     let base = state["base_sha"].as_str().unwrap();
@@ -2734,10 +2780,7 @@ fn next_command_points_at_the_one_move() {
     assert_eq!(next_command(&done, false, None), "ork plan apply p-test");
 
     // A stale plan's process is gone, whatever its status says.
-    assert_eq!(
-        next_command(&running, true, None),
-        "ork plan run --resume p-test"
-    );
+    assert_eq!(next_command(&running, true, None), "ork plan resume p-test");
 
     let applied = next_state("applied", json!([{ "id": "a", "status": "merged" }]));
     assert_eq!(next_command(&applied, false, None), "nothing to do");
@@ -3372,7 +3415,7 @@ fn only_plain_paths_go_into_a_suggested_command() {
     assert_eq!(flags, " --scope src/a-b_c.rs --scope docs/cli.md");
 }
 
-// --- ork plan retry --fixed (v0.9 T08) ------------------------------------------------------------
+// --- ork plan merge, retry --fixed until v0.9.10 (v0.9 T08) ------------------------------------------------------------
 
 /// A plan of one order that's held, because its grunt wrote `wrote` where the check wants AAA. Its
 /// id, its job's id, and the job's worktree.
@@ -3400,7 +3443,7 @@ async fn an_order_finished_by_hand_is_checked_and_merged() {
 
     // Not right yet: it stays held, and the work is kept.
     std::fs::write(worktree.join("src/a.txt"), "nearly\n").unwrap();
-    let fixed = ["plan", "retry", &id, "a", "--fixed"];
+    let fixed = ["plan", "merge", &id, "a"];
     let (code, result, _) = ork(&ws, &fixed).await;
     assert_eq!(code, 4, "{result:#}");
     let kept = git(&ws.repo, &["show", &format!("ork/{job}:src/a.txt")]);
@@ -3437,10 +3480,10 @@ async fn a_job_that_ran_out_with_its_checks_passing_can_be_taken() {
     let (ws, _servers) = plan_workspace(vec![only_writes]).await;
     let (id, _, _) = held_by_hand(&ws, json!({ "max_turns": 1 })).await;
     let status = run_cli(&["plan", "status", &id], &ws.repo, ws.env.clone()).await;
-    let next = format!("next: ork plan retry {id} a --fixed\n");
+    let next = format!("next: ork plan merge {id} a\n");
     assert!(status.stdout.ends_with(&next), "{}", status.stdout);
 
-    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--fixed"]).await;
+    let (code, result, _) = ork(&ws, &["plan", "merge", &id, "a"]).await;
 
     assert_eq!(code, 0, "{result:#}");
     let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
@@ -3503,7 +3546,7 @@ async fn work_finished_by_hand_is_verified_again_before_it_merges() {
     let worktree = ws.repo.join(".ork/worktrees").join(held.job.unwrap());
     std::fs::write(worktree.join("src/a.txt"), "AAA better\n").unwrap();
 
-    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--fixed"]).await;
+    let (code, result, _) = ork(&ws, &["plan", "merge", &id, "a"]).await;
     assert_eq!(code, 0, "{result:#}");
     let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
 

@@ -542,6 +542,8 @@ fn addresses_and_names() {
         ("qwen/qwen4-35b-a3b:free", "qwen4-35b-a3b"),
         ("Muse Glimmer.gguf", "muse-glimmer-gguf"),
         ("///", "model"),
+        // "auto" as a role means that ork picks one.
+        ("openrouter/auto", "auto-model"),
     ] {
         assert_eq!(role_name(model), name);
     }

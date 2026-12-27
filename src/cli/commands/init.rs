@@ -25,7 +25,7 @@ pub struct InitArgs {
     /// The server's OpenAI-compatible URL, ending in /v1 (e.g. http://gpu-box:9876/v1)
     #[arg(long, requires = "model")]
     pub url: Option<String>,
-    /// The grunt's model, as the server names it
+    /// The model that does the work, as the server names it
     #[arg(long, requires = "url")]
     pub model: Option<String>,
     /// The environment variable that holds the API key (the key itself never goes in the file).

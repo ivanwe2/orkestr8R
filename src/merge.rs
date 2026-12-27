@@ -387,7 +387,7 @@ impl MergeQueue {
         if after != at {
             bail!(
                 "a check moved {} (from {at} to {after}); ork put it back, and nothing was merged. \
-                 Checks run the grunts' code: run them in the sandbox (docs/cli.md)",
+                 Checks run the models' code: run them in the sandbox (docs/cli.md)",
                 self.branch
             );
         }
