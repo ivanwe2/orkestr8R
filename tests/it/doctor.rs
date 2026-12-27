@@ -364,6 +364,67 @@ fn parse_reg_query_misses() {
     assert_eq!(parse_reg_query(error, "OPENROUTER_API_KEY"), None);
 }
 
+/// A job's commands can read `.git/config`, in the sandbox too. The login itself is never shown.
+#[tokio::test]
+async fn doctor_names_a_login_in_the_repos_git_config() {
+    let ping = || Script::new().tool_call("ping", json!({ "value": "pong" }));
+    let server = FakeModelServer::start(ping().then(ping()).then(ping())).await;
+    let ws = Workspace::new(&server.base_url(), &["git status"]);
+    let hint = async || {
+        let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+        assert!(!out.stdout.contains("tok3n"), "{}", out.stdout);
+        let checks = checks(&out.stdout);
+        check(&checks, "git")["hint"].as_str().map(str::to_string)
+    };
+
+    let address = |url: &str| ws.temp.git(&["config", "remote.origin.url", url]);
+    address("https://me@example.com/x/y.git");
+    assert_eq!(hint().await, None, "a name is no login");
+    address("https://me:tok3n@example.com/x/y.git");
+    let said = hint().await.unwrap();
+    assert!(
+        said.starts_with("remote.origin.url in .git/config"),
+        "{said}"
+    );
+
+    address("git@example.com:x/y.git");
+    let header = "http.https://example.com/.extraheader";
+    ws.temp
+        .git(&["config", header, "AUTHORIZATION: basic tok3n"]);
+    let said = hint().await.unwrap();
+    assert!(said.starts_with("a header in .git/config"), "{said}");
+}
+
+#[tokio::test]
+async fn doctor_warns_of_a_key_that_goes_over_plain_http() {
+    let server =
+        FakeModelServer::start(Script::new().tool_call("ping", json!({ "value": "pong" }))).await;
+    let far = |url: &str| json!({ "url": url, "key_env": "ORK_TEST_KEY_9z" });
+    let ws = Workspace::with_config(json!({
+        "servers": {
+            "box": { "url": server.base_url(), "key_env": "ORK_TEST_KEY_9z" },
+            "far": far("http://models.example.com/v1"),
+            "safe": far("https://models.example.com/v1"),
+        },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": ["git status"],
+    }));
+    let env = ws.env.clone().with("ORK_TEST_KEY_9z", "k");
+
+    let out = run_cli(&["doctor", "--json"], &ws.repo, env).await;
+
+    let checks = checks(&out.stdout);
+    let hinted = checks
+        .iter()
+        .filter(|c| c["name"] == "key" && c["hint"].is_string());
+    let hints: Vec<&str> = hinted.map(|c| c["hint"].as_str().unwrap()).collect();
+    assert_eq!(hints.len(), 1, "{checks:#?}");
+    assert!(
+        hints[0].starts_with("servers.far is an http:// address"),
+        "{hints:?}"
+    );
+}
+
 #[tokio::test]
 async fn doctor_names_a_missing_key() {
     let server =

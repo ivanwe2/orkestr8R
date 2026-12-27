@@ -646,16 +646,7 @@ async fn apply_one(ctx: &CliContext, args: ApplyArgs, job: &str) -> anyhow::Resu
         .trim()
         .to_string();
     let changed = git.changed_paths(&root, &base, &tip).await?;
-    let hooks = crate::git::hook_files(&changed);
-    if !hooks.is_empty() {
-        ctx.emit(OrkEvent::Warning {
-            code: "hook_files_changed".into(),
-            message: format!(
-                "job {id} changed {}: your git hooks will run what it wrote",
-                hooks.join(", ")
-            ),
-        });
-    }
+    let watched = super::say_watched(ctx, &format!("job {id}"), &changed);
 
     // A job lands the way it started: from your working tree → as uncommitted changes (its base
     // holds your uncommitted work, so a merge would bring that in twice); from a commit → as a
@@ -787,6 +778,7 @@ async fn apply_one(ctx: &CliContext, args: ApplyArgs, job: &str) -> anyhow::Resu
         "landed": if mode == "patch" { "uncommitted" } else { "commit" },
         "squash": mode == "squash",
         "files": changed,
+        "watched": watched,
     })))
 }
 

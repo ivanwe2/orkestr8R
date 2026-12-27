@@ -2194,16 +2194,7 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
         bail!("plan {id} has nothing merged to apply; ork plan discard {id} drops it");
     }
     let changed = git.changed_paths(&root, &base, &tip).await?;
-    let hooks = crate::git::hook_files(&changed);
-    if !hooks.is_empty() {
-        ctx.emit(OrkEvent::Warning {
-            code: "hook_files_changed".into(),
-            message: format!(
-                "plan {id} changed {}: your git hooks will run what it wrote",
-                hooks.join(", ")
-            ),
-        });
-    }
+    let watched = super::say_watched(ctx, &format!("plan {id}"), &changed);
 
     // As a job lands: from your working tree → uncommitted changes (its base holds your
     // uncommitted work); from a commit → a merge or one commit, unless --patch.
@@ -2303,6 +2294,7 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
         "commit": if mode == "patch" { serde_json::Value::Null } else { json!(commit) },
         "landed": if mode == "patch" { "uncommitted" } else { "commit" },
         "files": changed,
+        "watched": watched,
     })))
 }
 

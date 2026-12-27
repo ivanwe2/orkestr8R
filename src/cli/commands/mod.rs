@@ -44,6 +44,37 @@ pub fn load_config(ctx: &CliContext) -> anyhow::Result<LoadedConfig> {
     Ok(loaded)
 }
 
+/// Before `whose` work (`job ab12`) is applied: names the files among `changed` that a program of yours acts on by itself.
+/// They're also returned, for the result: an agent sees no warnings.
+pub(crate) fn say_watched(ctx: &CliContext, whose: &str, changed: &[String]) -> Vec<String> {
+    let hooks = crate::git::hook_files(changed);
+    if !hooks.is_empty() {
+        ctx.emit(OrkEvent::Warning {
+            code: "hook_files_changed".into(),
+            message: format!(
+                "{whose} changed {}: your git hooks will run what it wrote",
+                hooks.join(", ")
+            ),
+        });
+    }
+    let others = crate::git::watched_files(changed);
+    if !others.is_empty() {
+        let named: Vec<String> = others
+            .iter()
+            .map(|(path, why)| format!("{path} ({why})"))
+            .collect();
+        ctx.emit(OrkEvent::Warning {
+            code: "watched_files_changed".into(),
+            message: format!(
+                "{whose} changed {}: read that part yourself",
+                named.join(", ")
+            ),
+        });
+    }
+    let others = others.into_iter().map(|(path, _)| path);
+    hooks.into_iter().chain(others).collect()
+}
+
 /// Whether `path` is a Windows network path (`\\server\share\x`), judged by its text: only asking
 /// whether it exists connects to that server, and signs in to it. An agent's paths come here too.
 pub fn on_another_machine(path: &str) -> bool {

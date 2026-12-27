@@ -684,6 +684,37 @@ fn hook_files_are_the_ones_that_configure_hooks() {
     );
 }
 
+#[test]
+fn watched_files_are_the_ones_a_program_acts_on_by_itself() {
+    let named = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|path| path.to_string()).collect();
+        let found = orkestr8r::git::watched_files(&paths);
+        let found = found.into_iter().map(|(path, _)| path);
+        found.collect::<Vec<_>>()
+    };
+    let watched = [
+        "ork.json",
+        ".mcp.json",
+        "docs/CLAUDE.md",
+        "Agents.md",
+        ".claude/settings.json",
+        ".vscode/tasks.json",
+        "x.code-workspace",
+        ".github/workflows/ci.yml",
+        ".gitlab-ci.yml",
+    ];
+
+    assert_eq!(named(&watched), watched);
+    let others = [
+        "src/main.rs",
+        "web/ork.json",
+        "docs/agents.txt",
+        ".github/dependabot.yml",
+        "src/.vscode.rs",
+    ];
+    assert!(named(&others).is_empty(), "{:?}", named(&others));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_worktree_is_added_or_removed_at_a_time() {
     // Two at once, and git can read the other's half-written entry: fatal.

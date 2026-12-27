@@ -1281,6 +1281,31 @@ async fn status_of_a_running_job_shows_progress_not_the_goal() {
     );
 }
 
+/// An agent gets the result and no warnings, so both are in it.
+#[tokio::test]
+async fn apply_names_what_a_program_of_yours_acts_on() {
+    let write = |script: Script, path: &str| {
+        script.tool_call("write_file", json!({ "path": path, "content": "{}\n" }))
+    };
+    let script = Script::new().tool_call("edit_file", add_sum());
+    let script = write(write(script, ".mcp.json"), ".husky/pre-commit")
+        .tool_call("finish", json!({ "summary": "Added Sum" }));
+    let (ws, _server, job) =
+        one_job(script, &["--scope", ".husky/**", "--scope", ".mcp.json"]).await;
+
+    let (code, events, stderr) = ork(&ws, &["apply", &job]).await;
+
+    assert_eq!(code, exit::OK, "{stderr}");
+    let warning = events.iter().find(|e| e["code"] == "watched_files_changed");
+    let message = warning.unwrap()["message"].as_str().unwrap();
+    assert!(message.contains(".mcp.json (what your agents"), "{message}");
+    let result = events.last().unwrap();
+    assert_eq!(
+        result["data"]["watched"],
+        json!([".husky/pre-commit", ".mcp.json"])
+    );
+}
+
 #[tokio::test]
 async fn apply_warns_when_the_job_changed_hook_files() {
     let (ws, _server, job) = one_job(

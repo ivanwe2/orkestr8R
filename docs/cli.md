@@ -419,7 +419,9 @@ queued or running, their `write_scope`) give a `scope_overlap` warning naming th
 the apply goes on. Its parent and the jobs built on it are left out. A job that changed files
 that configure git hooks (`.husky/**`, `.githooks/**`, `.pre-commit-config.yaml`,
 `lefthook.yml`) gives a `hook_files_changed` warning: apply runs in your checkout with your hooks,
-and they would run what the job wrote.
+and they would run what the job wrote. `watched_files_changed` (v1.0) names what other programs of yours act on by themselves: `ork.json`,
+what your agents read (`.mcp.json`, `.claude/**`, `AGENTS.md`, …), your editor's folder and your CI's files. Both lists are in
+`result.data.watched`.
 
 ### Reading the change
 
@@ -1115,7 +1117,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
 - `secrets`: files the grunt's tools never read, write or grep, beyond the built-in list (`.env`,
   `.env.*` but not `.env.example`/`.sample`/`.template`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
   `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`,
-  `.git-credentials`, `*.tfvars`, ork's `keys.json`). `deny` adds glob patterns (a pattern without `/` matches at any
+  `.git-credentials`, `*.tfvars`, ork's `keys.json`; v1.0: `.envrc`, `.htpasswd`, `*.tfstate`, `*.jks`, `*.keystore`, `*.ppk`, and the logins of
+  aws, cargo, docker and kubectl). `deny` adds glob patterns (a pattern without `/` matches at any
   depth) and adds up over the files; `allow` makes exceptions and counts only from your own file (a
   repo's is dropped with an `allow_ignored` warning). Order `paths` and `ork ask --path` refuse them
   too. Commands and checks aren't covered: they can read anything.

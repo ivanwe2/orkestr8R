@@ -65,6 +65,46 @@ pub fn hook_files(changed: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The paths among `changed` that a program of yours acts on by itself, each with why: what a model wrote there has a say
+/// outside its sandbox once it's applied. Hooks are [`hook_files`].
+pub fn watched_files(changed: &[String]) -> Vec<(String, &'static str)> {
+    let why = |path: &str| {
+        // Some systems don't tell upper case from lower.
+        let path = path.to_ascii_lowercase();
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let under = |folders: &[&str]| folders.iter().any(|folder| path.starts_with(folder));
+        if path == "ork.json" {
+            Some("what ork may run")
+        } else if matches!(name, "agents.md" | "claude.md" | "gemini.md")
+            || matches!(path.as_str(), ".mcp.json" | "opencode.json")
+            || under(&[
+                ".claude/",
+                ".codex/",
+                ".cursor/",
+                ".gemini/",
+                ".agents/",
+                ".opencode/",
+            ])
+        {
+            Some("what your agents are told, and which tools they start")
+        } else if under(&[".vscode/", ".idea/", ".devcontainer/"])
+            || path.ends_with(".code-workspace")
+        {
+            Some("what your editor starts")
+        } else if under(&[".github/workflows/", ".github/actions/", ".circleci/"])
+            || matches!(path.as_str(), ".gitlab-ci.yml" | "azure-pipelines.yml")
+        {
+            Some("what your CI runs once it's pushed")
+        } else {
+            None
+        }
+    };
+    let found = changed
+        .iter()
+        .filter_map(|path| Some((path.clone(), why(path)?)));
+    found.collect()
+}
+
 /// Whether `name` is one Windows takes for `.ork`, in any case: `.ork`, then dots and spaces
 /// (Windows drops them), then a stream's name (from a `:` on); or the short name, `ORK~1`.
 pub fn is_ork_name(name: &str) -> bool {
