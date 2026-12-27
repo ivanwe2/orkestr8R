@@ -312,6 +312,7 @@ Every change was read when it came in. Nobody has read the whole, and v0.9.7's w
 - **The licences are in the program, `ork license`,** not in a file beside it made by the release: so they're there however ork came to someone, and no workflow had to change. `scripts/licences.mjs` writes them; a test
   fails when a package is missing.
 - **SECURITY.md** says what leaves your computer, and that only the latest release gets fixes.
+- **One hole stays open, and is said:** on macOS a job can read the variables of your other programs. Apple's sandbox has no rule against it; `ork key set` keeps a key out of its reach.
 
 **Acceptance:** what was looked at and what was found, in docs/dogfood/v1.0.md; no open finding that matters.
 
