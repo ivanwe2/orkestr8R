@@ -32,6 +32,9 @@
   "refused_writes": [
     "src/time.rs"
   ],
+  "outside_scope": [
+    "cover.out"
+  ],
   "summary_unbacked": [
     "tests/guide.rs"
   ],

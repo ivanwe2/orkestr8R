@@ -670,17 +670,17 @@ async fn readonly_orders_get_no_writing_tools() {
     );
 
     let all = ToolRegistry::for_mode(OrderMode::Write);
-    assert_eq!(all.tools().len(), 7);
+    assert_eq!(all.tools().len(), 8);
 }
 
 #[tokio::test]
 async fn bad_calls_come_back_with_the_expected_schema() {
     let s = Setup::new(&[("a.txt", "a\n")], &[]);
 
-    let unknown = s.call("delete_file", json!({ "path": "a.txt" })).await;
+    let unknown = s.call("format_disk", json!({ "path": "a.txt" })).await;
     assert_refused(
         &unknown,
-        "unknown tool `delete_file`; the tools are: read_file, list_dir, grep",
+        "unknown tool `format_disk`; the tools are: read_file, list_dir, grep",
     );
     let broken = s
         .tools
@@ -1255,4 +1255,113 @@ fn a_tools_fields_go_out_in_the_order_they_are_written() {
     // An answer in a set form too: a plan's orders before what goes with them, a finding's place before its words.
     let findings = serde_json::to_string(&answer_schema(Form::Findings)).unwrap();
     in_order(&findings, &["path", "line", "what", "case"]);
+}
+
+// delete_file
+
+/// What the order may change, and what wasn't there when the job began: a command's leftovers (#298). Nothing else.
+#[tokio::test]
+async fn delete_file_takes_what_is_in_scope_or_new() {
+    let there = [
+        ("src/a.rs", "a"),
+        ("docs/x.md", "x"),
+        ("docs/[a].md", "x"),
+        ("-y.txt", "y"),
+    ];
+    let s = Setup::new(&there, &["src/**"]);
+    for new in ["cover.out", "-x.txt", "docs/[b].md", "server.pem"] {
+        std::fs::write(s.repo.path.join(new), "new").unwrap();
+    }
+    let delete = async |path: &str| s.call("delete_file", json!({ "path": path })).await;
+
+    for path in ["src/a.rs", "cover.out", "-x.txt", "docs/[b].md"] {
+        let result = delete(path).await;
+        assert!(result.ok, "{}", result.output);
+        assert_eq!(result.output, format!("deleted {path}"));
+        assert!(!s.repo.path.join(path).exists(), "{path}");
+    }
+
+    for path in ["docs/x.md", "docs/[a].md", "-y.txt"] {
+        assert_refused(
+            &delete(path).await,
+            "outside the files you may change (src/**)",
+        );
+        assert!(s.repo.path.join(path).exists(), "{path}");
+    }
+    assert_eq!(
+        s.ctx.guard.refused_writes(),
+        ["docs/x.md", "docs/[a].md", "-y.txt"]
+    );
+    assert_refused(&delete("server.pem").await, "secret file");
+    assert_refused(&delete(".git/HEAD").await, ".git");
+    assert_refused(&delete("../x").await, "outside the repository");
+    assert_refused(&delete("docs").await, "is a folder");
+    assert_refused(&delete("src/a.rs").await, "doesn't exist");
+}
+
+/// The commit the job started from counts, not what the model's branch has by now.
+#[tokio::test]
+async fn delete_file_goes_by_where_the_job_began() {
+    let mut s = Setup::new(&[("docs/x.md", "x")], &["src/**"]);
+    let git = |args: &[&str]| crate::support::temp_repo::git(&s.repo.path, args);
+    let base = git(&["rev-parse", "HEAD"]).trim().to_string();
+    std::fs::write(s.repo.path.join("cover.out"), "an earlier try left it").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "more"]);
+
+    assert_refused(
+        &s.call("delete_file", json!({ "path": "cover.out" })).await,
+        "outside",
+    );
+    s.ctx.base = base;
+    assert!(
+        s.call("delete_file", json!({ "path": "cover.out" }))
+            .await
+            .ok
+    );
+    assert_refused(
+        &s.call("delete_file", json!({ "path": "docs/x.md" })).await,
+        "outside",
+    );
+    // Nobody can say what was there: it stays.
+    std::fs::write(s.repo.path.join("new.txt"), "new").unwrap();
+    s.ctx.base = "nothing".into();
+    assert_refused(
+        &s.call("delete_file", json!({ "path": "new.txt" })).await,
+        "outside",
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_file_leaves_links_alone() {
+    let s = Setup::new(&[("src/a.rs", "a")], &["src/**"]);
+    let link =
+        |to: &str, name: &str| std::os::unix::fs::symlink(to, s.repo.path.join(name)).unwrap();
+    link("src/a.rs", "latest");
+    link("src", "folder");
+
+    assert_refused(
+        &s.call("delete_file", json!({ "path": "latest" })).await,
+        "is a link",
+    );
+    assert!(s.repo.path.join("src/a.rs").exists());
+    // Through a link it's the real file that counts, and that one is in scope.
+    assert!(
+        s.call("delete_file", json!({ "path": "folder/a.rs" }))
+            .await
+            .ok
+    );
+}
+
+/// The disk doesn't tell the two names apart, git does.
+#[cfg(any(windows, target_os = "macos"))]
+#[tokio::test]
+async fn delete_file_knows_a_file_by_its_real_name() {
+    let s = Setup::new(&[("docs/x.md", "x")], &["src/**"]);
+    assert_refused(
+        &s.call("delete_file", json!({ "path": "DOCS/X.md" })).await,
+        "outside",
+    );
+    assert!(s.repo.path.join("docs/x.md").exists());
 }

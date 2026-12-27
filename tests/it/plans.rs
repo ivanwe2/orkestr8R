@@ -3415,6 +3415,42 @@ fn only_plain_paths_go_into_a_suggested_command() {
     assert_eq!(flags, " --scope src/a-b_c.rs --scope docs/cli.md");
 }
 
+/// An order that goes on from its last job's work can take away what that job's command left: the plan's branch, where
+/// the order starts, doesn't have it (#298).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_job_can_delete_what_the_last_one_left() {
+    let leaves =
+        Script::new().tool_call("run", json!({ "command": "git log -1 --output=cover.txt" }));
+    let deletes = Script::new().tool_call("delete_file", json!({ "path": "cover.txt" }));
+    let edit = json!({ "path": "src/a.txt", "old": "wrong", "new": "AAA" });
+    let mends = deletes
+        .tool_call("edit_file", edit)
+        .tool_call("finish", json!({ "summary": "mended" }));
+    let script = leaves.then(writes("src/a.txt", "wrong\n")).then(mends);
+    let (ws, _servers) = plan_workspace(vec![script]).await;
+    let config = std::fs::read_to_string(&ws.config_path).unwrap();
+    let mut config: Value = serde_json::from_str(&config).unwrap();
+    config["allow_commands"] = json!(["git grep", "git log"]);
+    std::fs::write(&ws.config_path, config.to_string()).unwrap();
+    let (id, _, worktree) = held_by_hand(&ws, json!({ "max_repairs": 0 })).await;
+    assert!(worktree.join("cover.txt").exists());
+
+    let (code, result, _) = ork(&ws, &["plan", "retry", &id, "a", "--keep"]).await;
+    assert_eq!(code, 0, "{result:#}");
+    let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
+
+    assert_eq!(code, 0, "{result:#}");
+    assert!(result["data"].get("outside_scope").is_none(), "{result:#}");
+    let landed = git(
+        &ws.repo,
+        &["ls-tree", "-r", "--name-only", &format!("ork/{id}")],
+    );
+    assert!(
+        landed.contains("src/a.txt") && !landed.contains("cover.txt"),
+        "{landed}"
+    );
+}
+
 // --- ork plan merge, retry --fixed until v0.9.10 (v0.9 T08) ------------------------------------------------------------
 
 /// A plan of one order that's held, because its grunt wrote `wrote` where the check wants AAA. Its
@@ -3463,6 +3499,11 @@ async fn an_order_finished_by_hand_is_checked_and_merged() {
     let (code, result, _) = ork(&ws, &["plan", "wait", &id, "--timeout", "60"]).await;
     assert_eq!(code, 0, "{result:#}");
     assert_eq!(result["status"], "done", "{result:#}");
+    // Said again at the plan's end, where someone decides about all of it.
+    assert_eq!(
+        result["data"]["outside_scope"],
+        json!({ "a": ["notes.txt"] })
+    );
     let landed = git(&ws.repo, &["show", &format!("ork/{id}:src/a.txt")]);
     assert_eq!(landed.trim(), "AAA");
     // The scoreboard leaves it out: it isn't the model's work.

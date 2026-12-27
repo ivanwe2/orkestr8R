@@ -1049,6 +1049,23 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
         ));
         say_stuck(ctx, root, &jobs, state, o, last.as_deref());
     }
+    // What the orders' commands left outside their scopes is on the plan's branch: said here, before someone applies it.
+    let mut outside = serde_json::Map::new();
+    for o in state
+        .orders
+        .iter()
+        .filter(|o| o.status == OrderStatus::Merged)
+    {
+        let last = o.job.as_ref().and_then(|job| jobs.last_rung(job).ok());
+        let report = last.and_then(|(last, _)| jobs.load_report(&last).ok().flatten());
+        let files = report
+            .map(|report| report.outside_scope)
+            .unwrap_or_default();
+        if !files.is_empty() {
+            ctx.say(&format!("  {} {}", o.id, super::jobs::outside_line(&files)));
+            outside.insert(o.id.clone(), json!(files));
+        }
+    }
     let mut parts = None;
     if state.status == PlanStatus::Done {
         // A diff that can't be read now doesn't undo a plan that's done.
@@ -1087,6 +1104,9 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
         data.insert("next".into(), json!(next));
         if let Some(parts) = parts {
             data.insert("diff_parts".into(), json!(parts));
+        }
+        if !outside.is_empty() {
+            data.insert("outside_scope".into(), json!(outside));
         }
     }
     result

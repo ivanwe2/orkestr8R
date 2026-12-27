@@ -181,7 +181,7 @@ async fn read_then_write_then_finish() {
     // and the tools were offered every time
     assert_eq!(
         run.server.requests()[2]["tools"].as_array().unwrap().len(),
-        7
+        8
     );
 }
 

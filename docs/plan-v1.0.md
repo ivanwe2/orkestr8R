@@ -51,7 +51,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 
 **Part 3: what we promise**
 
-- [ ] T09 What we'd regret
+- [x] T09 What we'd regret
 - [x] T10 A look at the whole for safety
 - [ ] T11 v1.0.0-rc.1
 
@@ -287,6 +287,14 @@ would we call it that today? Old names go on working until 2.0. Found so far:
 - docs/decisions.md's open question about goblin, grunt and mercenary.
 - **Where a job's folder is** (#295): in your checkout, so that your own vitest or jest runs the jobs' tests too.
 - **What `write_scope` promises** (#298): it binds the model's tools, and what its commands write is committed all the same.
+
+**As built (2026-12-27).** Ivan took all eight proposals; they're in docs/decisions.md with their reasons, and in docs/cli.md under "Old names".
+
+- **One role is enough, whatever it's called.** Your own file decides before a repo's which role that is, or a cloned repo with a role called `grunt` would get everyone's orders.
+- **`ork plan merge` and `ork plan resume`, `auto_retries`, `max_total_tokens`, and `ork --help` in groups.** The old names are read until 2.0, and the contract test has them.
+- **What a job's commands leave outside its scope** is in the report (`outside_scope`) and said at a plan's end. The model has a `delete_file`, for files in its scope and for those that weren't there when the job began. On the first
+  real order Muse deleted its coverage file by itself.
+- **Left as it is:** where jobs' folders are, which isn't promised now, and the spellings of time.
 
 **Acceptance:** a list with a decision for each, in docs/decisions.md, and what was decided is built.
 

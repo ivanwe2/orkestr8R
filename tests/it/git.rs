@@ -419,6 +419,7 @@ fn the_job_store_keeps_state_order_and_report() {
         failing_before: vec![],
         failing_alike: false,
         refused_writes: vec![],
+        outside_scope: vec![],
         summary_unbacked: vec![],
         tokens: TokenCount {
             input: 1,

@@ -29,6 +29,7 @@ use crate::process::CommandPolicy;
 use crate::review::Reviewer;
 use crate::stats::JobStats;
 use crate::text;
+use crate::tools::guard::outside_scope;
 use crate::tools::{ToolContext, ToolRegistry};
 
 /// Appended to a repair message when the failing check fails on the base commit too.
@@ -79,6 +80,7 @@ impl RunService<'_> {
         };
         let events: &dyn EventSink = &counted;
         let mut ctx = ToolContext::new(&worktree, order, self.config, self.env, cancel.clone())?;
+        ctx.base = job.base_sha.clone();
         // Git in the worktree goes by git's own record of it, never by its `.git` file, which
         // the job's commands can write (Git::in_job).
         ctx.job_git = Some(
@@ -435,6 +437,7 @@ impl RunService<'_> {
             status,
             summary,
             summary_unbacked,
+            outside_scope: outside_scope(&order.write_scope, &files_changed),
             files_changed,
             checks: at_limit
                 .as_ref()

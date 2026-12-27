@@ -22,6 +22,7 @@ use crate::process::{CommandPolicy, ProcessRunner};
 use crate::progress::{self, Progress, ProgressLimits};
 use crate::stats::JobStats;
 use crate::text;
+use crate::tools::guard::outside_scope;
 
 #[derive(Debug, Args)]
 pub struct JobArg {
@@ -230,6 +231,9 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
                 "wanted to change, outside its scope: {}",
                 report.refused_writes.join(", ")
             ));
+        }
+        if !report.outside_scope.is_empty() {
+            ctx.say(&outside_line(&report.outside_scope));
         }
         for entry in &report.summary_unbacked {
             ctx.say(&format!("the summary names {entry}, which didn't change"));
@@ -1393,6 +1397,12 @@ async fn run_checks_again(
     Ok(result)
 }
 
+/// The files outside an order's scope, for people: `outside its scope: cover.out (by a command it ran, or by hand)`.
+pub fn outside_line(files: &[String]) -> String {
+    let made = "by a command it ran, or by hand";
+    format!("outside its scope: {} ({made})", files.join(", "))
+}
+
 /// Whether someone worked in the job's folder since it ended: something there isn't committed, or its branch has a
 /// commit from after that. What ork put there isn't theirs.
 pub(crate) async fn worked_on(ctx: &CliContext, job: Option<&str>) -> anyhow::Result<bool> {
@@ -1485,17 +1495,11 @@ pub(crate) async fn take_fixed(
         bail!("job {id} changed nothing: there's nothing to merge");
     }
     // Yours to decide, so it's said and not refused.
-    let scope = crate::tools::guard::scope_set(&order.write_scope)?;
-    let outside: Vec<&str> = report
-        .files_changed
-        .iter()
-        .map(|file| file.path.as_str())
-        .filter(|path| !scope.is_match(path))
-        .collect();
-    if !outside.is_empty() {
+    report.outside_scope = outside_scope(&order.write_scope, &report.files_changed);
+    if !report.outside_scope.is_empty() {
         ctx.say(&format!(
             "outside its scope, and taken: {}",
-            outside.join(", ")
+            report.outside_scope.join(", ")
         ));
     }
     // A verifier's verdict was about the work before.
@@ -1588,6 +1592,7 @@ pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<Comm
         .load_report(id)?
         .with_context(|| format!("job {id} has no report; it can't be refreshed"))?;
     report.files_changed = git.num_stat(&root, &onto_sha, &state.branch).await?;
+    report.outside_scope = outside_scope(&store.load_order(id)?.write_scope, &report.files_changed);
     store.write_report(id, &report)?;
 
     let loaded = crate::config::load(&ctx.cwd, &ctx.env)?;

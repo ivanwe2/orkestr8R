@@ -8,6 +8,7 @@
 //! adding a variant, and the compiler points at every `match` that doesn't handle it yet.
 
 pub mod args;
+pub mod delete_file;
 pub mod edit_file;
 pub mod grep;
 pub mod guard;
@@ -70,6 +71,8 @@ pub struct ToolContext {
     pub job_git: Option<Git>,
     /// What the model is told about the sandbox (v0.5), when the job has one.
     pub sandbox_note: Option<String>,
+    /// The commit the job started from: what's in it was there before the model came.
+    pub base: String,
 }
 
 impl ToolContext {
@@ -93,6 +96,7 @@ impl ToolContext {
             cancel,
             job_git: None,
             sandbox_note: None,
+            base: "HEAD".into(),
         })
     }
 
@@ -101,6 +105,14 @@ impl ToolContext {
         self.job_git
             .clone()
             .unwrap_or_else(|| Git::new(self.runner.clone()))
+    }
+
+    /// Whether the job began with the file `rel` (relative to the root, with `/`). When git can't say, it did.
+    pub async fn was_there(&self, rel: &str) -> bool {
+        let (git, path) = (self.git(), format!("./{rel}"));
+        let args = ["ls-tree", "--name-only", &self.base, &path];
+        let found = git.run(&self.root, &args).await;
+        found.map_or(true, |found| !found.trim().is_empty())
     }
 
     pub fn tool_timeout(&self) -> Duration {
@@ -115,6 +127,7 @@ pub enum Tool {
     Grep,
     WriteFile,
     EditFile,
+    DeleteFile,
     Run,
     Finish,
     /// A question for whoever gave the order (v0.6): handled by the loop, which stops and waits.
@@ -122,12 +135,13 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 8] = [
         Tool::ReadFile,
         Tool::ListDir,
         Tool::Grep,
         Tool::WriteFile,
         Tool::EditFile,
+        Tool::DeleteFile,
         Tool::Run,
         Tool::Finish,
     ];
@@ -139,6 +153,7 @@ impl Tool {
             Tool::Grep => "grep",
             Tool::WriteFile => "write_file",
             Tool::EditFile => "edit_file",
+            Tool::DeleteFile => "delete_file",
             Tool::Run => "run",
             Tool::Finish => "finish",
             Tool::Ask => "ask",
@@ -154,7 +169,12 @@ impl Tool {
 
     /// Whether it can change the worktree (`readonly` orders don't get these).
     pub fn writes(self) -> bool {
-        matches!(self, Tool::WriteFile | Tool::EditFile | Tool::Run)
+        self.changes_a_file() || self == Tool::Run
+    }
+
+    /// Whether changing a file is what it's for. A command may do it too, and nobody knows from its name.
+    pub fn changes_a_file(self) -> bool {
+        matches!(self, Tool::WriteFile | Tool::EditFile | Tool::DeleteFile)
     }
 
     pub fn schema(self) -> ToolSchema {
@@ -164,6 +184,7 @@ impl Tool {
             Tool::Grep => (grep::DESCRIPTION, grep::parameters()),
             Tool::WriteFile => (write_file::DESCRIPTION, write_file::parameters()),
             Tool::EditFile => (edit_file::DESCRIPTION, edit_file::parameters()),
+            Tool::DeleteFile => (delete_file::DESCRIPTION, delete_file::parameters()),
             Tool::Run => (run::DESCRIPTION, run::parameters()),
             Tool::Finish => (FINISH_DESCRIPTION, finish_parameters()),
             Tool::Ask => (ASK_DESCRIPTION, ask_parameters()),
@@ -183,6 +204,7 @@ impl Tool {
             Tool::Grep => grep::run(args, ctx).await,
             Tool::WriteFile => write_file::run(args, ctx),
             Tool::EditFile => edit_file::run(args, ctx),
+            Tool::DeleteFile => delete_file::run(args, ctx).await,
             Tool::Run => run::run(args, ctx).await,
             Tool::Finish => ToolResult::error("finish is handled by the loop"),
             Tool::Ask => ToolResult::error("ask is handled by the loop"),
@@ -383,6 +405,7 @@ fn other_name(name: &str) -> Option<&'static str> {
         "ls" | "list_files" | "list_directory" => "list_dir",
         "write" | "create_file" => "write_file",
         "edit" | "str_replace" | "replace_in_file" => "edit_file",
+        "delete" | "remove_file" => "delete_file",
         "bash" | "shell" | "run_command" => "run",
         _ => return None,
     })

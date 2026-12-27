@@ -810,7 +810,7 @@ impl<'a> GruntLoop<'a> {
                         ),
                     });
                 }
-                if name == "write_file" || name == "edit_file" {
+                if tool.changes_a_file() {
                     wrote = true;
                 }
                 // A read of a file whose output was stubbed: after the second one, nudge once.
@@ -856,7 +856,7 @@ impl<'a> GruntLoop<'a> {
                     let ident = guards::circle_ident(name, &args);
                     return tally.end(LoopEnd::GaveUp, format!("circling: {ident}"));
                 }
-                if (name == "write_file" || name == "edit_file") && result.ok {
+                if tool.changes_a_file() && result.ok {
                     guards.reset_circles();
                     circling_now = false;
                 }
