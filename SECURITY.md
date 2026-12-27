@@ -4,8 +4,8 @@
 
 Please report security problems privately, through
 [GitHub's private vulnerability reporting](https://github.com/ivanwe2/orkestr8R/security/advisories/new),
-not as a public issue. You'll get an answer within a few days. orkestr8R is pre-1.0: fixes go into
-`main` and the next release.
+not as a public issue. You'll get an answer within a few days. A fix goes into the next release, which comes as soon as it's tested.
+**Only the latest release gets fixes:** `ork update` brings it, and what worked with one 1.x version works with the next.
 
 ## What orkestr8R protects, and what it doesn't
 
@@ -52,7 +52,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   since v1.0: before, a process left running could swap a file for a link while ork, which isn't in the sandbox, read or wrote it. On Windows, natively, they
   can't write outside the job's folders. A job has a home folder and build caches of its own, new for each job, and the checks
   have a home folder that the model's commands haven't touched (v0.9.8). A job's own caches and the files that git ignores in its worktree are
-  shared by both: a model that sets out to fool a check still can, so read the diff. Git in a job's worktree can't be redirected by the job,
+  shared by both: a model that sets out to fool a check still can, so read the diff. `ork recheck JOB --fresh` (v1.0) runs the checks where only the commit is. Git in a job's worktree can't be redirected by the job,
   runs no hooks and never looks into a submodule's folder there (before v0.9.8 a job could use one to start a program outside the sandbox).
 
 **It doesn't:**
@@ -73,8 +73,22 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - **Confine `worktree.setup` on your own commits, natively:** its commands are your config's and may need your logins. Where a job goes on from
   a model's work they run in the sandbox (v1.0; before, a script that a model put into `package.json` ran as you with the next order's `npm ci`).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s
-  allow-list, with its `worktree.setup` outside the native sandbox: a job runs them, and so do `ork doctor --try` and `ork init`, which shows them and asks
+  allow-list, in the container image it names, with its `worktree.setup` outside the native sandbox: a job runs them, and so do `ork doctor --try` and `ork init`, which shows them and asks
   first (v0.9.8 didn't).
 
 So: turn the sandbox on (`docker` for the most), or use orkestr8R on code whose tests you'd run
 yourself.
+
+## What leaves your computer
+
+ork has no server of its own and sends nothing to its makers. These are all the addresses it asks by itself:
+
+| Where | What goes there | When |
+|---|---|---|
+| The servers in your `ork.json` | your orders, the files a model reads or is shown, diffs, what commands printed; your key for that server | a job, `ork ask`, a draft, a review; and which models it has, before an order goes there and for `ork doctor`, `ork models` and the setup |
+| `openrouter.ai` | your key for it, if you have one | prices, benchmarks and what's left on the key, when one of your roles is there or has a `benchmark`; kept for a day |
+| `github.com` | nothing about you | `ork update`, only when you run it |
+| Your `notify.url` | the name or the id of a plan or a job, and counts | only if you set one |
+
+The setup also looks for a model server on your own computer (Ollama, LM Studio and others, on their usual ports). In `docker` mode your container
+engine gets the image you named. What your own commands and tests contact is up to them; in the sandbox `network: false` stops it.

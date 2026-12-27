@@ -313,10 +313,12 @@ fn commands(command: &Command, name: &str, into: &mut Map<String, Value>) {
             Some(long) => format!("--{long}"),
             None => arg.get_id().to_string().to_uppercase(),
         };
-        if ["--help", "--version"].contains(&id.as_str()) {
+        // Every command has those by itself. `ork update --version 0.9.8` is another one.
+        let action = arg.get_action();
+        if !action.takes_values() && ["--help", "--version"].contains(&id.as_str()) {
             continue;
         }
-        let kind = match arg.get_action().takes_values() {
+        let kind = match action.takes_values() {
             true => "value",
             false => "flag",
         };
@@ -439,6 +441,7 @@ async fn setting_up() -> Said {
     said.ork(&ws, "ork models", &["models"]).await;
     said.ork(&ws, "ork route", &["route"]).await;
     said.ork(&ws, "ork guide", &["guide"]).await;
+    said.ork(&ws, "ork license", &["license"]).await;
     said.ork(&ws, "ork skill list", &["skill", "list"]).await;
     said.typed(&ws, "ork key set", &["key", "set", "box"], "sk-made-up\n")
         .await;

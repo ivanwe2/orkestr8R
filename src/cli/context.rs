@@ -59,7 +59,8 @@ impl CliContext {
 
     /// A note for people, on stderr, in both modes.
     pub fn note(&self, line: &str) {
-        self.stderr.write_line(line);
+        // It may have a name out of a repo's `ork.json` in it, or a server's words.
+        self.stderr.write_line(&text::clean(line));
     }
 
     pub fn emit(&self, event: OrkEvent) {

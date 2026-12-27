@@ -870,7 +870,34 @@ impl OrkServer {
 }
 
 impl OrkServer {
+    /// Files that aren't the project's own, by the same guard: what it reads goes to a model, and an agent may have been told to
+    /// ask by a text in the repo. `ork ask --path`, which a person types, reads others too.
+    fn asked_about(&self, paths: &[String]) -> anyhow::Result<()> {
+        let root = crate::config::repo_root(&self.cwd).context("not in a git repository")?;
+        let rules = crate::config::load(&self.cwd, &self.env)?.config.secrets;
+        let guard = PathGuard::new(&root, &[], Secrets::new(&rules.deny, &rules.allow)?)?;
+        for path in paths {
+            if crate::cli::commands::on_another_machine(path) {
+                anyhow::bail!("refused: {path} is on another machine");
+            }
+            // As `ork ask` finds it: from where you are, else from the repo's root.
+            // Where it really is: the guard knows the root by that name too (`/var` is a link on a Mac).
+            let here = self.cwd.join(path);
+            let file = match here.is_file() {
+                true => dunce::canonicalize(&here)?.to_string_lossy().into_owned(),
+                false => path.clone(),
+            };
+            guard.resolve(&file, false).map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
+    }
+
     async fn ask(&self, args: AskArgs) -> CommandResult {
+        if !args.paths.is_empty()
+            && let Err(refused) = self.asked_about(&args.paths)
+        {
+            return CommandResult::error(format!("{refused:#}"));
+        }
         let ask_args = ask::AskArgs {
             question: args.question,
             paths: args.paths.into_iter().map(PathBuf::from).collect(),

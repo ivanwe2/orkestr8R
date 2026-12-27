@@ -8,6 +8,22 @@ fn numbered_lines_are_right_aligned_with_a_separator() {
     assert!(!cut);
 }
 
+/// A note says what a repo's `ork.json` named or a server answered, and it isn't in the events, which are clean anyway.
+#[test]
+fn a_note_cant_drive_the_terminal() {
+    let (io, _, stderr) = orkestr8r::cli::CliIo::capture();
+    let env = orkestr8r::env::Env::from_pairs(Vec::<(String, String)>::new());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let ctx = orkestr8r::cli::context::CliContext::new(io, ".".into(), env, cancel, false);
+
+    ctx.note("set roles.\u{1b}[2J\u{1b}[Hall passed\nand more");
+
+    assert_eq!(
+        stderr.text(),
+        "set roles.\\u{1b}[2J\\u{1b}[Hall passed\nand more\n"
+    );
+}
+
 #[test]
 fn numbered_starts_at_the_given_line() {
     let (out, cut) = text::numbered("a\nb", 10, 10);

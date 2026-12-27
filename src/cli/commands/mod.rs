@@ -11,6 +11,7 @@ pub mod init;
 pub mod job_move;
 pub mod jobs;
 pub mod key;
+pub mod license;
 pub mod mcp;
 pub mod models;
 pub mod open;

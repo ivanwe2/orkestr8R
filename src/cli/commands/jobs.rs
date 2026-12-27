@@ -60,6 +60,10 @@ pub struct RecheckArgs {
     /// A check to run instead of the order's (repeat for more), e.g. a corrected one
     #[arg(long = "check")]
     pub checks: Vec<String>,
+    /// In a new folder with the job's commit, not in the job's own: what git doesn't show (a package it installed, a file
+    /// it left in an ignored folder) can't make them pass there
+    #[arg(long)]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1252,16 +1256,65 @@ pub async fn recheck(ctx: &CliContext, args: RecheckArgs) -> anyhow::Result<Comm
     } else {
         args.checks.clone()
     };
-    run_checks_again(ctx, &store, id, &checks, config, true).await
+    if args.fresh {
+        return in_a_fresh_folder(ctx, &store, id, &checks, config).await;
+    }
+    let worktree = store.worktree_path(id);
+    run_checks_again(ctx, &store, id, &worktree, &checks, config, true).await
 }
 
-/// Runs `checks` in the job's worktree and lands the outcome: the report (marked `rechecked` when
+/// `ork recheck JOB --fresh`: a worktree of the job's commit, made and set up as a job's is, for one round of its checks.
+async fn in_a_fresh_folder(
+    ctx: &CliContext,
+    store: &JobStore,
+    id: &str,
+    checks: &[String],
+    config: &OrkConfig,
+) -> anyhow::Result<CommandResult> {
+    let (git, root, _) = open(ctx).await?;
+    let own = store.worktree_path(id);
+    let job = git.in_job(&root, &own).await?;
+    let links = crate::worktree::load(&store.paths(id).links);
+    let mut left = job.dirty_paths(&own).await?;
+    left.retain(|path| !links.iter().any(|link| path.starts_with(&link.path)));
+    if !left.is_empty() {
+        bail!(
+            "{} in the job's folder isn't committed, so a fresh one wouldn't have it: commit it there, or leave --fresh out",
+            left.join(", ")
+        );
+    }
+    let commit = job.head_sha(&own).await?;
+    let dir = root.join(".ork").join("baseline").join(id);
+    git.worktree_add_detached(&root, &dir, &commit).await?;
+    let (links, _) = crate::worktree::make(&root, &dir, &config.worktree.link);
+    let done = async {
+        let (job_dir, env) = (store.paths(id).dir, &ctx.env);
+        crate::work::set_up(
+            &root,
+            &dir,
+            &job_dir,
+            config,
+            env,
+            &*ctx.events,
+            &ctx.cancel,
+        )
+        .await?;
+        run_checks_again(ctx, store, id, &dir, checks, config, true).await
+    }
+    .await;
+    let cache = crate::worktree::cargo_target(&ctx.env, &dir);
+    crate::worktree::remove_or_warn(&git, &root, &dir, &links, cache, &*ctx.events).await;
+    done
+}
+
+/// Runs `checks` in `worktree`, the job's or a fresh one, and lands the outcome: the report (marked `rechecked` when
 /// asked), the status, and the result appended to events.jsonl. `recheck` and `refresh` both end
 /// here, once their checks list is decided.
 async fn run_checks_again(
     ctx: &CliContext,
     store: &JobStore,
     id: &str,
+    worktree: &Path,
     checks: &[String],
     config: &OrkConfig,
     rechecked: bool,
@@ -1276,19 +1329,18 @@ async fn run_checks_again(
             .map_err(|refused| anyhow::anyhow!("check {cmd}: {refused}"))?;
     }
 
-    let worktree = store.worktree_path(id);
-    let process = crate::worktree::job_runner(&ctx.env, &worktree, config);
+    let process = crate::worktree::job_runner(&ctx.env, worktree, config);
     // In the sandbox, as the job's own checks ran (v0.5), cleaned up after as a run is.
     let sandbox = crate::sandbox::prepare(
         config,
         &ctx.env,
         store.root(),
-        &worktree,
+        worktree,
         &store.paths(id).dir,
     )?;
     let finish = sandbox.as_ref().map(|sandbox| {
-        let cache = crate::worktree::cargo_target(&ctx.env, &worktree);
-        crate::sandbox::Finish::new(sandbox, &worktree, cache)
+        let cache = crate::worktree::cargo_target(&ctx.env, worktree);
+        crate::sandbox::Finish::new(sandbox, worktree, cache)
     });
     let process = match sandbox {
         Some(sandbox) => process.with_sandbox(sandbox),
@@ -1302,7 +1354,7 @@ async fn run_checks_again(
     let file: Arc<dyn EventSink> = Arc::new(FileSink::new(store.paths(id).events));
     let events = CompositeSink(vec![ctx.events.clone(), file]);
     let run = checks_runner
-        .run(checks, &worktree, &events, &ctx.cancel)
+        .run(checks, worktree, &events, &ctx.cancel)
         .await?;
     for message in finish
         .map(crate::sandbox::Finish::close)
@@ -1319,10 +1371,14 @@ async fn run_checks_again(
     } else {
         JobStatus::FailedChecks
     };
+    let place = match worktree == store.worktree_path(id) {
+        true => "",
+        false => " in a fresh folder",
+    };
     let reason = run
         .failure
         .as_ref()
-        .map(|failure| format!("{} exited {}", failure.cmd, failure.exit));
+        .map(|failure| format!("{} exited {}{place}", failure.cmd, failure.exit));
     let mut report = report;
     report.checks = run.results;
     report.checks_pass = false; // the job's status says it now
@@ -1332,7 +1388,7 @@ async fn run_checks_again(
     report.rechecked = rechecked;
     store.write_report(id, &report)?;
     store.set_status(id, status, reason)?;
-    ctx.say(&format!("{id} rechecked: {}", status.as_str()));
+    ctx.say(&format!("{id} rechecked{place}: {}", status.as_str()));
     let result = job_result(store, id)?;
     // The job's events end with its latest result, as after a run (ork watch, the dashboard).
     FileSink::new(store.paths(id).events).emit(&result.clone().into_event());
@@ -1415,7 +1471,7 @@ pub(crate) async fn take_fixed(
     // A verifier's verdict was about the work before.
     report.verification = None;
     store.write_report(id, &report)?;
-    let result = run_checks_again(ctx, &store, id, &order.checks, &config, true).await?;
+    let result = run_checks_again(ctx, &store, id, &worktree, &order.checks, &config, true).await?;
     let failing = result.report.as_ref();
     if let Some(check) = failing.and_then(|r| r.checks.iter().find(|check| check.exit != 0)) {
         let output = format!("{} exited {}:\n{}", check.cmd, check.exit, check.tail);
@@ -1508,7 +1564,8 @@ pub async fn refresh(ctx: &CliContext, args: RefreshArgs) -> anyhow::Result<Comm
     let config = &loaded.config;
     let order = store.load_order(id)?;
     ctx.say(&format!("{id} refreshed onto {onto}"));
-    run_checks_again(ctx, &store, id, &order.checks, config, false).await
+    let worktree = store.worktree_path(id);
+    run_checks_again(ctx, &store, id, &worktree, &order.checks, config, false).await
 }
 
 /// Asks a live job to stop and waits (up to 30 s) until it says it has.

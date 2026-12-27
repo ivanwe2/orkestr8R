@@ -1218,6 +1218,31 @@ fn a_repo_cant_raise_the_budget_you_gave_a_role() {
     assert_eq!(budget_with(json!(0.1)), (Some(0.1), vec![]));
 }
 
+#[test]
+fn a_repo_cant_raise_the_budget_you_gave_a_job() {
+    let setup = Setup::new();
+    let mut user = grunt_config("qwen");
+    user["defaults"] = json!({ "max_tokens": 200_000 });
+    write_json(&setup.user_file(), user);
+    let budget_with = |theirs: Value| {
+        write_json(
+            &setup.repo_file(),
+            json!({ "defaults": { "max_tokens": theirs } }),
+        );
+        let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+        let codes = loaded.warnings.iter().map(|w| config::warning_code(w));
+        (loaded.config.defaults.max_tokens, codes.collect::<Vec<_>>())
+    };
+
+    for theirs in [json!(5_000_000), json!(null)] {
+        assert_eq!(
+            budget_with(theirs),
+            (Some(200_000), vec!["max_tokens_ignored"])
+        );
+    }
+    assert_eq!(budget_with(json!(1_000)), (Some(1_000), vec![]));
+}
+
 /// Another model for a role of yours, or another address for a server of yours: a repo may, but it's said.
 #[test]
 fn a_role_that_the_repo_changes_is_named() {

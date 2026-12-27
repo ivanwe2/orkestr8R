@@ -232,8 +232,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
   and "no answer" (exit 1) are different things. `ork review --since REF [--goal "…"]` reviews
   your own branch from where HEAD left REF to HEAD, told the commits' messages.
 - `ork recheck JOB [--check "CMD"]`: when the job looks right but a check of yours was wrong (a
-  typo, a flag in the wrong place), run the corrected one in its worktree; the report and status
-  follow, marked `rechecked`.
+  typo, a flag in the wrong place), run the corrected one in its worktree; the report and status follow, marked
+  `rechecked`. `--fresh`: in a new folder with only what's committed. Use it when passing may rest on files that git ignores.
 - `ork refresh JOB`: when `ork apply` hits a conflict because your branch moved on, merge it into
   the job and run its checks again; a conflict there changes nothing, and `ork run --base JOB` can
   have a model resolve it.
@@ -390,7 +390,7 @@ conversation.
   needed. `ork_wait` returns within 50 s (600 for Claude Code): call it again while
   `data.timed_out`. For a plan, `until: "change"` returns as soon as something happened;
   `ork_result` with no job lists everything that's open.
-- `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once.
+- `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once. `ork license`: whose work is in ork.
 
 ## Exit codes
 

@@ -914,6 +914,10 @@ impl Setup<'_> {
         // says about a command comes before it, so nothing in the command can pass for it.
         self.ctx
             .say("in a fresh copy of your last commit, ork would run");
+        // An image is a program too, and the repo's `ork.json` may name any.
+        if let (SandboxMode::Docker, Some(image)) = (mode, &config.sandbox.image) {
+            self.ctx.say(&format!("  a container of {}", shown(image)));
+        }
         for command in &config.worktree.setup {
             self.ctx.say(&format!(
                 "  {first} (from worktree.setup): {}",

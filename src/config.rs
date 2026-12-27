@@ -496,6 +496,14 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
             ));
         }
     }
+    let own = trusted.defaults.max_tokens;
+    if own.is_some_and(|own| config.defaults.max_tokens.is_none_or(|theirs| theirs > own)) {
+        config.defaults.max_tokens = own;
+        warnings.push(
+            "defaults.max_tokens: the repo's ork.json can't raise the budget that your user file gives a job"
+                .to_string(),
+        );
+    }
     // The pool decides where your orders go, paid roles included: only your own files set it.
     if config.routing.pool != trusted.routing.pool {
         config.routing.pool = trusted.routing.pool.clone();
@@ -577,6 +585,8 @@ pub fn warning_code(warning: &str) -> &'static str {
         "extra_body_ignored"
     } else if warning.contains(".max_cost") {
         "max_cost_ignored"
+    } else if warning.starts_with("defaults.max_tokens") {
+        "max_tokens_ignored"
     } else {
         "key_ignored"
     }
