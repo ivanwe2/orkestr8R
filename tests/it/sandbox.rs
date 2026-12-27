@@ -302,6 +302,69 @@ mod setup_where_a_model_has_worked {
         assert!(outside.exists());
     }
 
+    /// The same for a job that says it has a test which fails: nobody has seen it fail.
+    #[tokio::test]
+    async fn a_proof_whose_checks_cant_be_set_up_proves_nothing() {
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let proof = json!({
+            "proved": true, "test": "test_sum", "message": "expected 3", "sentence": "It returns 3.", "source": "order",
+        });
+        let script = Script::new()
+            .tool_call("ask", json!({ "question": "Which name?" }))
+            .tool_call("finish", json!({ "summary": "Wrote it.", "answer": proof }));
+        let project = Project::new(script, "made.txt").await;
+        let order = json!({
+            "goal": "Prove the finding.", "context": "The order it was made for:\nAdd Sum. It returns 3.",
+            "write_scope": ["src/**"], "checks": [CHECK], "answer": "proof", "max_repairs": 0,
+        });
+        let file = project.ws.dir().join("order.json");
+        std::fs::write(&file, order.to_string()).unwrap();
+        let asked = project.ork(&["run", file.to_str().unwrap()]).await;
+        assert_eq!(asked["status"], "waiting", "{asked:#}");
+        let job = asked["job"].as_str().unwrap();
+        let paths = orkestr8r::jobs::JobStore::new(&project.ws.repo).paths(job);
+        std::fs::create_dir_all(paths.dir.join("sandbox-checks.json")).unwrap();
+        project.ork(&["answer", job, "Sum"]).await;
+
+        let done = project.ork(&["wait", job]).await;
+
+        assert_ne!(done["report"]["status"], "passed", "{done:#}");
+        assert_ne!(done["report"]["proof"]["proved"], true, "{done:#}");
+    }
+
+    /// ork can't make the checks their folder: the disk is full, say, and a job can fill it. No check has run then, so nothing passed.
+    #[tokio::test]
+    async fn checks_that_cant_be_set_up_are_no_pass() {
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let asks = Script::new().tool_call("ask", json!({ "question": "Which name?" }));
+        let project = Project::new(finish(adds_sum(asks)), "made.txt").await;
+        let asked = project.job("head", CHECK).await;
+        let job = asked["job"].as_str().unwrap();
+        // Where their sandbox's rules are written to.
+        let paths = orkestr8r::jobs::JobStore::new(&project.ws.repo).paths(job);
+        std::fs::create_dir_all(paths.dir.join("sandbox-checks.json")).unwrap();
+        project.ork(&["answer", job, "Sum"]).await;
+
+        let done = project.ork(&["wait", job]).await;
+
+        assert_eq!(done["report"]["status"], "error", "{done:#}");
+        let reason = done["report"]["reason"].as_str().unwrap();
+        assert!(reason.starts_with("the checks couldn't run: "), "{reason}");
+        let changed = done["report"]["files_changed"].to_string();
+        assert!(changed.contains("src/calc.rs"), "{changed}");
+        let refused = project.ork(&["apply", job]).await;
+        assert_eq!(refused["status"], "error", "{refused:#}");
+
+        // The work is there, and can still be judged.
+        std::fs::remove_dir(paths.dir.join("sandbox-checks.json")).unwrap();
+        let again = project.ork(&["recheck", job]).await;
+        assert_eq!(again["status"], "passed", "{again:#}");
+    }
+
     /// A job that asked goes on in its worktree, where its model has worked already: its setup has run, and doesn't again.
     #[tokio::test]
     async fn it_runs_once_for_a_job_that_goes_on() {

@@ -145,6 +145,7 @@ impl RunService<'_> {
                 .unwrap_or(self.config.defaults.max_repairs),
             repairs_used: 0,
             last: None,
+            unrun: None,
             base: HashMap::new(),
             base_run: BaseRun {
                 // Its git calls are in the repo, not in the job's worktree.
@@ -325,14 +326,20 @@ impl RunService<'_> {
             .filter(|_| proof.is_none())
             .and_then(|judge| judge.last.as_ref())
             .and_then(|run| run.failure.as_ref());
+        let unjudged = judge
+            .as_ref()
+            .filter(|_| proof.is_none())
+            .and_then(Judge::unjudged);
         let (status, reason) = match outcome.end {
-            LoopEnd::Finished => match (failure, bad_answer) {
-                (Some(failure), _) => (
+            LoopEnd::Finished => match (failure, bad_answer, unjudged) {
+                // Before all else: a job passes by its checks, not because nothing speaks against it.
+                (_, _, Some(why)) => (JobStatus::Error, Some(why)),
+                (Some(failure), _, _) => (
                     JobStatus::FailedChecks,
                     Some(format!("{} exited {}", failure.cmd, failure.exit)),
                 ),
-                (None, Some(reason)) => (JobStatus::GaveUp, Some(reason)),
-                (None, None) => (JobStatus::Passed, None),
+                (None, Some(reason), _) => (JobStatus::GaveUp, Some(reason)),
+                (None, None, None) => (JobStatus::Passed, None),
             },
             LoopEnd::GaveUp => (JobStatus::GaveUp, outcome.reason.clone()),
             LoopEnd::Error => (JobStatus::Error, outcome.reason.clone()),
@@ -1209,6 +1216,8 @@ struct Judge<'a> {
     repairs_used: u32,
     /// The latest round of checks.
     last: Option<CheckRun>,
+    /// Why the latest round didn't get to its end: there's no `last` then.
+    unrun: Option<String>,
     /// What the base-commit run found, per command: how it fails there too (`None`: it passes).
     /// A command is run on the base at most once per job.
     base: HashMap<String, Option<CheckResult>>,
@@ -1216,8 +1225,17 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    /// Runs the checks, remembering the latest round and what the base commit does. `None` when
-    /// the run was cancelled: the loop sees the token and ends the run itself.
+    /// Why nobody can say whether the work is right: the order has checks, and the latest round of them didn't get to its end.
+    fn unjudged(&self) -> Option<String> {
+        if self.checks.is_empty() || self.last.is_some() {
+            return None;
+        }
+        let why = self.unrun.clone();
+        Some(why.unwrap_or_else(|| "the checks didn't run".into()))
+    }
+
+    /// Runs the checks, remembering the latest round and what the base commit does. `None` when it didn't get to its end,
+    /// with the reason in `unrun`: the run was cancelled, or the checks' folder couldn't be made (a full disk).
     async fn run_checks(&mut self) -> Option<CheckRun> {
         // A readonly investigation without checks: its answer is the summary.
         if self.checks.is_empty() {
@@ -1229,8 +1247,14 @@ impl Judge<'_> {
             .await
         {
             Ok(run) => run,
-            // Cancelled: the loop sees the token and ends the run itself.
-            Err(_) => return None,
+            Err(err) => {
+                self.last = None;
+                self.unrun = Some(match self.cancel.is_cancelled() {
+                    true => "cancelled".into(),
+                    false => format!("the checks couldn't run: {err:#}"),
+                });
+                return None;
+            }
         };
         // The first time a command fails: run it on the base commit, right then, so a broken check
         // shows at once. It's run at most once per job, and the result is remembered for the
@@ -1266,6 +1290,7 @@ impl Judge<'_> {
 
 impl FinishHandler for Judge<'_> {
     async fn on_finish(&mut self, _call: FinishCall) -> FinishVerdict {
+        // Nothing to run, or it couldn't: another try by the model wouldn't help. It's no pass (`unjudged`).
         let Some(run) = self.run_checks().await else {
             return FinishVerdict::Accept;
         };
@@ -1381,6 +1406,8 @@ impl FinishHandler for ProofJudge<'_> {
             return FinishVerdict::Accept;
         }
         let Some(run) = self.judge.run_checks().await else {
+            // Nobody has seen the test fail.
+            self.prover.withdraw();
             return FinishVerdict::Accept;
         };
         let mut problems = problems;
