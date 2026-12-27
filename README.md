@@ -36,8 +36,8 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.9.9 is out:** the setup shows every command it would run in your project, and asks first. v0.9.8 didn't, so if you have it or an older one: `ork update`. Since v0.9.8 ork
-works in more kinds of projects, and where it can't it says so before a model is paid. [What's new](CHANGELOG.md).
+**v0.9.10 is out,** with what a review of the whole for safety found: two serious mistakes among it, so whichever version you have, `ork update`. Since v0.9.8 ork works in more kinds
+of projects, and where it can't it says so before a model is paid. [What's new](CHANGELOG.md).
 
 ## What it's for
 

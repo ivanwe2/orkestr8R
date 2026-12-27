@@ -22,7 +22,7 @@ docs/vision.md.
 
 ## Status and what to work on
 
-**Work from docs/plan-v1.0.md (ork for people who aren't us). v0.9.9 is released (its Part 1;
+**Work from docs/plan-v1.0.md (ork for people who aren't us). v0.9.10 is released (its Part 1;
 earlier: docs/plan-v0.9.7.md, docs/plan-v0.9.5.md, docs/plan-v0.9.md,
 docs/plan-v0.8.md, docs/plan-v0.7.md, docs/plan-v0.6.md,
 docs/plan-v0.5.md, docs/plan-v0.4.md, docs/plan-v0.3.md, docs/plan-v0.2.md, docs/plan-v0.1.md).**

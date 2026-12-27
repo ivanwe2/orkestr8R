@@ -7,11 +7,11 @@ fix failures, and reports back. Nothing reaches your branch until you run `ork a
 
 ## What changed
 
-Notes you kept about ork may be older than it is. This is 0.9.9:
+Notes you kept about ork may be older than it is. This is 0.9.10:
+- "the checks couldn't run": the job didn't pass, its work is kept. Mend what it says, then `ork recheck JOB`.
 - "no model was asked: …": the tests can't pass in a job's folder yet. Do what it says; `ork doctor --try` tries again.
-- Since 0.9.7: a plan's draft takes minutes. `max_parallel` in a plan: at most so many orders at once.
-- Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan, and says what the
-  drafter settled itself (`~ assumed`); `ork plan wait` ends with all you need next, the diff in parts;
+- Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan in minutes (`~ assumed`:
+  what the drafter settled itself); `max_parallel` in it limits the orders at once; `ork plan wait` ends with all you need next;
   `ork drain SERVER --now` gives a server back while jobs run, `ork move JOB` one job; `ork key` keeps API keys.
 
 ## When to delegate
