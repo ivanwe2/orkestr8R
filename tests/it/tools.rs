@@ -164,6 +164,11 @@ async fn paths_outside_the_repository_are_refused() {
         .await,
         "inside .git",
     );
+    // macOS doesn't tell upper case from lower, nor does Linux on a Windows drive.
+    for path in [".GIT/config", "src/.Git"] {
+        let write = json!({ "path": path, "content": "x" });
+        assert_refused(&s.call("write_file", write).await, "inside .git");
+    }
     // `..` that stays inside is fine
     assert!(
         s.call("read_file", json!({ "path": "src/../a.txt" }))
@@ -1121,6 +1126,33 @@ fn secret_patterns_ignore_case_everywhere() {
     assert!(secrets.is_secret(".ENV"));
     assert!(secrets.is_secret("Config/Server.KEY"));
     assert!(!secrets.is_secret(".env.EXAMPLE"));
+}
+
+#[test]
+fn logins_of_everyday_tools_are_secret() {
+    let secrets = orkestr8r::secrets::Secrets::built_in();
+    for path in [
+        ".envrc",
+        "infra/prod.tfstate",
+        "infra/terraform.tfstate.backup",
+        "app/release.keystore",
+        "dotfiles/.aws/credentials",
+        ".docker/config.json",
+        "dotfiles/.kube/config",
+        ".cargo/credentials.toml",
+        "www/.htpasswd",
+    ] {
+        assert!(secrets.is_secret(path), "{path}");
+    }
+    for path in [
+        "config.json",
+        "docs/credentials.md",
+        "src/credentials.rs",
+        ".cargo/config.toml",
+        "locales/en/auth.json",
+    ] {
+        assert!(!secrets.is_secret(path), "{path}");
+    }
 }
 
 #[cfg(unix)]

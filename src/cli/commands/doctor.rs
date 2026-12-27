@@ -270,13 +270,48 @@ async fn check_git(ctx: &CliContext) -> Check {
         _ => return Check::fail("git", "git didn't run", "install git and put it on PATH"),
     };
     match config::repo_root(&ctx.cwd) {
-        Some(root) => Check::pass("git", format!("{version} · repo {}", root.display())),
+        Some(root) => {
+            let check = Check::pass("git", format!("{version} · repo {}", root.display()));
+            match login_in_config(ctx, &root).await {
+                Some(name) => check.with_hint(format!(
+                    "{name} in .git/config has a password or a token in it, and a job's commands can read that file, in a \
+                     sandbox too: take it out and let git's credential helper keep it"
+                )),
+                None => check,
+            }
+        }
         None => Check::fail(
             "git",
             format!("{version} · not inside a repository"),
             "run ork in a git repo",
         ),
     }
+}
+
+/// The first setting in the repo's own git config with a login in it (`https://NAME:TOKEN@…`, or the header that
+/// GitHub's checkout action leaves there), by its name.
+async fn login_in_config(ctx: &CliContext, root: &std::path::Path) -> Option<String> {
+    let git = crate::git::Git::new(process::ProcessRunner::new(ctx.env.clone()));
+    let all = git.run(root, &["config", "--local", "--list", "-z"]).await;
+    let has_login = |name: &str, value: &str| {
+        let host = value.split_once("://").map(|(_, rest)| rest);
+        let host = host.and_then(|rest| rest.split('/').next());
+        let login = host
+            .and_then(|host| host.rsplit_once('@'))
+            .map(|(login, _)| login);
+        let in_address = name.ends_with("url") && login.is_some_and(|login| login.contains(':'));
+        in_address || name.ends_with(".extraheader")
+    };
+    // `<name>\n<value>\0`; the name's last part is in lower case.
+    all.ok()?.split('\0').find_map(|entry| {
+        let (name, value) = entry.split_once('\n')?;
+        // A name can have the address in it too: `http.https://github.com/.extraheader`.
+        let shown = match name.contains("://") {
+            true => "a header",
+            false => name,
+        };
+        has_login(name, value).then(|| shown.to_string())
+    })
 }
 
 /// `1 model`, `5 models`.
@@ -333,6 +368,12 @@ async fn check_keys(ctx: &CliContext, config: &config::OrkConfig, first: &str) -
                         check.with_hint(format!(
                             "a job's commands can read {var} in the registry, where setx put it. ork \
                              key set {name} keeps the key where they can't; delete the variable then"
+                        ))
+                    }
+                    _ if server.url.starts_with("http://") && !crate::notify::url_ok(&server.url) => {
+                        check.with_hint(format!(
+                            "servers.{name} is an http:// address outside your own network: whoever is on the way can read the \
+                             key. Use https://"
                         ))
                     }
                     _ => check,

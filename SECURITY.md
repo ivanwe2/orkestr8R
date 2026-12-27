@@ -37,7 +37,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   command to run. Whoever does have the link can apply, discard and answer, as you can.
 - Keep secret files from the model: the tools never read, write or grep `.env` files (not
   `.env.example`), private keys (`*.pem`, `*.key`, `id_rsa`, …), `.npmrc`, `.netrc`, `.pgpass`,
-  `.git-credentials`, `*.tfvars` or ork's own `keys.json`, however a path or a link leads there. Your config can add
+  `.git-credentials`, `*.tfvars`, `*.tfstate` or ork's own `keys.json` (docs/cli.md has the whole list), however a path or a link leads there. Your config can add
   patterns (`secrets.deny`); only your own file can make exceptions (`secrets.allow`), so a repo can
   tighten the list but not loosen it. The same goes for `extra_body`, which is sent with your key.
 - Check job ids and job files before they reach a path or a git argument, and escape control

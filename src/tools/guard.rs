@@ -187,9 +187,10 @@ impl PathGuard {
     }
 }
 
+/// In any case: macOS doesn't tell `.GIT` from `.git` either, nor does Linux on a Windows drive (WSL).
 fn has_git_segment(path: &Path) -> bool {
     path.components()
-        .any(|c| same(&c.as_os_str().to_string_lossy(), ".git"))
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
 }
 
 /// A Windows name that points at another file: `a.txt:stream` (an alternate data stream), or a
