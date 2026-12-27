@@ -271,7 +271,7 @@ async fn from_nothing_to_a_green_doctor_with_openrouter() {
     assert_eq!(config["servers"], expected);
     assert_eq!(
         config["roles"],
-        json!({ "grunt": { "server": "openrouter", "model": FLASH, "context_tokens": 131_072 } })
+        json!({ "deepseek-v4-1-flash-1214": { "server": "openrouter", "model": FLASH, "context_tokens": 131_072 } })
     );
     let kept = keys::get(&home.env, &server.base_url()).unwrap();
     assert_eq!(kept.as_deref(), Some("sk-right-1234"));
@@ -330,7 +330,7 @@ async fn from_nothing_to_a_green_doctor_with_a_local_server() {
         json!({
             "servers": { "ollama": { "url": server.base_url() } },
             "roles": {
-                "grunt": { "server": "ollama", "model": "worker", "context_tokens": 65_536 }
+                "worker": { "server": "ollama", "model": "worker", "context_tokens": 65_536 }
             },
         })
     );
@@ -443,6 +443,32 @@ async fn run_again_it_changes_one_thing() {
     assert_eq!(config["servers"]["gpu"], before["servers"]["gpu"]);
 }
 
+/// A role that the setup named after its model takes the new model's name, wherever the file names it.
+#[tokio::test]
+async fn a_role_named_after_its_model_goes_by_the_new_one() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(2), &["old", "vendor/New-1"]).await;
+    let on = |model: &str| json!({ "server": "gpu", "model": model });
+    let mut big = on("big");
+    big["escalate_to"] = json!("old-2");
+    let before = json!({
+        "servers": { "gpu": { "url": server.base_url() } },
+        "roles": { "old-2": on("vendor/old"), "big": big, "new-1": on("other/new-1") },
+        "routing": { "pool": ["old-2", "big"] },
+    });
+    home.write_config(&before.to_string());
+
+    let answers = vec![Do::Pick("The usual model"), Do::Pick("vendor/New-1")];
+    home.run(nothing_local(DEAD), answers).await.done();
+
+    let config = home.config();
+    let roles: Vec<&String> = config["roles"].as_object().unwrap().keys().collect();
+    assert_eq!(roles, ["new-1-2", "big", "new-1"]);
+    assert_eq!(config["roles"]["new-1-2"], on("vendor/New-1"));
+    assert_eq!(config["roles"]["big"]["escalate_to"], "new-1-2");
+    assert_eq!(config["routing"]["pool"], json!(["new-1-2", "big"]));
+}
+
 /// The variable isn't set in this terminal, and the server lists its models to anyone: no reason to forget
 /// the variable's name.
 #[tokio::test]
@@ -516,6 +542,8 @@ fn addresses_and_names() {
         ("qwen/qwen4-35b-a3b:free", "qwen4-35b-a3b"),
         ("Muse Glimmer.gguf", "muse-glimmer-gguf"),
         ("///", "model"),
+        // "auto" as a role means that ork picks one.
+        ("openrouter/auto", "auto-model"),
     ] {
         assert_eq!(role_name(model), name);
     }
@@ -768,7 +796,7 @@ async fn a_model_that_keeps_too_little_is_said_and_looked_at_again() {
     let asked = ran.question("keeps only 4096 tokens");
     assert!(asked.help[0].contains("32768"), "{asked:?}");
     assert!(asked.help[1].contains("Ollama's app"), "{asked:?}");
-    assert_eq!(home.config()["roles"]["grunt"]["context_tokens"], 65_536);
+    assert_eq!(home.config()["roles"]["worker"]["context_tokens"], 65_536);
 }
 
 /// llama.cpp says it in its list. Taken all the same, the role counts on no more than there is.
@@ -793,7 +821,7 @@ async fn a_model_that_keeps_too_little_can_be_taken_or_left() {
 
     ran.done();
     assert!(ran.question("keeps only 8192").help[1].contains("llama.cpp"));
-    let role = &home.config()["roles"]["grunt"];
+    let role = &home.config()["roles"]["two"];
     assert_eq!(role["model"], "two");
     assert_eq!(role["context_tokens"], 8_192);
 }

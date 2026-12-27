@@ -718,11 +718,18 @@ async fn a_held_order_retried_through_ork_plan_act() {
 
     let waited = wait_plan(&client, &id).await;
     assert_eq!(waited["status"], "done", "{waited}");
-    // The same job again, and another plan check, get through to the command, which refuses both here.
-    let again = json!({ "plan": id, "action": "retry", "order": "a", "same_job": true });
-    let (error, result) = call(&client, "ork_plan_act", again).await;
-    assert!(error, "{result}");
-    assert!(result.to_string().contains("only a held order"), "{result}");
+    // A merge, by both its names, and another plan check get through to the command, which refuses them here.
+    let old = json!({ "plan": id, "action": "retry", "order": "a", "same_job": true });
+    for again in [json!({ "plan": id, "action": "merge", "order": "a" }), old] {
+        let (error, result) = call(&client, "ork_plan_act", again).await;
+        assert!(error, "{result}");
+        assert!(
+            result
+                .to_string()
+                .contains("only a held order can be merged"),
+            "{result}"
+        );
+    }
     let checks = json!({ "plan": id, "action": "retry", "plan_checks": ["rm -rf x"] });
     let (error, result) = call(&client, "ork_plan_act", checks).await;
     assert!(error, "{result}");

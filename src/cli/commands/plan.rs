@@ -43,8 +43,12 @@ pub enum PlanCommand {
     Status(StatusArgs),
     /// Wait until a plan is done (0), waiting for you (3) or failed (1)
     Wait(WaitArgs),
-    /// Run a held order again, from the plan's branch as it is now (or merge its job again)
+    /// Carry on with a plan whose process stopped (or that waits, once you've seen to it)
+    Resume(ResumeArgs),
+    /// Have a model do a held order again, from the plan's branch as it is now
     Retry(RetryArgs),
+    /// Merge a held order as it is in its job's folder, with what you did there: its checks run first
+    Merge(MergeArgs),
     /// Drop an order, and the orders that need it
     Drop(OrderArg),
     /// Add an order to a plan (a fix), with its id and needs
@@ -83,7 +87,7 @@ pub struct DraftArgs {
     /// more)
     #[arg(long = "path")]
     pub paths: Vec<String>,
-    /// The role that writes it (default: picked from routing.pool, else grunt)
+    /// The role that writes it (default: ork picks one, `ork route`)
     #[arg(long, value_name = "NAME")]
     pub role: Option<String>,
     /// The draft's budget in US dollars (paid roles)
@@ -177,13 +181,11 @@ pub struct RetryArgs {
     /// It needs this order merged first, too (one you added, say)
     #[arg(long = "needs", value_name = "ORDER")]
     pub needs: Vec<String>,
-    /// Merge the job it already has, with no new one (its job passed; what stopped the merge is
-    /// fixed)
-    #[arg(long)]
+    /// What `ork plan merge` was until v0.9.10, for a job that passed: merge it with no new one
+    #[arg(long, hide = true)]
     pub same_job: bool,
-    /// You finished it yourself, in its job's worktree: ork commits what's there, runs its checks,
-    /// and merges it when they pass
-    #[arg(long)]
+    /// What `ork plan merge` was until v0.9.10, for one that you finished yourself
+    #[arg(long, hide = true)]
     pub fixed: bool,
     /// The plan's checks from now on, instead of the ones it has (repeat for more)
     #[arg(long = "plan-check", value_name = "CMD")]
@@ -194,6 +196,26 @@ pub struct RetryArgs {
     /// Start from the work of its last job, instead of from the plan's branch
     #[arg(long)]
     pub keep: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MergeArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// The held order's id
+    pub order: String,
+    /// The plan's checks from now on, instead of the ones it has (repeat for more)
+    #[arg(long = "plan-check", value_name = "CMD")]
+    pub plan_checks: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ResumeArgs {
+    /// The plan id (p-…)
+    pub plan: String,
+    /// Carry on in the background: this returns at once
+    #[arg(long)]
+    pub detach: bool,
 }
 
 #[derive(Debug, Args)]
@@ -231,14 +253,14 @@ pub struct RunArgs {
     /// Run it in the background: this returns its id at once
     #[arg(long)]
     pub detach: bool,
-    /// Carry on with a plan whose process stopped (or that waits, once you've seen to it)
-    #[arg(long, value_name = "ID")]
+    /// What `ork plan resume` was until v0.9.10
+    #[arg(long, value_name = "ID", hide = true)]
     pub resume: Option<String>,
     /// How many times an order may run again by itself after its merge broke something (0 to 2),
-    /// instead of the plan's own "recover"
-    #[arg(long, value_name = "N", conflicts_with = "resume",
+    /// instead of the plan's own "auto_retries"
+    #[arg(long, value_name = "N", alias = "recover", conflicts_with = "resume",
           value_parser = clap::value_parser!(u32).range(0..=2))]
-    pub recover: Option<u32>,
+    pub auto_retries: Option<u32>,
 }
 
 /// `ork __plan ID` (hidden): the plan's background process, started by `ork plan run --detach`.
@@ -267,7 +289,9 @@ pub async fn run(ctx: &CliContext, args: PlanArgs) -> anyhow::Result<CommandResu
         PlanCommand::Run(args) => run_plan(ctx, args).await,
         PlanCommand::Status(args) => status(ctx, args).await,
         PlanCommand::Wait(args) => wait(ctx, args).await,
+        PlanCommand::Resume(args) => resume(ctx, args).await,
         PlanCommand::Retry(args) => retry(ctx, args).await,
+        PlanCommand::Merge(args) => merge(ctx, args).await,
         PlanCommand::Drop(args) => drop_order(ctx, args).await,
         PlanCommand::Add(args) => add(ctx, args).await,
         PlanCommand::Fix(args) => fix(ctx, args).await,
@@ -530,7 +554,7 @@ pub async fn draft(ctx: &CliContext, args: DraftArgs) -> anyhow::Result<CommandR
                         file: Some(root.join(file)),
                         detach: true,
                         resume: None,
-                        recover: None,
+                        auto_retries: None,
                     };
                     // The draft is there and valid whatever comes of starting it.
                     match run_plan(ctx, run_args).await {
@@ -825,7 +849,18 @@ fn own_context<'a>(context: Option<&'a str>, shared: Option<&str>) -> Option<&'a
     (!own.is_empty()).then_some(own)
 }
 
-/// `ork plan run`: a new plan from a file (checked first), or `--resume ID`; here (it waits, like
+/// `ork plan resume`: carry on with a plan that's there, here or in the background.
+async fn resume(ctx: &CliContext, args: ResumeArgs) -> anyhow::Result<CommandResult> {
+    let args = RunArgs {
+        file: None,
+        detach: args.detach,
+        resume: Some(args.plan),
+        auto_retries: None,
+    };
+    run_plan(ctx, args).await
+}
+
+/// `ork plan run`: a new plan from a file (checked first), or one to carry on with (`resume`); here (it waits, like
 /// `ork run`) or in its own background process (`--detach`).
 pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResult> {
     let git = Git::new(ProcessRunner::new(ctx.env.clone()));
@@ -871,7 +906,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                 // An order without a role goes to one of the pool, or to the default one.
                 let pool = &config.routing.pool;
                 let picked =
-                    pool.contains(role) || (pool.is_empty() && role == crate::orders::DEFAULT_ROLE);
+                    pool.contains(role) || (pool.is_empty() && role == config.default_role());
                 let uses = |order: &plans::PlanOrder| match order.order.role.as_deref() {
                     open if crate::routing::wants_routing(open) => picked,
                     named => named == Some(role.as_str()),
@@ -883,8 +918,8 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                     });
                 }
             }
-            if let Some(recover) = args.recover {
-                plan.recover = recover;
+            if let Some(times) = args.auto_retries {
+                plan.auto_retries = times;
             }
             crate::sandbox::check(&config.sandbox, &ctx.env)?;
             git.claim_ork_dir(&root).await?;
@@ -924,7 +959,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
             }
             state.id
         }
-        (None, None) => bail!("a plan file, or --resume ID"),
+        (None, None) => bail!("name a plan file"),
     };
 
     if args.detach {
@@ -940,8 +975,8 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
             ctx.emit(OrkEvent::Warning {
                 code: "worker_in_job".into(),
                 message: "the plan's process couldn't leave this program's job object: if \
-                          whatever started ork closes it, the plan stops too (ork plan run \
-                          --resume carries on)"
+                          whatever started ork closes it, the plan stops too (ork plan \
+                          resume carries on)"
                     .into(),
             });
         }
@@ -979,7 +1014,7 @@ pub async fn work(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandRes
     let ended = match &ran {
         Ok(state) => Some(state.clone()),
         // Its process stops here and the plan stands still: that's worth a call too. The state on
-        // disk stays as it is, for `ork plan run --resume`.
+        // disk stays as it is, for `ork plan resume`.
         Err(_) => plans.load(id).ok().map(|state| PlanState {
             status: PlanStatus::Error,
             ..state
@@ -1156,7 +1191,7 @@ async fn open(ctx: &CliContext) -> anyhow::Result<(Git, PathBuf, PlanStore)> {
 
 /// The hint for a plan whose process is gone.
 fn stale_hint(id: &str) -> String {
-    format!("plan {id}'s process is gone (its heartbeat stopped): ork plan run --resume {id}")
+    format!("plan {id}'s process is gone (its heartbeat stopped): ork plan resume {id}")
 }
 
 /// A plan check that fails on the plan's branch as it is, when the plan waits for that.
@@ -1247,17 +1282,20 @@ fn say_stuck(
                 order = o.id,
             ));
         }
+        let (id, order) = (&state.id, &o.id);
+        let again =
+            format!("ork plan retry {id} {order} [--context \"…\"] [--role R] [--needs ORDER]");
         let moves = if o.reason.as_deref() == Some(plans::ENVIRONMENT) {
-            "--same-job, once what the check needs is there (or with --plan-check \"CMD\")"
+            format!(
+                "ork plan merge {id} {order}, once what the check needs is there (or with --plan-check \"CMD\")"
+            )
         } else if same_job(jobs, o).is_ok() {
-            "[--context \"…\"] [--role R] [--needs ORDER], or --same-job to merge it again"
+            format!("{again} · ork plan merge {id} {order} as it is")
         } else {
-            "[--context \"…\"] [--role R] [--needs ORDER]"
+            again
         };
         ctx.say(&format!(
-            "      next: ork plan retry {id} {order} {moves} · ork plan drop {id} {order}{diff}",
-            id = state.id,
-            order = o.id,
+            "      next: {moves} · ork plan drop {id} {order}{diff}",
             diff = last.map(|j| format!(" · ork diff {j}")).unwrap_or_default()
         ));
         let worktree = last.and_then(|job| jobs.load(job).ok());
@@ -1270,7 +1308,7 @@ fn say_stuck(
                 false => format!("or finish it in {worktree}, then"),
             };
             ctx.say(&format!(
-                "      {first} ork plan retry {} {} --fixed",
+                "      {first} ork plan merge {} {}",
                 state.id, o.id
             ));
         }
@@ -1442,7 +1480,7 @@ fn asked_by(state: &PlanState, jobs: &JobStore) -> Option<String> {
             let report = last.and_then(|job| jobs.load_report(&job).ok().flatten());
             o.status == OrderStatus::Held && report.is_some_and(|r| r.checks_pass)
         })?;
-        return Some(format!("ork plan retry {} {} --fixed", state.id, done.id));
+        return Some(format!("ork plan merge {} {}", state.id, done.id));
     };
     let job = super::open::asking(jobs, waiting.job.as_deref())?;
     // Refused files go along, as under the order itself.
@@ -1455,7 +1493,7 @@ fn asked_by(state: &PlanState, jobs: &JobStore) -> Option<String> {
 /// someone can do at once ([`asked_by`]). A question comes before a held order: its job has its work open.
 pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> String {
     if stale {
-        return format!("ork plan run --resume {}", state.id);
+        return format!("ork plan resume {}", state.id);
     }
     match state.status {
         PlanStatus::Running => format!("ork plan wait {}", state.id),
@@ -1469,7 +1507,7 @@ pub fn next_command(state: &PlanState, stale: bool, asks: Option<&str>) -> Strin
             }
         }
         PlanStatus::Done => format!("ork plan apply {}", state.id),
-        PlanStatus::Error => format!("ork plan run --resume {}", state.id),
+        PlanStatus::Error => format!("ork plan resume {}", state.id),
         PlanStatus::Applied | PlanStatus::Discarded => "nothing to do".to_string(),
     }
 }
@@ -1659,8 +1697,8 @@ pub(crate) fn check_changed(ctx: &CliContext, root: &Path, plan: &Plan) -> anyho
     Ok(())
 }
 
-/// Whether a held order's job can be merged as it is (`--same-job`): it passed its own checks, and
-/// what stopped it came after. The error says why not.
+/// Whether a held order's job can be merged as it is: it passed its own checks, and what stopped it came
+/// after. The error says why not.
 fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
     let Some(first) = &order.job else {
         bail!("order {} has no job to merge", order.id);
@@ -1669,8 +1707,8 @@ fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
     let status = jobs.load(&last)?.status;
     if status != crate::orders::JobStatus::Passed {
         bail!(
-            "order {}'s job {last} is {}: only a job that passed can be merged again; leave out \
-             --same-job for a new one",
+            "order {}'s job {last} is {}: only a job that passed can be merged as it is; ork plan retry \
+             has a model do it again",
             order.id,
             status.as_str()
         );
@@ -1680,7 +1718,8 @@ fn same_job(jobs: &JobStore, order: &plans::OrderState) -> anyhow::Result<()> {
     let verdict = jobs.load_report(&last)?.and_then(|r| r.verification);
     if verdict.is_some_and(|v| v.found()) {
         bail!(
-            "a verifier's test fails on order {}'s job {last}: leave out --same-job for a new one",
+            "a verifier's test fails on order {}'s job {last}: mend that in its folder first, or have a model do \
+             it again with ork plan retry",
             order.id
         );
     }
@@ -1738,7 +1777,39 @@ async fn keep_job(
     Ok(())
 }
 
-/// `ork plan retry`: a held order runs again, or its job is merged again (`--same-job`). With
+/// `ork plan merge`: a held order as it is in its job's folder. What someone did there is committed, and its checks
+/// decide, as they did for the model. A job that passed, with nothing done there since, is merged as it is.
+pub async fn merge(ctx: &CliContext, args: MergeArgs) -> anyhow::Result<CommandResult> {
+    let (_, root, plans) = open(ctx).await?;
+    let jobs = JobStore::new(&root);
+    let state = take_in_ended(&plans, &jobs, &args.plan)?;
+    let order = state.order(&args.order);
+    let order = order.with_context(|| format!("plan {} has no order {}", args.plan, args.order))?;
+    // One that passed and that nobody touched has nothing to be checked again. `retry` refuses it all the same when a
+    // verifier's test stands against it, and any order that isn't held.
+    let first = order.job.as_deref();
+    let last = first.map(|first| jobs.last_rung(first)).transpose()?;
+    let passed = match &last {
+        Some((last, _)) => jobs.load(last)?.status == crate::orders::JobStatus::Passed,
+        None => false,
+    };
+    let as_it_is = passed && !super::jobs::worked_on(ctx, first).await?;
+    let args = RetryArgs {
+        plan: args.plan,
+        order: Some(args.order),
+        role: None,
+        context: None,
+        needs: Vec::new(),
+        same_job: as_it_is,
+        fixed: !as_it_is,
+        plan_checks: args.plan_checks,
+        scope: Vec::new(),
+        keep: false,
+    };
+    retry(ctx, args).await
+}
+
+/// `ork plan retry`: a held order runs again, or its job is merged (`same_job`, `fixed`: [`merge`]). With
 /// `--plan-check` the plan's checks are replaced first. With no order, the plan itself carries on
 /// after its checks failed before any merge.
 pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
@@ -1802,8 +1873,12 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
         .with_context(|| format!("plan {} has no order {order}", args.plan))?;
     if held.status != OrderStatus::Held {
         bail!(
-            "order {order} is {}: only a held order is retried",
-            held.status.as_str()
+            "order {order} is {}: only a held order {}",
+            held.status.as_str(),
+            match args.same_job || args.fixed {
+                true => "can be merged",
+                false => "is retried",
+            }
         );
     }
     if args.fixed {
@@ -1869,11 +1944,7 @@ pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandR
             keep: args.keep,
         },
     )?;
-    let what = if merge_it {
-        "is merged again, with the job it has,"
-    } else {
-        "runs again"
-    };
+    let what = if merge_it { "is merged" } else { "runs again" };
     ctx.say(&format!(
         "{order} {what} in plan {} · ork plan wait {}",
         args.plan, args.plan
@@ -2174,7 +2245,7 @@ pub async fn apply(ctx: &CliContext, args: PlanApplyArgs) -> anyhow::Result<Comm
         }
         other => bail!("plan {id} was {} already", other.as_str()),
     }
-    // Its lock, for the whole landing: no `--resume` or move starts it meanwhile.
+    // Its lock, for the whole landing: no `resume` or move starts it meanwhile.
     let _lock = plans.lock(id)?;
     let current = git.current_branch(&root).await?;
     if current == state.branch {

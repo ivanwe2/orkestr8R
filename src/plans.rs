@@ -62,8 +62,8 @@ pub struct Plan {
     pub review: Option<crate::verify::VerifySetting>,
     /// How many times each order may run again by itself after its merge broke something (v0.7
     /// T08, src/recover.rs): 0 (the default: held for the chief) to 2.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub recover: u32,
+    #[serde(alias = "recover", skip_serializing_if = "is_zero")]
+    pub auto_retries: u32,
     /// How many orders may run at once (v0.9.7): absent, no limit of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel: Option<u32>,
@@ -247,8 +247,8 @@ pub fn validate(
     {
         problems.push("base: head or worktree".to_string());
     }
-    if plan.recover > MAX_RECOVER {
-        problems.push(format!("recover: 0 to {MAX_RECOVER}"));
+    if plan.auto_retries > MAX_RECOVER {
+        problems.push(format!("auto_retries: 0 to {MAX_RECOVER}"));
     }
     if plan.max_parallel == Some(0) {
         problems.push("max_parallel: 1 or more".to_string());
@@ -496,7 +496,7 @@ fn most_it_costs(plan: &Plan) -> Option<String> {
         .orders
         .iter()
         .filter_map(|o| {
-            let jobs = f64::from(1 + plan.recover);
+            let jobs = f64::from(1 + plan.auto_retries);
             let mut each = 1.0;
             if wants_verifier(plan, &o.id).is_some() {
                 each += 1.0;
@@ -728,7 +728,7 @@ pub enum Request {
         needs: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         same_job: bool,
-        /// With `same_job`: the job isn't as it was. Someone finished it by hand (`--fixed`), so a
+        /// With `same_job`: the job isn't as it was. Someone finished it by hand, so a
         /// verifier's verdict on what it was says nothing about it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fixed: bool,
@@ -1523,7 +1523,7 @@ impl PlanStore {
         )
     }
 
-    /// A `running` plan whose heartbeat went quiet: its process is gone (`ork plan run --resume`).
+    /// A `running` plan whose heartbeat went quiet: its process is gone (`ork plan resume`).
     pub fn is_stale(&self, state: &PlanState) -> bool {
         if state.status != PlanStatus::Running {
             return false;

@@ -249,14 +249,14 @@ pub async fn pick_role(
         return crate::verify::pick_role(config, env, None, author, root).await;
     }
     if config.routing.pool.is_empty() {
-        return crate::orders::DEFAULT_ROLE.to_string();
+        return config.default_role().to_string();
     }
     let records = crate::routing::known_records(env, Some(root)).await;
     let decision = crate::routing::decide(config, env, Some("investigate"), &records).await;
     decision
         .pick
         .map(|pick| pick.role)
-        .unwrap_or_else(|| crate::orders::DEFAULT_ROLE.to_string())
+        .unwrap_or_else(|| config.default_role().to_string())
 }
 
 /// What the reviewer made of the change, from its job once it has ended, and what it checked (its

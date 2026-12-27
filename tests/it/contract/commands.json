@@ -128,7 +128,16 @@
     "PLAN": "value, required"
   },
   "ork plan list": {},
+  "ork plan merge": {
+    "--plan-check": "value",
+    "ORDER": "value, required",
+    "PLAN": "value, required"
+  },
   "ork plan report": {
+    "PLAN": "value, required"
+  },
+  "ork plan resume": {
+    "--detach": "flag",
     "PLAN": "value, required"
   },
   "ork plan retry": {
@@ -144,6 +153,7 @@
     "PLAN": "value, required"
   },
   "ork plan run": {
+    "--auto-retries": "value",
     "--detach": "flag",
     "--recover": "value",
     "--resume": "value",
@@ -193,6 +203,7 @@
     "--max-minutes": "value",
     "--max-repairs": "value",
     "--max-tokens": "value",
+    "--max-total-tokens": "value",
     "--max-turns": "value",
     "--path": "value",
     "--readonly": "flag",

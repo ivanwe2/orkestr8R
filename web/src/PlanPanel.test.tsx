@@ -253,7 +253,7 @@ describe("PlanPanel moves", () => {
     setup(withPlan({ status: "stopped" }));
     expect(screen.getByRole("button", { name: "Discard" })).toBeInTheDocument();
     expect(
-      screen.getByText("Its process is gone: ork plan run --resume p-demo carries on."),
+      screen.getByText("Its process is gone: ork plan resume p-demo carries on."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
   });

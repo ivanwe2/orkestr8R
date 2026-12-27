@@ -628,7 +628,11 @@ async fn a_readonly_order_is_an_investigation_unless_it_says_otherwise() {
         .to_string();
     let order = JobStore::new(&ws.repo).load_order(&job).unwrap();
     assert_eq!(order.kind.as_deref(), Some("investigate"));
-    assert_eq!(order.role, None, "no role named: the grunt runs it");
+    assert_eq!(
+        order.role.as_deref(),
+        Some("grunt"),
+        "none was named: the usual one"
+    );
 }
 
 #[tokio::test]
@@ -652,7 +656,7 @@ async fn over_the_token_budget_the_run_gives_up_with_exit_4() {
     assert_eq!(out.code, exit::CHECKS_FAILED, "{}", out.stderr);
     let result = json_lines(&out.stdout).pop().unwrap();
     assert_eq!(result["status"], "gave_up");
-    assert_eq!(result["report"]["reason"], "max_tokens");
+    assert_eq!(result["report"]["reason"], "max_total_tokens");
 
     let zero = run_cli(
         &run_args(&["--max-tokens", "0", "--json"]),

@@ -12,7 +12,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures::FutureExt;
 use tokio_util::sync::CancellationToken;
 
@@ -25,7 +25,7 @@ use crate::io::{Captured, SharedWriter};
 #[command(
     name = "ork",
     version,
-    about = "orkestr8R: run coding orders on a local model, in git worktrees, checked with real commands.",
+    about = "ork hands coding work to a cheaper or local model, and checks it with your project's own commands.",
     after_help = "Run `ork` alone in a terminal for the dashboard (the same as `ork tui`).",
     disable_help_subcommand = true
 )]
@@ -41,36 +41,35 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Write ork.json (the repo's, or the user's with --user); add .ork/ to .git/info/exclude
+    /// Set ork up: where the models run, what may run in this repo, which agents use it. Asks, in a terminal
     Init(commands::init::InitArgs),
-    /// Is everything in place? Config, git, server, tool calling, allow-listed commands
+    /// Is everything in place? With --try: do this project's tests pass where a job runs?
     Doctor(commands::doctor::DoctorArgs),
     /// Where each server's API key comes from; keep one (set SERVER) or forget it (remove SERVER)
     Key(commands::key::KeyArgs),
     /// Which model does each role, on which server; --test sends a tiny request
     Models(commands::models::ModelsArgs),
-    /// A one-shot, read-only answer about files from the local model
+    /// Where something is in the code, or what a file does: an answer that changes nothing
     Ask(commands::ask::AskArgs),
-    /// Run one order: worktree, grunt loop, checks, report (flags override the file)
+    /// Hand over one piece of work: a model does it in a folder of its own, and your checks decide
     Run(commands::run::RunArgs),
     /// Every job, newest first
     Jobs,
     /// The scoreboard: finished jobs per model (or role) and kind
     Stats(commands::stats::StatsArgs),
-    /// One job: how far it is, or how it ended. Without a job: everything that's open, each with its
-    /// next command
+    /// Everything that's open, each with its next command. With a job: how far it is, or how it ended
     Status(commands::jobs::StatusArgs),
     /// Follow a job's events live until it ends
     Watch(commands::jobs::JobArg),
-    /// Block until the job(s) end; the same result as ork run
+    /// Wait until jobs end; the same result as ork run
     Wait(commands::follow::WaitArgs),
-    /// The job's changes
+    /// What a job or a plan changed
     Diff(commands::jobs::DiffArgs),
     /// The transcript: every message to and from the model
     Logs(commands::jobs::JobArg),
-    /// Merge the job's branch into the current branch, then clean up
+    /// Take a job's work into your branch, then clean up
     Apply(commands::jobs::ApplyArgs),
-    /// Drop the worktree and the branch
+    /// Drop a job: its folder and its branch
     Discard(commands::jobs::DiscardArgs),
     /// Stop a queued or running job (it ends as error, reason cancelled; its work is kept)
     Cancel(commands::jobs::JobArg),
@@ -80,7 +79,7 @@ pub enum Commands {
     Drain(commands::drain::DrainArgs),
     /// Run a finished job's checks again (or corrected ones) and update its report
     Recheck(commands::jobs::RecheckArgs),
-    /// Answer the question of a job whose grunt asked (waiting): it goes on from where it stopped
+    /// Answer the question of a job that asked: it goes on from where it stopped
     Answer(commands::jobs::AnswerArgs),
     /// Have another model try to break a passed job: a test that fails because of the change, or none
     Verify(commands::verify::VerifyArgs),
@@ -92,11 +91,11 @@ pub enum Commands {
     Eval(commands::eval::EvalArgs),
     /// Where an order with no role would go now (routing.pool), and why; creates nothing
     Route(commands::route::RouteArgs),
-    /// The guide for AI agents: when to delegate, the order, reading the report
+    /// The guide for AI agents: when to hand work over, the order, reading the report
     Guide,
     /// The skill that teaches your agent to delegate: install it for Claude Code, OpenCode, …
     Skill(commands::skill::SkillArgs),
-    /// Plans (v0.6): orders with ids and needs, checked before anything runs
+    /// Several pieces of work that land together, or one after the other: draft, run, merge, apply
     Plan(commands::plan::PlanArgs),
     /// A live view of the jobs and the models, for people: tokens, speed, cost; diff, apply
     Tui,
@@ -115,9 +114,51 @@ pub enum Commands {
     PlanWork(commands::plan::WorkArgs),
 }
 
-/// The clap command tree (T15's sync test enumerates its subcommands).
+/// The commands as `ork --help` lists them: the ones to begin with, then the rest by what they're for, as
+/// docs/cli.md has them.
+pub const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Start here",
+        &["init", "ask", "run", "status", "diff", "apply"],
+    ),
+    (
+        "A job",
+        &[
+            "jobs", "watch", "wait", "answer", "logs", "recheck", "refresh", "verify", "review",
+            "cancel", "move", "discard",
+        ],
+    ),
+    ("A plan", &["plan"]),
+    (
+        "Models and servers",
+        &["models", "key", "route", "stats", "drain", "eval"],
+    ),
+    ("To look at", &["tui", "serve"]),
+    ("For your agent", &["guide", "skill", "mcp"]),
+    ("ork itself", &["doctor", "update", "license"]),
+];
+
+/// The clap command tree.
 pub fn command() -> clap::Command {
-    Cli::command()
+    let command = Cli::command();
+    // clap has one heading for all subcommands: the list is ours, its lines are clap's.
+    let mut list = String::new();
+    for (title, names) in GROUPS {
+        list.push_str(&format!("{title}:\n"));
+        for name in *names {
+            let about = command
+                .find_subcommand(name)
+                .and_then(|sub| sub.get_about());
+            let about = about.map(|about| about.to_string()).unwrap_or_default();
+            list.push_str(&format!("  {name:<9}{about}\n"));
+        }
+        list.push('\n');
+    }
+    let whole = format!(
+        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{list}ork COMMAND --help says more about one.\n\n\
+         Options:\n{{options}}{{after-help}}"
+    );
+    command.help_template(whole)
 }
 
 /// Where the CLI writes: stdout for results, stderr for people.
@@ -192,7 +233,8 @@ pub async fn run(
     env: Env,
     cancel: CancellationToken,
 ) -> i32 {
-    let cli = match Cli::try_parse_from(&args) {
+    let parsed = command().try_get_matches_from(&args);
+    let cli = match parsed.and_then(|matches| Cli::from_arg_matches(&matches)) {
         Ok(cli) => cli,
         Err(err) => return parse_error(&io, err, args.iter().any(|a| a == "--json")),
     };

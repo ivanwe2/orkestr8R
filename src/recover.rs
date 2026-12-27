@@ -13,7 +13,7 @@
 //!   that failed itself, so it can't end "passed" with the same thing still broken.
 //! - **Why once or twice, and not until it passes.** An order that breaks the merge again with all of
 //!   that in front of it is a bad split or a bad check, and another try costs the same as the last.
-//!   The chief can see that; the loop can't. So `recover` is 0 to 2, and what's left is held.
+//!   The chief can see that; the loop can't. So `auto_retries` is 0 to 2, and what's left is held.
 //! - **What it's not for.** A check that fails without the change too (`environment`): no model can
 //!   fix the machine. And a job that failed its own checks: that has its repairs, and `escalate`.
 

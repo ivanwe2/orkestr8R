@@ -105,7 +105,7 @@ async fn run_loop(script: Script, handler: &mut impl FinishHandler, options: Opt
         max_tokens: options.max_tokens,
         first_max_tokens: options.first_max_tokens.unwrap_or(options.max_tokens),
         context_tokens: options.context_tokens,
-        token_budget: options.order.max_tokens,
+        token_budget: options.order.max_total_tokens,
         cost_budget: options.order.max_cost,
         price: options.price,
         write_nudge_after: options.write_nudge_after,
@@ -660,7 +660,7 @@ async fn the_token_budget_nudges_at_80_percent_then_stops() {
         .tool_call("finish", finish("never reached"));
     let options = Options {
         order: Order {
-            max_tokens: Some(300),
+            max_total_tokens: Some(300),
             ..order()
         },
         ..Default::default()
@@ -670,7 +670,7 @@ async fn the_token_budget_nudges_at_80_percent_then_stops() {
 
     // 120, 240 (80%: the nudge), 360 (over: stop before the third call runs)
     assert_eq!(run.outcome.end, LoopEnd::GaveUp);
-    assert_eq!(run.outcome.reason.as_deref(), Some("max_tokens"));
+    assert_eq!(run.outcome.reason.as_deref(), Some("max_total_tokens"));
     assert_eq!(run.server.requests().len(), 3);
     let nudges = |request: usize| {
         run.messages(request)
@@ -700,7 +700,7 @@ async fn the_token_budget_nudges_at_80_percent_then_stops() {
 #[test]
 fn the_orders_budget_wins_over_the_configs() {
     let mut config = OrkConfig::default();
-    config.defaults.max_tokens = Some(1000);
+    config.defaults.max_total_tokens = Some(1000);
     let role = orkestr8r::config::RoleConfig::default();
     let budget =
         |order: &Order, config: &OrkConfig| LoopSettings::new(order, config, &role).token_budget;
@@ -708,7 +708,7 @@ fn the_orders_budget_wins_over_the_configs() {
     assert_eq!(
         budget(
             &Order {
-                max_tokens: Some(300),
+                max_total_tokens: Some(300),
                 ..order()
             },
             &config

@@ -30,7 +30,7 @@ pub struct AskArgs {
     /// Left out: ork finds the code itself.
     #[arg(long = "path")]
     pub paths: Vec<PathBuf>,
-    /// The role that answers, a name in the config's roles (default: picked from routing.pool, else grunt)
+    /// The role that answers, a name in the config's roles (default: ork picks one, `ork route`)
     #[arg(long)]
     pub role: Option<String>,
     /// Without --path: the most lines of code to print
@@ -87,7 +87,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     let mut routed: Option<crate::routing::Routed> = None;
     let role_name = match args.role.as_deref() {
         Some(role) if role != crate::routing::AUTO => role.to_string(),
-        _ if config.routing.pool.is_empty() => crate::orders::DEFAULT_ROLE.to_string(),
+        _ if config.routing.pool.is_empty() => config.default_role().to_string(),
         _ => {
             let records = crate::routing::known_records(&ctx.env, root.as_deref()).await;
             let decision =

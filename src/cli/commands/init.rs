@@ -25,7 +25,7 @@ pub struct InitArgs {
     /// The server's OpenAI-compatible URL, ending in /v1 (e.g. http://gpu-box:9876/v1)
     #[arg(long, requires = "model")]
     pub url: Option<String>,
-    /// The grunt's model, as the server names it
+    /// The model that does the work, as the server names it
     #[arg(long, requires = "url")]
     pub model: Option<String>,
     /// The environment variable that holds the API key (the key itself never goes in the file).
@@ -153,15 +153,18 @@ async fn write_config(
     if let Some(key_env) = &args.key_env {
         server["key_env"] = json!(key_env);
     }
-    let mut grunt = json!({ "server": name, "model": model });
+    let mut role = json!({ "server": name, "model": model });
     if let Some(tokens) = args.context_tokens {
-        grunt["context_tokens"] = json!(tokens);
+        role["context_tokens"] = json!(tokens);
     } else if let Some(tokens) = ask_server_for_window(ctx, args, url, model).await {
-        grunt["context_tokens"] = json!(tokens);
+        role["context_tokens"] = json!(tokens);
     }
+    // A repo's file says another model for the role you have already: beside yours, no order would go to it by itself.
+    let own = config::own_role(&ctx.env).filter(|_| !args.user);
+    let role_name = own.unwrap_or_else(|| super::setup::role_name(model));
     let mut file = json!({
         "servers": { name: server },
-        "roles": { "grunt": grunt },
+        "roles": { role_name: role },
     });
     if !args.user {
         file["allow_commands"] = json!(allow_commands);

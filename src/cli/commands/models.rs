@@ -86,7 +86,7 @@ pub async fn run(ctx: &CliContext, args: ModelsArgs) -> anyhow::Result<CommandRe
             }
             source => source.words(),
         };
-        let default = name == crate::orders::DEFAULT_ROLE;
+        let default = name == config.default_role();
         let mut human = format!(
             "{name}{}  {}  {}  {}  {key}",
             if default { " (default)" } else { "" },

@@ -151,14 +151,57 @@ fn bad_json_names_the_file() {
     assert!(err.to_string().contains("ork.json"), "{err}");
 }
 
+/// An order that names no role: `grunt` where there is one, else the only role, else it takes a pool to say.
 #[test]
-fn a_missing_grunt_is_named_by_its_path() {
-    let problems = OrkConfig::default().validate();
+fn a_config_needs_a_role_but_no_certain_name() {
+    let with = |roles: &[&str], pool: &[&str]| {
+        let role = json!({ "server": "box", "model": "m" });
+        let roles: serde_json::Map<String, Value> = roles
+            .iter()
+            .map(|name| (name.to_string(), role.clone()))
+            .collect();
+        let config: OrkConfig = serde_json::from_value(json!({
+            "servers": { "box": { "url": "http://box/v1" } },
+            "roles": roles,
+            "routing": { "pool": pool },
+        }))
+        .unwrap();
+        (config.default_role().to_string(), config.validate())
+    };
 
+    assert_eq!(with(&["qwen"], &[]), ("qwen".into(), vec![]));
+    assert_eq!(with(&["aaa", "grunt"], &[]), ("grunt".into(), vec![]));
+    assert_eq!(with(&["aaa", "zzz"], &["zzz"]), ("zzz".into(), vec![]));
+    let (_, none) = with(&[], &[]);
+    assert!(none[0].starts_with("roles: there's none"), "{none:?}");
+    let (_, unclear) = with(&["aaa", "zzz"], &[]);
     assert!(
-        problems.iter().any(|p| p.starts_with("roles.grunt:")),
-        "{problems:?}"
+        unclear[0].starts_with("routing.pool: missing"),
+        "{unclear:?}"
     );
+    assert!(unclear[0].ends_with("(roles: aaa, zzz)"), "{unclear:?}");
+}
+
+/// A cloned repo that brings a role, by whatever name, gets none of the orders you'd send to your own.
+#[test]
+fn your_own_role_comes_before_a_repos() {
+    let setup = Setup::new();
+    let file = |role: &str| {
+        json!({
+            "servers": { role: { "url": format!("http://{role}/v1") } },
+            "roles": { role: { "server": role, "model": "m" } },
+        })
+    };
+    fs::write(setup.repo_file(), file("grunt").to_string()).unwrap();
+    let alone = config::load(&setup.repo(), &setup.env).unwrap().config;
+    assert_eq!(alone.default_role(), "grunt");
+
+    fs::create_dir_all(setup.user_file().parent().unwrap()).unwrap();
+    fs::write(setup.user_file(), file("mine").to_string()).unwrap();
+    let both = config::load(&setup.repo(), &setup.env).unwrap().config;
+
+    assert_eq!(both.default_role(), "mine");
+    assert_eq!(both.validate(), Vec::<String>::new());
 }
 
 #[test]
@@ -468,7 +511,7 @@ async fn init_writes_the_repo_file_and_the_exclude_line_once() {
         written,
         json!({
             "servers": { "box": { "url": "http://box:9876/v1" } },
-            "roles": { "grunt": { "server": "box", "model": "qwen" } },
+            "roles": { "qwen": { "server": "box", "model": "qwen" } },
             "allow_commands": ["cargo build", "cargo test", "cargo clippy", "cargo fmt"]
         })
     );
@@ -485,6 +528,35 @@ async fn init_writes_the_repo_file_and_the_exclude_line_once() {
     let forced = run_cli(&forced, &setup.repo(), setup.env.clone()).await;
     assert_eq!(forced.code, exit::OK, "{}", forced.stdout);
     assert_eq!(exclude_lines(&setup.repo()), 1);
+}
+
+/// In a repo, the file says another model for the role you have: beside yours, no order would go to it by itself.
+#[tokio::test]
+async fn init_in_a_repo_changes_the_role_you_have() {
+    let setup = Setup::with_git();
+    let own = json!({
+        "servers": { "gpu": { "url": "http://gpu/v1" } },
+        "roles": { "mine": { "server": "gpu", "model": "m" } },
+    });
+    fs::create_dir_all(setup.user_file().parent().unwrap()).unwrap();
+    fs::write(setup.user_file(), own.to_string()).unwrap();
+
+    let args = [
+        "init",
+        "--url",
+        "http://box/v1",
+        "--model",
+        "qwen",
+        "--context-tokens",
+        "40000",
+    ];
+    let out = run_cli(&args, &setup.repo(), setup.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}{}", out.stdout, out.stderr);
+    let config = config::load(&setup.repo(), &setup.env).unwrap().config;
+    assert_eq!(config.default_role(), "mine");
+    assert_eq!(config.roles["mine"].model, "qwen");
+    assert_eq!(config.roles.len(), 1);
 }
 
 #[tokio::test]
@@ -911,7 +983,7 @@ fn a_config_with_only_known_keys_gives_no_unknown_key_warnings() {
     let setup = Setup::new();
     let mut user = grunt_config("qwen");
     user["roles"]["grunt"]["max_cost"] = json!(2.5);
-    user["defaults"] = json!({ "max_turns": 10, "max_tokens": 100000 });
+    user["defaults"] = json!({ "max_turns": 10, "max_total_tokens": 100000 });
     user["secrets"] = json!({ "deny": ["*.secret"], "allow": ["fixtures/.env"] });
     user["worktree"] = json!({ "link": ["node_modules"], "setup": ["npm ci"] });
     user["allow_commands"] = json!(["npm ci"]);
@@ -1222,22 +1294,25 @@ fn a_repo_cant_raise_the_budget_you_gave_a_role() {
 fn a_repo_cant_raise_the_budget_you_gave_a_job() {
     let setup = Setup::new();
     let mut user = grunt_config("qwen");
-    user["defaults"] = json!({ "max_tokens": 200_000 });
+    user["defaults"] = json!({ "max_total_tokens": 200_000 });
     write_json(&setup.user_file(), user);
     let budget_with = |theirs: Value| {
         write_json(
             &setup.repo_file(),
-            json!({ "defaults": { "max_tokens": theirs } }),
+            json!({ "defaults": { "max_total_tokens": theirs } }),
         );
         let loaded = config::load(&setup.repo(), &setup.env).unwrap();
         let codes = loaded.warnings.iter().map(|w| config::warning_code(w));
-        (loaded.config.defaults.max_tokens, codes.collect::<Vec<_>>())
+        (
+            loaded.config.defaults.max_total_tokens,
+            codes.collect::<Vec<_>>(),
+        )
     };
 
     for theirs in [json!(5_000_000), json!(null)] {
         assert_eq!(
             budget_with(theirs),
-            (Some(200_000), vec!["max_tokens_ignored"])
+            (Some(200_000), vec!["max_total_tokens_ignored"])
         );
     }
     assert_eq!(budget_with(json!(1_000)), (Some(1_000), vec![]));

@@ -520,7 +520,7 @@ fn an_empty_repo_gets_a_welcome() {
         "frontier plans · local executes",
         "/skill",
         "Start your agent in another terminal",
-        "no grunt set up: ork init",
+        "no model set up: ork init",
     ] {
         assert!(s.contains(text), "{text:?} not on the screen:\n{s}");
     }

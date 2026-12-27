@@ -131,7 +131,8 @@ pub async fn pick_role(
     if let Some(role) = wanted {
         return role.to_string();
     }
-    let own = verified.role.clone().unwrap_or_else(|| "grunt".into());
+    let own = verified.role.clone();
+    let own = own.unwrap_or_else(|| config.default_role().into());
     let model = verified.model.clone().unwrap_or_default();
     let mut others = config.clone();
     others.routing.pool.retain(|role| {

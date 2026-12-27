@@ -233,7 +233,7 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
             ));
             Line::from(spans)
         }
-        None => Line::from(Span::styled("no grunt set up: ork init ", t.fg(t.amber))),
+        None => Line::from(Span::styled("no model set up: ork init ", t.fg(t.amber))),
     };
     let left = Line::from(left);
     let fits = left.width() + right.width() < usize::from(area.width);

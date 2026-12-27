@@ -826,7 +826,7 @@ fn launch_one(engine: &Path, env: &Env, inputs: Inputs) -> anyhow::Result<Contai
     let args: Vec<&str> = plan.run.iter().map(String::as_str).collect();
     let mut started = engine_run(engine, env, &args, PULL)?;
     // Its own name taken: a container a killed process left, of a job or plan that's still live
-    // (a plan resumed with `ork plan run --resume`), so the stale sweep kept it. It's ours: replace
+    // (a plan resumed with `ork plan resume`), so the stale sweep kept it. It's ours: replace
     // it.
     if !started.status.success()
         && String::from_utf8_lossy(&started.stderr).contains("already in use")

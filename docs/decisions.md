@@ -4,6 +4,19 @@ Newest first. Each line: what was decided, and why. Open questions at the bottom
 
 ## 2026-12-27
 
+- **The names of 1.0** (T09 of docs/plan-v1.0.md; Ivan decided all eight). Old names go on being read until 2.0, and the help doesn't show them.
+  1. **No role has to be called `grunt`.** An order that names none gets the only role there is, else `grunt`; with a pool, one of the pool. `ork init` calls
+     a role after its model. Your user file goes before a repo's here: a cloned repo that brings a role called `grunt` would otherwise get your orders.
+  2. **`ork plan merge PLAN ORDER`** is the one way to take what's in a stuck order's folder, where `retry --fixed` and `--same-job` were two. `retry` always means
+     that a model does it again. `merge` runs the job's checks if anything changed there since it passed, so nobody has to say which case it is.
+  3. **`ork plan resume`** instead of `ork plan run --resume`, and **`auto_retries`** in a plan instead of `recover`, which didn't say what it counts.
+  4. **`max_total_tokens`** for a job's budget. Everywhere else `max_tokens` is the length of one reply. The reason a job gives when it's used up has the new name too.
+  5. **`ork --help` in groups,** the six commands someone needs first on top. A test puts each new command into one.
+  6. **What a job's commands leave outside its `write_scope` is said, not taken out** (#298): a check may have passed because of it. And the model can delete what
+     its commands made, which it had tried in vain.
+  7. **Jobs' folders stay in `.ork/worktrees`** for now (#295), but that isn't promised: a job's `worktree` (in `ork status JOB --json` and in its `start` event) says where its folder is.
+     So they can move beside the checkout in a 1.x if your own test runner's trouble with them turns out to matter.
+  8. **`duration_s`, `seconds`, `max_minutes`** stay as they are. Each says its unit, and renaming fields that every script reads costs more than it gives.
 - **Each command in the native sandbox has a supervisor, and nothing outlives a command** (v1.0 T10). A process that a command left running stayed
   confined, but ork, which isn't, went on working in the same folder. It could put a link to one of your files in the way at the right moment, and
   ork read or wrote that. Opening files more carefully would have mended the model's tools, not git, which ork runs there too. So the
@@ -676,4 +689,5 @@ After v0.2.0 ([docs/dogfood/v0.3.md](dogfood/v0.3.md)):
 - ~~**Plan format** (iteration 3): YAML or JSON?~~ Settled 2026-12-10: JSON (docs/plan-v0.6.md).
 - **Models.** Which small model for goblins, and does it fit beside the grunt on 2× 16 GB, or swap
   through llama-swap?
-- **The orc names.** Does goblin / grunt / mercenary stay in the config, or only in the UI and docs?
+- ~~**The orc names.** Does goblin / grunt / mercenary stay in the config, or only in the UI and docs?~~ Settled 2026-12-27: they're
+  names in our examples, the dashboard and the code. ork needs none of them, and what a newcomer reads says "the model".

@@ -29,11 +29,11 @@ pub struct RunArgs {
     /// Constraints and conventions, in plain words
     #[arg(long)]
     pub context: Option<String>,
-    /// A file to show the grunt up front, relative to where you are or to the repo root (repeat
+    /// A file to show the model up front, relative to where you are or to the repo root (repeat
     /// for more)
     #[arg(long = "path")]
     pub paths: Vec<String>,
-    /// A glob of files the grunt may change, e.g. 'src/**' (repeat for more)
+    /// A glob of files the model may change, e.g. 'src/**' (repeat for more)
     #[arg(long = "scope")]
     pub scope: Vec<String>,
     /// A command that proves the work is done, e.g. "cargo test" (repeat for more)
@@ -43,7 +43,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub readonly: bool,
     /// The role that runs it, a name in the config's roles (`ork models` lists them), or `auto`:
-    /// with no --role, ork picks from routing.pool (`ork route`), else grunt. Repeat it to run the same order on several roles side by side, one job each, in the
+    /// with no --role, ork picks one (`ork route`). Repeat it to run the same order on several roles side by side, one job each, in the
     /// background (a comparison: apply the best, discard the rest)
     #[arg(long = "role")]
     pub roles: Vec<String>,
@@ -58,8 +58,8 @@ pub struct RunArgs {
     #[arg(long)]
     pub max_minutes: Option<u32>,
     /// The job's token budget: tokens in + out over all its requests
-    #[arg(long)]
-    pub max_tokens: Option<u64>,
+    #[arg(long, alias = "max-tokens")]
+    pub max_total_tokens: Option<u64>,
     /// The job's budget in US dollars, from the cost the server reports per request
     #[arg(long)]
     pub max_cost: Option<f64>,
@@ -127,7 +127,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let routing_wanted =
         args.roles.len() <= 1 && crate::routing::wants_routing(order.role.as_deref());
     if routing_wanted && config.routing.pool.is_empty() {
-        order.role = None;
+        order.role = Some(config.default_role().to_string());
     }
     let mut routed = None;
     let mut routing_warnings = Vec::new();
@@ -598,7 +598,7 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     order.max_turns = args.max_turns.or(order.max_turns);
     order.max_repairs = args.max_repairs.or(order.max_repairs);
     order.max_minutes = args.max_minutes.or(order.max_minutes);
-    order.max_tokens = args.max_tokens.or(order.max_tokens);
+    order.max_total_tokens = args.max_total_tokens.or(order.max_total_tokens);
     order.max_cost = args.max_cost.or(order.max_cost);
     order.escalate = args.escalate || order.escalate;
     Ok(order)
