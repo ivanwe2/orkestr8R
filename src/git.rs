@@ -79,6 +79,9 @@ pub fn is_ork_name(name: &str) -> bool {
     rest.is_empty() || rest.starts_with(':')
 }
 
+/// The message of [`Git::snapshot`]'s commit. Whatever a job changes is committed as `ork(<id>): …`.
+const SNAPSHOT: &str = "ork: snapshot of the working tree";
+
 /// A merge that stopped on conflicts (and was undone): the files git couldn't merge, and its output.
 #[derive(Debug)]
 pub struct MergeConflict {
@@ -832,17 +835,7 @@ impl Git {
             return Ok(None);
         }
         let commit = self
-            .run(
-                root,
-                &[
-                    "commit-tree",
-                    &tree,
-                    "-p",
-                    "HEAD",
-                    "-m",
-                    "ork: snapshot of the working tree",
-                ],
-            )
+            .run(root, &["commit-tree", &tree, "-p", "HEAD", "-m", SNAPSHOT])
             .await?;
         Ok(Some(commit.trim().to_string()))
     }
@@ -910,6 +903,27 @@ impl Git {
             .output(root, &["merge-base", "--is-ancestor", ancestor, of])
             .await?;
         Ok(output.status.success())
+    }
+
+    /// Whether nobody but you made the commit `sha`, or you took it into your work: it's in the history of a branch of yours
+    /// (every one but ork's own, `ork/…`) or of your checkout's own commit, or it's [`Git::snapshot`]'s.
+    pub async fn is_yours(&self, root: &Path, sha: &str) -> anyhow::Result<bool> {
+        let subject = ["log", "-1", "--format=%s", "--end-of-options", sha];
+        if self.run(root, &subject).await?.trim() == SNAPSHOT {
+            return Ok(true);
+        }
+        let has_it = format!("--contains={sha}");
+        let branches = ["for-each-ref", "--format=%(refname)", &has_it, "refs/heads"];
+        let branches = self.run(root, &branches).await?;
+        if branches
+            .lines()
+            .any(|branch| !branch.starts_with("refs/heads/ork/"))
+        {
+            return Ok(true);
+        }
+        // On no branch at all: a commit that you have checked out by itself.
+        let detached = self.current_branch(root).await? == "HEAD";
+        Ok(detached && self.is_ancestor(root, sha, "HEAD").await?)
     }
 
     /// The blob id of `path` in commit `rev`, or `None` when the commit doesn't have it.

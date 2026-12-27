@@ -1192,7 +1192,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
   - **A home folder of its own** (v0.9.8): on Linux and macOS a job's `HOME` is a new folder, removed when the job ends (in ork's state
     folder, `~/.local/state/orkestr8r/homes`). What a job may read of yours is there as a link: installed languages and their versions, downloaded packages, browsers
     for tests, what's on your `PATH`, your `sandbox.read`. What it may not (`~/.npmrc`, `~/.ssh`) isn't there at all, so tools go on without it instead of stopping.
-    - **The build caches are the job's own** and start empty, since what one job leaves in a shared cache the next one runs: Go's, uv's, npm's, Deno's.
+    - **The build caches are the job's own** and start empty, since what one job leaves in a shared cache the next one runs: Go's, uv's, npm's, pnpm's, Deno's.
       Maven, Gradle and NuGet get a store of their own with yours behind it, read only (Maven from 3.9). A cache in `sandbox.write` stays yours: faster, and every job can change it.
     - **Every round of checks has another one,** where nothing of the job's has been, with the same caches. A line in `~/.npmrc` can make any test pass.
     - git commits there as `ork`, with nothing of your global config. Every JVM prints `Picked up JAVA_TOOL_OPTIONS`: Java doesn't go by `HOME`.
@@ -1202,9 +1202,12 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     one process; a tool that has to open folders above the job's. `ork init` and `ork doctor --try` find out. `docker` mode has its own of all that.
   - **Linux:** Landlock for files, seccomp for the network. The commands may write the worktree,
     the job's home and temp folders, its caches and
-    `/dev/null` and friends. They may read the system folders; of your checkout, its `.git` and
+    `/dev/null` and friends. They may read the system folders (of `/run` only what names on the internet and NixOS need: your USB disks are in
+    `/run/media`); of your checkout, its `.git` and
     the folders the worktree links to (`worktree.link`), not the rest (its `.env`); each folder
-    on `PATH` and what lies beside it (never `/`, your home folder or a folder above it; beside one in a folder with a dot in your home,
+    on `PATH`, and what lies beside it when that's an installed tool's, by a `lib`, `libexec`, `pkg`, `conf`, `packages` or
+    `components` there (v1.0: `~/flutter/bin` brings `~/flutter`, `~/Dropbox/bin` only itself; never `/`, your home folder or
+    a folder above it; beside one in a folder with a dot in your home,
     `~/.docker/bin`, only `lib`, `libexec` and `share`: your login is often there too); and the parts of your home folder with languages and packages in them
     (`src/sandbox/home.rs` has the list; of `~/go` only `bin` and `pkg`, of `~/.cargo` not
     `credentials.toml`, of `~/.m2` not `settings.xml`). The rest of your home folder
@@ -1223,7 +1226,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     a job on an older kernel is refused, not started. Newer kernels enforce more; what this one
     can't (truncate before 6.2, device ioctl before 6.10, signal and abstract socket scoping
     before 6.12) is in the `sandbox` event's `missing` and a `sandbox_partial` warning.
-  - **Unix sockets:** a command can't open one, network on or off (seccomp). Landlock doesn't cover
+  - **Unix sockets:** a command can't open one, network on or off (seccomp), nor any other but internet and netlink ones (v1.0:
+    `AF_VSOCK` leads from WSL to Windows). Landlock doesn't cover
     connecting to a Unix socket on today's kernels, and the Docker socket (root on the machine),
     the SSH agent and D-Bus are Unix sockets. A stream `socketpair`, which node and Python use to
     talk to their children, works; a datagram one doesn't (it could still send to a socket by its
@@ -1292,6 +1296,10 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     file only; a `write` entry that is `/`, a drive root, your home folder or above is dropped. Your caches
     aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
     dependencies (cargo builds with `CARGO_HOME` read-only once they're fetched, measured).
+  - **`worktree.setup` runs in the native sandbox where a job goes on from a model's work** (v1.0: `--base JOB`, a plan's order that
+    needs another): `npm ci` starts the scripts that `package.json` names, and a model may have written them. The network is on there, also with
+    `network: false`. What it needs of your home folder goes into `sandbox.read` (`~/.npmrc` for a private registry). On your own
+    commits, and on work you've applied, it runs as you. A job that goes on after an answer isn't set up a second time.
   - A repo's `ork.json` may turn the sandbox on, choose `mode` and set `network: false`; it can't
     turn off one your user file turns on, swap its `docker` for `native`, turn its network on, or add `read` or `write`
     (each dropped with a `sandbox_ignored` warning).

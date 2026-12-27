@@ -14,18 +14,20 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use tokio_util::sync::CancellationToken;
 
 use crate::checks::CheckRunner;
 use crate::cli::{CommandResult, exit};
-use crate::config::OrkConfig;
+use crate::config::{OrkConfig, SandboxMode};
 use crate::env::Env;
 use crate::events::{CompositeSink, EventSink, FileSink, OrkEvent};
+use crate::git::Git;
 use crate::jobs::{BEAT, JobStore};
 use crate::model::ModelClient;
 use crate::orders::{JobStatus, OrderMode, Report};
-use crate::process::CommandPolicy;
 use crate::process::detach::{self, Detached};
+use crate::process::{CommandPolicy, ProcessRunner};
 use crate::queue::{self, Queue};
 use crate::runs::RunService;
 
@@ -248,19 +250,35 @@ async fn prepare(
     if order.only_reads_code() {
         return Ok(());
     }
+    // Once for a job, where that's outside its sandbox. One that goes on after an answer has it already, and a model has worked
+    // there since: what `npx` or `npm ci` starts could be its own by now, git's files or not.
+    let job_dir = store.paths(id).dir;
+    let done = job_dir.join("set-up");
+    let native = config.sandbox.mode == SandboxMode::Native;
+    if native && done.exists() {
+        return Ok(());
+    }
     set_up(
         store.root(),
         &worktree,
-        &store.paths(id).dir,
+        &job_dir,
         config,
         env,
         events,
         token,
     )
-    .await
+    .await?;
+    if native && !wanted.setup.is_empty() {
+        std::fs::write(&done, "").with_context(|| format!("writing {}", done.display()))?;
+    }
+    Ok(())
 }
 
 /// `worktree.setup` in `worktree`, a job's or one made like it; `job_dir` is where the job's files are.
+///
+/// Its commands are your config's and run as you, also in a repo with the native sandbox: they download, some with your login.
+/// But they start what's in the worktree (`npm ci` the scripts that `package.json` names), and in one that goes on from a job's
+/// work, or from a plan's, a model may have written that. There they run in the sandbox too, with the network on.
 pub(crate) async fn set_up(
     root: &Path,
     worktree: &Path,
@@ -280,6 +298,14 @@ pub(crate) async fn set_up(
         sandbox.say_cold(events);
         process = process.with_sandbox(sandbox);
     }
+    // Cleans up after it, however this ends.
+    let mut confined = None;
+    if config.sandbox.mode == SandboxMode::Native && !all_yours(env, root, worktree).await {
+        let sandbox = crate::sandbox::around_setup(config, env, root, worktree, job_dir)?;
+        let cache = crate::worktree::cargo_target(env, worktree);
+        confined = Some(crate::sandbox::Finish::new(&sandbox, worktree, cache));
+        process = process.with_sandbox(sandbox);
+    }
     let runner = CheckRunner::new(
         CommandPolicy::new(&config.allow_commands),
         process,
@@ -296,9 +322,26 @@ pub(crate) async fn set_up(
         });
     }
     if let Some(failure) = run.failure {
-        anyhow::bail!("setup: {} exited {}", failure.cmd, failure.exit);
+        let why = match confined {
+            Some(_) => {
+                " in the sandbox: this job goes on from a model's work, so its setup doesn't run as you \
+                 (worktree.setup in docs/cli.md)"
+            }
+            None => "",
+        };
+        anyhow::bail!("setup: {} exited {}{why}", failure.cmd, failure.exit);
     }
     Ok(())
+}
+
+/// Whether nobody but you wrote what git has in `worktree`. When git can't say, no.
+async fn all_yours(env: &Env, root: &Path, worktree: &Path) -> bool {
+    let git = Git::new(ProcessRunner::new(env.clone()));
+    let at = async { git.in_job(root, worktree).await?.head_sha(worktree).await };
+    match at.await {
+        Ok(at) => git.is_yours(root, &at).await.unwrap_or(false),
+        Err(_) => false,
+    }
 }
 
 struct NoEvents;

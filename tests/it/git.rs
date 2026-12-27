@@ -42,6 +42,37 @@ async fn a_worktree_is_made_from_head_on_its_own_branch() {
     assert_ne!(git.current_branch(&repo.path).await.unwrap(), "ork/ab23");
 }
 
+/// Yours: what a branch of yours has, or your checkout itself. The job branches don't count, not even when you look at one.
+#[tokio::test]
+async fn a_commit_is_yours_once_its_in_your_history() {
+    let (repo, git, base, worktree) = repo_with_worktree("ab23").await;
+    let root = &repo.path;
+    repo.write("b.txt", "b");
+    let snapshot = git.snapshot(root).await.unwrap().unwrap();
+    std::fs::write(worktree.join("c.txt"), "c").unwrap();
+    let message = "ork(ab23): add c";
+    let a_jobs = git.commit_all(&worktree, message, &[]).await.unwrap();
+    let a_jobs = a_jobs.unwrap();
+    let yours = async |sha: &str| git.is_yours(root, sha).await.unwrap();
+
+    assert!(yours(&base).await);
+    assert!(yours(&snapshot).await);
+    assert!(!yours(&a_jobs).await);
+
+    git.worktree_remove(root, &worktree).await.unwrap();
+    repo.git(&["checkout", "-q", "ork/ab23"]);
+    assert!(!yours(&a_jobs).await);
+    repo.git(&["checkout", "-q", "--detach", &base]);
+    assert!(!yours(&a_jobs).await);
+
+    // On no branch at all, or taken into one of yours.
+    repo.commit("on its own");
+    assert!(yours(&git.head_sha(root).await.unwrap()).await);
+    repo.git(&["branch", "mine", &a_jobs]);
+    assert!(yours(&a_jobs).await);
+    assert!(git.is_yours(root, &"0".repeat(40)).await.is_err());
+}
+
 #[tokio::test]
 async fn commit_all_returns_none_when_nothing_changed() {
     let (_repo, git, base, worktree) = repo_with_worktree("ab23").await;

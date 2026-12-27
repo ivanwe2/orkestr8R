@@ -6,8 +6,8 @@
 //!   rights (truncate in 6.2, network rules in 6.7, ...); the crate asks for what this kernel
 //!   knows and says what it couldn't (`BestEffort`), which ork reports as `missing`.
 //! - **seccomp**: a small filter program the kernel runs on every system call this process (and
-//!   its children) makes. Ours answers `EACCES` to `socket` for a Unix socket always, and for any
-//!   socket when the network is off, and to `io_uring_setup` (io_uring opens sockets without the
+//!   its children) makes. Ours answers `EACCES` to `socket` for any but internet and netlink ones, and for all
+//!   when the network is off, and to `io_uring_setup` (io_uring opens sockets without the
 //!   `socket` call). Landlock doesn't cover connecting to a Unix socket on today's kernels, and the
 //!   Docker socket, the SSH agent and D-Bus are Unix sockets: Docker's is root on the machine.
 //!   `socketpair` stays allowed: it makes a connected pair inside the process, which node and
@@ -144,7 +144,7 @@ pub fn missing(abi: u32) -> Vec<String> {
     out
 }
 
-/// The seccomp filter: no Unix socket; no socket at all when the network is off; no io_uring; no
+/// The seccomp filter: no socket but internet and netlink ones; none at all when the network is off; no io_uring; no
 /// keystrokes pushed into a terminal.
 fn deny_sockets(network: bool) -> anyhow::Result<()> {
     let arch = match std::env::consts::ARCH {
@@ -152,21 +152,20 @@ fn deny_sockets(network: bool) -> anyhow::Result<()> {
         "aarch64" => TargetArch::aarch64,
         other => bail!("the native sandbox isn't supported on {other}"),
     };
-    let family = |af: i32| -> anyhow::Result<SeccompRule> {
-        Ok(SeccompRule::new(vec![SeccompCondition::new(
-            0,
-            SeccompCmpArgLen::Dword,
-            SeccompCmpOp::Eq,
-            af as u64,
-        )?])?)
-    };
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     // An empty list matches every call.
-    let sockets = if network {
-        vec![family(libc::AF_UNIX)?]
-    } else {
-        vec![]
-    };
+    let mut sockets = Vec::new();
+    if network {
+        // All that aren't one of these: the internet, and how a program asks which networks there are. A Unix socket is Docker's
+        // or the SSH agent's, an `AF_VSOCK` one leads out of a virtual machine (from WSL to Windows), and nothing that builds or
+        // tests a project needs the rest.
+        let mut others = Vec::new();
+        for family in [libc::AF_INET, libc::AF_INET6, libc::AF_NETLINK] {
+            let (int, other) = (SeccompCmpArgLen::Dword, SeccompCmpOp::Ne);
+            others.push(SeccompCondition::new(0, int, other, family as u64)?);
+        }
+        sockets.push(SeccompRule::new(others)?);
+    }
     rules.insert(libc::SYS_socket, sockets);
     rules.insert(libc::SYS_io_uring_setup, vec![]);
     // Keystrokes pushed into a terminal would run in your shell once ork is done.
@@ -198,6 +197,19 @@ fn deny_sockets(network: bool) -> anyhow::Result<()> {
         )?])?);
     }
     rules.insert(libc::SYS_socketpair, pair_types);
+    // A kernel for x86_64 may take the calls of its 32-bit variant x32 as well, by numbers of their own. The filter goes by
+    // the number and lets one through that it doesn't know.
+    #[cfg(target_arch = "x86_64")]
+    for (call, in_x32) in [
+        (libc::SYS_socket, 41),
+        (libc::SYS_socketpair, 53),
+        (libc::SYS_io_uring_setup, 425),
+        (libc::SYS_ioctl, 514),
+    ] {
+        const X32: i64 = 0x4000_0000;
+        let same = rules.get(&call).cloned().unwrap_or_default();
+        rules.insert(X32 | in_x32, same);
+    }
     let filter = SeccompFilter::new(
         rules,
         SeccompAction::Allow,

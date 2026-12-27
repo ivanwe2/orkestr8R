@@ -171,6 +171,11 @@ pub fn plan(inputs: &Inputs) -> anyhow::Result<Plan> {
     if inputs.role != Role::Setup && !inputs.config.network {
         run.extend(["--network".into(), "none".into()]);
     }
+    // Nothing in there gets more rights than it starts with: with an image's `sudo` a command could leave files of root's in
+    // your worktree. Setup's commands are your config's, and may install things.
+    if inputs.role != Role::Setup {
+        run.extend(["--security-opt".into(), "no-new-privileges".into()]);
+    }
     if inputs.keep_id {
         run.push("--userns=keep-id".into());
     }
