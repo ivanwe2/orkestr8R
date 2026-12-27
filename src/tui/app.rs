@@ -50,7 +50,7 @@ impl Setup {
                 .collect(),
             grunt: config
                 .roles
-                .get("grunt")
+                .get(config.default_role())
                 .filter(|role| !role.model.is_empty())
                 .map(|role| Grunt {
                     model: role.model.clone(),

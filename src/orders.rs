@@ -140,7 +140,8 @@ pub const KINDS: [&str; 7] = [
     "investigate",
 ];
 
-/// The role an order runs on when it names none.
+/// The role an order runs on when it names none and there's one of this name: until v0.9.10 every config had to have
+/// it. What holds is [`crate::config::OrkConfig::default_role`].
 pub const DEFAULT_ROLE: &str = "grunt";
 
 impl Order {
@@ -159,7 +160,7 @@ impl Order {
         }
     }
 
-    /// The role it runs on: its own, else [`DEFAULT_ROLE`].
+    /// The role it runs on: its own. Only a job from before v0.10 may have none: it ran on [`DEFAULT_ROLE`].
     pub fn role_name(&self) -> &str {
         self.role.as_deref().unwrap_or(DEFAULT_ROLE)
     }

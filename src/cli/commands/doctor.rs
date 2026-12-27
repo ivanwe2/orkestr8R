@@ -51,9 +51,9 @@ impl Check {
 
 #[derive(Debug, clap::Args)]
 pub struct DoctorArgs {
-    /// The role whose server and tool calling to check (default: grunt)
-    #[arg(long, default_value = "grunt")]
-    pub role: String,
+    /// The role whose server and tool calling to check (default: the one an order without a role gets)
+    #[arg(long)]
+    pub role: Option<String>,
     /// Probe what the role's local server can take: send 1, 2, 4, … up to N requests at once
     /// and advise a `max_concurrent` (local servers only)
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=64))]
@@ -71,6 +71,9 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
 
     let loaded = load_config(ctx);
     let usable = check_config(&loaded, &mut checks);
+    let wanted = args.role.as_deref();
+    let role_name = wanted.or(usable.map(|config| config.default_role()));
+    let role_name = role_name.unwrap_or_default();
     if let Some(parallel) = args.parallel {
         let Some(config) = usable else {
             let why: Vec<&str> = checks.iter().map(|check| check.detail.as_str()).collect();
@@ -82,15 +85,15 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
         // A level can take minutes on a slow server. Dropping the probe drops its requests.
         return tokio::select! {
             () = ctx.cancel.cancelled() => Ok(CommandResult::error("cancelled")),
-            result = probe_parallel(ctx, config, &args.role, parallel) => result,
+            result = probe_parallel(ctx, config, role_name, parallel) => result,
         };
     }
     checks.push(check_git(ctx).await);
 
     let drained = usable
-        .filter(|config| crate::drain::role_drained(config, &ctx.env, &args.role))
-        .and_then(|config| crate::drain::server_of(config, &args.role));
-    match usable.map(|config| ModelClient::for_role(config, &args.role, &ctx.env)) {
+        .filter(|config| crate::drain::role_drained(config, &ctx.env, role_name))
+        .and_then(|config| crate::drain::server_of(config, role_name));
+    match usable.map(|config| ModelClient::for_role(config, role_name, &ctx.env)) {
         // Someone wants it for themselves: a request would load the model again.
         Some(Ok(_)) if let Some((server, _)) = drained => {
             for name in ["server", "tool_calling"] {
@@ -105,13 +108,13 @@ pub async fn run(ctx: &CliContext, args: DoctorArgs) -> anyhow::Result<CommandRe
         Some(Ok((mut client, role))) => {
             // Diagnose, don't wait: a down server should show at once, not after the backoff.
             client.retry_delays.clear();
-            checks.push(check_server(&client, &args.role, role.context_tokens).await);
+            checks.push(check_server(&client, role_name, role.context_tokens).await);
             if let Some(config) = usable {
                 checks.extend(check_keys(ctx, config, &role.server).await);
             }
             checks.push(check_tool_calling(&client, role.temperature, role.reply_tokens()).await);
             // After the try: the model is loaded now, so the server can say what with.
-            checks.extend(check_context(&client, &args.role, role.context_tokens).await);
+            checks.extend(check_context(&client, role_name, role.context_tokens).await);
         }
         Some(Err(err)) => {
             checks.push(Check::fail(

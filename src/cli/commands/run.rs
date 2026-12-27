@@ -127,7 +127,7 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
     let routing_wanted =
         args.roles.len() <= 1 && crate::routing::wants_routing(order.role.as_deref());
     if routing_wanted && config.routing.pool.is_empty() {
-        order.role = None;
+        order.role = Some(config.default_role().to_string());
     }
     let mut routed = None;
     let mut routing_warnings = Vec::new();

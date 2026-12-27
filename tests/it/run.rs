@@ -628,7 +628,11 @@ async fn a_readonly_order_is_an_investigation_unless_it_says_otherwise() {
         .to_string();
     let order = JobStore::new(&ws.repo).load_order(&job).unwrap();
     assert_eq!(order.kind.as_deref(), Some("investigate"));
-    assert_eq!(order.role, None, "no role named: the grunt runs it");
+    assert_eq!(
+        order.role.as_deref(),
+        Some("grunt"),
+        "none was named: the usual one"
+    );
 }
 
 #[tokio::test]

@@ -98,9 +98,9 @@ pub async fn ask(
         typed: Vec::new(),
         may_try: MayTry::Unasked,
     };
-    let done = match setup.file["roles"][DEFAULT_ROLE].is_object() {
-        true => setup.change_one_thing().await?,
-        false => setup.first_time().await?,
+    let done = match setup.now()?.roles.is_empty() {
+        true => setup.first_time().await?,
+        false => setup.change_one_thing().await?,
     };
     if done.is_none() {
         ctx.say(match setup.saved {
@@ -111,7 +111,7 @@ pub async fn ask(
     }
     ctx.say("");
     let args = DoctorArgs {
-        role: DEFAULT_ROLE.into(),
+        role: None,
         parallel: None,
         notify: false,
         try_tests: false,
@@ -202,7 +202,7 @@ impl Setup<'_> {
         let Some((model, window)) = self.choose_model(&place).await? else {
             return Ok(None);
         };
-        self.set_role(DEFAULT_ROLE, &place, &model, window);
+        self.set_role(&role_name(&model), &place, &model, window);
         self.save()?;
         let Some(root) = config::repo_root(&self.ctx.cwd) else {
             self.ctx
@@ -220,8 +220,7 @@ impl Setup<'_> {
 
     /// What's set, and one thing to change.
     async fn change_one_thing(&mut self) -> Asked<()> {
-        let config: OrkConfig = serde_json::from_value(self.file.clone())
-            .with_context(|| format!("{} has a value of the wrong type", self.path.display()))?;
+        let config = self.now()?;
         for (name, server) in &config.servers {
             let key = config::key_source(server, &self.ctx.env)?.words();
             self.ctx.say(&format!("{name}  {}  {key}", server.url));
@@ -231,13 +230,16 @@ impl Setup<'_> {
                 .say(&format!("{name}  {} on {}", role.model, role.server));
         }
         let root = config::repo_root(&self.ctx.cwd);
-        let now = &config.roles[DEFAULT_ROLE];
+        let usual = config.roles.get(config.default_role());
         let mut rows = vec![
             Row::new(
                 "Another model",
                 "beside the one you have: ork picks the cheapest free one",
             ),
-            Row::new("The usual model", format!("now {}", now.model)),
+            Row::new(
+                "The usual model",
+                usual.map_or_else(String::new, |now| format!("now {}", now.model)),
+            ),
             Row::new("A key", "a new one for a service you have"),
         ];
         if let Some(root) = &root {
@@ -272,6 +274,12 @@ impl Setup<'_> {
         }
     }
 
+    /// The user's file as it is now, read as a config.
+    fn now(&self) -> anyhow::Result<OrkConfig> {
+        serde_json::from_value(self.file.clone())
+            .with_context(|| format!("{} has a value of the wrong type", self.path.display()))
+    }
+
     async fn another_model(&mut self, config: &OrkConfig) -> Asked<()> {
         let Some(place) = self.find_place().await? else {
             return Ok(None);
@@ -283,7 +291,7 @@ impl Setup<'_> {
         self.set_role(&role, &place, &model, window);
         let mut pool = config.routing.pool.clone();
         if pool.is_empty() {
-            pool.push(DEFAULT_ROLE.to_string());
+            pool.push(config.default_role().to_string());
         }
         pool.push(role.clone());
         self.file["routing"]["pool"] = json!(pool);
@@ -307,7 +315,21 @@ impl Setup<'_> {
         let Some((model, window)) = self.choose_model(&place).await? else {
             return Ok(None);
         };
-        self.set_role(DEFAULT_ROLE, &place, &model, window);
+        let usual = config.default_role();
+        // Named after its model (the setup does that), the name goes with it. `grunt`, or one they gave it, stays.
+        let named = |role: &RoleConfig| {
+            let rest = usual.strip_prefix(&role_name(&role.model));
+            let number = |rest: &str| {
+                rest.strip_prefix('-')
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+            };
+            rest.is_some_and(|rest| rest.is_empty() || number(rest))
+        };
+        let role = match config.roles.get(usual).is_some_and(named) {
+            true => self.rename_role(usual, &role_name(&model)),
+            false => usual.to_string(),
+        };
+        self.set_role(&role, &place, &model, window);
         self.save()?;
         Ok(Some(()))
     }
@@ -722,6 +744,34 @@ impl Setup<'_> {
                 .then_with(|| a.id.cmp(&b.id))
         });
         candidates
+    }
+
+    /// A role under another name (`wanted`, or the next free one like it), wherever the file names it. The new name.
+    fn rename_role(&mut self, role: &str, wanted: &str) -> String {
+        let Some(roles) = self.file["roles"].as_object_mut() else {
+            return wanted.to_string();
+        };
+        // Made anew, so that each stays where it was in the file.
+        let before = std::mem::take(roles);
+        let name = free_name(wanted, |name| name != role && before.contains_key(name));
+        let renamed = |key: String| if key == role { name.clone() } else { key };
+        *roles = before
+            .into_iter()
+            .map(|(key, value)| (renamed(key), value))
+            .collect();
+        let rename = |named: &mut Value| {
+            if named == role {
+                *named = json!(name);
+            }
+        };
+        let others = roles.values_mut();
+        others
+            .filter_map(|other| other.get_mut("escalate_to"))
+            .for_each(rename);
+        let pool = self.file.pointer_mut("/routing/pool");
+        let pool = pool.and_then(Value::as_array_mut);
+        pool.into_iter().flatten().for_each(rename);
+        name
     }
 
     /// The role and its server, in the file as it will be. A role that's there is replaced: what else it had
@@ -1359,9 +1409,11 @@ pub fn role_name(model: &str) -> String {
     let last = last.split(':').next().unwrap_or(last).to_ascii_lowercase();
     let words = last.split(|c: char| !c.is_ascii_alphanumeric());
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
-    match words.is_empty() {
-        true => "model".to_string(),
-        false => words.join("-"),
+    match words.join("-") {
+        name if name.is_empty() => "model".to_string(),
+        // Not a role's name: it means that ork picks one. OpenRouter has a model called that.
+        name if name == crate::routing::AUTO => format!("{name}-model"),
+        name => name,
     }
 }
 

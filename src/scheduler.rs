@@ -1400,7 +1400,7 @@ async fn start_order(
     let mut routed = None;
     if crate::routing::wants_routing(order.role.as_deref()) {
         if config.routing.pool.is_empty() {
-            order.role = None;
+            order.role = Some(config.default_role().to_string());
         } else {
             let records = crate::routing::known_records(env, Some(root)).await;
             let decision =

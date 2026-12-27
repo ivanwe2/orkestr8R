@@ -83,7 +83,7 @@ pub struct DraftArgs {
     /// more)
     #[arg(long = "path")]
     pub paths: Vec<String>,
-    /// The role that writes it (default: picked from routing.pool, else grunt)
+    /// The role that writes it (default: picked from routing.pool, else the usual one)
     #[arg(long, value_name = "NAME")]
     pub role: Option<String>,
     /// The draft's budget in US dollars (paid roles)
@@ -871,7 +871,7 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                 // An order without a role goes to one of the pool, or to the default one.
                 let pool = &config.routing.pool;
                 let picked =
-                    pool.contains(role) || (pool.is_empty() && role == crate::orders::DEFAULT_ROLE);
+                    pool.contains(role) || (pool.is_empty() && role == config.default_role());
                 let uses = |order: &plans::PlanOrder| match order.order.role.as_deref() {
                     open if crate::routing::wants_routing(open) => picked,
                     named => named == Some(role.as_str()),

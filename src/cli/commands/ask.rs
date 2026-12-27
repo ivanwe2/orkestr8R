@@ -87,7 +87,7 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
     let mut routed: Option<crate::routing::Routed> = None;
     let role_name = match args.role.as_deref() {
         Some(role) if role != crate::routing::AUTO => role.to_string(),
-        _ if config.routing.pool.is_empty() => crate::orders::DEFAULT_ROLE.to_string(),
+        _ if config.routing.pool.is_empty() => config.default_role().to_string(),
         _ => {
             let records = crate::routing::known_records(&ctx.env, root.as_deref()).await;
             let decision =

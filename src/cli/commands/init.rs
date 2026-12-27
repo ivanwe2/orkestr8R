@@ -153,15 +153,18 @@ async fn write_config(
     if let Some(key_env) = &args.key_env {
         server["key_env"] = json!(key_env);
     }
-    let mut grunt = json!({ "server": name, "model": model });
+    let mut role = json!({ "server": name, "model": model });
     if let Some(tokens) = args.context_tokens {
-        grunt["context_tokens"] = json!(tokens);
+        role["context_tokens"] = json!(tokens);
     } else if let Some(tokens) = ask_server_for_window(ctx, args, url, model).await {
-        grunt["context_tokens"] = json!(tokens);
+        role["context_tokens"] = json!(tokens);
     }
+    // A repo's file says another model for the role you have already: beside yours, no order would go to it by itself.
+    let own = config::own_role(&ctx.env).filter(|_| !args.user);
+    let role_name = own.unwrap_or_else(|| super::setup::role_name(model));
     let mut file = json!({
         "servers": { name: server },
-        "roles": { "grunt": grunt },
+        "roles": { role_name: role },
     });
     if !args.user {
         file["allow_commands"] = json!(allow_commands);

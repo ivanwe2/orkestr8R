@@ -29,7 +29,7 @@ pub async fn run(ctx: &CliContext, args: RouteArgs) -> anyhow::Result<CommandRes
     let loaded = load_config(ctx)?;
     let config = &loaded.config;
     if config.routing.pool.is_empty() {
-        let role = crate::orders::DEFAULT_ROLE;
+        let role = config.default_role();
         ctx.say(&format!(
             "no routing.pool in the config: an order with no role runs on {role}"
         ));

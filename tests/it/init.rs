@@ -424,8 +424,8 @@ async fn init_writes_the_window_the_server_reports() {
     assert_eq!(code, exit::OK, "{events:?}");
     let file = read_json(&setup.home(".config/orkestr8r/ork.json"));
     assert_eq!(file["servers"]["box"]["url"], server.base_url());
-    assert_eq!(file["roles"]["grunt"]["server"], "box");
-    assert_eq!(file["roles"]["grunt"]["context_tokens"], 65536);
+    assert_eq!(file["roles"]["fake-model"]["server"], "box");
+    assert_eq!(file["roles"]["fake-model"]["context_tokens"], 65536);
     assert!(
         server
             .recorded()
@@ -460,7 +460,7 @@ async fn init_caps_the_window_at_131072() {
 
     assert_eq!(out.code, exit::OK, "{}", out.stdout);
     assert_eq!(
-        read_json(&setup.home(".config/orkestr8r/ork.json"))["roles"]["grunt"]["context_tokens"],
+        read_json(&setup.home(".config/orkestr8r/ork.json"))["roles"]["fake-model"]["context_tokens"],
         131072
     );
     assert!(
@@ -482,8 +482,8 @@ async fn init_with_a_server_down_warns_and_writes_the_file() {
 
     assert_eq!(code, exit::OK, "{events:?}");
     let file = read_json(&setup.home(".config/orkestr8r/ork.json"));
-    assert_eq!(file["roles"]["grunt"]["model"], "fake-model");
-    assert!(file["roles"]["grunt"].get("context_tokens").is_none());
+    assert_eq!(file["roles"]["fake-model"]["model"], "fake-model");
+    assert!(file["roles"]["fake-model"].get("context_tokens").is_none());
     let warning = events
         .iter()
         .find(|e| e["code"] == "window_unknown")
@@ -517,7 +517,7 @@ async fn init_with_context_tokens_asks_nothing() {
 
     assert_eq!(code, exit::OK, "{events:?}");
     assert_eq!(
-        read_json(&setup.home(".config/orkestr8r/ork.json"))["roles"]["grunt"]["context_tokens"],
+        read_json(&setup.home(".config/orkestr8r/ork.json"))["roles"]["fake-model"]["context_tokens"],
         8192
     );
     assert!(server.recorded().is_empty(), "no request at all");

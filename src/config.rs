@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::env::Env;
+use crate::orders::DEFAULT_ROLE;
 
 /// The whole config. `#[serde(default)]` everywhere, so a file only needs the keys it changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -33,6 +34,9 @@ pub struct OrkConfig {
     pub sandbox: SandboxConfig,
     /// Where a plan that waits or ends calls you (v0.7): only from your user file.
     pub notify: NotifyConfig,
+    /// The role that your own file means for an order that names none ([`OrkConfig::default_role`]).
+    #[serde(skip)]
+    pub own_role: Option<String>,
 }
 
 /// How the sandbox runs a job's commands (`sandbox.mode`).
@@ -97,7 +101,7 @@ impl Default for SandboxConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoutingConfig {
-    /// Role names. Empty: an order with no role runs on `grunt`, as before.
+    /// Role names. Empty: an order with no role runs on [`OrkConfig::default_role`].
     pub pool: Vec<String>,
     /// Your record overrides the price once a role has this many finished jobs of a kind (10).
     pub min_jobs: u32,
@@ -369,6 +373,7 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
     let mut config: OrkConfig =
         serde_json::from_value(merged).context("the config has a value of the wrong type")?;
     let trusted: OrkConfig = serde_json::from_value(trusted).unwrap_or_default();
+    config.own_role = trusted.usual_role().map(String::from);
     config.secrets.deny = secret_deny;
     warnings.extend(drop_untrusted_keys(&mut config, &trusted));
     let redefined = redefined(&config, &trusted);
@@ -412,6 +417,13 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
         linked,
         redefined,
     })
+}
+
+/// The role that the user's own file means for an order that names none, if it says.
+pub fn own_role(env: &Env) -> Option<String> {
+    let text = std::fs::read_to_string(user_path(env)?).ok()?;
+    let own: OrkConfig = serde_json::from_str(&text).ok()?;
+    own.usual_role().map(String::from)
 }
 
 /// See [`LoadedConfig::redefined`].
@@ -953,14 +965,38 @@ pub fn repo_root(cwd: &Path) -> Option<PathBuf> {
 }
 
 impl OrkConfig {
+    /// The role of an order that names none, where there's no `routing.pool`: `grunt` if there is one, else the only
+    /// role there is. Your own file decides before a repo's, so a cloned repo that brings a role gets no order of yours by it.
+    pub fn default_role(&self) -> &str {
+        let own = self.own_role.as_deref();
+        own.or_else(|| self.usual_role()).unwrap_or(DEFAULT_ROLE)
+    }
+
+    /// The same, by this file alone. `None`: several roles, and nothing says which.
+    fn usual_role(&self) -> Option<&str> {
+        let mut names = self.roles.keys().map(String::as_str);
+        match (names.next(), names.next()) {
+            _ if self.roles.contains_key(DEFAULT_ROLE) => Some(DEFAULT_ROLE),
+            (Some(only), None) => Some(only),
+            _ => self.routing.pool.first().map(String::as_str),
+        }
+    }
+
     /// Every problem, each starting with its JSON path. Empty when the config is usable.
     pub fn validate(&self) -> Vec<String> {
         let mut problems = Vec::new();
 
-        if !self.roles.contains_key("grunt") {
+        if self.roles.is_empty() {
             problems.push(
-                "roles.grunt: missing; it says which model does the work (run `ork init`)".into(),
+                "roles: there's none; a role says which model does the work (run `ork init`)"
+                    .into(),
             );
+        } else if self.own_role.is_none() && self.usual_role().is_none() {
+            let names: Vec<&str> = self.roles.keys().map(String::as_str).collect();
+            problems.push(format!(
+                "routing.pool: missing; with several roles, it says which ones an order that names none may run on (roles: {})",
+                names.join(", ")
+            ));
         }
         for (i, name) in self.routing.pool.iter().enumerate() {
             if name == crate::routing::AUTO {
