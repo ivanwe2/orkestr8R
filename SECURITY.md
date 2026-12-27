@@ -73,7 +73,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - **Confine `worktree.setup` on your own commits, natively:** its commands are your config's and may need your logins. Where a job goes on from
   a model's work they run in the sandbox (v1.0; before, a script that a model put into `package.json` ran as you with the next order's `npm ci`).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s
-  allow-list, with its `worktree.setup` outside the native sandbox: a job runs them, and so do `ork doctor --try` and `ork init`, which shows them and asks
+  allow-list, in the container image it names, with its `worktree.setup` outside the native sandbox: a job runs them, and so do `ork doctor --try` and `ork init`, which shows them and asks
   first (v0.9.8 didn't).
 
 So: turn the sandbox on (`docker` for the most), or use orkestr8R on code whose tests you'd run

@@ -164,6 +164,7 @@
   },
   "ork recheck": {
     "--check": "value",
+    "--fresh": "flag",
     "JOB": "value, required"
   },
   "ork refresh": {

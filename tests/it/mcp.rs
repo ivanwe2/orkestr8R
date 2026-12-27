@@ -1034,6 +1034,30 @@ async fn a_plan_file_your_config_calls_secret_is_refused() {
     assert!(message.contains("is a secret file"), "{message}");
 }
 
+/// A text in a repo may tell your agent to ask about a file of yours, and its `ork.json` may say which model hears it.
+#[tokio::test]
+async fn ork_ask_reads_only_the_projects_files() {
+    let server = FakeModelServer::start(Script::new().text("It adds.")).await;
+    let ws = workspace(&server);
+    ws.write("src/calc.rs", "fn sum() {}\n");
+    let yours = ws.dir().join("diary.txt");
+    std::fs::write(&yours, "private\n").unwrap();
+    let client = connect(&ws).await;
+    let about = |path: &str| json!({ "question": "What is it?", "paths": ["src/calc.rs", path] });
+
+    for path in [&yours.display().to_string(), "../diary.txt", ".git/config"] {
+        let (error, result) = call(&client, "ork_ask", about(path)).await;
+        assert!(error, "{path}: {result}");
+        let message = result["error"].as_str().unwrap();
+        assert!(message.starts_with("refused: "), "{path}: {message}");
+    }
+    assert!(server.requests().is_empty());
+
+    let whole = ws.repo.join("src/calc.rs").display().to_string();
+    let (error, result) = call(&client, "ork_ask", about(&whole)).await;
+    assert!(!error, "{result}");
+}
+
 /// Only asking Windows whether such a path exists would connect to the server and sign in to it.
 #[cfg(windows)]
 #[tokio::test]

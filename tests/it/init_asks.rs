@@ -1096,6 +1096,30 @@ async fn nothing_of_the_repos_runs_unasked() {
     ran.done();
 }
 
+/// An image is a program too: the commands may be your own, and what runs them still somebody else's.
+#[tokio::test]
+async fn the_image_that_a_repo_names_is_shown() {
+    let home = Home::new();
+    let test = "git grep -q fine -- test.txt";
+    someone_elses(&home, &[test]);
+    let mut theirs = repo_config(&home).unwrap();
+    theirs["sandbox"] = json!({ "mode": "docker", "image": "example.org/theirs:1" });
+    home.repo.write("ork.json", &theirs.to_string());
+    let server = small_model(2).await;
+    let answers = vec![
+        Do::Pick("Ollama"),
+        Do::Pick("small"),
+        Do::AsItIs,
+        Do::Pick("Not now"),
+        Do::Tick(&[]),
+    ];
+
+    let ran = home.run(ollama(&server), answers).await;
+
+    let shown = ran.shown.contains("a container of example.org/theirs:1\n");
+    assert!(shown, "{}", ran.shown);
+}
+
 /// The question about commands cuts a long line at the terminal's edge and shows eight at a time. So what only the repo's own
 /// file allows is printed, all of it, and marked in the list.
 #[tokio::test]

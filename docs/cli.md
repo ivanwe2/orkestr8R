@@ -506,7 +506,7 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 - **Required:** `goal`; `checks` (at least one) and `write_scope`, unless `mode` is `readonly`.
 - **`max_tokens`** (`--max-tokens`): the job's token budget, tokens in + out over every request,
   repair turns included; `defaults.max_tokens` in the config when the order has none (no budget
-  when neither does). At 80% the grunt gets one message telling it to finish (a `token_budget`
+  when neither does; a repo's `ork.json` may set less than your user file, not more or none: `max_tokens_ignored`). At 80% the grunt gets one message telling it to finish (a `token_budget`
   warning); at the budget the run stops before that reply's calls run: `gave_up`, reason
   `max_tokens`, exit 4.
 - **`max_minutes`** (`--max-minutes`): the job's time, with its checks. A read-only job has only `finish` for the last third of it, one
@@ -1356,7 +1356,7 @@ context on every turn: six for jobs (v0.3); two for plans, `ork_answer` and `ork
 | `ork_result` | `job` (or a plan id; leave it out for everything open), `include_diff` (default false; with a plan id all it has merged), `max_diff_lines` (default 300), `diff_part` (v0.9.5: only that part of a long diff, whole; a finished plan's result says how many in `diff_parts`), `report` (with a plan id: its report), `findings` (with a plan id: only its reviews' findings, in full: `data.findings[]` with `number`, `order`, `path`, `line`, `what`, `case`, `outcome`, `proof`) | `ork status` + `ork diff` (`ork plan status`, `ork plan report`) | the state and the report; `data.diff` when asked (cut: `data.diff_truncated` and `data.diff_lines`). With no `job`: `data.open` |
 | `ork_apply` | `job` (or a plan id), `mode` (`merge`, `squash` or `patch`), `force` | `ork apply` (`ork plan apply`) | `apply`'s result |
 | `ork_discard` | `jobs[]` (plan ids too) | `ork discard` (`ork plan discard`) | `discard`'s result |
-| `ork_ask` | `question`, `paths[]` (leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
+| `ork_ask` | `question`, `paths[]` (the project's own files only, unlike `ork ask --path`; leave out and ork finds the code itself), `role`, `lines` (without paths, default 400) | `ork ask` | with paths: the answer; without: `data.places[]` (`path`, `from`, `to`, `why`, `text`: the exact lines, numbered) and `data.answer`; without paths it takes a minute or so: with MCP Tasks a task, without them the call runs that long |
 | `ork_answer` | `job`, `answer`, `scope[]` (globs it may change too from here on) | `ork answer` | `queued`: the job goes on; `ork_wait` it again |
 | `ork_verify` | `job`, `role` | `ork verify` | the verdict (`held_up`, `found`, `none`) in `data.verification`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
 | `ork_review` | `job` or `since`, `goal` (with `since`), `role`, `max_cost` (the reviewed order's when left out) | `ork review` | `data.review` (`findings` and `checked`, or `no_answer` when the reviewer gave no answer) and `data.checked`; it takes minutes: with MCP Tasks a task, without them the call runs that long |
