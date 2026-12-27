@@ -115,6 +115,12 @@ pub async fn run(ctx: &CliContext, args: AskArgs) -> anyhow::Result<CommandResul
         }
     };
     crate::drain::refuse_if_drained(config, &ctx.env, &role_name)?;
+    if let Some(message) = loaded.redefined.get(&role_name) {
+        ctx.emit(OrkEvent::Warning {
+            code: "role_changed".into(),
+            message: message.clone(),
+        });
+    }
     let (client, role) = ModelClient::for_role(config, &role_name, &ctx.env)?;
 
     let (prompt, truncated) = render(&args.question, &files, role.context_tokens)?;

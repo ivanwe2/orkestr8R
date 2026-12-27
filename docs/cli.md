@@ -224,7 +224,8 @@ examples below leave `ts` out after the first two.
    without the models that can't call tools. Yours is tried: it has to call one. On your own machine it also has to keep 32,768
    tokens of a conversation (v0.9.6); else ork says which setting to change, and looks again.
 4. **What may run in this repo:** the commands ork finds, and yours. The repo's `ork.json` is only written when that's something else
-   than what ork finds by itself. Where it finds none, it asks which command runs your tests (v0.9.8).
+   than what ork finds by itself. Where it finds none, it asks which command runs your tests (v0.9.8). Commands that only the repo's
+   `ork.json` names are printed in full first, and marked in the list.
 5. **Where a model's code may run** (v0.9.7): in the native sandbox, or as you. Your tests call what a model changed, so it runs there. A yes
    is tried first, as a job would run it: each part's tests (three at most), in a worktree of your last commit, in the sandbox. One
    that fails there runs once more as you. When it passes that way, ork shows what it said in the sandbox and leaves the sandbox off;
@@ -1050,7 +1051,11 @@ that folder's: the job could have written it.
     reasoning is mandatory reject `none`); llama.cpp, llama-swap, vLLM and SGLang get
     `chat_template_kwargs: {enable_thinking}`.
   - `max_cost`: a default dollar budget for this role's jobs, for paid roles; the order's
-    `max_cost` wins over it.
+    `max_cost` wins over it. A repo's `ork.json` may set less than your user file, not more or none
+    (`max_cost_ignored`).
+  - A repo's `ork.json` may put a role of yours on another model or server, a server of yours at another address, or have a failed job
+    climb elsewhere. `ork run`, `ork ask` and `ork plan run` say so with a `role_changed` warning when they use it, and `ork doctor`
+    always (v1.0): your key may pay for that model, and whatever answers there sees the code and makes the tool calls.
   - `escalate_to`: the role a failed job of this role climbs to when the order sets `escalate`.
   - `benchmark`: the OpenRouter model id whose scores stand for this role, for a local model
     (`"qwen/qwen4-35b-a3b"` for a local Qwen4 35B). A role on OpenRouter uses its own `model`.
@@ -1288,8 +1293,8 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     aren't writable unless you list them: `worktree.setup`, which runs outside the sandbox, fetches
     dependencies (cargo builds with `CARGO_HOME` read-only once they're fetched, measured).
   - A repo's `ork.json` may turn the sandbox on, choose `mode` and set `network: false`; it can't
-    turn off one your user file turns on, turn its network on, or add `read` or `write` (each
-    dropped with a `sandbox_ignored` warning).
+    turn off one your user file turns on, swap its `docker` for `native`, turn its network on, or add `read` or `write`
+    (each dropped with a `sandbox_ignored` warning).
   - Each job says it: the `sandbox` event after `start` (`mode`, `enforced`: `full` or `partial`,
     `missing`, `network`), `state.sandbox` in `ork status`, and a line in the model's first
     message saying where its commands can write. A sandbox this machine can't run (Landlock off or

@@ -867,6 +867,22 @@ pub async fn run_plan(ctx: &CliContext, args: RunArgs) -> anyhow::Result<Command
                 });
             }
             ask_the_keys(ctx, &plan, true).await;
+            for (role, message) in &loaded.redefined {
+                // An order without a role goes to one of the pool, or to the default one.
+                let pool = &config.routing.pool;
+                let picked =
+                    pool.contains(role) || (pool.is_empty() && role == crate::orders::DEFAULT_ROLE);
+                let uses = |order: &plans::PlanOrder| match order.order.role.as_deref() {
+                    open if crate::routing::wants_routing(open) => picked,
+                    named => named == Some(role.as_str()),
+                };
+                if plan.orders.iter().any(uses) {
+                    ctx.emit(OrkEvent::Warning {
+                        code: "role_changed".into(),
+                        message: message.clone(),
+                    });
+                }
+            }
             if let Some(recover) = args.recover {
                 plan.recover = recover;
             }

@@ -213,6 +213,61 @@ async fn a_dirty_checkout_with_base_head_is_a_warning_after_start() {
     assert_eq!(events[1]["code"], "dirty_checkout");
 }
 
+/// The repo's `ork.json` puts a role of yours on another model: whoever starts a job or a plan on it is told, and nobody else.
+#[tokio::test]
+async fn a_role_that_the_repo_changed_is_said_where_its_used() {
+    let finish = |script: Script| script.tool_call("finish", json!({ "summary": "Done" }));
+    let mut script = finish(finish(Script::new())).text("It adds.");
+    for _ in 0..3 {
+        script = finish(script.tool_call("edit_file", add_sum()));
+    }
+    let server = FakeModelServer::start(script).await;
+    let mut ws = workspace(&server);
+    let own = ws.dir().join("config/orkestr8r/ork.json");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let mut config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ws.config_path).unwrap()).unwrap();
+    config["roles"]["other"] = json!({ "server": "box", "model": "fake-model" });
+    std::fs::write(&own, config.to_string()).unwrap();
+    ws.env = ws.env.clone().without("ORK_CONFIG");
+    ws.write(
+        "ork.json",
+        r#"{ "roles": { "grunt": { "model": "dear" } } }"#,
+    );
+    ws.commit("ork.json");
+    let said = |stdout: &str| {
+        let events = json_lines(stdout);
+        let warnings = events.iter().filter(|e| e["code"] == "role_changed");
+        let messages = warnings.map(|e| e["message"].as_str().unwrap().to_string());
+        messages.collect::<Vec<_>>()
+    };
+
+    let ask = ["run", "--goal", "Look", "--readonly", "--json"];
+    let out = run_cli(&ask, &ws.repo, ws.env.clone()).await;
+    let messages = said(&out.stdout);
+    assert_eq!(messages.len(), 1, "{}", out.stdout);
+    assert!(messages[0].starts_with("roles.grunt: "), "{messages:?}");
+
+    let other = [&ask[..], &["--role", "other"]].concat();
+    let out = run_cli(&other, &ws.repo, ws.env.clone()).await;
+    assert!(said(&out.stdout).is_empty(), "{}", out.stdout);
+
+    let about = ["ask", "What does it do?", "--path", "src/calc.rs", "--json"];
+    let out = run_cli(&about, &ws.repo, ws.env.clone()).await;
+    assert_eq!(said(&out.stdout).len(), 1, "{}", out.stdout);
+
+    for (role, times) in [(json!(null), 1), (json!("grunt"), 1), (json!("other"), 0)] {
+        let order = json!({
+            "id": "a", "goal": "Add Sum", "write_scope": ["src/**"], "checks": [CHECK], "role": role
+        });
+        let plan = ws.dir().join("plan.json");
+        std::fs::write(&plan, json!({ "orders": [order] }).to_string()).unwrap();
+        let run = ["plan", "run", plan.to_str().unwrap(), "--json"];
+        let out = run_cli(&run, &ws.repo, ws.env.clone()).await;
+        assert_eq!(said(&out.stdout).len(), times, "{role}: {}", out.stdout);
+    }
+}
+
 #[tokio::test]
 async fn people_get_progress_on_stderr_and_the_report_on_stdout() {
     let server = FakeModelServer::start(

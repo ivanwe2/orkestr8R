@@ -242,6 +242,8 @@ pub async fn run(ctx: &CliContext, args: RunArgs) -> anyhow::Result<CommandResul
         .map(|w| (config::warning_code(w), w.clone()))
         .collect();
     warnings.extend(routing_warnings);
+    let redefined = roles.iter().filter_map(|role| loaded.redefined.get(role));
+    warnings.extend(redefined.map(|message| ("role_changed", message.clone())));
     // A Node folder with no node_modules in your checkout fails in a job, which has only
     // tracked files: say so before the job starts, not after the check fails.
     if let Some(message) = not_installed_warning(&root, config, &order.checks) {

@@ -295,6 +295,10 @@ pub struct LoadedConfig {
     pub detected: Vec<String>,
     /// Folders linked by itself (`worktree.link` filled in by [`load`], beside `detected`).
     pub linked: Vec<String>,
+    /// Roles that this repo's file has on another model or at another address than your user file, and what it says. A repo
+    /// may (a team's, or one of yours), but whoever sends an order to one is told: your key may pay for it, and the model at
+    /// the other end sees the code and makes the tool calls.
+    pub redefined: BTreeMap<String, String>,
 }
 
 /// Loads the config for a command run in `cwd`.
@@ -367,6 +371,7 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
     let trusted: OrkConfig = serde_json::from_value(trusted).unwrap_or_default();
     config.secrets.deny = secret_deny;
     warnings.extend(drop_untrusted_keys(&mut config, &trusted));
+    let redefined = redefined(&config, &trusted);
 
     // The commands a repo needs come from the repo: its own ork.json when that lists them, else
     // its build files (a Node repo's test and lint scripts, `cargo test`, …), added to the user
@@ -405,7 +410,40 @@ pub fn load(cwd: &Path, env: &Env) -> anyhow::Result<LoadedConfig> {
         warnings,
         detected,
         linked,
+        redefined,
     })
+}
+
+/// See [`LoadedConfig::redefined`].
+fn redefined(config: &OrkConfig, trusted: &OrkConfig) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (name, role) in &config.roles {
+        let (server, own_server) = (
+            config.servers.get(&role.server),
+            trusted.servers.get(&role.server),
+        );
+        let moved = server.filter(|server| own_server.is_some() && server.untrusted_address);
+        let own = trusted.roles.get(name);
+        let climbs = own.filter(|own| own.escalate_to != role.escalate_to);
+        let own = own.filter(|own| (&own.model, &own.server) != (&role.model, &role.server));
+        let message = match (moved, own) {
+            (Some(server), _) => format!(
+                "roles.{name}: this repo's ork.json sends its jobs to {}, where your user file has servers.{} at another address",
+                server.url, role.server
+            ),
+            (None, Some(own)) => format!(
+                "roles.{name}: this repo's ork.json has it on {} ({}), your user file on {} ({})",
+                role.model, role.server, own.model, own.server
+            ),
+            (None, None) if climbs.is_some() => format!(
+                "roles.{name}: a failed job of it climbs to {} by this repo's ork.json, not by your user file",
+                role.escalate_to.as_deref().unwrap_or("no other role")
+            ),
+            (None, None) => continue,
+        };
+        out.insert(name.clone(), message);
+    }
+    out
 }
 
 /// An API key is only sent to a server whose `url` and `key_env` the user's own file (or
@@ -446,6 +484,18 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
             ));
         }
     }
+    // A budget you gave a role holds in every repo: one may set less, not more or none.
+    for (name, role) in &mut config.roles {
+        let own = trusted.roles.get(name).and_then(|role| role.max_cost);
+        if let Some(own) = own
+            && role.max_cost.is_none_or(|theirs| theirs > own)
+        {
+            role.max_cost = Some(own);
+            warnings.push(format!(
+                "roles.{name}.max_cost: the repo's ork.json can't raise the budget that your user file gives this role"
+            ));
+        }
+    }
     // The pool decides where your orders go, paid roles included: only your own files set it.
     if config.routing.pool != trusted.routing.pool {
         config.routing.pool = trusted.routing.pool.clone();
@@ -460,6 +510,14 @@ fn drop_untrusted_keys(config: &mut OrkConfig, trusted: &OrkConfig) -> Vec<Strin
         config.sandbox.mode = trusted.sandbox.mode;
         warnings.push(
             "sandbox.mode: the repo's ork.json can't turn off the sandbox your user file turns on"
+                .to_string(),
+        );
+    }
+    // On Windows the native sandbox lets a job read everything and use the network: a container doesn't.
+    if trusted.sandbox.mode == SandboxMode::Docker && config.sandbox.mode == SandboxMode::Native {
+        config.sandbox.mode = SandboxMode::Docker;
+        warnings.push(
+            "sandbox.mode: the repo's ork.json can't swap the container your user file wants for the native sandbox"
                 .to_string(),
         );
     }
@@ -517,6 +575,8 @@ pub fn warning_code(warning: &str) -> &'static str {
         "sandbox_ignored"
     } else if warning.contains(".extra_body") {
         "extra_body_ignored"
+    } else if warning.contains(".max_cost") {
+        "max_cost_ignored"
     } else {
         "key_ignored"
     }
