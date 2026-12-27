@@ -439,6 +439,7 @@ async fn setting_up() -> Said {
     said.ork(&ws, "ork models", &["models"]).await;
     said.ork(&ws, "ork route", &["route"]).await;
     said.ork(&ws, "ork guide", &["guide"]).await;
+    said.ork(&ws, "ork license", &["license"]).await;
     said.ork(&ws, "ork skill list", &["skill", "list"]).await;
     said.typed(&ws, "ork key set", &["key", "set", "box"], "sk-made-up\n")
         .await;

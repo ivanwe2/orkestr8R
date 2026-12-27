@@ -30,6 +30,9 @@ with the same arguments: `scripts/dcargo.sh test --all-features`. To get a nativ
 `npm run build`, which writes `assets/web/`. Commit that too: `ork` is built from it. The tests have no
 layout, so look at the page as well, at a phone's width too.
 
+**A new package** has to be in `assets/licences.txt`, which `ork license` prints: a test says so, and `scripts/licences.mjs` writes
+the file (how to run it is at its top).
+
 ## Changes
 
 - One branch per change (`feat/…`, `fix/…`, `docs/…`, `chore/…`), conventional commits, a PR into

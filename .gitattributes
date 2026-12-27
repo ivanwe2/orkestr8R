@@ -2,3 +2,5 @@
 * text=auto eol=lf
 # Built from web/ (npm run build --prefix web).
 assets/web/** linguist-generated=true
+# Made by scripts/licences.mjs.
+assets/licences.txt linguist-generated=true

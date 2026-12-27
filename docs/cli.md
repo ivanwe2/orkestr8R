@@ -50,6 +50,7 @@ ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (
                                            (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
                                            A release that has no file for this computer yet is passed over, and that's said (v0.9.7).
                                            result.data: current, latest, newer (--check) or updated, version (the one it took), path
+ork license                                ork's licence, and those of the projects it's made with (v1.0)
 ork route [--kind KIND]                    where an order with no role would go now (routing.pool), and why;
                                            creates nothing
 ork skill install AGENT… [--repo]          install the skill for the agents you use: claude, opencode, codex, gemini, antigravity, other, all

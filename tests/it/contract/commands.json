@@ -71,6 +71,7 @@
   "ork key set": {
     "SERVER": "value, required"
   },
+  "ork license": {},
   "ork logs": {
     "JOB": "value, required"
   },

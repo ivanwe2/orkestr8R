@@ -35,7 +35,8 @@
       "job_tip": "string",
       "landed": "string",
       "mode": "string",
-      "squash": "bool"
+      "squash": "bool",
+      "watched": []
     },
     "event": "string",
     "exit_code": 0,
@@ -364,6 +365,16 @@
     "status": "ok",
     "ts": "string"
   },
+  "ork license": {
+    "data": {
+      "ork": "string",
+      "others": "string"
+    },
+    "event": "string",
+    "exit_code": 0,
+    "status": "ok",
+    "ts": "string"
+  },
   "ork logs": {
     "data": {
       "lines": [
@@ -439,7 +450,8 @@
       ],
       "landed": "string",
       "mode": "string",
-      "plan": "string"
+      "plan": "string",
+      "watched": []
     },
     "event": "string",
     "exit_code": 0,

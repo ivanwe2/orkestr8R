@@ -34,6 +34,7 @@ mod init;
 mod init_asks;
 mod jobs;
 mod keys;
+mod licences;
 mod mcp;
 mod merge;
 mod model;

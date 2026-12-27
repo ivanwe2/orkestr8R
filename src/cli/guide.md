@@ -390,7 +390,7 @@ conversation.
   needed. `ork_wait` returns within 50 s (600 for Claude Code): call it again while
   `data.timed_out`. For a plan, `until: "change"` returns as soon as something happened;
   `ork_result` with no job lists everything that's open.
-- `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once.
+- `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once. `ork license`: whose work is in ork.
 
 ## Exit codes
 

@@ -286,7 +286,10 @@ Every job runs in its own worktree, paths are guarded, commands are allow-listed
 environment without your keys, and API keys only go to servers your own config names. But the allow-list isn't a
 sandbox: checks run code the grunt wrote. Turn the sandbox on to contain them (`docker` for
 the most), and otherwise use orkestr8R on code whose tests you'd run yourself.
-Details, and how to report a problem: [SECURITY.md](SECURITY.md).
+
+**ork sends nothing to us:** no statistics, no error reports, no check for a new version by itself. Your orders and the code that a model
+reads go to the servers you named, and nowhere else. [SECURITY.md](SECURITY.md) lists every address ork ever asks, and says how to
+report a problem.
 
 ## Docs
 
@@ -317,4 +320,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md): build and test, conventions, and the not
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). `ork license` prints it with the licences of the projects that are in ork.

@@ -4,8 +4,8 @@
 
 Please report security problems privately, through
 [GitHub's private vulnerability reporting](https://github.com/ivanwe2/orkestr8R/security/advisories/new),
-not as a public issue. You'll get an answer within a few days. orkestr8R is pre-1.0: fixes go into
-`main` and the next release.
+not as a public issue. You'll get an answer within a few days. A fix goes into the next release, which comes as soon as it's tested.
+**Only the latest release gets fixes:** `ork update` brings it, and what worked with one 1.x version works with the next.
 
 ## What orkestr8R protects, and what it doesn't
 
@@ -78,3 +78,17 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 
 So: turn the sandbox on (`docker` for the most), or use orkestr8R on code whose tests you'd run
 yourself.
+
+## What leaves your computer
+
+ork has no server of its own and sends nothing to its makers. These are all the addresses it asks by itself:
+
+| Where | What goes there | When |
+|---|---|---|
+| The servers in your `ork.json` | your orders, the files a model reads or is shown, diffs, what commands printed; your key for that server | a job, `ork ask`, a draft, a review; and which models it has, before an order goes there and for `ork doctor`, `ork models` and the setup |
+| `openrouter.ai` | your key for it, if you have one | prices, benchmarks and what's left on the key, when one of your roles is there or has a `benchmark`; kept for a day |
+| `github.com` | nothing about you | `ork update`, only when you run it |
+| Your `notify.url` | the name or the id of a plan or a job, and counts | only if you set one |
+
+The setup also looks for a model server on your own computer (Ollama, LM Studio and others, on their usual ports). In `docker` mode your container
+engine gets the image you named. What your own commands and tests contact is up to them; in the sandbox `network: false` stops it.

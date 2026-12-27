@@ -106,6 +106,8 @@ pub enum Commands {
     Mcp,
     /// Replace ork with the latest release (or --version vX.Y.Z); --check only says
     Update(commands::update::UpdateArgs),
+    /// ork's licence, and those of the projects it's made with
+    License,
     /// The background worker `ork run --detach` starts (not for people)
     #[command(name = "__work", hide = true)]
     Work(commands::work::WorkArgs),
@@ -259,6 +261,7 @@ fn dispatch(ctx: &CliContext, command: Commands) -> Handler<'_> {
         Commands::Serve(args) => Box::pin(commands::serve::run(ctx, args)),
         Commands::Mcp => Box::pin(commands::mcp::run(ctx)),
         Commands::Update(args) => Box::pin(commands::update::run(ctx, args)),
+        Commands::License => Box::pin(commands::license::run(ctx)),
         Commands::Work(args) => Box::pin(commands::work::run(ctx, args)),
         Commands::PlanWork(args) => Box::pin(commands::plan::work(ctx, args)),
     }
