@@ -87,7 +87,7 @@ ork review JOB [--role R] [--max-cost USD] another model reads a finished job's 
                                            (findings, exit 0; no answer, exit 1)
 ork review --since REF [--goal "…"] [--role R] [--max-cost USD]
                                            the same, for your own branch: the change from where HEAD left REF to HEAD
-ork recheck JOB [--check "CMD"]…          run a finished job's checks again in its worktree (the order's, or corrected ones);
+ork recheck JOB [--check "CMD"]… [--fresh]    run a finished job's checks again in its worktree (the order's, or corrected ones);
                                          the report and status follow, marked `rechecked`
 ork refresh JOB [--onto REF]              bring a stale job up to date: merge your branch (or REF) into the job's branch
                                          in its worktree, then run its checks again; a conflict changes nothing
@@ -392,7 +392,8 @@ going). `--timeout SECONDS` (or Ctrl+C) returns the state so far with `data.time
 in a loop instead of polling `ork status`. **`ork recheck JOB`** runs a finished job's checks
 again in its worktree (the order's, or the corrected ones given with `--check`), updates its
 report and status, and marks the report `rechecked`, so the scoreboard doesn't count it as the
-model's first try.
+model's first try. With **`--fresh`** (v1.0) they run in a new folder made from the job's commit, so files that git ignores (a package
+that the job installed, something it left in a cache) can't be why they pass. A plan checks every merge in a folder of its own anyway.
 
 **`ork status` without a job** (v0.9) lists everything in this repo that's open, a line each with its next
 command: `data.open[]` with `kind`, `id`, `detail` and `next`. The kinds, in this order: `asks` (a question),

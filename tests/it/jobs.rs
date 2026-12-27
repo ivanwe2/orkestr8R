@@ -220,6 +220,61 @@ async fn recheck_with_a_corrected_check_passes_a_job() {
     assert_eq!(store.load(&job).unwrap().status, JobStatus::Passed);
 }
 
+/// What git ignores isn't in the diff, and can be what made the checks pass: a package that the job installed, a leftover.
+#[cfg(feature = "testtool")]
+#[tokio::test]
+async fn in_a_fresh_folder_only_whats_committed_counts() {
+    let tool = env!("CARGO_BIN_EXE_ork-testtool").replace('\\', "/");
+    let server = FakeModelServer::start(
+        Script::new()
+            .tool_call(
+                "write_file",
+                json!({ "path": "made/x.txt", "content": "x" }),
+            )
+            .tool_call("edit_file", add_sum())
+            .tool_call("finish", json!({ "summary": "Added Sum" })),
+    )
+    .await;
+    let ws = Workspace::new(&server.base_url(), &["git grep", &tool]);
+    ws.write("src/calc.rs", CALC);
+    ws.write(".gitignore", "made/\n");
+    ws.commit("initial");
+    let leans_on_it = format!("{tool} read made/x.txt");
+    let run = [
+        "run", "--goal", "Add Sum", "--scope", "src/**", "--scope", "made/**",
+    ];
+    let run = [&run[..], &["--check", CHECK, "--check", &leans_on_it]].concat();
+    let (code, events, _) = ork(&ws, &run).await;
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+    let job = events[0]["job"].as_str().unwrap().to_string();
+    let folder = ws.repo.join(".ork/baseline").join(&job);
+
+    let (code, events, _) = ork(&ws, &["recheck", &job, "--fresh"]).await;
+
+    let result = events.last().unwrap();
+    assert_eq!(code, exit::CHECKS_FAILED, "{result}");
+    let reason = result["report"]["reason"].as_str().unwrap();
+    assert_eq!(reason, format!("{leans_on_it} exited 1 in a fresh folder"));
+    assert!(!folder.exists());
+
+    // What's committed is there, and the job's own folder is as it was.
+    let (code, events, _) = ork(&ws, &["recheck", &job, "--fresh", "--check", CHECK]).await;
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+    let (code, events, _) = ork(&ws, &["recheck", &job]).await;
+    assert_eq!(code, exit::OK, "{}", events.last().unwrap());
+
+    // Finished by hand and not committed: a fresh folder wouldn't have it.
+    let own = JobStore::new(&ws.repo).worktree_path(&job);
+    std::fs::write(own.join("src/calc.rs"), "by hand\n").unwrap();
+    let (code, events, _) = ork(&ws, &["recheck", &job, "--fresh"]).await;
+    assert_eq!(code, exit::ERROR);
+    let why = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(
+        why.starts_with("src/calc.rs in the job's folder isn't committed"),
+        "{why}"
+    );
+}
+
 #[tokio::test]
 async fn recheck_refuses_an_applied_job() {
     let (ws, _server, job) = passing_job().await;

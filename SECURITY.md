@@ -52,7 +52,7 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   since v1.0: before, a process left running could swap a file for a link while ork, which isn't in the sandbox, read or wrote it. On Windows, natively, they
   can't write outside the job's folders. A job has a home folder and build caches of its own, new for each job, and the checks
   have a home folder that the model's commands haven't touched (v0.9.8). A job's own caches and the files that git ignores in its worktree are
-  shared by both: a model that sets out to fool a check still can, so read the diff. Git in a job's worktree can't be redirected by the job,
+  shared by both: a model that sets out to fool a check still can, so read the diff. `ork recheck JOB --fresh` (v1.0) runs the checks where only the commit is. Git in a job's worktree can't be redirected by the job,
   runs no hooks and never looks into a submodule's folder there (before v0.9.8 a job could use one to start a program outside the sandbox).
 
 **It doesn't:**
