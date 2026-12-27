@@ -62,8 +62,13 @@ seccompiler = "0.5.0"
 libc = "0.2.192"
 
 [target.'cfg(unix)'.dependencies]
-# Removing what a job left, folder by folder without following a link (src/sandbox/home.rs). In the tree already.
-rustix = { version = "1.1.6", features = ["fs"] }
+# Removing what a job left, folder by folder without following a link (src/sandbox/home.rs), and ending what a command leaves
+# running (src/sandbox/leftovers.rs). In the tree already.
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Whose sandbox a process runs in (src/sandbox/marks.rs).
+libc = "0.2.192"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
@@ -81,6 +86,6 @@ tempfile = "3.27.0"
 debug = "line-tables-only"
 
 [lints.rust]
-# Two Windows-only modules allow it, reviewed: src/process/no_inherit.rs and src/sandbox/windows.rs
-# (docs/decisions.md).
+# Three modules allow it, reviewed: src/process/no_inherit.rs and src/sandbox/windows.rs for Windows, src/sandbox/marks.rs
+# for macOS (docs/decisions.md).
 unsafe_code = "deny"

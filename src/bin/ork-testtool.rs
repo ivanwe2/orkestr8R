@@ -14,6 +14,7 @@
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
 //! - `fail FILE`: print the file and exit 1
+//! - `linger FILE`: leave a process behind, in a group of its own, that writes `x` to FILE a second later (`late FILE`)
 //! - `--version`: print `ork 99.0.0` (the update tests' fake release)
 
 use std::process::ExitCode;
@@ -75,6 +76,24 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "exit" => ExitCode::from(value.parse::<u8>().unwrap_or(1)),
+        "linger" => {
+            let exe = std::env::current_exe().expect("this program");
+            let mut child = std::process::Command::new(exe);
+            child.args(["late", value]);
+            let nothing = std::process::Stdio::null;
+            child.stdin(nothing()).stdout(nothing()).stderr(nothing());
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut child, 0);
+            // Nobody waits for it: that's what it's for.
+            #[allow(clippy::zombie_processes)]
+            child.spawn().expect("starting it");
+            ExitCode::SUCCESS
+        }
+        "late" => {
+            std::thread::sleep(Duration::from_secs(1));
+            std::fs::write(value, "x").expect("writing the file");
+            ExitCode::SUCCESS
+        }
         "env" => {
             print!("{}", std::env::var(value).unwrap_or_default());
             ExitCode::SUCCESS

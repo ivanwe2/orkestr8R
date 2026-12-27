@@ -365,9 +365,13 @@ async fn check_keys(ctx: &CliContext, config: &config::OrkConfig, first: &str) -
                 let check = Check::pass("key", detail);
                 match &source {
                     KeySource::Variable(var) if readable_by_jobs(config, var) => {
+                        let how = match cfg!(windows) {
+                            true => format!("{var} in the registry, where setx put it"),
+                            false => format!("{var}: macOS tells them the variables of your other programs"),
+                        };
                         check.with_hint(format!(
-                            "a job's commands can read {var} in the registry, where setx put it. ork \
-                             key set {name} keeps the key where they can't; delete the variable then"
+                            "a job's commands can read {how}. ork key set {name} keeps the key where they can't; \
+                             delete the variable then"
                         ))
                     }
                     _ if server.url.starts_with("http://") && !crate::notify::url_ok(&server.url) => {
@@ -384,12 +388,12 @@ async fn check_keys(ctx: &CliContext, config: &config::OrkConfig, first: &str) -
     checks
 }
 
-/// Whether a sandboxed command can read the variable all the same: on Windows, `setx` keeps it in the
-/// registry, and ork's own sandbox there stops writing, not reading (SECURITY.md).
+/// Whether a sandboxed command can read the variable all the same (SECURITY.md). On Windows `setx` keeps it in the
+/// registry, and ork's own sandbox there stops writing, not reading. macOS tells any program of yours the variables of the
+/// others, and its sandbox has no rule for that.
 fn readable_by_jobs(config: &config::OrkConfig, var: &str) -> bool {
-    cfg!(windows)
-        && config.sandbox.mode == config::SandboxMode::Native
-        && crate::user_env::user_has_var(var)
+    let set = cfg!(target_os = "macos") || (cfg!(windows) && crate::user_env::user_has_var(var));
+    set && config.sandbox.mode == config::SandboxMode::Native
 }
 
 async fn check_server(client: &ModelClient, role: &str, context_tokens: u32) -> Check {

@@ -10,6 +10,9 @@
 //! - **Reading is the other way round than on Linux.** Toolchains are in too many places here (Xcode, frameworks,
 //!   Homebrew) to list, so all can be read but what's private: home folders, other volumes, temp folders, your
 //!   checkout ([`HIDDEN`] and the policy's `hide`). What the policy lets a job read is let back in.
+//! - **What no rule stops:** the system says how any program of the same user was started, its variables included
+//!   (`kern.procargs2`). Tried on macOS 26 with nine profiles, one of them a short list without it. So a key in a variable can
+//!   be read; the one that `ork key set` keeps can't. `ork doctor` says so.
 //! - **The services** a process may talk to are a short list. Not on it, on purpose: the keychain's (agents keep their
 //!   logins there), the ones that open apps or send them events (they'd run outside), and the clipboard.
 //!

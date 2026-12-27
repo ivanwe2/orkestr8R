@@ -365,6 +365,124 @@ mod setup_where_a_model_has_worked {
         assert_eq!(again["status"], "passed", "{again:#}");
     }
 
+    /// A process that a command leaves behind stays confined. But it's there when ork, which isn't, reads or writes in the worktree,
+    /// and could put a link where a file was at that moment: to a key of yours, or to your `.bashrc`.
+    #[tokio::test]
+    async fn nothing_outlives_its_command() {
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let project = Project::new(finish(Script::new()), "made.txt").await;
+        // On Windows the command isn't over before all it started is.
+        let checks: &[&str] = match cfg!(windows) {
+            true => &["ork-testtool linger late.txt", "ork-testtool read late.txt"],
+            false => &[
+                "ork-testtool linger late.txt",
+                "ork-testtool sleep 1.5",
+                "ork-testtool not read late.txt",
+            ],
+        };
+        let mut args = vec![
+            "run", "--goal", "Nothing", "--scope", "src/**", "--base", "head",
+        ];
+        args.extend(checks.iter().flat_map(|check| ["--check", check]));
+        args.extend(["--max-repairs", "0"]);
+
+        let done = project.ork(&args).await;
+
+        assert_eq!(done["status"], "passed", "{done:#}");
+    }
+
+    /// The same when its time is up, and when whoever started it doesn't wait any longer (the job's own time is up): ork goes on in the
+    /// folder only once it's settled.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_thats_cut_short_leaves_nothing_either() {
+        use orkestr8r::process::{ProcessRunner, ProcessSpec};
+        use std::time::Duration;
+
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let project = Project::new(Script::new(), "made.txt").await;
+        let ws = &project.ws;
+        let config = orkestr8r::config::load(&ws.repo, &ws.env).unwrap().config;
+        let (worktree, job_dir) = (ws.dir().join("tree"), ws.dir().join("job"));
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&job_dir).unwrap();
+        let sandbox =
+            orkestr8r::sandbox::prepare(&config, &ws.env, &ws.repo, &worktree, &job_dir).unwrap();
+        let runner = ProcessRunner::new(ws.env.clone()).with_sandbox(sandbox.unwrap());
+        let started = worktree.join("started.txt");
+        let line = "ork-testtool linger late.txt; ork-testtool write started.txt; sleep 60";
+        let spec = |timeout| ProcessSpec {
+            argv: ["sh", "-c", line].map(String::from).to_vec(),
+            cwd: worktree.clone(),
+            timeout: Duration::from_secs_f64(timeout),
+        };
+        let nothing_came = async || {
+            assert!(started.exists(), "it ran");
+            std::fs::remove_file(&started).unwrap();
+            tokio::time::sleep(Duration::from_millis(1300)).await;
+            !worktree.join("late.txt").exists()
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+
+        let result = runner.run(spec(0.7), &cancel).await.unwrap();
+        assert!(result.timed_out && nothing_came().await);
+
+        let short = Duration::from_millis(700);
+        let dropped = tokio::time::timeout(short, runner.run(spec(60.0), &cancel)).await;
+        assert!(dropped.is_err());
+        runner.settled().await.unwrap();
+        assert!(nothing_came().await);
+        assert!(!cancel.is_cancelled());
+    }
+
+    /// ork itself ends in the middle of a command: its runtime drops all it was doing. Killing the supervisor then, as any other command's
+    /// process is killed, would leave nobody to end the rest.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_ends_when_ork_does() {
+        use orkestr8r::process::{ProcessRunner, ProcessSpec};
+        use std::time::Duration;
+
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let project = runtime.block_on(Project::new(Script::new(), "made.txt"));
+        let ws = &project.ws;
+        let config = orkestr8r::config::load(&ws.repo, &ws.env).unwrap().config;
+        let (worktree, job_dir) = (ws.dir().join("tree"), ws.dir().join("job"));
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&job_dir).unwrap();
+        let sandbox =
+            orkestr8r::sandbox::prepare(&config, &ws.env, &ws.repo, &worktree, &job_dir).unwrap();
+        let runner = ProcessRunner::new(ws.env.clone()).with_sandbox(sandbox.unwrap());
+        let line = "ork-testtool linger late.txt; ork-testtool write started.txt; sleep 60";
+        let spec = ProcessSpec {
+            argv: ["sh", "-c", line].map(String::from).to_vec(),
+            cwd: worktree.clone(),
+            timeout: Duration::from_secs(60),
+        };
+
+        runtime.spawn(async move {
+            let cancel = tokio_util::sync::CancellationToken::new();
+            runner.run(spec, &cancel).await
+        });
+        let started = worktree.join("started.txt");
+        let began = std::time::Instant::now();
+        while !started.exists() && began.elapsed().as_secs() < 20 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(started.exists());
+        runtime.shutdown_background();
+        std::thread::sleep(Duration::from_millis(1500));
+
+        assert!(!worktree.join("late.txt").exists());
+    }
+
     /// A job that asked goes on in its worktree, where its model has worked already: its setup has run, and doesn't again.
     #[tokio::test]
     async fn it_runs_once_for_a_job_that_goes_on() {
@@ -492,6 +610,74 @@ pub(crate) mod linux {
 
         assert!(!sandboxed(&temp, &policy, &["write", &file]));
         assert!(!yours.join("x").exists());
+    }
+
+    /// ork's own variables have your API key, and `/proc` shows a process's to whoever may look into it. A job may read `/proc`, but
+    /// Landlock lets nothing look into a process outside.
+    #[test]
+    fn a_command_cant_read_the_variables_of_a_process_outside() {
+        if !landlock_at_least(1) {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let mut policy = policy(true, &[]);
+        policy.read.push("/proc".into());
+        let of_this = format!("/proc/{}/environ", std::process::id());
+
+        assert!(std::fs::read(&of_this).is_ok_and(|vars| !vars.is_empty()));
+        assert!(sandboxed(&temp, &policy, &["read", "/proc/self/environ"]));
+        assert!(!sandboxed(&temp, &policy, &["read", &of_this]));
+    }
+
+    /// `setsid` leaves the process group, and one that forks and ends is a new process every time it's looked at. The supervisor
+    /// ends both, and whatever it's told by a closed stdin.
+    #[test]
+    fn whatever_a_command_starts_ends_with_it() {
+        if !landlock_at_least(1) || !Path::new("/usr/bin/perl").is_file() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let file = temp.path().join("policy.json");
+        let mine = temp.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let policy = policy(true, &[&mine, Path::new("/dev/null")]);
+        std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+        let start = |line: &str, held: bool| {
+            let mut command = Command::new(ORK);
+            command.args(["__sandbox", "--policy", file.to_str().unwrap()]);
+            command.args(held.then_some("--held"));
+            command.args(["--", "/usr/bin/perl", "-MPOSIX", "-e", line]);
+            command.stdin(std::process::Stdio::piped()).spawn().unwrap()
+        };
+        let late = mine.join("late");
+        let writes = format!("sleep 1; open(my $f, '>', '{}')", late.display());
+        let gone = || {
+            std::thread::sleep(std::time::Duration::from_millis(1300));
+            !late.exists()
+        };
+
+        // Its own session, twice removed: nothing leads from it to the command any more.
+        let away = format!("exit 7 if fork; setsid; exit if fork; {writes}");
+        assert_eq!(start(&away, false).wait().unwrap().code(), Some(7));
+        assert!(gone());
+
+        // What a script does to end all it started: its supervisor isn't meant.
+        let all =
+            format!("$SIG{{TERM}} = 'IGNORE'; if (!fork) {{ {writes} }} kill 'TERM', 0; exit 5");
+        assert_eq!(start(&all, false).wait().unwrap().code(), Some(5));
+
+        let chain = "exit 0 if fork; setsid; while (1) { exit if fork }";
+        let began = std::time::Instant::now();
+        assert_eq!(start(chain, false).wait().unwrap().code(), Some(0));
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+
+        // The one who asked for it lets go.
+        let mut held = start(&format!("if (!fork) {{ setsid; {writes} }} sleep 60"), true);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held.stdin.take());
+        held.wait().unwrap();
+        assert!(gone());
+        assert!(began.elapsed().as_secs() < 20);
     }
 
     #[test]
@@ -1966,6 +2152,45 @@ mod macos {
             write: write.iter().map(|p| real(p)).collect(),
             ..Policy::default()
         }
+    }
+
+    /// A session of its own, twice removed: neither the group nor the parent says any more that the command started it. What the
+    /// kernel says of its profile does, and another command's is left alone.
+    #[test]
+    fn whatever_a_command_starts_ends_with_it() {
+        let temp = TempDir::new().unwrap();
+        let mine = temp.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let policy = policy(true, &[&mine]);
+        let (late, others) = (mine.join("late"), mine.join("others"));
+        let perl = |line: &str| {
+            run(
+                &temp,
+                &policy,
+                &mine,
+                &["/usr/bin/perl", "-MPOSIX", "-e", line],
+                &[],
+            )
+        };
+        let writes = |file: &Path| {
+            format!(
+                "sleep 2; open(my $f, '>', '{}')",
+                real(&mine).join(file.file_name().unwrap()).display()
+            )
+        };
+
+        std::thread::scope(|scope| {
+            // Beside it, one that takes its time, with the same policy.
+            let other = scope.spawn(|| perl(&writes(&others)));
+            let away = format!("exit 7 if fork; setsid; exit if fork; {}", writes(&late));
+            let out = perl(&away);
+            assert_eq!(out.status.code(), Some(7), "{out:?}\n{}", refusals());
+            assert!(other.join().unwrap().status.success());
+        });
+        std::thread::sleep(std::time::Duration::from_secs(1));
+
+        assert!(others.exists(), "{}", refusals());
+        assert!(!late.exists());
     }
 
     #[test]

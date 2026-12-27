@@ -1229,6 +1229,9 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     a job on an older kernel is refused, not started. Newer kernels enforce more; what this one
     can't (truncate before 6.2, device ioctl before 6.10, signal and abstract socket scoping
     before 6.12) is in the `sandbox` event's `missing` and a `sandbox_partial` warning.
+  - **Nothing outlives a command** (v1.0): when it ends, so does whatever it started, in the background or not. ork itself isn't in the sandbox
+    and works in the same folder afterwards; a process that's still there could put a link to a file of yours in its way. So a server that a test
+    leaves running is gone for the next command. If something can't be ended, the job stops as `error` and its folder is left as it is.
   - **Unix sockets:** a command can't open one, network on or off (seccomp), nor any other but internet and netlink ones (v1.0:
     `AF_VSOCK` leads from WSL to Windows). Landlock doesn't cover
     connecting to a Unix socket on today's kernels, and the Docker socket (root on the machine),
@@ -1241,7 +1244,7 @@ fetches OpenRouter's prices (`GET /models`) and the Artificial Analysis Intellig
     toolchains' homes, the folders on `PATH`, the checkout's `.git`, the files above the worktree). What's there and what it's called can be
     seen everywhere, not what's in it. The network is on or off as a whole, localhost included; Unix sockets are out of reach either way, but for the one that
     looks up names. Of the system's services only a few can be talked to: not the keychain, not the ones that open apps or
-    control them, not the clipboard. A folder the job may write can't be removed or renamed by it, and one that has become a link gives no right (v0.9.8): rights go by the path there. A program that runs as root (`ps`, `sudo`) doesn't start. Apple calls `sandbox-exec`
+    control them, not the clipboard. Not hidden: the variables of your other programs (SECURITY.md). A folder the job may write can't be removed or renamed by it, and one that has become a link gives no right (v0.9.8): rights go by the path there. A program that runs as root (`ps`, `sudo`) doesn't start. Apple calls `sandbox-exec`
     deprecated and has nothing in its place; when it's gone, or ork runs in a sandbox itself, the job is refused and says why.
   - **No terminal:** the commands run in their own session, so they can't open `/dev/tty` or push
     keystrokes into the shell ork runs in (seccomp refuses `TIOCSTI` and `TIOCLINUX` too). Every

@@ -135,8 +135,8 @@ ork init --agent claude         # or codex, gemini, antigravity, opencode
 ork doctor
 ```
 
-A key in an environment variable works too: `--key-env OPENROUTER_API_KEY`. On Windows `ork key set` is the safer way: a
-sandboxed job can read a variable that `setx` made, but not ork's file.
+A key in an environment variable works too: `--key-env OPENROUTER_API_KEY`. On Windows and macOS `ork key set` is the safer way: a
+sandboxed job can read a variable that `setx` made, or one that you `export` on a Mac, but not ork's file.
 
 </details>
 

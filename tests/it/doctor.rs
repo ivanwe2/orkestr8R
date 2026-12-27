@@ -395,6 +395,32 @@ async fn doctor_names_a_login_in_the_repos_git_config() {
     assert!(said.starts_with("a header in .git/config"), "{said}");
 }
 
+/// No rule of the Mac's sandbox keeps a variable from a job, so the hint says where a key is safe.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn doctor_says_that_a_job_can_read_a_key_in_a_variable() {
+    let ping = || Script::new().tool_call("ping", json!({ "value": "pong" }));
+    let server = FakeModelServer::start(ping().then(ping())).await;
+    let mut ws = Workspace::new(&server.base_url(), &["git status"]);
+    ws.env = ws.env.clone().with("BOX_KEY", "k");
+    let mut config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ws.config_path).unwrap()).unwrap();
+    for server in config["servers"].as_object_mut().unwrap().values_mut() {
+        server["key_env"] = json!("BOX_KEY");
+    }
+    for (mode, warned) in [("native", true), ("off", false)] {
+        config["sandbox"] = json!({ "mode": mode });
+        std::fs::write(&ws.config_path, config.to_string()).unwrap();
+        let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+        let checks = checks(&out.stdout);
+        let hint = check(&checks, "key")["hint"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(hint.contains("ork key set"), warned, "{mode}: {hint}");
+    }
+}
+
 #[tokio::test]
 async fn doctor_warns_of_a_key_that_goes_over_plain_http() {
     let server =
