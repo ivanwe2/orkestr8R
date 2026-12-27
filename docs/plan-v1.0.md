@@ -35,7 +35,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 
 ## Progress
 
-**Part 1: "passed" is true in a project we've never seen** (released as v0.9.8, before Ivan's friend starts)
+**Part 1: "passed" is true in a project we've never seen** (released as v0.9.8, and v0.9.9 with a fix; Ivan's friend starts with v0.9.9)
 
 - [x] T01 A first local model (#268). Built; somebody new follows it in T12
 - [x] T02 A job runs its own code (#288) · explain
@@ -253,6 +253,8 @@ T03's table with the new version, then the usual release steps. After that Ivan'
 **As built (2026-12-26).** Mark 1 is reached: broken code failed in 20 of 20, the checkout stayed as it was in 20 of 20, the first order passed in 19 and ork said why not in the last one, and 15 pass in the
 sandbox. The nineteen orders cost 11 cents. The same projects on GitHub's Windows and Mac machines are in docs/dogfood/v1.0.md; Windows found one more mistake (#299).
 
+**v0.9.9 (2026-12-27)** has one fix (#302): v0.9.8's setup ran the tests, and what the repo's `ork.json` adds, without asking. See T04.
+
 ### T08 · The number on wide work
 
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T07 · **Who** Ivan starts the sessions, frontier prepares and measures
@@ -314,7 +316,7 @@ A test version with the final names, for T12. `ork update` offers it to nobody w
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T11 · **Who** Ivan finds them, frontier writes it down
 
 Three people, two systems, their own projects, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
-Mac with an API key, may start with v0.9.8 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
+Mac with an API key, may start with v0.9.9 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
 
 ### T13 · What stopped them
 

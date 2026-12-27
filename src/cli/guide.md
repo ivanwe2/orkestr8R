@@ -7,7 +7,7 @@ fix failures, and reports back. Nothing reaches your branch until you run `ork a
 
 ## What changed
 
-Notes you kept about ork may be older than it is. In 0.9.8:
+Notes you kept about ork may be older than it is. This is 0.9.9:
 - "no model was asked: …": the tests can't pass in a job's folder yet. Do what it says; `ork doctor --try` tries again.
 - Since 0.9.7: a plan's draft takes minutes. `max_parallel` in a plan: at most so many orders at once.
 - Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan, and says what the
