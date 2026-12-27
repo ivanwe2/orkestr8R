@@ -3,6 +3,17 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.9 (2026-12-27): the setup asks before it runs anything
+
+**If you have v0.9.8 or v0.9.7, update before you run `ork init` in a project that you haven't read.** Since v0.9.8 the setup tries a project's tests, and it did so without asking,
+together with the commands that the project's own `ork.json` has for a job's folder (`worktree.setup`). So a cloned repo could run a command on your computer by being set up. In v0.9.7 it could
+only when you said yes to the sandbox, but nothing showed the command.
+
+- **`ork init` shows every command it would run, and where, then asks.** In the sandbox or as you, the tests, the build that's tried when they fail, and what the repo adds. Pressing Enter alone runs
+  them only when ork found all of them itself or you typed them.
+- **What's shown is what runs:** the arguments as ork reads them, with quotes where they matter, and characters that can't be seen written out.
+- **A `build` script that you haven't allowed is named, not run.** `ork doctor --try` and the first job of a repo say which `ork init --allow "…"` allows it.
+
 ## v0.9.8 (2026-12-26): it works in your project, or says why not
 
 Twenty projects that aren't ours, from click and Express to gson and cJSON, each with two jobs that cost nothing. With 0.9.7 their tests passed in a job in 12 of them, and
