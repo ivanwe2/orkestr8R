@@ -224,7 +224,8 @@
   },
   "ork tui": {},
   "ork update": {
-    "--check": "flag"
+    "--check": "flag",
+    "--version": "value"
   },
   "ork verify": {
     "--role": "value",
