@@ -3,6 +3,25 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v0.9.10 (2026-12-27): what a review of the whole for safety found
+
+**Update, whichever version you have.** ork 0.9.9 was read by someone who wants to get past it: by the agent that built most of it, and by three models that had never seen it. What they found, and what
+nobody has looked at, is in [docs/dogfood/v1.0.md](docs/dogfood/v1.0.md).
+
+- **A job passes only when its checks ran to their end and passed.** When ork couldn't start them, because the disk was full for example, a job could be `passed` without one check having run, and a plan would
+  have merged it. Such a job is an `error` now, with its work kept: `ork recheck JOB` judges it later.
+- **Nothing outlives a command in the native sandbox** (Linux and macOS). What a command left running stayed in the sandbox, but it could put a link in a file's place while ork, which isn't in the sandbox,
+  read or wrote there. So a hostile model could have read a key of yours or written into your `.bashrc`.
+- **`worktree.setup` runs in the sandbox on a model's work.** It ran as you, so a script that one order wrote into `package.json` was started by the next order's `npm ci`. If your setup needs something of your
+  home folder there, name it in `sandbox.read`.
+- **A repo's `ork.json` can't loosen yours:** not raise a budget (`max_cost`, `max_tokens`), nor swap your container for the native sandbox. When it puts a role of yours on another model or server, ork says so.
+- **On a Mac, keep API keys with `ork key set`,** not in a variable that you `export`: a job can read the variables of your other programs, and Apple's sandbox has no rule against it. `ork doctor` says whether it
+  concerns you.
+- **`ork apply` names changed files that act by themselves:** `.mcp.json`, `AGENTS.md`, `.vscode/tasks.json`, a CI workflow, `ork.json`. Your agent or your editor may run what they say.
+- **`ork_ask` reads only the project's files,** so a text in a repo can't have your agent send another file of yours to a model.
+- The Linux sandbox closes three more ways out (sockets to a virtual machine's host, external drives, what lies beside a folder of your PATH), and more kinds of secret files are kept from the model.
+- New: `ork recheck JOB --fresh` runs a job's checks in a new folder with only its commit, so files that git ignores can't be why they pass. `ork license` shows the notices of what's in ork.
+
 ## v0.9.9 (2026-12-27): the setup asks before it runs anything
 
 **If you have v0.9.8 or v0.9.7, update before you run `ork init` in a project that you haven't read.** Since v0.9.8 the setup tries a project's tests, and it did so without asking,
