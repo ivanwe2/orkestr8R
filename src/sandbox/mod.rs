@@ -12,7 +12,8 @@
 //!   docker or podman.
 //!
 //! `worktree.setup` doesn't go through it: setup commands come from the config, not the model,
-//! and run on your own code before the model touches anything (docs/plan-v0.5.md).
+//! and run on your own code before the model touches anything (docs/plan-v0.5.md). Where a job goes on from a model's work
+//! they do ([`around_setup`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -59,6 +60,31 @@ const ABOVE: &[&str] = &[
 /// Folders beside a `Cargo.toml` above the worktree: cargo looks in them for the tests and benches that one names, and stops when
 /// it can't. A job may see what the files there are called, not what's in them.
 const CARGO_FOLDERS: &[&str] = &["src", "tests", "benches", "examples"];
+
+/// Of `/run`, what programs need: who answers for names on the internet, and where NixOS keeps its programs. Not all of it:
+/// your USB disks are in `/run/media`, and your network folders in `/run/user`.
+const RUN: &[&str] = &[
+    "/run/systemd/resolve",
+    "/run/NetworkManager",
+    "/run/resolvconf",
+    "/run/nscd",
+    "/run/current-system",
+    "/run/wrappers",
+    "/run/opengl-driver",
+    // A link, in WSL to somewhere else altogether.
+    "/etc/resolv.conf",
+];
+
+/// What's beside the folder of an installed tool's programs, one of these at least.
+const BESIDE: &[&str] = &[
+    "lib",
+    "lib64",
+    "libexec",
+    "pkg",
+    "conf",
+    "packages",
+    "components",
+];
 
 /// The oldest Landlock a job's sandbox runs on (Linux 5.19): version 1 breaks builds (`check`).
 pub const MIN_ABI: u32 = 2;
@@ -329,8 +355,38 @@ pub fn prepare(
     if sandbox.mode == SandboxMode::Docker {
         return docker(config, env, repo, worktree, job_dir, container::Role::Job).map(Some);
     }
+    native(config, env, repo, worktree, job_dir, job_dir).map(Some)
+}
+
+/// The native sandbox for `worktree.setup` where a model has worked, with the network on: setup downloads. Its files go into a
+/// folder of their own beside the job's, whose own sandbox may be in use (a check on the base commit has a setup too).
+pub fn around_setup(
+    config: &OrkConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+) -> anyhow::Result<Sandbox> {
+    let mut config = config.clone();
+    config.sandbox.network = true;
+    check(&config.sandbox, env)?;
+    let files = job_dir.join("setup");
+    std::fs::create_dir_all(&files).with_context(|| format!("creating {}", files.display()))?;
+    native(&config, env, repo, worktree, job_dir, &files)
+}
+
+/// The native sandbox around `worktree`. `job_dir` says what's linked there, and `files` gets the policy.
+fn native(
+    config: &OrkConfig,
+    env: &Env,
+    repo: &Path,
+    worktree: &Path,
+    job_dir: &Path,
+    files: &Path,
+) -> anyhow::Result<Sandbox> {
+    let sandbox = &config.sandbox;
     let tmp = new_tmp(env)?;
-    let mut own_home = new_home(env, job_dir)?;
+    let mut own_home = new_home(env, files)?;
     let cache = crate::worktree::cargo_target(env, worktree);
     if let Some(cache) = &cache {
         let _ = std::fs::create_dir_all(cache);
@@ -346,7 +402,7 @@ pub fn prepare(
     policy
         .write
         .extend([own_home.dir.clone(), own_home.cache()]);
-    let policy_file = job_dir.join("sandbox.json");
+    let policy_file = files.join("sandbox.json");
     write_policy(&policy_file, &policy)?;
     // Windows: the folders the commands may write get the low label (Linux needs no marks: the
     // policy file is the whole rule).
@@ -365,7 +421,7 @@ pub fn prepare(
             dir.display()
         );
     }
-    Ok(Some(Sandbox {
+    Ok(Sandbox {
         mode: sandbox.mode,
         exe: exe(env)?,
         policy,
@@ -374,7 +430,7 @@ pub fn prepare(
         home: Some(own_home),
         probe,
         container: None,
-    }))
+    })
 }
 
 /// A new temp folder for a job, in the system's own. Its name is short (a project's tests print paths, and wrap them) and nobody
@@ -389,7 +445,7 @@ fn new_tmp(env: &Env) -> anyhow::Result<PathBuf> {
         .with_context(|| format!("creating a folder in {}", system.display()))
 }
 
-/// The home folder of the job of `job_dir`: with ork's other files, on a disk (a system's temp folder can be in memory, and
+/// The home folder of the job whose files are in `job_dir`: with ork's other files, on a disk (a system's temp folder can be in memory, and
 /// builds fill gigabytes), and not in your checkout.
 fn new_home(env: &Env, job_dir: &Path) -> anyhow::Result<home::Home> {
     let state = crate::queue::state_dir(env);
@@ -556,9 +612,10 @@ pub fn policy_for(
     // (path as written, whether the checks apply): your own `read` is taken as you wrote it.
     let mut wanted: Vec<(PathBuf, bool)> = [
         "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/proc",
-        "/sys", "/dev", "/run", "/nix", "/snap",
+        "/sys", "/dev", "/nix", "/snap",
     ]
     .iter()
+    .chain(RUN)
     .map(|p| (PathBuf::from(p), true))
     .collect();
     // Of your checkout: its git data (`git grep` and `git status` in the worktree read it) and the
@@ -628,13 +685,19 @@ pub fn policy_for(
         let parts = ["bin", "lib", "lib64", "libexec", "share", "ruby"];
         parts.iter().map(|part| dir.join(part)).collect()
     };
-    // Each folder on PATH and its parent (`~/.pyenv/shims` brings `~/.pyenv`), once resolved.
+    // Beside programs is what they need, when the folder is an installed tool's (`~/flutter/bin`). When it's one of your own
+    // among other things of yours (`~/Dropbox/bin`, `~/work/scripts`), only the folder itself.
+    let a_tools = |dir: &Path, parent: &Path| {
+        let packages = dir.ends_with(".bin") || dir.ends_with("vendor/bin");
+        packages || BESIDE.iter().any(|part| parent.join(part).is_dir())
+    };
+    // Each folder on PATH and its parent (`~/sdk/go1.26/bin` brings `~/sdk/go1.26`), once resolved.
     if let Some(path) = env.get("PATH") {
         for written in std::env::split_paths(path) {
             let Some(dir) = written.is_absolute().then(|| canon(&written)).flatten() else {
                 continue;
             };
-            if let Some(parent) = dir.parent() {
+            if let Some(parent) = dir.parent().filter(|parent| a_tools(&dir, parent)) {
                 // The name you know the folder by, when it's the same one.
                 let name = written
                     .parent()

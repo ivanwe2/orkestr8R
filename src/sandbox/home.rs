@@ -175,6 +175,15 @@ const CACHES: &[(&str, &str, &[&str])] = &[
         &[".npm", "AppData/Local/npm-cache"],
     ),
     (
+        "pnpm_config_store_dir",
+        "pnpm",
+        &[
+            ".local/share/pnpm/store",
+            "Library/pnpm/store",
+            "AppData/Local/pnpm/store",
+        ],
+    ),
+    (
         "DENO_DIR",
         "deno",
         &[".cache/deno", "Library/Caches/deno", "AppData/Local/deno"],

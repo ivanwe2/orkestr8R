@@ -121,6 +121,211 @@ fn the_policy_has_the_job_folders_and_hides_the_home_folder() {
     );
 }
 
+/// `~/Dropbox/bin` or `~/work/scripts` on the PATH doesn't open what else is there; an installed tool needs what's beside its
+/// programs. And of `/run` a job sees no disks (`/run/media`) nor network folders (`/run/user`), but it does find who
+/// answers for names.
+#[test]
+fn a_folder_on_the_path_brings_only_what_a_tool_has_beside_it() {
+    let temp = TempDir::new().unwrap();
+    let dir = |rel: &str| -> PathBuf {
+        let path = temp.path().join(rel);
+        std::fs::create_dir_all(&path).unwrap();
+        dunce::canonicalize(&path).unwrap()
+    };
+    let mine = [dir("home/Dropbox/bin"), dir("home/work/scripts")];
+    dir("home/Dropbox/letters");
+    dir("home/work/other-project");
+    let tools = [
+        dir("home/flutter/bin"),
+        dir("home/tools/node_modules/.bin"),
+        dir("home/php/vendor/bin"),
+    ];
+    dir("home/flutter/packages");
+    let path = std::env::join_paths(mine.iter().chain(&tools)).unwrap();
+    let env = Env::from_pairs([
+        ("HOME", dir("home").display().to_string()),
+        ("PATH", path.to_string_lossy().into_owned()),
+    ]);
+    let (repo, worktree) = (dir("repo"), dir("repo/.ork/worktrees/ab12"));
+
+    let config = SandboxConfig::default();
+    let read = policy_for(&config, &env, &repo, &worktree, &dir("tmp"), None, &[]).read;
+
+    for bin in &mine {
+        assert!(read.contains(bin), "{read:?}");
+        assert!(!read.iter().any(|open| *open == bin.parent().unwrap()));
+    }
+    for bin in &tools {
+        assert!(
+            read.iter().any(|open| *open == bin.parent().unwrap()),
+            "{bin:?}: {read:?}"
+        );
+    }
+    if cfg!(target_os = "linux") {
+        assert!(!read.contains(&PathBuf::from("/run")), "{read:?}");
+        if let Ok(names) = dunce::canonicalize("/etc/resolv.conf") {
+            assert!(read.iter().any(|open| names.starts_with(open)), "{read:?}");
+        }
+    }
+}
+
+/// `worktree.setup` runs as you, outside the native sandbox. But `npm ci` starts the scripts that `package.json` names, and
+/// where a model has worked, those may be the model's.
+#[cfg(feature = "testtool")]
+mod setup_where_a_model_has_worked {
+    use serde_json::{Value, json};
+
+    use crate::support::cli::run_cli;
+    use crate::support::fake_server::{FakeModelServer, Script};
+    use crate::support::workspace::{Workspace, json_lines};
+
+    const CHECK: &str = "git grep --untracked -q Sum -- src/calc.rs";
+
+    fn there_is_a_sandbox() -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::landlock_at_least(orkestr8r::sandbox::MIN_ABI);
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
+    fn adds_sum(script: Script) -> Script {
+        let sum = json!({ "path": "src/calc.rs", "old": "one", "new": "Sum" });
+        script.tool_call("edit_file", sum)
+    }
+
+    fn finish(script: Script) -> Script {
+        script.tool_call("finish", json!({ "summary": "Done" }))
+    }
+
+    struct Project {
+        ws: Workspace,
+        server: FakeModelServer,
+        /// Setup downloads: it reaches this one, also when the job's commands have no network.
+        listener: std::net::TcpListener,
+    }
+
+    impl Project {
+        /// A repo with the native sandbox, whose setup is `ork-testtool write FILE`.
+        async fn new(script: Script, file: &str) -> Self {
+            let server = FakeModelServer::start(script).await;
+            let mut ws = Workspace::new(&server.base_url(), &["git grep", "ork-testtool"]);
+            let tool = std::path::Path::new(env!("CARGO_BIN_EXE_ork-testtool"));
+            let mut path = vec![tool.parent().unwrap().to_path_buf()];
+            path.extend(std::env::split_paths(ws.env.get("PATH").unwrap()));
+            let path = std::env::join_paths(path).unwrap();
+            ws.env = ws.env.clone().with("PATH", path.to_string_lossy());
+            ws.write("src/calc.rs", "pub fn one() {}\n");
+            ws.commit("initial");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let project = Self {
+                ws,
+                server,
+                listener,
+            };
+            project.sets_up(file);
+            project
+        }
+
+        fn sets_up(&self, file: &str) {
+            let text = std::fs::read_to_string(&self.ws.config_path).unwrap();
+            let mut config: Value = serde_json::from_str(&text).unwrap();
+            // On Windows the network can't be cut.
+            config["sandbox"] = json!({ "mode": "native", "network": cfg!(windows) });
+            let addr = self.listener.local_addr().unwrap();
+            config["worktree"] = json!({ "setup": [
+                format!("ork-testtool connect {addr}"),
+                format!("ork-testtool write {file}"),
+            ]});
+            std::fs::write(&self.ws.config_path, config.to_string()).unwrap();
+        }
+
+        async fn ork(&self, args: &[&str]) -> Value {
+            let args = [args, &["--json"]].concat();
+            let out = run_cli(&args, &self.ws.repo, self.ws.env.clone()).await;
+            json_lines(&out.stdout).pop().expect("a result")
+        }
+
+        async fn job(&self, base: &str, check: &str) -> Value {
+            let what = ["run", "--goal", "Add Sum", "--scope", "src/**"];
+            let how = ["--check", check, "--base", base, "--max-repairs", "0"];
+            self.ork(&[&what[..], &how].concat()).await
+        }
+
+        /// A file beside the repo, which nothing in the sandbox may write; its name with `/`.
+        fn outside(ws: &Workspace) -> (std::path::PathBuf, String) {
+            let file = ws.dir().join("outside.txt");
+            let name = file.display().to_string().replace('\\', "/");
+            (file, name)
+        }
+    }
+
+    #[tokio::test]
+    async fn it_runs_in_the_sandbox() {
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let script = finish(finish(finish(finish(adds_sum(Script::new())))));
+        let project = Project::new(script, "made.txt").await;
+        let (outside, name) = Project::outside(&project.ws);
+        project.sets_up(&name);
+
+        // Your own commit: as you.
+        let first = project.job("head", CHECK).await;
+        assert_eq!(first["status"], "passed", "{first:#}");
+        assert!(outside.exists());
+        std::fs::remove_file(&outside).unwrap();
+
+        // On top of the first one's work: not as you.
+        let first = first["job"].as_str().unwrap();
+        let asked = project.server.requests().len();
+        let second = project.job(first, CHECK).await;
+        assert_eq!(second["status"], "error", "{second:#}");
+        let why = second["error"].as_str().unwrap();
+        assert!(why.contains("exited 1 in the sandbox: "), "{why}");
+        assert!(!outside.exists());
+        assert_eq!(project.server.requests().len(), asked, "no model was asked");
+
+        // One that stays in the worktree works, for a check on the base commit as well.
+        project.sets_up("made.txt");
+        let third = project.job(first, CHECK).await;
+        assert_eq!(third["status"], "passed", "{third:#}");
+        let missing = "ork-testtool read missing.txt";
+        let failed = project.job(first, missing).await;
+        assert_eq!(failed["status"], "failed_checks", "{failed:#}");
+        assert_eq!(failed["report"]["failing_before"], json!([missing]));
+
+        // Applied, it's yours.
+        project.sets_up(&name);
+        project.ork(&["apply", first]).await;
+        let after = project.job("head", CHECK).await;
+        assert_eq!(after["status"], "passed", "{after:#}");
+        assert!(outside.exists());
+    }
+
+    /// A job that asked goes on in its worktree, where its model has worked already: its setup has run, and doesn't again.
+    #[tokio::test]
+    async fn it_runs_once_for_a_job_that_goes_on() {
+        if !there_is_a_sandbox() {
+            return;
+        }
+        let asks = Script::new().tool_call("ask", json!({ "question": "Which name?" }));
+        let project = Project::new(finish(adds_sum(asks)), "made.txt").await;
+        let (outside, name) = Project::outside(&project.ws);
+        project.sets_up(&name);
+
+        let asked = project.job("head", CHECK).await;
+        assert_eq!(asked["status"], "waiting", "{asked:#}");
+        assert!(outside.exists());
+        std::fs::remove_file(&outside).unwrap();
+        let job = asked["job"].as_str().unwrap();
+        project.ork(&["answer", job, "Sum"]).await;
+        let done = project.ork(&["wait", job]).await;
+
+        assert_eq!(done["report"]["status"], "passed", "{done:#}");
+        assert!(!outside.exists());
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
     use std::path::Path;
@@ -293,6 +498,66 @@ pub(crate) mod linux {
         ));
         assert!(sandboxed(&temp, &policy, &["socketpair", "x"]));
         assert!(!sandboxed(&temp, &policy, &["dgram-pair", "x"]));
+    }
+
+    /// Runs a line of Perl through the helper: it calls the kernel directly, and every Debian and Ubuntu has it.
+    fn perl(temp: &TempDir, network: bool, line: &str) -> String {
+        let file = temp.path().join("policy.json");
+        // It reads `/dev/null` when its program is on the command line.
+        let policy = policy(network, &[Path::new("/dev/null")]);
+        std::fs::write(&file, serde_json::to_vec(&policy).unwrap()).unwrap();
+        let out = Command::new(ORK)
+            .args(["__sandbox", "--policy", file.to_str().unwrap()])
+            .args(["--", "/usr/bin/perl", "-e", line])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    }
+
+    /// Only the internet and netlink, whatever the kernel has: an `AF_VSOCK` socket (40) leads from WSL to Windows.
+    #[test]
+    fn only_sockets_of_the_internet_can_be_opened() {
+        if !landlock_at_least(1) || !Path::new("/usr/bin/perl").is_file() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        // The error's number: 13 is EACCES, which nothing but the filter answers here.
+        let open = |network, family| {
+            let line = format!("print socket(my $s, {family}, 2, 0) ? 0 : $!+0");
+            perl(&temp, network, &line)
+        };
+        for family in [2, 10, 16] {
+            assert_ne!(open(true, family), "13", "{family}");
+            assert_eq!(open(false, family), "13", "{family}");
+        }
+        for family in [1, 17, 38, 40] {
+            assert_eq!(open(true, family), "13", "{family}");
+        }
+    }
+
+    /// A kernel for x86_64 may take the calls of x32 too, whose numbers the filter has to know: it answers before the kernel
+    /// says that it has none (38).
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_other_numbers_of_a_call_are_refused_too() {
+        if !landlock_at_least(1) || !Path::new("/usr/bin/perl").is_file() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let call = |network, args: &str| {
+            let line = format!("syscall(0x40000000 | {args}); print $!+0");
+            perl(&temp, network, &line)
+        };
+        for unix in [
+            "41, 1, 1, 0",
+            "53, 1, 2, 0, 0",
+            "425, 1, 0",
+            "514, 0, 0x5412, 0",
+        ] {
+            assert_eq!(call(true, unix), "13", "{unix}");
+        }
+        assert_ne!(call(true, "41, 2, 1, 0"), "13");
+        assert_eq!(call(false, "41, 2, 1, 0"), "13");
     }
 
     #[test]
@@ -1040,6 +1305,12 @@ pub mod docker {
 
         assert!(setup.name.ends_with("-j1-setup"), "{}", setup.name);
         assert!(!has(&setup.run, "none"), "setup downloads: {:?}", setup.run);
+        // With an image's `sudo` a model's command could leave files of root's in your worktree.
+        let as_it_is = ["--security-opt", "no-new-privileges"];
+        for (plan, kept) in [(&setup, false), (&job, true), (&base, true)] {
+            let there = plan.run.windows(2).any(|w| w == as_it_is);
+            assert_eq!(there, kept, "{:?}", plan.run);
+        }
         assert_eq!(
             setup.volume, job.volume,
             "one build cache for the job's setup and its own"

@@ -45,9 +45,10 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
 - With `sandbox` on (v0.5; off by default), confine the model's commands and the checks. On Linux
   (Landlock and seccomp) they can write only the job's folders, read only system and toolchain
   folders and the repo's `.git` (and see the names of the files in your checkout), can't use Unix sockets (the Docker socket) or push keystrokes
-  into your terminal, and have no network if you say so. On macOS (Seatbelt, v0.9.7) the same, but that they can read
+  into your terminal, and have no network if you say so. **If a remote's address in `.git/config` has a token in it** (`https://NAME:TOKEN@…`),
+  a job can read that: let git's credential helper keep it. On macOS (Seatbelt, v0.9.7) the same, but that they can read
   everything outside home folders, other volumes, temp folders and your checkout; the keychain is out of reach. In `docker` mode they see only what's
-  mounted, with `.git` read-only, and nothing outlives a command. On Windows, natively, they
+  mounted, with `.git` read-only, no command gets more rights than it starts with (v1.0), and nothing outlives a command. On Windows, natively, they
   can't write outside the job's folders. A job has a home folder and build caches of its own, new for each job, and the checks
   have a home folder that the model's commands haven't touched (v0.9.8). A job's own caches and the files that git ignores in its worktree are
   shared by both: a model that sets out to fool a check still can, so read the diff. Git in a job's worktree can't be redirected by the job,
@@ -64,8 +65,9 @@ orkestr8R runs a model's tool calls and your checks on your machine, so it's wor
   keeps such a variable in the registry (`HKCU\Environment`), where any command that runs as you can
   read it, a job's too. ork doesn't pass it on, but it can't hide it there: `ork key set` keeps it where a sandboxed job can't
   read it (then delete the variable). Sandboxed jobs on Windows aren't kept apart from each
-  other while they run. `worktree.setup` runs outside the native sandbox (its commands are your
-  config's).
+  other while they run.
+- **Confine `worktree.setup` on your own commits, natively:** its commands are your config's and may need your logins. Where a job goes on from
+  a model's work they run in the sandbox (v1.0; before, a script that a model put into `package.json` ran as you with the next order's `npm ci`).
 - Make an untrusted repo safe. Its build and its tests run, and so does its `ork.json`'s
   allow-list, with its `worktree.setup` outside the native sandbox: a job runs them, and so do `ork doctor --try` and `ork init`, which shows them and asks
   first (v0.9.8 didn't).
