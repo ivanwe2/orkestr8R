@@ -47,7 +47,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 
 **Part 2: what it's worth**
 
-- [ ] T08 The number on wide work
+- [x] T08 The number on wide work
 
 **Part 3: what we promise**
 
@@ -270,6 +270,10 @@ work, and nobody has measured it.
 - Measured as in v0.9.5's T01: cost, time, and the changes read by two models that don't know which is which.
 - **What would be good:** half the cost of Claude alone, in no more than one and a half times the time, and the reviews see no difference that matters. **If it isn't so:** look at
   where the money went, one round of work on that, and measure once more. Then the number stands, and the post is about what ork is good at by then.
+
+**Result (2026-12-28, docs/dogfood/v1.0.md): $2.43 and 33 minutes with ork, $3.69 and 43 alone, $5.44 and 51 with Claude's own subagents,** and the tests are equally good: of 165 small mistakes they notice 157, 157 and 156.
+A third cheaper, not half. It took the round of work: the first run with ork cost $4.10 and 68 minutes. What came of it: a repo's tests are tried once (#313), `each` (#314), `covers` (#315), and no job lost when Windows holds a file
+(#316). A cheaper writer saves at most what the writing costs, $1 of $3.69; the rest is what the chief reads. That's where any further saving is.
 
 ### T09 · What we'd regret
 

@@ -29,6 +29,15 @@ Ivan during the dogfood).
 and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the doctor's Windows key hint
 (#87). The entries below that name them are history.
 
+## From the measurement of wide work (2026-12-28, docs/dogfood/v1.0.md)
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **The guide in two parts**: the core first, the rest when it's needed | `ork guide` is 29,000 characters. Claude Code shows some 30,000 of a command's output, so together with anything else it's cut, and both sessions with ork read it a second time, from a file. That's a step and some 8,000 tokens of every session's first minute | Before 1.0 if it stays small; after the testers have read it |
+| **Read less of what comes back** | What's left of the bill is reading: with `covers` the chief still read every test. Try: the plan's end names two or three files worth a look (the longest, the most repairs, the most mistakes missed at first), so "look at those" has an address | after 1.0 |
+| **The first try beside the models, not before them** | In a new repo everyone waits for one run of its tests, three and a half minutes on memos. The models could begin meanwhile, and stop when it turns out that nothing can be checked: that costs cents | after 1.0; `ork doctor --try` does it ahead of time |
+| **Shorter tests** | ork's are as good and twice as long, and the reviews say some of it is said twice. A sentence in `first_message` for orders with `covers`, measured on its own | after 1.0 |
+
 ## From Ivan
 
 ### 2026-12-26
