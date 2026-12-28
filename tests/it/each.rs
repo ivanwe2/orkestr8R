@@ -170,3 +170,221 @@ async fn a_plan_with_each_is_checked_order_by_order() {
     );
     assert!(!error.contains("sum-a:"), "{error}");
 }
+
+#[test]
+fn folders_with_and_without_a_slash_at_the_end() {
+    let text = r#"
+[[orders]]
+id = "t"
+each = ["src/lib/", "src/lib", "src/lib/file.ts", "file.ts", "src/"]
+goal = "{each.file} in {each.dir} as {each.name}"
+"#;
+
+    let plan = plan(text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["t-lib", "t-lib-2", "t-file", "t-file-2", "t-src"]);
+    let goals: Vec<&str> = plan.orders.iter().map(|o| o.order.goal.as_str()).collect();
+    assert_eq!(
+        goals,
+        [
+            "src/lib/ in src as lib",
+            "src/lib in src as lib",
+            "src/lib/file.ts in src/lib as file",
+            "file.ts in . as file",
+            "src/ in . as src",
+        ]
+    );
+}
+
+#[test]
+fn names_with_dots_spaces_and_capitals() {
+    let text = r#"
+[[orders]]
+id = "t"
+each = [
+  "src/my.file.name.ts",
+  "src/My File.ts",
+  "src/file2Name.ts",
+  "src/ABCDef.ts",
+  "src/v2Beta.ts",
+  ".hidden.ts",
+  ".ts",
+  "src/a--b__c.ts",
+]
+goal = "{each.name}|{each.file}|{each.dir}"
+"#;
+
+    let plan = plan(text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "t-my-file-name",
+            "t-my-file",
+            "t-file2-name",
+            "t-abcdef",
+            "t-v2-beta",
+            "t-hidden",
+            "t-ts",
+            "t-a-b-c",
+        ]
+    );
+    let goals: Vec<&str> = plan.orders.iter().map(|o| o.order.goal.as_str()).collect();
+    assert_eq!(
+        goals,
+        [
+            "my.file.name|src/my.file.name.ts|src",
+            "My File|src/My File.ts|src",
+            "file2Name|src/file2Name.ts|src",
+            "ABCDef|src/ABCDef.ts|src",
+            "v2Beta|src/v2Beta.ts|src",
+            ".hidden|.hidden.ts|.",
+            ".ts|.ts|.",
+            "a--b__c|src/a--b__c.ts|src",
+        ]
+    );
+}
+
+#[test]
+fn an_entry_name_with_spaces_around_it() {
+    let text = r#"
+[[orders]]
+id = "t"
+each = [
+  "  src/plain.ts  ",
+  { file = "  src/spaced.ts  ", name = "  Spaced Name  ", context = "  about {each.file}  " },
+  { file = "src/blank-name.ts", name = "   " },
+]
+goal = "{each.file} {each.name} {each.dir}"
+"#;
+
+    let plan = plan(text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["t-plain", "t-spaced-name", "t-blank-name"]);
+    let goals: Vec<&str> = plan.orders.iter().map(|o| o.order.goal.as_str()).collect();
+    assert_eq!(
+        goals,
+        [
+            "src/plain.ts plain src",
+            "src/spaced.ts Spaced Name src",
+            "src/blank-name.ts blank-name src",
+        ]
+    );
+    assert_eq!(
+        plan.orders[1].order.context.as_deref(),
+        Some("about src/spaced.ts")
+    );
+    assert_eq!(plan.orders[0].order.context, None);
+    assert_eq!(plan.orders[2].order.context, None);
+}
+
+#[test]
+fn needs_naming_an_order_that_isnt_there_are_left_as_they_are() {
+    let text = r#"
+[[orders]]
+id = "tests"
+each = ["src/a.ts"]
+goal = "{each.file}"
+
+[[orders]]
+id = "docs"
+needs = ["tests", "gone", "tests-a", "also-gone"]
+goal = "Say how to run them"
+
+[[orders]]
+id = "fix"
+each = ["src/b.ts"]
+needs = ["gone"]
+goal = "{each.file}"
+"#;
+
+    let plan = plan(text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["tests-a", "docs", "fix-b"]);
+    // The one that is there unfolds; the rest stay, in place and in order.
+    assert_eq!(
+        plan.orders[1].needs,
+        ["tests-a", "gone", "tests-a", "also-gone"]
+    );
+    // An `each` order's own needs go to each of its orders, unfolded as well.
+    assert_eq!(plan.orders[2].needs, ["gone"]);
+}
+
+#[test]
+fn two_orders_that_each_have_each() {
+    let text = r#"
+[[orders]]
+id = "tests"
+each = ["src/a.ts", "src/b.ts"]
+goal = "Test {each.file}"
+
+[[orders]]
+id = "docs"
+each = ["src/a.md", "src/b.md"]
+needs = ["tests"]
+goal = "Document {each.file}"
+
+[[orders]]
+id = "all"
+needs = ["tests", "docs"]
+goal = "Say both are done"
+"#;
+
+    let plan = plan(text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["tests-a", "tests-b", "docs-a", "docs-b", "all"]);
+    let goals: Vec<&str> = plan.orders.iter().map(|o| o.order.goal.as_str()).collect();
+    assert_eq!(
+        goals,
+        [
+            "Test src/a.ts",
+            "Test src/b.ts",
+            "Document src/a.md",
+            "Document src/b.md",
+            "Say both are done",
+        ]
+    );
+    // Each `docs` order needs all the `tests` orders, not just one.
+    assert_eq!(plan.orders[2].needs, ["tests-a", "tests-b"]);
+    assert_eq!(plan.orders[3].needs, ["tests-a", "tests-b"]);
+    // And `all` needs both unfoldings, in the order it named them.
+    assert_eq!(
+        plan.orders[4].needs,
+        ["tests-a", "tests-b", "docs-a", "docs-b"]
+    );
+}
+
+#[test]
+fn ids_at_the_32_char_edge() {
+    let text = format!(
+        r#"
+[[orders]]
+id = "t"
+each = ["a/{}.ts", "b/{}.ts", "c/{}-b.ts"]
+goal = "{{each.file}}"
+"#,
+        "a".repeat(30),
+        "a".repeat(31),
+        "a".repeat(29),
+    );
+
+    let plan = plan(&text).unwrap();
+
+    let ids: Vec<&str> = plan.orders.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            format!("t-{}", "a".repeat(30)),
+            format!("t-{}-2", "a".repeat(28)),
+            format!("t-{}", "a".repeat(29)),
+        ]
+    );
+    assert_eq!(ids[0].len(), 32);
+    assert_eq!(ids[1].len(), 32);
+    assert_eq!(ids[2].len(), 31);
+}

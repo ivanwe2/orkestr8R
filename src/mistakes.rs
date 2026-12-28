@@ -29,7 +29,8 @@ use crate::tools::PathGuard;
 /// At most so many in one order, and in one file of it.
 const MOST: usize = 24;
 const MOST_IN_A_FILE: usize = 12;
-/// No new one after that long: it's the end of a job that somebody waits for.
+/// No new one once they'd take longer than that: it's the end of a job that somebody waits for. The run before them, without a
+/// mistake, isn't in it: in a new folder that may be a whole build.
 const LONGEST: Duration = Duration::from_secs(240);
 
 /// One small mistake: at `at` in the text of `path`, `was` becomes `now`.
@@ -475,12 +476,12 @@ pub async fn try_out(
         let said = crate::ready::in_short(&failure.output);
         anyhow::bail!("`{}` fails in a folder of its own: {said}", failure.cmd);
     }
-    let once = began.elapsed();
     // A mistake can make a loop endless.
-    let runner = runner(Some(once * 4 + Duration::from_secs(10)));
+    let runner = runner(Some(began.elapsed() * 4 + Duration::from_secs(10)));
     let mut tally = Tally::default();
+    let began = Instant::now();
     for (n, mistake) in mistakes.iter().enumerate() {
-        if began.elapsed() + once > LONGEST {
+        if !time_for_another(began.elapsed(), n) {
             break;
         }
         let text = files.iter().find(|(path, _)| *path == mistake.path);
@@ -498,6 +499,12 @@ pub async fn try_out(
         }
     }
     Ok(tally)
+}
+
+/// Whether there's time for one more, after `tried` of them took `spent` together.
+pub fn time_for_another(spent: Duration, tried: usize) -> bool {
+    let each = spent / u32::try_from(tried.max(1)).unwrap_or(u32::MAX);
+    spent + each <= LONGEST
 }
 
 /// Writes `text` as a new file at `path`, dated later than every version before it: Python's cache goes by a file's second and

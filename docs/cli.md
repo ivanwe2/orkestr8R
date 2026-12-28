@@ -597,7 +597,8 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   those files, one at a time, and runs the order's tests: `<=` for `<`, `&&` for `||`, `true` for `false`, a number that's one off, another word.
   - Each should make a test fail. When some don't, the model hears which, once, and gets up to eight turns more to add to its tests; then only those are tried again. What's still not noticed is in the report. It never
     fails a job: some mistakes make no difference that a test could see. If the work no longer passes after that second go, the job keeps what had passed.
-  - At most 12 in a file and 24 in an order, the same every time, and no new one after four minutes. One that doesn't build counts as neither. The order needs a check that runs tests; its linters and type checks aren't asked.
+  - At most 12 in a file and 24 in an order, the same every time, and no more than four minutes of them: where each needs a build, as in Rust, that's a few. The run before them, without a mistake, comes on top (in a new folder, a whole
+    build). One that doesn't build counts as neither. The order needs a check that runs tests; its linters and type checks aren't asked.
   - They're only ever in a throwaway worktree of the job's own commit (`.ork/baseline/`), never in the job's.
   - Rust, TypeScript, JavaScript, Python, Go, Java, Kotlin, C#, C, C++, Swift, Dart, PHP, Ruby, Scala, Elixir. In a file of any other kind there's nothing to try.
 - **`mode: readonly`** removes every writing tool. Use it for investigations ("find every place
