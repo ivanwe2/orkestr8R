@@ -294,8 +294,13 @@ M, and to set `roles.<role>.context_tokens`.
 whose tests pass write it too. It holds for the way jobs run now: another `worktree.link`, `setup` or sandbox starts from nothing.
 - **The first job of a repo where nothing is known tries it itself,** before it asks a model: the order's own tests, then the project's, on the code as it
   is (a `first_job` warning says so). None passes: the job ends as `error`, "no model was asked: …", and costs nothing. Started again, it
-  goes on (`unproven`): tests can be red for a reason of their own. A check of the order's that doesn't end in time ends the job the same way;
+  goes on (`unproven`), without another try (v1.0): tests can be red for a reason of their own. A check of the order's that doesn't end in time ends the job the same way;
   that all the project's tests take too long doesn't. A repo whose tests ork doesn't know isn't tried.
+- **Once for all that begin together** (v1.0): a plan's orders wait for the first one's try, and what it found holds for them. Before, each order ran the whole suite
+  itself, all of them at once.
+- **A few red tests don't stop anybody** (v1.0): when at least 19 of 20 pass, a job's folder has what they need, so the orders go on, with a `partly_red` warning. ork reads the numbers from what the
+  test runner says (vitest, jest, pytest, cargo, go, mocha, rspec, minitest, dotnet, Maven). Only an order whose own check is that suite ends: it would still be red after the best of changes, so give it a check
+  that runs less.
 - **Tests that need the project built first** (`dist/` isn't in git): when the `build` script of `package.json` is allowed, ork runs it and tries once more; else it names it. When that helps, the
   order needs both checks, in that order. In `worktree.setup` it would build once, and the tests would run on that build, whatever the job changes after.
 
@@ -581,7 +586,8 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   sets it (replacing the user file's). Otherwise it's the user file's plus the commands the repo's
   build files imply (`config::detect_commands`: a Node repo's test, lint and
   typecheck scripts with its package manager, `cargo test`, `go test`, `dotnet test`, `pytest`),
-  from the root and each folder directly below it.
+  from the root and each folder directly below it. One of pnpm's or yarn's from a folder has it in it, since checks run in the root (v1.0):
+  `pnpm --dir web test`, `yarn --cwd web test`.
   `ORK_CONFIG` is exact: nothing is added. `ork doctor` shows which commands came from the repo.
 - A check whose program isn't on PATH (looked up the way the run will, with `PATHEXT` on Windows)
   is a problem with the order: refused before any job or model request. So is one whose project isn't in the repo's root, where checks run

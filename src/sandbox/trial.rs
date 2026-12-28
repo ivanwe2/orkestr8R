@@ -100,10 +100,17 @@ fn in_folder(command: &str, folder: &str) -> Option<String> {
         "dotnet test" | "pytest" | "python -m pytest" => Some(format!("{command} {folder}")),
         "npm test" if !here => Some(format!("{command} --prefix {folder}")),
         "cargo build" | "cargo clippy" | "cargo fmt" | "go build" | "go vet" => None,
-        // As the project says it, from its own folder. A script's other name for the same isn't tried twice.
-        _ if here && is_test(command) => Some(command.into()),
+        // As the project says it, from its own folder, or with the folder in it (config::from_the_root). A script's other name
+        // for the same isn't tried twice.
+        _ if (here || names(command, folder)) && is_test(command) => Some(command.into()),
         _ => None,
     }
+}
+
+/// `pnpm --dir web test` names `web`.
+fn names(command: &str, folder: &str) -> bool {
+    let mut words = command.split(' ').skip(1);
+    matches!(words.next(), Some("--dir" | "--cwd")) && words.next() == Some(folder)
 }
 
 /// Runs each of `checks` in the native sandbox, as a job of `root` would. An error is the trial's own: no commit to

@@ -835,14 +835,7 @@ async fn check_tests(
         };
         for here in tried {
             if let Some(build) = &here.after {
-                let test = &here.result.cmd;
-                return Some(Check::fail(
-                    "tests",
-                    format!("{test} passes in a job's folder only once {build} has run"),
-                    format!(
-                        "what it builds isn't in git. Give orders both checks, in this order: {build}, {test}"
-                    ),
-                ));
+                return Some(built_first(&here.result.cmd, build));
             }
             if let Err(err) = ready::note(&root, Tried::new(config, &here.result)) {
                 return Some(Check::fail(
@@ -857,6 +850,16 @@ async fn check_tests(
         }
     }
     Some(match ready::state(&root, config) {
+        Ready::Yes(tried) if !tried.passed => Check::pass(
+            "tests",
+            format!(
+                "{} runs in a job's folder; {} fail there on the code as it is ({})",
+                tried.check,
+                tried.a_few_red().unwrap_or_default(),
+                tried.at.with_timezone(&chrono::Local).format("%Y-%m-%d")
+            ),
+        )
+        .with_hint("give orders a check that runs less than all of them: those few stay red whatever a job does"),
         Ready::Yes(tried) => Check::pass(
             "tests",
             format!(
@@ -865,6 +868,9 @@ async fn check_tests(
                 tried.at.with_timezone(&chrono::Local).format("%Y-%m-%d")
             ),
         ),
+        Ready::No(tried) if tried.after.is_some() => {
+            built_first(&tried.check, tried.after.as_deref().unwrap_or_default())
+        }
         Ready::No(tried) => {
             let said = crate::ready::in_short(&tried.said);
             Check::fail(
@@ -885,6 +891,17 @@ async fn check_tests(
         Ready::Unknown => Check::pass("tests", "not tried in a job's folder yet")
             .with_hint("ork doctor --try does it now, else the first job does"),
     })
+}
+
+/// `test` passes in a job's folder once `build` has run there.
+fn built_first(test: &str, build: &str) -> Check {
+    Check::fail(
+        "tests",
+        format!("{test} passes in a job's folder only once {build} has run"),
+        format!(
+            "what it builds isn't in git. Give orders both checks, in this order: {build}, {test}"
+        ),
+    )
 }
 
 fn check_commands(

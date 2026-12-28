@@ -1464,22 +1464,11 @@ async fn a_sandbox_that_cant_run_can_be_turned_off() {
     assert_eq!(*sandbox, json!({ "mode": "off", "network": false }));
 }
 
-#[test]
-fn each_part_of_a_project_has_its_tests_tried_from_the_root() {
-    use orkestr8r::config::OrkConfig;
-    use orkestr8r::sandbox::trial::checks_of;
-    let repo = TempRepo::with_files(&[
-        ("server/Cargo.toml", "[package]"),
-        (
-            "web/package.json",
-            r#"{ "scripts": { "lint": "x", "test": "x" } }"#,
-        ),
-        ("docs/a.md", "a"),
-    ]);
-    // Programs that are there: a check that can't start would only say that.
+/// An environment whose PATH has `names` and nothing else: a check that can't start would only say that.
+fn with_programs(repo: &TempRepo, names: &[&str]) -> Env {
     let bin = repo.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    for name in ["cargo", "npm"] {
+    for name in names {
         let name = if cfg!(windows) {
             format!("{name}.exe")
         } else {
@@ -1493,7 +1482,48 @@ fn each_part_of_a_project_has_its_tests_tried_from_the_root() {
             std::fs::set_permissions(bin.join(&name), mode).unwrap();
         }
     }
-    let env = Env::from_pairs([("PATH", bin.display().to_string())]);
+    Env::from_pairs([("PATH", bin.display().to_string())])
+}
+
+/// memos: a web app in web/, with pnpm. Its tests were known, and never tried.
+#[test]
+fn the_folder_is_said_the_way_each_package_manager_wants_it() {
+    use orkestr8r::config::OrkConfig;
+    use orkestr8r::sandbox::trial::checks_of;
+    let scripts = r#"{ "scripts": { "test": "x" } }"#;
+    let repo = TempRepo::with_files(&[
+        ("a/package.json", scripts),
+        ("a/pnpm-lock.yaml", ""),
+        ("b/package.json", scripts),
+        ("b/yarn.lock", ""),
+    ]);
+    let env = with_programs(&repo, &["pnpm", "yarn"]);
+    let config = OrkConfig {
+        allow_commands: orkestr8r::config::detect_commands(&repo.path),
+        ..OrkConfig::default()
+    };
+
+    let checks = checks_of(&repo.path, &config, &env);
+
+    assert_eq!(checks, ["pnpm --dir a test", "yarn --cwd b test"]);
+    for check in &checks {
+        assert_eq!(orkestr8r::orders::no_project_here(check, &repo.path), None);
+    }
+}
+
+#[test]
+fn each_part_of_a_project_has_its_tests_tried_from_the_root() {
+    use orkestr8r::config::OrkConfig;
+    use orkestr8r::sandbox::trial::checks_of;
+    let repo = TempRepo::with_files(&[
+        ("server/Cargo.toml", "[package]"),
+        (
+            "web/package.json",
+            r#"{ "scripts": { "lint": "x", "test": "x" } }"#,
+        ),
+        ("docs/a.md", "a"),
+    ]);
+    let env = with_programs(&repo, &["cargo", "npm"]);
     let config = |commands: &[&str]| OrkConfig {
         allow_commands: commands.iter().map(|c| c.to_string()).collect(),
         ..OrkConfig::default()

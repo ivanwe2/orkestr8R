@@ -4,7 +4,7 @@ use orkestr8r::cli::exit;
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
 use orkestr8r::jobs::JobStore;
-use orkestr8r::ready::{self, Ready};
+use orkestr8r::ready::{self, Counted, Ready};
 use orkestr8r::sandbox::trial;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -97,6 +97,192 @@ async fn once_a_test_has_passed_nobody_asks_again() {
 
     assert_eq!(code, exit::OK, "{events:?}");
     assert_eq!(warned(&events, "first_job"), None);
+}
+
+/// memos on Windows: 4 tests of 2,504 compare paths written with `/`.
+const A_FEW_RED: &str =
+    " Test Files  2 failed | 254 passed (256)\n      Tests  4 failed | 2500 passed (2504)\n";
+
+/// A project whose tests print `said` and fail.
+fn fails_saying() -> String {
+    format!("{} fail test.txt", env!("CARGO_BIN_EXE_ork-testtool"))
+}
+
+#[tokio::test]
+async fn a_few_red_tests_dont_stop_an_order_thats_about_something_else() {
+    let tests = fails_saying();
+    let server = FakeModelServer::start(adds_sum(2)).await;
+    let ws = Workspace::new(&server.base_url(), &[&tests, "git grep"]);
+    ws.write("src/calc.rs", "one\n");
+    ws.write("test.txt", A_FEW_RED);
+    ws.commit("initial");
+
+    let (code, events) = job(&ws).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    let said = warned(&events, "partly_red").unwrap();
+    assert!(said.starts_with("4 of 2504 tests that"), "{said}");
+    assert!(matches!(
+        ready::state(&ws.repo, &OrkConfig::default()),
+        Ready::Yes(tried) if tried.check == tests && !tried.passed
+    ));
+
+    // Known now: nobody runs them again.
+    let (code, events) = job(&ws).await;
+
+    assert_eq!(code, exit::OK, "{events:?}");
+    assert_eq!(warned(&events, "first_job"), None);
+    let out = run_cli(&["doctor", "--json"], &ws.repo, ws.env.clone()).await;
+    let result = json_lines(&out.stdout).pop().unwrap();
+    let checks = result["data"]["checks"].as_array().unwrap();
+    let line = checks
+        .iter()
+        .find(|check| check["name"] == "tests")
+        .unwrap();
+    assert_eq!(line["ok"], true, "{line}");
+    let detail = line["detail"].as_str().unwrap();
+    assert!(detail.contains("4 of 2504 fail"), "{detail}");
+}
+
+/// Its check would still be red after the best of changes.
+#[tokio::test]
+async fn an_order_whose_own_check_has_red_tests_is_told_to_run_less() {
+    let tests = fails_saying();
+    let server = FakeModelServer::start(adds_sum(1)).await;
+    let ws = Workspace::new(&server.base_url(), &[&tests, "git grep"]);
+    ws.write("src/calc.rs", "one\n");
+    ws.write("test.txt", A_FEW_RED);
+    ws.commit("initial");
+    let args = [
+        "run", "--goal", "Add Sum", "--scope", "src/**", "--check", &tests, "--json",
+    ];
+
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let events = json_lines(&out.stdout);
+    let why = events.last().unwrap()["error"].as_str().unwrap_or_default();
+    assert!(why.contains("4 of 2504 tests"), "{events:?}");
+    assert!(why.contains("a check that runs less"), "{why}");
+    assert!(server.requests().is_empty());
+
+    // Making them pass may be the order: again, and it goes on.
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let events = json_lines(&out.stdout);
+    assert!(warned(&events, "unproven").is_some(), "{events:?}");
+    assert!(!server.requests().is_empty());
+}
+
+/// Twelve orders of a plan ran a suite of three minutes twelve times, at once, on a laptop.
+#[tokio::test]
+async fn jobs_that_begin_together_try_the_tests_once() {
+    let (ws, server) = project("broken\n", Script::new(), &[]).await;
+    let order = |id: &str| json!({ "id": id, "goal": "Add Sum", "write_scope": ["src/**"], "checks": [CHECK] });
+    let plan = json!({ "orders": [order("a"), order("b"), order("c")] });
+    ws.write("plan.json", &plan.to_string());
+
+    let out = run_cli(
+        &["plan", "run", "plan.json", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    // They write the same files, so each begins when the one before it has ended.
+    let store = JobStore::new(&ws.repo);
+    let jobs = store.list().unwrap();
+    assert_eq!(jobs.len(), 3, "{}", out.stdout);
+    let mut tries = 0;
+    for job in &jobs {
+        let why = job.reason.clone().unwrap_or_default();
+        assert!(why.starts_with("no model was asked"), "{job:?}");
+        let events = std::fs::read_to_string(store.paths(&job.id).events).unwrap();
+        tries += events.matches("\"first_job\"").count();
+    }
+    assert_eq!(tries, 1);
+    assert!(server.requests().is_empty());
+
+    // The same order again is what someone asked for.
+    let plan = jobs[0].plan.clone().unwrap();
+    let args = ["plan", "retry", &plan, "a", "--json"];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    run_cli(&["plan", "wait", &plan, "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert!(!server.requests().is_empty());
+}
+
+/// The same, with nothing in each other's way: they begin together, and wait for the first one's try.
+#[tokio::test]
+async fn jobs_side_by_side_wait_for_the_first_try() {
+    let (ws, _server) = project("ready\n", adds_sum(3), &[]).await;
+    let order = |id: &str| json!({ "id": id, "goal": "Add Sum", "write_scope": [format!("{id}/**")], "checks": [CHECK] });
+    ws.write(
+        "plan.json",
+        &json!({ "orders": [order("a"), order("b"), order("c")] }).to_string(),
+    );
+
+    run_cli(
+        &["plan", "run", "plan.json", "--json"],
+        &ws.repo,
+        ws.env.clone(),
+    )
+    .await;
+
+    let store = JobStore::new(&ws.repo);
+    let mut tries = 0;
+    for job in store.list().unwrap() {
+        let events = std::fs::read_to_string(store.paths(&job.id).events).unwrap();
+        tries += events.matches("\"first_job\"").count();
+    }
+    assert_eq!(tries, 1);
+}
+
+#[test]
+fn how_many_passed_is_read_from_what_the_runner_says() {
+    for (said, passed, failed) in [
+        (A_FEW_RED, 2500, 4),
+        ("Tests:       1 failed, 5 passed, 6 total", 5, 1),
+        ("=== 3 failed, 120 passed, 2 warnings in 2.31s ===", 120, 3),
+        (
+            "test result: FAILED. 10 passed; 2 failed; 1 ignored; 0 measured",
+            10,
+            2,
+        ),
+        ("  12 passing (1s)\n  3 failing", 12, 3),
+        (
+            "Failed!  - Failed:     1, Passed:    10, Skipped:     0, Total:    11",
+            10,
+            1,
+        ),
+        ("Tests run: 10, Failures: 1, Errors: 2, Skipped: 0", 7, 3),
+        ("10 examples, 2 failures", 8, 2),
+        (
+            "10 runs, 20 assertions, 1 failures, 0 errors, 0 skips",
+            9,
+            1,
+        ),
+        (
+            "ok  \tex.com/a\t0.1s\nFAIL\tex.com/b\t0.2s\nok  \tex.com/c\t(cached)",
+            2,
+            1,
+        ),
+    ] {
+        assert_eq!(
+            Counted::read(said),
+            Some(Counted { passed, failed }),
+            "{said}"
+        );
+    }
+    for nothing in [
+        "error[E0425]: cannot find value",
+        "2 errors generated.",
+        "Test Suites: 1 failed, 1 total",
+        "Permission denied",
+        "",
+    ] {
+        assert_eq!(Counted::read(nothing), None, "{nothing}");
+    }
 }
 
 /// A repo that's in use: its old jobs say enough.
