@@ -62,7 +62,9 @@ impl Item {
     }
 
     fn dir(&self) -> &str {
-        self.file.rsplit_once('/').map_or(".", |(dir, _)| dir)
+        // A folder may be listed with a slash at its end.
+        let file = self.file.trim_end_matches('/');
+        file.rsplit_once('/').map_or(".", |(dir, _)| dir)
     }
 
     /// `text` with what's meant by `{each.…}` in it.

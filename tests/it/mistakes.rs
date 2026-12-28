@@ -115,6 +115,16 @@ fn a_few_are_chosen_from_all_over_and_always_the_same() {
     assert_eq!(mistakes::choose(&[("t.ts".into(), table.into())]).len(), 2);
 }
 
+/// In Rust each of them is a build: a few of those, not none, and not two dozen.
+#[test]
+fn the_time_goes_by_what_one_takes() {
+    let minutes = |minutes: f64| Duration::from_secs_f64(60.0 * minutes);
+    assert!(mistakes::time_for_another(minutes(0.0), 0));
+    assert!(mistakes::time_for_another(minutes(3.0), 4));
+    assert!(!mistakes::time_for_another(minutes(3.5), 4));
+    assert!(!mistakes::time_for_another(minutes(3.0), 1));
+}
+
 #[test]
 fn a_linter_is_no_test() {
     let among = |checks: &[&str]| {
