@@ -53,7 +53,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 
 - [x] T09 What we'd regret
 - [x] T10 A look at the whole for safety
-- [ ] T11 v1.0.0-rc.1
+- [x] T11 v1.0.0-rc.1
 
 **Part 4: people**
 
@@ -336,12 +336,14 @@ Every change was read when it came in. Nobody has read the whole, and v0.9.7's w
 
 A test version with the final names, for T12. `ork update` offers it to nobody who doesn't ask for it by name.
 
+**Out on 2026-12-28,** with T08's `each` and `covers`. Tried before it on the twenty projects, in Linux containers: docs/dogfood/v1.0.md. Whoever has a test version is offered the next one by `ork update` (T13 needs that).
+
 ### T12 · Strangers try it
 
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T11 · **Who** Ivan finds them, frontier writes it down
 
 Three people, two systems, their own projects, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
-Mac with an API key, may start with v0.9.10 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
+Mac with an API key, starts with v1.0.0-rc.1 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
 
 ### T13 · What stopped them
 

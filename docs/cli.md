@@ -47,7 +47,8 @@ ork update [--check] [--version vX.Y.Z]    replace ork with the latest release (
                                            against the .sha256 file beside it, must start and say its version before it replaces
                                            this binary (on Windows the running one moves aside to ork.exe.old, removed at the
                                            next start); --check only says whether a newer one exists. Linux and macOS
-                                           (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release.
+                                           (x86_64, arm64), Windows (x86_64). A test version (1.0.0-rc.1) comes before its release:
+                                           `--version` gets it, and who has one is offered the next one too (v1.0).
                                            A release that has no file for this computer yet is passed over, and that's said (v0.9.7).
                                            result.data: current, latest, newer (--check) or updated, version (the one it took), path
 ork license                                ork's licence, and those of the projects it's made with (v0.9.10)

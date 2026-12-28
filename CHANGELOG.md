@@ -3,6 +3,34 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v1.0.0-rc.1 (2026-12-28): 1.0, for testers
+
+**A test version:** what 1.0 is meant to be, for people who try it first. `ork update` doesn't offer it. To get it: `ork update --version v1.0.0-rc.1`. From there, `ork update` brings you the next test version, and then 1.0.
+If something stops you, [tell us](https://github.com/ivanwe2/orkestr8R/issues): that's what this version is for.
+
+**The names that stay.** Some were confusing, and after 1.0 nothing goes away until 2.0. The old ones go on working until then; [docs/cli.md](docs/cli.md#old-names) lists them.
+
+- `ork plan merge PLAN ORDER` takes what's in an order's folder, with your own changes to it (it was `retry --fixed` and `retry --same-job`). `ork plan resume PLAN` goes on with a plan that was stopped.
+- `max_total_tokens` is a job's whole budget (it was `max_tokens`, which everywhere else means one reply). `auto_retries` in a plan was `recover`.
+- A config needs no role called `grunt` any more: with one role, that's the one. `ork --help` shows the commands in groups, the first ones you need on top.
+
+**Wide work, a third cheaper than your agent alone.** Tests for twelve modules of a project that isn't ours: $2.43 and 33 minutes with ork, $3.69 and 43 minutes with Claude Code alone, and the tests notice as many mistakes. One run each, so
+an example and not a proof: [how we measured](docs/dogfood/v1.0.md#the-number-on-wide-work-2026-12-28).
+
+- **`each`: one order for many files.** Your agent writes it once, and ork makes a job for every file in the list.
+- **`covers`: do the tests notice mistakes?** Once an order's tests pass, ork puts small mistakes into the code they're for, one at a time, and tells the model which ones its tests miss. The report says how many were noticed.
+
+**A project's first orders**
+
+- ork tries a new repo's tests once, not once for every order that starts. A few that were red before don't stop anybody.
+- Tests that need the project built first are tried again once you've allowed the build.
+- pnpm and yarn projects in a subfolder: `pnpm --dir web test` may run.
+
+**What a job leaves behind**
+
+- The report names files outside the order's `write_scope` that its commands made (`outside_scope`), and the model can delete what it left.
+- On Windows, a job no longer ends because another program is reading ork's files at that moment.
+
 ## v0.9.10 (2026-12-27): what a review of the whole for safety found
 
 **Update, whichever version you have.** ork 0.9.9 was read by someone who wants to get past it: by the agent that built most of it, and by three models that had never seen it. What they found, and what
