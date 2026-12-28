@@ -1092,6 +1092,18 @@ async fn an_order_added_later_can_need_all_that_each_made() {
     assert_eq!(needs("last"), ["many-x", "many-y"]);
     assert_eq!(needs("f"), ["many-x", "many-y"]);
 
+    // Those that are left: one that was dropped is no reason to refuse the rest.
+    let file = PlanStore::new(&ws.repo).paths(&id).state;
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut state: Value = serde_json::from_str(&text).unwrap();
+    let orders = state["orders"].as_array_mut().unwrap();
+    orders.iter_mut().find(|o| o["id"] == "many-x").unwrap()["status"] = json!("dropped");
+    std::fs::write(&file, state.to_string()).unwrap();
+    let text = order("late", "c", "src/last.txt", "LAST", &["many"]).to_string();
+    std::fs::write(&last, text).unwrap();
+    let (code, result, _) = ork(&ws, &["plan", "add", &id, last.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{result:#}");
+
     // `each` itself is for a plan's file, and that's what's said.
     let mut wide = order("wide", "c", "{each.file}", "Z", &[]);
     wide["each"] = json!(["src/z.txt"]);

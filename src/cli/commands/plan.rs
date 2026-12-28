@@ -1851,11 +1851,11 @@ pub async fn merge(ctx: &CliContext, args: MergeArgs) -> anyhow::Result<CommandR
 /// after its checks failed before any merge.
 pub async fn retry(ctx: &CliContext, mut args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
-    if let Some(file) = plans.load_file(&args.plan) {
-        args.needs = file.all_of(&args.needs);
-    }
     take_in_ended(&plans, &JobStore::new(&root), &args.plan)?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
+    if let Some(file) = plans.load_file(&args.plan) {
+        args.needs = all_thats_left(&file, &state, &args.needs);
+    }
     let changes_job = args.role.is_some()
         || args.context.is_some()
         || !args.needs.is_empty()
@@ -2028,6 +2028,14 @@ pub async fn drop_order(ctx: &CliContext, args: OrderArg) -> anyhow::Result<Comm
     ))
 }
 
+/// `needs` with each name that stands for an `each` meaning all of its orders, but for those that were dropped.
+fn all_thats_left(file: &PlanFile, state: &PlanState, needs: &[String]) -> Vec<String> {
+    let dropped = |id: &str| state.order(id).map(|o| o.status) == Some(OrderStatus::Dropped);
+    let mut all = file.all_of(needs);
+    all.retain(|id| needs.contains(id) || !dropped(id));
+    all
+}
+
 pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
@@ -2055,7 +2063,7 @@ pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResul
     let mut order: PlanOrder = serde_json::from_value(value)
         .with_context(|| format!("{}: not an order", args.file.display()))?;
     if let Some(file) = &file {
-        order.needs = file.all_of(&order.needs);
+        order.needs = all_thats_left(file, &state, &order.needs);
     }
     for need in &order.needs {
         if state.order(need).map(|o| o.status) == Some(OrderStatus::Dropped) {
