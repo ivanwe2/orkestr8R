@@ -1056,6 +1056,64 @@ async fn an_added_order_can_be_what_a_retry_needs() {
     assert!(f_again > fix_merged, "{events:#?}");
 }
 
+/// `needs: ["tests"]` means all that `each` made of it, also for an order that comes later.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_order_added_later_can_need_all_that_each_made() {
+    let (ws, _servers) = plan_workspace(vec![
+        writes("src/f.txt", "nope\n").then(writes("src/f.txt", "FFF\n")),
+        writes("src/x.txt", "XXX\n").then(writes("src/y.txt", "XXX\n")),
+        writes("src/last.txt", "LAST\n"),
+    ])
+    .await;
+    let mut many = order("many", "b", "{each.file}", "XXX", &[]);
+    many["each"] = json!(["src/x.txt", "src/y.txt"]);
+    let held = order("f", "grunt", "src/f.txt", "FFF", &[]);
+    let id = held_plan(&ws, json!({ "orders": [held, many] })).await;
+    let last = ws.dir().join("last.json");
+    let text = order("last", "c", "src/last.txt", "LAST", &["many"]).to_string();
+    std::fs::write(&last, text).unwrap();
+
+    let (code, result, _) = ork(&ws, &["plan", "add", &id, last.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{result:#}");
+    let retry = ["plan", "retry", &id, "f", "--needs", "many"];
+    let (code, result, _) = ork(&ws, &retry).await;
+    assert_eq!(code, 0, "{result:#}");
+
+    wait_done(&ws, &id).await;
+    let plan = PlanStore::new(&ws.repo).load_plan(&id).unwrap();
+    let needs = |id: &str| {
+        plan.orders
+            .iter()
+            .find(|o| o.id == id)
+            .unwrap()
+            .needs
+            .clone()
+    };
+    assert_eq!(needs("last"), ["many-x", "many-y"]);
+    assert_eq!(needs("f"), ["many-x", "many-y"]);
+
+    // Those that are left: one that was dropped is no reason to refuse the rest.
+    let file = PlanStore::new(&ws.repo).paths(&id).state;
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut state: Value = serde_json::from_str(&text).unwrap();
+    let orders = state["orders"].as_array_mut().unwrap();
+    orders.iter_mut().find(|o| o["id"] == "many-x").unwrap()["status"] = json!("dropped");
+    std::fs::write(&file, state.to_string()).unwrap();
+    let text = order("late", "c", "src/last.txt", "LAST", &["many"]).to_string();
+    std::fs::write(&last, text).unwrap();
+    let (code, result, _) = ork(&ws, &["plan", "add", &id, last.to_str().unwrap()]).await;
+    assert_eq!(code, 0, "{result:#}");
+
+    // `each` itself is for a plan's file, and that's what's said.
+    let mut wide = order("wide", "c", "{each.file}", "Z", &[]);
+    wide["each"] = json!(["src/z.txt"]);
+    std::fs::write(&last, wide.to_string()).unwrap();
+    let (code, result, _) = ork(&ws, &["plan", "add", &id, last.to_str().unwrap()]).await;
+    assert_eq!(code, 1);
+    let why = result["error"].as_str().unwrap();
+    assert!(why.contains("each: only in a plan's own file"), "{why}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_move_is_refused_at_once() {
     let (ws, _servers) = plan_workspace(vec![writes("src/f.txt", "nope\n")]).await;

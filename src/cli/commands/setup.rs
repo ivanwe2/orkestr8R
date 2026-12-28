@@ -134,7 +134,7 @@ pub async fn ask(
         ctx.say("All set. Something to try, in a repo:");
         ctx.say("  ork ask \"What does this project do, and where does it start?\"");
         ctx.say("Or ask your agent to hand the tests for some function to ork.");
-        ctx.say("ork init again changes any of this.");
+        ctx.say("ork init again changes any of this, or adds another model: on this server, another one, or OpenRouter.");
     }
     Ok(result)
 }
@@ -191,6 +191,19 @@ enum MayTry {
     Yes(SandboxMode),
 }
 
+/// What `ork init` offers to change, once there's a model.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Change {
+    Project,
+    Models,
+    Usual,
+    Key,
+    Commands,
+    Sandbox,
+    Agents,
+    Nothing,
+}
+
 /// `None` all the way up: they stopped.
 type Asked<T> = anyhow::Result<Option<T>>;
 
@@ -209,13 +222,18 @@ impl Setup<'_> {
                 .say("Not in a git repository: run ork init again in one, for its commands and your agents.");
             return Ok(Some(()));
         };
-        if self.commands(&root)?.is_none()
-            || self.sandbox(&root, false).await?.is_none()
-            || self.tests(&root).await?.is_none()
+        self.project(&root).await
+    }
+
+    /// All that's asked about one repo.
+    async fn project(&mut self, root: &Path) -> Asked<()> {
+        if self.commands(root)?.is_none()
+            || self.sandbox(root, false).await?.is_none()
+            || self.tests(root).await?.is_none()
         {
             return Ok(None);
         }
-        self.agents(&root).await
+        self.agents(root).await
     }
 
     /// What's set, and one thing to change.
@@ -231,46 +249,66 @@ impl Setup<'_> {
         }
         let root = config::repo_root(&self.ctx.cwd);
         let usual = config.roles.get(config.default_role());
-        let mut rows = vec![
-            Row::new(
-                "Another model",
-                "beside the one you have: ork picks the cheapest free one",
-            ),
-            Row::new(
-                "The usual model",
-                usual.map_or_else(String::new, |now| format!("now {}", now.model)),
-            ),
-            Row::new("A key", "a new one for a service you have"),
-        ];
+        let mut rows = Vec::new();
+        let mut add = |change: Change, name: &str, note: String| {
+            rows.push((change, Row::new(name, note)));
+        };
+        // Your second project: the models are there, and nothing of this repo's.
+        if root
+            .as_ref()
+            .is_some_and(|root| !root.join(".ork").exists())
+        {
+            let note = "new to ork: what may run here, the sandbox, your agents";
+            add(Change::Project, "This project", note.into());
+        }
+        let note = "on any server, beside the one you have: the cheapest free one is taken";
+        add(Change::Models, "Another model", note.into());
+        let now = usual.map_or_else(String::new, |now| format!("now {}", now.model));
+        add(Change::Usual, "The usual model", now);
+        add(
+            Change::Key,
+            "A key",
+            "a new one for a service you have".into(),
+        );
         if let Some(root) = &root {
             let sandbox = config::load(root, &self.ctx.env)?.config.sandbox.mode;
-            rows.push(Row::new("Commands", "what ork may run in this repo"));
-            rows.push(Row::new(
-                "Sandbox",
-                format!("where a model's code runs; now {}", sandbox.as_str()),
-            ));
-            rows.push(Row::new("Agents", "who hands work to ork here"));
+            add(
+                Change::Commands,
+                "Commands",
+                "what ork may run in this repo".into(),
+            );
+            let note = format!("where a model's code runs; now {}", sandbox.as_str());
+            add(Change::Sandbox, "Sandbox", note);
+            add(
+                Change::Agents,
+                "Agents",
+                "who hands work to ork here".into(),
+            );
         }
-        rows.push(Row::new("Nothing", "just check that all is well"));
-        let last = rows.len() - 1;
+        add(
+            Change::Nothing,
+            "Nothing",
+            "just check that all is well".into(),
+        );
+        let (changes, rows): (Vec<Change>, Vec<Row>) = rows.into_iter().unzip();
         let Some(choice) = self.one("What do you want to change?", &[], rows)? else {
             return Ok(None);
         };
-        match (choice, root) {
-            (choice, _) if choice == last => Ok(Some(())),
-            (0, _) => self.another_model(&config).await,
-            (1, _) => self.usual_model(&config).await,
-            (2, _) => self.new_key(&config).await,
-            (3, Some(root)) => match self.commands(&root)? {
+        match (changes[choice], root) {
+            (Change::Models, _) => self.another_model(&config).await,
+            (Change::Usual, _) => self.usual_model(&config).await,
+            (Change::Key, _) => self.new_key(&config).await,
+            (Change::Project, Some(root)) => self.project(&root).await,
+            (Change::Commands, Some(root)) => match self.commands(&root)? {
                 Some(()) => self.tests(&root).await,
                 None => Ok(None),
             },
-            (4, Some(root)) => match self.sandbox(&root, true).await? {
+            (Change::Sandbox, Some(root)) => match self.sandbox(&root, true).await? {
                 Some(()) => self.tests(&root).await,
                 None => Ok(None),
             },
-            (_, Some(root)) => self.agents(&root).await,
-            _ => Ok(Some(())),
+            (Change::Agents, Some(root)) => self.agents(&root).await,
+            (Change::Nothing, _) | (_, None) => Ok(Some(())),
         }
     }
 
@@ -326,12 +364,55 @@ impl Setup<'_> {
             rest.is_some_and(|rest| rest.is_empty() || number(rest))
         };
         let role = match config.roles.get(usual).is_some_and(named) {
-            true => self.rename_role(usual, &role_name(&model)),
+            true => match self.who_needs(usual) {
+                Some(who) => {
+                    self.ctx.say(&format!(
+                        "✓ the role stays {usual}: {who} knows it by that name"
+                    ));
+                    usual.to_string()
+                }
+                None => self.rename_role(usual, &role_name(&model)),
+            },
             false => usual.to_string(),
         };
         self.set_role(&role, &place, &model, window);
         self.save()?;
         Ok(Some(()))
+    }
+
+    /// What would lose the role if it had another name: a job or a plan that isn't over, in any repo, or this repo's own file.
+    fn who_needs(&self, role: &str) -> Option<String> {
+        use crate::orders::JobStatus;
+        use crate::plans::PlanStatus;
+        let here = config::repo_root(&self.ctx.cwd);
+        if let Some(path) = here.as_ref().map(|root| root.join("ork.json"))
+            && read(&path).is_ok_and(|file| mentions(&file, role))
+        {
+            return Some(path.display().to_string());
+        }
+        let known = crate::queue::state_dir(&self.ctx.env);
+        let mut repos = known.map_or_else(Vec::new, |dir| crate::jobs::known_repos(&dir));
+        repos.extend(here.filter(|root| !repos.contains(root)));
+        repos.iter().find_map(|root| {
+            let jobs = crate::jobs::JobStore::new(root).list().unwrap_or_default();
+            let job = jobs.iter().find(|job| {
+                let open = job.status.is_live() || job.status == JobStatus::Waiting;
+                open && job.role.as_deref() == Some(role)
+            });
+            if let Some(job) = job {
+                return Some(format!("job {} in {}", job.id, root.display()));
+            }
+            let store = crate::plans::PlanStore::new(root);
+            let open = store.list().unwrap_or_default().into_iter();
+            let mut open =
+                open.filter(|p| matches!(p.status, PlanStatus::Running | PlanStatus::Waiting));
+            let plan = open.find(|plan| {
+                let plan = store.load_plan(&plan.id).ok();
+                let plan = plan.and_then(|plan| serde_json::to_value(plan).ok());
+                plan.is_some_and(|plan| mentions(&plan, role))
+            })?;
+            Some(format!("plan {} in {}", plan.id, root.display()))
+        })
     }
 
     async fn new_key(&mut self, config: &OrkConfig) -> Asked<()> {
@@ -1422,6 +1503,18 @@ pub fn role_name(model: &str) -> String {
         // Not a role's name: it means that ork picks one. OpenRouter has a model called that.
         name if name == crate::routing::AUTO => format!("{name}-model"),
         name => name,
+    }
+}
+
+/// Whether `name` is a key or a whole value anywhere in `value`.
+fn mentions(value: &Value, name: &str) -> bool {
+    match value {
+        Value::String(text) => text == name,
+        Value::Array(items) => items.iter().any(|item| mentions(item, name)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key == name || mentions(value, name)),
+        _ => false,
     }
 }
 

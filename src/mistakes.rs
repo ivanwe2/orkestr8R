@@ -512,6 +512,8 @@ fn write(guard: &PathGuard, path: &str, text: &str, version: usize) -> anyhow::R
     let file = guard.resolve(path, false).map_err(anyhow::Error::msg)?;
     let date = SystemTime::now() + Duration::from_secs(2 * version as u64);
     let new = || -> std::io::Result<()> {
+        // A program stays one: tests that start it would all fail, and look as if they noticed.
+        let mode = std::fs::metadata(&file).map(|file| file.permissions());
         match std::fs::remove_file(&file) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
             _ => {}
@@ -519,6 +521,9 @@ fn write(guard: &PathGuard, path: &str, text: &str, version: usize) -> anyhow::R
         // Fails when something is there again: a link isn't followed.
         let mut new = std::fs::File::create_new(&file)?;
         new.write_all(text.as_bytes())?;
+        if let Ok(mode) = mode {
+            new.set_permissions(mode)?;
+        }
         new.set_modified(date)
     };
     new().with_context(|| format!("writing {}", file.display()))

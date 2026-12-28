@@ -291,7 +291,7 @@ examples below leave `ts` out after the first two.
 It ends with "All set" only when a test has passed in a job's folder.
 
 It writes the user file and keeps the rest of it (the one before is `ork.json.ork-backup` beside it). Run again, it shows what's set and
-changes one thing: another model beside the first (a role named after it, and both in `routing.pool`), the usual model, a key, the
+changes one thing: another model beside the first, on that server or another (a role named after it, and both in `routing.pool`), the usual model, a key, the
 commands, the sandbox, the agents. Without a terminal, with `--json` or with any option nothing asks; with `ORK_CONFIG` set it refuses.
 
 ### API keys
@@ -565,6 +565,8 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 ```
 
 - **Required:** `goal`; `checks` (at least one) and `write_scope`, unless `mode` is `readonly`.
+- **`write_scope`**: globs from the repo's root; `*` stays in one folder, `**` goes through all. Brackets mean a name as well as a choice of letters
+  (v1.0.1): `app/[id]/page.tsx` is that file.
 - **`max_total_tokens`** (`--max-total-tokens`): the job's token budget, tokens in + out over every request,
   repair turns included; `defaults.max_total_tokens` in the config when the order has none (no budget
   when neither does; a repo's `ork.json` may set less than your user file, not more or none: `max_total_tokens_ignored`). At 80% the grunt gets one message telling it to finish (a `token_budget`

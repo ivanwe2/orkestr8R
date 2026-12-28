@@ -105,6 +105,27 @@ impl FinishHandler for AcceptAll {
     }
 }
 
+/// How long the judge of a `finish` may take to clean up once the job is cancelled. `ork cancel` waits for 30 seconds.
+const CLEANS_UP: Duration = Duration::from_secs(20);
+
+/// What a `finish` came to; `None`: the job was cancelled. The checks hear of that themselves and stop. They aren't dropped
+/// where they are: they may run in a folder of their own, which has to go.
+async fn judged<H: FinishHandler>(
+    on_finish: &mut H,
+    finish: &FinishCall,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Option<FinishVerdict> {
+    let mut judging = std::pin::pin!(on_finish.on_finish(finish.clone()));
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let _ = tokio::time::timeout(CLEANS_UP, judging).await;
+            None
+        }
+        verdict = &mut judging => Some(verdict),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopEnd {
     Finished,
@@ -669,10 +690,8 @@ impl<'a> GruntLoop<'a> {
                         summary: finish.summary.clone(),
                     });
                     let handed_in = Instant::now();
-                    let verdict = tokio::select! {
-                        biased;
-                        _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
-                        verdict = on_finish.on_finish(finish.clone()) => verdict,
+                    let Some(verdict) = judged(on_finish, &finish, &ctx.cancel).await else {
+                        return tally.end(LoopEnd::Error, "cancelled");
                     };
                     match verdict {
                         FinishVerdict::Accept => return tally.finished(finish),
@@ -735,10 +754,8 @@ impl<'a> GruntLoop<'a> {
                         summary: finish.summary.clone(),
                     });
                     let handed_in = Instant::now();
-                    let verdict = tokio::select! {
-                        biased;
-                        _ = ctx.cancel.cancelled() => return tally.end(LoopEnd::Error, "cancelled"),
-                        verdict = on_finish.on_finish(finish.clone()) => verdict,
+                    let Some(verdict) = judged(on_finish, &finish, &ctx.cancel).await else {
+                        return tally.end(LoopEnd::Error, "cancelled");
                     };
                     match verdict {
                         FinishVerdict::Accept => {

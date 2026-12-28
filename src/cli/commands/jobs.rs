@@ -1225,6 +1225,7 @@ pub(crate) async fn discard_one(
         let cache = crate::worktree::recorded_cache(&store.paths(&state.id).cache, &worktree);
         crate::worktree::remove_or_warn(git, root, &worktree, &links, cache, &*ctx.events).await;
     }
+    crate::worktree::Throwaway::clear_for(git, root, &state.id, &ctx.env).await;
     // Gone already is fine: discard is idempotent.
     let _ = git.branch_delete(root, &state.branch, true).await;
     // Docker mode: its containers and build cache volume, if a killed ork left them.
@@ -1307,7 +1308,7 @@ async fn in_a_fresh_folder(
     let job = git.in_job(&root, &own).await?;
     let links = crate::worktree::load(&store.paths(id).links);
     let mut left = job.dirty_paths(&own).await?;
-    left.retain(|path| !links.iter().any(|link| path.starts_with(&link.path)));
+    left.retain(|path| !crate::worktree::under_a_link(path, &links));
     if !left.is_empty() {
         bail!(
             "{} in the job's folder isn't committed, so a fresh one wouldn't have it: commit it there, or leave --fresh out",
@@ -1315,7 +1316,9 @@ async fn in_a_fresh_folder(
         );
     }
     let commit = job.head_sha(&own).await?;
-    let dir = root.join(".ork").join("baseline").join(id);
+    let throwaway = crate::worktree::Throwaway::of(&root, id, &ctx.env)?;
+    let dir = throwaway.dir.clone();
+    throwaway.clear(&git, &root).await?;
     git.worktree_add_detached(&root, &dir, &commit).await?;
     let (links, _) = crate::worktree::make(&root, &dir, &config.worktree.link);
     let done = async {
@@ -1333,7 +1336,7 @@ async fn in_a_fresh_folder(
         run_checks_again(ctx, store, id, &dir, checks, config, true).await
     }
     .await;
-    let cache = crate::worktree::cargo_target(&ctx.env, &dir);
+    let cache = throwaway.cache.clone();
     crate::worktree::remove_or_warn(&git, &root, &dir, &links, cache, &*ctx.events).await;
     done
 }
@@ -1462,7 +1465,10 @@ pub(crate) async fn worked_on(ctx: &CliContext, job: Option<&str>) -> anyhow::Re
     let in_job = git.in_job(&root, &worktree).await?;
     let links = crate::worktree::load(&store.paths(&id).links);
     let dirty = in_job.dirty_paths(&worktree).await?;
-    if dirty.iter().any(|path| !under_a_link(path, &links)) {
+    if dirty
+        .iter()
+        .any(|path| !crate::worktree::under_a_link(path, &links))
+    {
         return Ok(true);
     }
     let tip = format!("refs/heads/{}", state.branch);
@@ -1476,11 +1482,6 @@ pub(crate) async fn worked_on(ctx: &CliContext, job: Option<&str>) -> anyhow::Re
     Ok(state
         .finished_at
         .is_none_or(|ended| committed > ended.timestamp()))
-}
-
-fn under_a_link(path: &str, links: &[crate::worktree::Link]) -> bool {
-    let under = |link: &str| path == link || path.starts_with(&format!("{link}/"));
-    links.iter().any(|link| under(&link.path))
 }
 
 /// `ork plan merge`: someone finished the job by hand, in its worktree. What's there is
@@ -1516,7 +1517,7 @@ pub(crate) async fn take_fixed(
     let links = crate::worktree::load(&store.paths(id).links);
     let leave_out: Vec<String> = links.iter().map(|l| l.path.clone()).collect();
     let mut left = in_job.dirty_paths(&worktree).await?;
-    left.retain(|path| !under_a_link(path, &links));
+    left.retain(|path| !crate::worktree::under_a_link(path, &links));
     let secrets = crate::secrets::Secrets::new(&config.secrets.deny, &config.secrets.allow)?;
     let secret: Vec<&str> = left
         .iter()

@@ -346,6 +346,26 @@ fn the_drafters_form_has_max_parallel() {
     assert_eq!(field["minimum"], 1);
 }
 
+/// Many servers hold a model to the form word by word: a field it's told about but can't write is worse than none.
+#[test]
+fn every_field_the_drafter_is_told_about_is_in_its_form() {
+    let schema = orkestr8r::draft::schema();
+    let order = &schema["properties"]["orders"]["items"]["properties"];
+    let changed = &schema["properties"]["changes"]["properties"]["orders"]["items"]["properties"];
+    let brief = orkestr8r::grunt::prompts::DRAFT_BRIEF;
+    let told = brief.lines().filter_map(|line| line.strip_prefix("- `"));
+    let told: Vec<&str> = told.filter_map(|line| line.split('`').next()).collect();
+    assert!(
+        told.contains(&"each") && told.contains(&"covers"),
+        "{told:?}"
+    );
+    for field in told {
+        let in_plan = schema["properties"].get(field).is_some();
+        assert!(in_plan || order.get(field).is_some(), "{field}");
+        assert!(in_plan || changed.get(field).is_some(), "{field}, changed");
+    }
+}
+
 /// Checked by a second model and without questions, but still without the role: `--run` doesn't start it, and says why.
 #[tokio::test(flavor = "multi_thread")]
 async fn left_out_reported_and_run_refused() {

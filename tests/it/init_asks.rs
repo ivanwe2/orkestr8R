@@ -469,6 +469,108 @@ async fn a_role_named_after_its_model_goes_by_the_new_one() {
     assert_eq!(config["routing"]["pool"], json!(["new-1-2", "big"]));
 }
 
+/// Jobs, plans and a repo's file know a role by its name: one that they still need keeps it.
+#[tokio::test]
+async fn a_role_that_something_still_needs_keeps_its_name() {
+    use orkestr8r::jobs::JobStore;
+    use orkestr8r::orders::{JobStatus, Order};
+    let server = FakeModelServer::with_models(pings(6), &["old", "new", "newer"]).await;
+    let before = json!({
+        "servers": { "gpu": { "url": server.base_url() } },
+        "roles": { "old": { "server": "gpu", "model": "old" } },
+    });
+    let change = async |home: &Home, to: &'static str| {
+        let answers = vec![Do::Pick("The usual model"), Do::Pick(to)];
+        let ran = home.run(nothing_local(DEAD), answers).await;
+        let roles = home.config()["roles"].clone();
+        (ran, roles)
+    };
+
+    // A job that waits for an answer, in another repo.
+    let home = Home::new();
+    home.write_config(&before.to_string());
+    let other = TempRepo::new();
+    let jobs = JobStore::new(&other.path);
+    let order: Order = serde_json::from_value(json!({ "goal": "g", "role": "old" })).unwrap();
+    let job = jobs.create(&order, "abc").unwrap();
+    jobs.set_status(&job.id, JobStatus::Waiting, None).unwrap();
+    let state = home.env.get("ORK_STATE_DIR").unwrap();
+    std::fs::create_dir_all(state).unwrap();
+    std::fs::write(
+        format!("{state}/repos.txt"),
+        format!("{}\n", other.path.display()),
+    )
+    .unwrap();
+    let (ran, roles) = change(&home, "new").await;
+    assert_eq!(
+        roles,
+        json!({ "old": { "server": "gpu", "model": "new" } }),
+        "{}",
+        ran.shown
+    );
+    assert!(ran.shown.contains(&job.id), "{}", ran.shown);
+
+    // It has ended: nothing stands in the way of the new name.
+    jobs.set_status(&job.id, JobStatus::Discarded, None)
+        .unwrap();
+    home.write_config(&before.to_string());
+    let (_, roles) = change(&home, "new").await;
+    assert_eq!(roles, json!({ "new": { "server": "gpu", "model": "new" } }));
+
+    // The repo's own file names it.
+    let home = Home::new();
+    home.write_config(&before.to_string());
+    let file = json!({ "routing": { "pool": ["old"] } });
+    home.repo.write("ork.json", &file.to_string());
+    let (ran, roles) = change(&home, "newer").await;
+    assert_eq!(
+        roles,
+        json!({ "old": { "server": "gpu", "model": "newer" } }),
+        "{}",
+        ran.shown
+    );
+}
+
+/// A second project: the models are there, and what's asked about a repo comes in one go, as the first time.
+#[tokio::test]
+async fn a_project_thats_new_to_ork_is_set_up_in_one_go() {
+    let home = Home::new();
+    let server = FakeModelServer::with_models(pings(2), &["m"]).await;
+    let before = json!({
+        "servers": { "gpu": { "url": server.base_url() } },
+        "roles": { "m": { "server": "gpu", "model": "m" } },
+    });
+    home.write_config(&before.to_string());
+    let first = |ran: &Ran| {
+        let Kind::One(rows) = &ran.question("What do you want to change").kind else {
+            panic!("a list");
+        };
+        rows[0].name.clone()
+    };
+    let answers = vec![Do::Pick("Nothing")];
+    let ran = home.run(nothing_local(DEAD), answers).await;
+    assert_eq!(first(&ran), "Another model", "ork has been here");
+
+    std::fs::remove_dir_all(home.repo.path.join(".ork")).unwrap();
+    let answers = vec![
+        Do::Pick("This project"),
+        Do::Tick(&["cargo test", "Another one"]),
+        say("git grep"),
+        say(""),
+        Do::Pick("As you"),
+        Do::Pick("Not now"),
+        Do::Tick(&["Codex"]),
+    ];
+    let ran = home.run(nothing_local(DEAD), answers).await;
+
+    assert_eq!(first(&ran), "This project");
+    assert_eq!(home.config(), before, "the models stay as they are");
+    let repo = std::fs::read_to_string(home.repo.path.join("ork.json")).unwrap();
+    assert!(repo.contains("git grep"), "{repo}");
+    let codex = home.repo.dir.path().join("home/.codex/config.toml");
+    assert!(std::fs::read_to_string(codex).unwrap().contains("ork"));
+}
+
 /// The variable isn't set in this terminal, and the server lists its models to anyone: no reason to forget
 /// the variable's name.
 #[tokio::test]

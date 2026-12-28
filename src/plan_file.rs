@@ -202,6 +202,21 @@ impl PlanFile {
         self.unfolded(&mut Vec::new())
     }
 
+    /// `needs` of an order that comes later, with every id that stands for an `each` of this file meaning all it became.
+    pub fn all_of(&self, needs: &[String]) -> Vec<String> {
+        let orders = self.0.get("orders").and_then(Value::as_array).cloned();
+        let (_, made) = crate::each::unfold_with_ids(orders.unwrap_or_default(), &mut Vec::new());
+        let ids = |need: &String| match made.get(need).and_then(Value::as_array) {
+            Some(ids) => ids
+                .iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect(),
+            None => vec![need.clone()],
+        };
+        needs.iter().flat_map(ids).collect()
+    }
+
     /// [`PlanFile::resolved`], and what's wrong with its `each`.
     fn unfolded(&self, problems: &mut Vec<String>) -> Value {
         let mut out = self.0.clone();
