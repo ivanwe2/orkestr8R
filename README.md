@@ -54,24 +54,22 @@ the work. ork runs the checks and hands back a short report, and nothing reaches
 
 ### What it saves, and when it doesn't pay
 
-We had the same feature built three times by the same agent (Claude Code), from the same decisions: a form with its server
-side, guides and tests, over 1,000 lines.
+**Wide work: yes.** Tests for twelve modules that had none, in a public project that isn't ours, written three times from the same words:
 
-| | Without ork | With ork 0.9.0 | With ork 0.9.5 |
+| | Claude Code alone | With its own cheaper subagents | With ork (the version that becomes 1.0) |
 |---|---|---|---|
-| Cost, everything included | $5.56 | $5.39 | **$4.48** |
-| Time | **20 minutes** | 36 minutes | 52 minutes |
-| New tests | 20 | 44 | 29 |
+| Cost, everything included | $3.69 | $5.44 | **$2.43** |
+| Time | 43 minutes | 51 minutes | **33 minutes** |
+| Of 165 small mistakes put into the code, the tests notice (7 can't be) | 157 | 156 | 157 |
 
-**So for one feature like this, ork saves about a dollar and takes half an hour longer.** If you sit and wait for it, it isn't
-worth it. It may be when it works while you do something else, or when your agent's limits run out before the month does.
-Two models reviewed the first two versions without knowing which was which, and found no difference that matters. The
-third wasn't reviewed that way.
+A third cheaper, and the tests are as good, though twice as long. The cheap models' share is $0.12. The rest is your agent reading the code and checking what comes back, and that's where ork's own part counts: it puts the mistakes
+in by itself and says which ones the tests miss. The version that's out, v0.9.10, can't do that yet: with it the same work cost $4.10 and took 68 minutes. [How we measured, and what it doesn't show](docs/dogfood/v1.0.md#the-number-on-wide-work-2026-12-28).
+You can [do it again](scripts/wide-work/).
 
-The cheap models' share was $0.29. The rest is your agent reading the code, deciding and checking, and ork takes little of that
-over. It has the best chance where typing is most of the work: the same change in thirty files, tests for code that has
-none, several pieces at once. That we haven't measured yet, and one run each is an example, not a proof.
-[How we measured](docs/dogfood/v0.9.5.md), and [how each version did on real work](docs/dogfood/), the failures too.
+**One feature that hangs together: hardly.** A form with its server side, guides and tests cost $4.48 with ork 0.9.5 and $5.56 without, but took 52 minutes instead of 20. If you sit and wait for it, it isn't worth it. It may be
+when it works while you do something else, or when your agent's limits run out before the month does. [That measurement](docs/dogfood/v0.9.5.md), and [how each version did on real work](docs/dogfood/), the failures too.
+
+One run each is an example, not a proof.
 
 ## Start here
 
