@@ -41,9 +41,10 @@ use crate::merge::{Merge, MergeQueue};
 use crate::model::ModelClient;
 use crate::orders::JobStatus;
 use crate::plans::{
-    ENVIRONMENT, FindingProof, MAX_AUTO_FIXES, OrderState, OrderStatus, Plan, PlanFinding,
-    PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, ProofStatus, Request,
-    scopes_may_overlap, wants_prove, wants_reviewer, wants_verifier, with_dependents,
+    CONFLICT, ENVIRONMENT, FindingProof, MAX_AUTO_FIXES, OrderState, OrderStatus, PLAN_CHECKS,
+    Plan, PlanFinding, PlanOrder, PlanState, PlanStatus, PlanStore, PlanWidth, ProofStatus,
+    Request, VERIFIER, scopes_may_overlap, wants_prove, wants_reviewer, wants_verifier,
+    with_dependents,
 };
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::secrets::Secrets;
@@ -479,7 +480,7 @@ pub async fn run(
                                 }
                             );
                             let broke = Broke {
-                                reason: "verifier",
+                                reason: VERIFIER,
                                 what,
                                 test: Some(&verifier_state),
                                 check: None,
@@ -545,6 +546,11 @@ pub async fn run(
                         o.reason = None;
                         o.detail = None;
                     }
+                    let files = git.changed_paths(root, &before, &commit).await;
+                    let files = as_scope(files.unwrap_or_default(), &secrets);
+                    for o in state.orders.iter_mut().filter(|o| broke_its_merge(o)) {
+                        widen(o, &files);
+                    }
                     // What the branch's checks say now: they passed.
                     if !checks.is_empty() {
                         state.start_checks = Some(checks.clone());
@@ -554,7 +560,7 @@ pub async fn run(
                 }
                 Ok(Merge::Conflict { files }) => {
                     let broke = Broke {
-                        reason: "conflict",
+                        reason: CONFLICT,
                         what: format!("conflicts in {}", files.join(", ")),
                         test: None,
                         check: None,
@@ -584,7 +590,7 @@ pub async fn run(
                         hold(&mut state, &order_id, ENVIRONMENT, Some(what(when)));
                     } else {
                         let broke = Broke {
-                            reason: "plan_checks",
+                            reason: PLAN_CHECKS,
                             what: what("after the merge"),
                             test: None,
                             check: Some(&failure.cmd),
@@ -1097,11 +1103,7 @@ async fn broke_merge(
     match changed_since(root, git, secrets, job, tip).await {
         Ok(files) => {
             if let Some(o) = state.order_mut(order_id) {
-                for file in files {
-                    if !o.also_scope.contains(&file) {
-                        o.also_scope.push(file);
-                    }
-                }
+                widen(o, &files);
                 if let Some(check) = broke.check {
                     o.also_check = Some(check.to_string());
                 }
@@ -1145,9 +1147,34 @@ async fn changed_since(
 ) -> anyhow::Result<Vec<String>> {
     let branch = format!("refs/heads/{}", job.branch);
     let forked = git.run(root, &["merge-base", tip, &branch]).await?;
-    let mut files = git.changed_paths(root, forked.trim(), tip).await?;
+    let files = git.changed_paths(root, forked.trim(), tip).await?;
+    Ok(as_scope(files, secrets))
+}
+
+fn as_scope(mut files: Vec<String>, secrets: &Secrets) -> Vec<String> {
     files.retain(|file| !secrets.is_secret(file));
-    Ok(files.iter().map(|file| globset::escape(file)).collect())
+    files.iter().map(|file| globset::escape(file)).collect()
+}
+
+/// Its next job starts from a branch that has `files` in it, changed by others: it may change them too.
+fn widen(o: &mut OrderState, files: &[String]) {
+    for file in files {
+        if !o.also_scope.contains(file) {
+            o.also_scope.push(file.clone());
+        }
+    }
+}
+
+/// Whether the order passed, broke something as it was merged, and waits for its next job.
+fn broke_its_merge(o: &OrderState) -> bool {
+    match o.status {
+        OrderStatus::Held => {
+            let broke = [CONFLICT, PLAN_CHECKS, VERIFIER];
+            o.reason.as_deref().is_some_and(|why| broke.contains(&why))
+        }
+        OrderStatus::Pending => o.reason.as_deref() == Some("recover"),
+        _ => false,
+    }
 }
 
 /// What the next job is told (src/recover.rs): what broke, the change `job` made, and what's on the

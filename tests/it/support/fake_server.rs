@@ -11,6 +11,7 @@
 //! ```
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,7 +42,12 @@ enum Step {
     StatusBody(u16, String),
     /// Hold the next step's reply back this long (a slow model, for cancel and queue tests).
     Delay(Duration),
+    /// Hold it back until this is set.
+    Until(Signal),
 }
+
+/// Set by a test once something has happened that a reply waits for.
+pub type Signal = Arc<AtomicBool>;
 
 impl Script {
     pub fn new() -> Self {
@@ -101,6 +107,12 @@ impl Script {
     /// The next reply comes `ms` milliseconds late.
     pub fn delay(mut self, ms: u64) -> Self {
         self.steps.push(Step::Delay(Duration::from_millis(ms)));
+        self
+    }
+
+    /// The next reply comes once `signal` is set (or after a minute): for what a slow machine has to have done by then.
+    pub fn until(mut self, signal: &Signal) -> Self {
+        self.steps.push(Step::Until(signal.clone()));
         self
     }
 
@@ -345,12 +357,23 @@ async fn chat(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes
         }
     }
     let mut step = shared.steps.lock().unwrap().pop_front();
-    while let Some(Step::Delay(wait)) = step {
-        tokio::time::sleep(wait).await;
+    loop {
+        match step {
+            Some(Step::Delay(wait)) => tokio::time::sleep(wait).await,
+            Some(Step::Until(signal)) => {
+                for _ in 0..3_000 {
+                    if signal.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+            _ => break,
+        }
         step = shared.steps.lock().unwrap().pop_front();
     }
     match step {
-        Some(Step::Delay(_)) => unreachable!("delays are taken above"),
+        Some(Step::Delay(_) | Step::Until(_)) => unreachable!("taken above"),
         Some(Step::Json(reply)) => axum::Json(reply).into_response(),
         Some(Step::Raw(body)) => {
             ([(header::CONTENT_TYPE, "application/json")], body).into_response()

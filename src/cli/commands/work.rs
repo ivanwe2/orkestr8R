@@ -39,7 +39,7 @@ pub async fn run(ctx: &CliContext, args: WorkArgs) -> anyhow::Result<CommandResu
     let lock_path = store.paths(id).dir.join("lock");
     let lock =
         File::create(&lock_path).with_context(|| format!("creating {}", lock_path.display()))?;
-    if lock.try_lock().is_err() {
+    if !crate::jobs::lock_briefly(&lock) {
         bail!("job {id} already has a worker");
     }
     let config = config::load(&ctx.cwd, &ctx.env)?.config;
