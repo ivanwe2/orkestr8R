@@ -136,6 +136,8 @@ pub struct Here {
     pub result: CheckResult,
     /// It failed, and passes once this has run: the result is the second one.
     pub after: Option<String>,
+    /// The project was built on the way, whether that helped or not.
+    pub built: bool,
 }
 
 /// Runs each of `checks` as a job of `root` would with `config` as it is, in the sandbox or not (v0.9.8 T04).
@@ -167,6 +169,12 @@ pub async fn try_here(
     .await
 }
 
+/// The project's `build` script, when it's allowed: a failed test is tried once more after it.
+pub fn build_allowed(root: &Path, config: &OrkConfig) -> Option<String> {
+    let policy = CommandPolicy::new(&config.allow_commands);
+    config::build_command(root).filter(|build| policy.check(build).is_ok())
+}
+
 /// The project's `build` script, when nobody has allowed it: named, never run.
 pub fn build_not_allowed(root: &Path, config: &OrkConfig) -> Option<String> {
     let policy = CommandPolicy::new(&config.allow_commands);
@@ -184,7 +192,7 @@ pub(crate) async fn try_one(
     cancel: &CancellationToken,
 ) -> anyhow::Result<Here> {
     let policy = CommandPolicy::new(&config.allow_commands);
-    let build = config::build_command(root).filter(|build| policy.check(build).is_ok());
+    let build = build_allowed(root, config);
     let timeout = Duration::from_secs(config.defaults.check_timeout_seconds);
     let runner = CheckRunner::new(policy, process, timeout);
     let run = async |command: &str| -> anyhow::Result<CheckResult> {
@@ -196,6 +204,7 @@ pub(crate) async fn try_one(
     let first = run(check).await?;
     // Built by that check already, or nothing to build.
     let build = build.filter(|build| first.exit != 0 && !timed_out(&first) && check != build);
+    let built = build.is_some();
     if let Some(build) = build
         && run(&build).await?.exit == 0
     {
@@ -204,12 +213,14 @@ pub(crate) async fn try_one(
             return Ok(Here {
                 result: second,
                 after: Some(build),
+                built,
             });
         }
     }
     Ok(Here {
         result: first,
         after: None,
+        built,
     })
 }
 

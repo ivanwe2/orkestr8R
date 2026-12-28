@@ -859,7 +859,12 @@ async fn check_tests(
                 tried.at.with_timezone(&chrono::Local).format("%Y-%m-%d")
             ),
         )
-        .with_hint("give orders a check that runs less than all of them: those few stay red whatever a job does"),
+        .with_hint(match trial::build_not_allowed(&root, config) {
+            Some(build) => format!(
+                "if those few need the project built: ork init --allow \"{build}\", then ork doctor --try again. Else give orders a check that runs less than all of them"
+            ),
+            None => "give orders a check that runs less than all of them: those few stay red whatever a job does".into(),
+        }),
         Ready::Yes(tried) => Check::pass(
             "tests",
             format!(
