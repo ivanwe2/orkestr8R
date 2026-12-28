@@ -142,6 +142,9 @@ pub struct Tried {
     /// It passes once this has run, the project's build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// The project was built on the way: that had been allowed by then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built: bool,
     /// A job was stopped for it: the next one goes on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
@@ -169,6 +172,7 @@ impl Tried {
             },
             exit: result.exit,
             after: None,
+            built: false,
             stopped: false,
             plan: None,
             counted: (!passed).then(|| Counted::read(&result.tail)).flatten(),
@@ -239,8 +243,13 @@ pub fn beside(
 }
 
 /// What a job with `checks` does by what's `known`, once the jobs beside it have had their try: `just_now` says whether it
-/// was one of theirs.
-pub fn next(known: &Ready, checks: &[String], just_now: impl Fn(&Tried) -> bool) -> Next {
+/// was one of theirs. `can_build`: ork may build the project by now, which it told whoever was stopped to allow.
+pub fn next(
+    known: &Ready,
+    checks: &[String],
+    just_now: impl Fn(&Tried) -> bool,
+    can_build: bool,
+) -> Next {
     let (Ready::Yes(tried) | Ready::No(tried)) = known else {
         return Next::Try;
     };
@@ -259,6 +268,7 @@ pub fn next(known: &Ready, checks: &[String], just_now: impl Fn(&Tried) -> bool)
     if tried.stopped {
         return match just_now {
             true => Next::Stop(tried.clone()),
+            false if can_build && !tried.built => Next::Try,
             false => Next::GoOn(tried.clone()),
         };
     }
@@ -382,6 +392,14 @@ pub fn needs_a_build(check: &str, build: &str) -> String {
     )
 }
 
+/// What to do when `test` needs `build` first, which nobody has allowed.
+pub fn if_built(test: &str, build: &str) -> String {
+    format!(
+        "If the tests need the project built: ork init --allow \"{build}\". Give the order both checks, in this order: \
+         `{build}`, `{test}`."
+    )
+}
+
 /// What a failed test said, in a line: the end of it, and before that the line where something was refused, if there's one.
 /// In a sandbox that's the reason, and tools go on talking after it.
 pub fn in_short(tail: &str) -> String {
@@ -421,10 +439,14 @@ pub fn stopped(failed: &CheckResult, config: &OrkConfig, build: Option<&str>) ->
     let said = in_short(&failed.tail);
     // Its own check is the suite that was red before: it would be after, too.
     if let Some(few) = Tried::new(config, failed).a_few_red() {
+        let or = match build {
+            Some(build) => format!("{} Else give", if_built(&failed.cmd, build)),
+            None => "Give".to_string(),
+        };
         return format!(
             "{NOBODY_ASKED}`{}` fails in a job's folder on the code as it is, {few} tests, and the order's work can't \
-             change that. Give the order a check that runs less, the tests it's about. If making them pass is the order, start \
-             it again: it goes on then",
+             change that. {or} the order a check that runs less, the tests it's about. If making them pass is the order, \
+             start it again: it goes on then",
             failed.cmd
         );
     }
@@ -432,13 +454,7 @@ pub fn stopped(failed: &CheckResult, config: &OrkConfig, build: Option<&str>) ->
         crate::config::SandboxMode::Off => "",
         _ => " What the sandbox keeps from it, sandbox.read and sandbox.write can open.",
     };
-    let build = build.map(|build| {
-        format!(
-            " If the tests need the project built: ork init --allow \"{build}\". Give the order both checks, in this order: \
-             `{build}`, `{}`.",
-            failed.cmd
-        )
-    });
+    let build = build.map(|build| format!(" {}", if_built(&failed.cmd, build)));
     format!(
         "{NOBODY_ASKED}`{}` fails in a job's folder on the code as it is (exit {}: {said}), and no check has \
          passed there yet.{} What it needs first can go into worktree.setup (ork doctor --try tries again).{sandbox} If \

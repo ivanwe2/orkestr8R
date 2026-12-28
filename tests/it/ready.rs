@@ -4,7 +4,8 @@ use orkestr8r::cli::exit;
 use orkestr8r::config::OrkConfig;
 use orkestr8r::env::Env;
 use orkestr8r::jobs::JobStore;
-use orkestr8r::ready::{self, Counted, Ready};
+use orkestr8r::orders::CheckResult;
+use orkestr8r::ready::{self, Counted, Next, Ready, Tried};
 use orkestr8r::sandbox::trial;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -162,7 +163,10 @@ async fn an_order_whose_own_check_has_red_tests_is_told_to_run_less() {
     let events = json_lines(&out.stdout);
     let why = events.last().unwrap()["error"].as_str().unwrap_or_default();
     assert!(why.contains("4 of 2504 tests"), "{events:?}");
-    assert!(why.contains("a check that runs less"), "{why}");
+    assert!(
+        why.contains("can't change that. Give the order a check that runs less"),
+        "{why}"
+    );
     assert!(server.requests().is_empty());
 
     // Making them pass may be the order: again, and it goes on.
@@ -245,6 +249,46 @@ async fn jobs_side_by_side_wait_for_the_first_try() {
         tries += events.matches("\"first_job\"").count();
     }
     assert_eq!(tries, 1);
+}
+
+/// hono: 8 of its 6,931 tests are about what it publishes, so they need it built. Whoever does as they're told isn't sent on
+/// with a build that nobody has tried.
+#[test]
+fn what_needs_a_build_is_said_and_tried_once_its_allowed() {
+    let config = OrkConfig::default();
+    let failed = |tail: &str| CheckResult {
+        cmd: "pnpm test".into(),
+        exit: 1,
+        seconds: 9.0,
+        tail: tail.into(),
+    };
+    for tail in ["Tests  8 failed | 6923 passed (6931)", "Cannot find module"] {
+        let why = ready::stopped(&failed(tail), &config, Some("pnpm run build"));
+        assert!(
+            why.contains(r#"ork init --allow "pnpm run build""#),
+            "{why}"
+        );
+        assert!(
+            why.contains("both checks, in this order: `pnpm run build`, `pnpm test`"),
+            "{why}"
+        );
+
+        let mut tried = Tried::new(&config, &failed(tail));
+        tried.stopped = true;
+        let checks = ["pnpm test".to_string()];
+        let next = |tried: &Tried, can_build| {
+            let known = match tried.works() {
+                true => Ready::Yes(tried.clone()),
+                false => Ready::No(tried.clone()),
+            };
+            ready::next(&known, &checks, |_| false, can_build)
+        };
+        assert_eq!(next(&tried, false), Next::GoOn(tried.clone()));
+        assert_eq!(next(&tried, true), Next::Try);
+        // It was built then, and that didn't help.
+        tried.built = true;
+        assert_eq!(next(&tried, true), Next::GoOn(tried.clone()));
+    }
 }
 
 #[test]

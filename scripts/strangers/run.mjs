@@ -128,6 +128,9 @@ function read(out) {
   return { ...result, refused: events.find((event) => event.event === "tool" && !event.ok)?.error };
 }
 
+/** What ork says to allow, when the project's tests may need it built. */
+const BUILD = /ork init --allow "(.+?)"\. Give the order both checks/;
+
 /** Sends an order. A check that ork doesn't know by itself is allowed first, as ork says when it refuses one. */
 async function order(box, { goal, scope, checks = [box.project.check], more = [] }) {
   const scopes = scope.split(",").flatMap((glob) => ["--scope", glob]);
@@ -135,7 +138,7 @@ async function order(box, { goal, scope, checks = [box.project.check], more = []
   const args = [ORK, "run", "--goal", goal, ...scopes, ...check, "--base", "head", "--json", ...more];
   const send = async () => read((await box.exec(args, { minutes: 60 })).out);
   const job = await send();
-  if (!/ork init --allow/.test(job.error ?? "")) return job;
+  if (!/ork init --allow/.test(job.error ?? "") || BUILD.test(job.error)) return job;
   await box.exec([ORK, "init", ...checks.flatMap((check) => ["--allow", check])]);
   return { ...(await send()), allowed: true };
 }
@@ -147,6 +150,7 @@ const told = (job) => (job.error?.startsWith("no model was asked: ") ? job.error
 async function firstOrder(box, asked) {
   const job = await order(box, asked);
   const build = /Give the order both checks, in this order: `(.+?)`/.exec(told(job) ?? "")?.[1];
+  if (BUILD.test(told(job) ?? "")) await box.exec([ORK, "init", "--allow", build]);
   const known = !job.allowed;
   if (!build) return { job, asked, known, told: told(job) };
   const both = { ...asked, checks: [build, box.project.check] };

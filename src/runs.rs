@@ -604,9 +604,15 @@ impl RunService<'_> {
         let began = chrono::Utc::now();
         let next = || {
             let before = || store.list().unwrap_or_default();
-            ready::next(&ready::state(root, self.config), &order.checks, |tried| {
-                ready::beside(tried, job, began, before)
-            })
+            let can_build = trial::build_allowed(root, self.config)
+                .is_some_and(|build| !order.checks.contains(&build));
+            let beside = |tried: &Tried| ready::beside(tried, job, began, before);
+            ready::next(
+                &ready::state(root, self.config),
+                &order.checks,
+                beside,
+                can_build,
+            )
         };
         if next() == Next::Go || ready::from_old_jobs(root, self.config) {
             return Ok(());
@@ -680,11 +686,13 @@ impl RunService<'_> {
         let Some(Here {
             result: last,
             after,
+            built,
         }) = last
         else {
             return Ok(());
         };
         let mut tried = Tried::new(self.config, &last);
+        tried.built = built;
         if let Some(build) = after.filter(|build| !order.checks.contains(build)) {
             // It would fail whatever the model writes, and pass on an old build if ork built it once.
             tried.passed = false;
@@ -702,8 +710,11 @@ impl RunService<'_> {
                 code: "partly_red".into(),
                 message: format!(
                     "{few} tests that `{}` runs fail in a job's folder on the code as it is, so they aren't this \
-                     order's; going on",
-                    last.cmd
+                     order's; going on.{}",
+                    last.cmd,
+                    trial::build_not_allowed(root, self.config)
+                        .map(|build| format!(" {}", ready::if_built(&last.cmd, &build)))
+                        .unwrap_or_default()
                 ),
             });
             return ready::note(root, tried);
