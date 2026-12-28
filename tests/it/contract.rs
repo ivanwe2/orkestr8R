@@ -1,11 +1,12 @@
-//! What 1.0 will promise not to change (docs/plan-v1.0.md, T14), held by examples in tests/it/contract/:
+//! What stays until 2.0 (docs/cli.md says it for people), held by examples in tests/it/contract/:
 //! what's in them has to be there tomorrow, with the same name and type. Something new passes.
 //!
 //! - **Written by hand:** an order, a plan, a report, an `ork.json` and one of each event, with every field
 //!   they have. ork reads each and writes it again: what was there must still be there.
-//! - **Recorded:** the commands with their options, what each command's `result` looks like, and the MCP
-//!   tools. After adding something: `ORK_CONTRACT=record cargo test --all-features --test it contract::`,
-//!   and read the diff: a line that's gone or changed is a broken promise.
+//! - **Recorded:** the commands with their options, what each command's `result` looks like, the MCP tools,
+//!   the words that stand for something (`failed_checks`, `held`), and what ork makes of what's left out.
+//!   After adding something: `ORK_CONTRACT=record cargo test --all-features --test it contract::`, and read
+//!   the diff: a line that's gone or changed is a broken promise.
 //! - **Left behind:** fixtures/v0.9 is a repo as the released v0.9.0 left it, with its `.ork/`. Whoever
 //!   updates in the middle of their work can go on.
 
@@ -353,6 +354,76 @@ fn ork_json_keeps_its_keys() {
     complete::<config::RoutingConfig>("routing", &example["routing"], &[]);
     complete::<config::SandboxConfig>("sandbox", &example["sandbox"], &[]);
     complete::<config::NotifyConfig>("notify", &example["notify"], &[]);
+}
+
+/// The words that `T` is written with, as serde names them when it's given one that doesn't exist.
+fn words_of<T: DeserializeOwned>() -> Vec<String> {
+    let no = serde_json::from_value::<T>(json!("?")).err().unwrap();
+    let words = no.to_string();
+    let words = words.split('`').skip(3).step_by(2);
+    words.map(str::to_string).collect()
+}
+
+/// Scripts compare them. A field that says `failed` where it said `failed_checks` breaks as much as one that's gone.
+#[test]
+fn the_words_stay() {
+    use orkestr8r::{config, jobs, mcp, orders, plans};
+    let known = |words: &[&str]| words.iter().map(|w| w.to_string()).collect();
+    let held = [
+        plans::CONFLICT,
+        plans::PLAN_CHECKS,
+        plans::VERIFIER,
+        plans::ENVIRONMENT,
+    ];
+    let words = [
+        ("a job's status", words_of::<orders::JobStatus>()),
+        ("a job's base", words_of::<jobs::Base>()),
+        ("an order's mode", words_of::<orders::OrderMode>()),
+        ("an order's kind", known(&orders::KINDS)),
+        ("a plan's status", words_of::<plans::PlanStatus>()),
+        ("its orders' status", words_of::<plans::OrderStatus>()),
+        ("why an order is held", known(&held)),
+        ("a finding's proof", words_of::<plans::ProofStatus>()),
+        ("sandbox.mode", words_of::<config::SandboxMode>()),
+        ("ork_delegate, mode", words_of::<mcp::Mode>()),
+        ("ork_plan_act, action", words_of::<mcp::PlanAction>()),
+        ("ork_apply, mode", words_of::<mcp::ApplyMode>()),
+        ("ork_wait, until", words_of::<mcp::Until>()),
+    ];
+    let words = words.into_iter().map(|(what, words)| {
+        assert!(words.len() > 1, "{what}: {words:?}");
+        let words = words.into_iter().map(|word| (word, json!("a word")));
+        (what.to_string(), Value::Object(words.collect()))
+    });
+    hold("words.json", &Value::Object(words.collect()), true);
+}
+
+/// ork's own numbers may change from version to version, so only that there is one.
+fn without_numbers(value: Value) -> Value {
+    match value {
+        Value::Number(_) => json!("a number of ork's"),
+        Value::Array(items) => items.into_iter().map(without_numbers).collect(),
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            Value::Object(fields.map(|(k, v)| (k, without_numbers(v))).collect())
+        }
+        other => other,
+    }
+}
+
+/// An `ork.json`, an order and a plan with only what they must have: what ork makes of the rest stays.
+#[test]
+fn what_is_left_out_means_the_same() {
+    let config: config::OrkConfig = serde_json::from_value(json!({
+        "servers": { "s": { "url": "http://127.0.0.1:9/v1" } },
+        "roles": { "r": { "server": "s", "model": "m" } },
+    }))
+    .unwrap();
+    let order: Order = serde_json::from_value(json!({ "goal": "g" })).unwrap();
+    let plan: Plan =
+        serde_json::from_value(json!({ "orders": [{ "id": "a", "goal": "g" }] })).unwrap();
+    let now = json!({ "ork.json": config, "an order": order, "a plan": plan });
+    hold("defaults.json", &without_numbers(now), true);
 }
 
 #[test]

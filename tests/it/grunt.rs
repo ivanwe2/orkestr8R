@@ -911,6 +911,22 @@ async fn a_job_that_writes_is_told_when_its_time_is_nearly_gone() {
     assert!(run.server.requests()[2]["tools"].as_array().unwrap().len() > 1);
 }
 
+#[tokio::test]
+async fn a_job_whose_time_is_up_gives_up_in_the_middle_of_a_reply() {
+    let script = Script::new()
+        .delay(60_000)
+        .tool_call("finish", finish("too late"));
+    let options = Options {
+        max_time: Duration::from_millis(300),
+        ..Default::default()
+    };
+
+    let run = run_loop(script, &mut AcceptAll, options).await;
+
+    assert_eq!(run.outcome.end, LoopEnd::GaveUp);
+    assert_eq!(run.outcome.reason.as_deref(), Some("max_minutes"));
+}
+
 #[test]
 fn the_orders_cost_budget_wins_over_the_roles() {
     let role = orkestr8r::config::RoleConfig {

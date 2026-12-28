@@ -1,0 +1,87 @@
+{
+  "a finding's proof": {
+    "proved": "a word",
+    "proving": "a word",
+    "unproved": "a word"
+  },
+  "a job's base": {
+    "head": "a word",
+    "job": "a word",
+    "worktree": "a word"
+  },
+  "a job's status": {
+    "applied": "a word",
+    "discarded": "a word",
+    "error": "a word",
+    "failed_checks": "a word",
+    "gave_up": "a word",
+    "passed": "a word",
+    "queued": "a word",
+    "running": "a word",
+    "waiting": "a word"
+  },
+  "a plan's status": {
+    "applied": "a word",
+    "discarded": "a word",
+    "done": "a word",
+    "error": "a word",
+    "running": "a word",
+    "waiting": "a word"
+  },
+  "an order's kind": {
+    "chore": "a word",
+    "docs": "a word",
+    "feature": "a word",
+    "fix": "a word",
+    "investigate": "a word",
+    "refactor": "a word",
+    "test": "a word"
+  },
+  "an order's mode": {
+    "readonly": "a word",
+    "write": "a word"
+  },
+  "its orders' status": {
+    "dropped": "a word",
+    "held": "a word",
+    "merged": "a word",
+    "merging": "a word",
+    "pending": "a word",
+    "ready": "a word",
+    "running": "a word",
+    "verifying": "a word",
+    "waiting": "a word"
+  },
+  "ork_apply, mode": {
+    "merge": "a word",
+    "patch": "a word",
+    "squash": "a word"
+  },
+  "ork_delegate, mode": {
+    "readonly": "a word",
+    "write": "a word"
+  },
+  "ork_plan_act, action": {
+    "add": "a word",
+    "cancel": "a word",
+    "drop": "a word",
+    "fix": "a word",
+    "merge": "a word",
+    "retry": "a word"
+  },
+  "ork_wait, until": {
+    "change": "a word",
+    "end": "a word"
+  },
+  "sandbox.mode": {
+    "docker": "a word",
+    "native": "a word",
+    "off": "a word"
+  },
+  "why an order is held": {
+    "conflict": "a word",
+    "environment": "a word",
+    "plan_checks": "a word",
+    "verifier": "a word"
+  }
+}

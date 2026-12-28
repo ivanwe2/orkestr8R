@@ -55,12 +55,13 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 - [x] T10 A look at the whole for safety
 - [x] T11 v1.0.0-rc.1
 
-**Part 4: people**
+**Part 4: v1.0.0, then people** (Ivan, 2026-12-28: release first, fix what the testers find after)
 
+- [x] T14 The contract, and a test that holds it · explain
+- [ ] T15 v1.0.0
 - [ ] T12 Strangers try it
 - [ ] T13 What stopped them
-- [ ] T14 The contract, and a test that holds it · explain
-- [ ] T15 The announcement, and v1.0.0
+- [ ] T16 The announcement
 
 ```mermaid
 flowchart LR
@@ -68,14 +69,14 @@ flowchart LR
   T03 --> T04
   T02 --> T05 --> T07
   T06 --> T07
-  T07 --> T08 --> T15
+  T07 --> T08 --> T16
   T07 --> T09 --> T11
   T07 --> T10 --> T11
-  T11 --> T12 --> T13 --> T14 --> T15
+  T11 --> T14 --> T15 --> T12 --> T13 --> T16
 ```
 
-**Why the promise comes after the people:** what they stumble over may need a command, a key or a default to change, and
-after 1.0 those stay as they are. **Why the number comes early:** if it's bad, that's a reason to change ork, not a line in a post.
+**The promise was to come after the people,** since what they stumble over may need a command, a key or a default to change. Now it comes first. A name that
+turns out wrong gets a better one, and the old one goes on working until 2.0, as with the names of T09. A default stays. **Why the number comes early:** if it's bad, that's a reason to change ork, not a line in a post.
 
 ## Done when
 
@@ -86,7 +87,7 @@ after 1.0 those stay as they are. **Why the number comes early:** if it's bad, t
    - with the sandbox on, the project's tests run in at least 14.
 2. **The README has a number for wide work,** measured against Claude Code alone and against Claude Code with its own cheaper subagents.
    Whichever way it comes out.
-3. **Three people who aren't Ivan** get from the README to a first applied change in 15 minutes with no help, on at least two different systems.
+3. **Before the announcement: three people who aren't Ivan** get from the README to a first applied change in 15 minutes with no help, on at least two different systems.
 4. **A test fails when something 1.0 promised changes**: a command's JSON, an exit code, a key of `ork.json`, a field
    of an order or a report.
 5. **No open bug loses work, says "passed" when it isn't so, or keeps ork from starting.**
@@ -340,35 +341,43 @@ A test version with the final names, for T12. `ork update` offers it to nobody w
 
 ### T12 · Strangers try it
 
-**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T11 · **Who** Ivan finds them, frontier writes it down
+**Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T15 · **Who** Ivan finds them, frontier writes it down
 
 Three people, two systems, their own projects, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
-Mac with an API key, starts with v1.0.0-rc.1 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
+Mac with an API key, starts with v1.0.0 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
 
 ### T13 · What stopped them
 
 **Branch** one per fix · **Depends on** T12 · **Who** frontier
 
-Only what stopped someone, or nearly did. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
-released as another test version and tried by someone new.
+Only what stopped someone, or nearly did, as 1.0.1 and so on. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
+released and tried by someone new.
 
 ### T14 · The contract
 
-**Branch** `feat/contract` · **Depends on** T13 · **Who** any, the promise itself frontier
+**Branch** `feat/contract` · **Depends on** T11 · **Who** any, the promise itself frontier
 
 - A section on top of docs/cli.md says what holds until 2.0: the commands and their options, exit codes, the JSON of `result` and the events, the fields of an
   order, a plan and a report, `ork.json`'s keys, the MCP tools. New ones may come; none goes away or changes its meaning.
 - And what doesn't hold: messages for people, the dashboard and the war room, the files in `.ork/`, prompts, and
   which model a routed order goes to.
 - **A test that holds it,** `tests/it/contract.rs`: a recorded example of each `result`, order, plan and `ork.json`. A field that's gone, or
-  has another type, fails; a new one passes. It's there since v0.9.5 and holds what's recorded today; it's recorded again after T13.
+  has another type, fails; a new one passes. It's there since v0.9.5. T14 added the words that scripts compare (`failed_checks`, `held`) and what ork makes of what's left out.
 - A repo with v0.9's `.ork/` and `ork.json` works with 1.0 (in the same test).
 
 **Acceptance:** `cargo test --all-features --test it -- contract::`.
 
-### T15 · The announcement, and v1.0.0
+### T15 · v1.0.0
 
-**Branch** `release/v1.0.0` · **Depends on** T08, T14 · **Who** Ivan posts, frontier drafts
+**Branch** `release/v1.0.0` · **Depends on** T14 · **Who** frontier, on Ivan's word (2026-12-28)
+
+What rc.1 was, with the contract and the fix for projects that have to be built (#321). The README names one version again, and links to what stays until 2.0.
+
+**Acceptance:** all five files with their checksums; the install line on each system; `ork update` from v0.9.10 and from v1.0.0-rc.1.
+
+### T16 · The announcement
+
+**Branch** `docs/announcement` · **Depends on** T08, T13 · **Who** Ivan posts, frontier drafts
 
 - **One post:** the problem, what ork does, how "passed" is earned, T08's number with its limits, how to try it in 15 minutes, what it can't do, and why not simply Claude's
   own subagents or Ollama's plugin.
