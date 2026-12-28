@@ -23,6 +23,7 @@ mod drain_cmd;
 mod drain_move;
 mod drain_say;
 mod drain_start;
+mod each;
 mod escalation;
 mod eval;
 mod follow;

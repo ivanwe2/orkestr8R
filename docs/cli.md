@@ -740,6 +740,28 @@ write_scope = ["src/orders/query.rs"]
 checks = ["cargo test -- orders::query"]
 ```
 
+**One order for many files (v1.0).** `each` lists them, and the plan gets one order for each: tests for twelve modules, one change in thirty places.
+
+```toml
+[[orders]]
+id = "tests"
+kind = "test"
+each = [
+  "web/src/lib/tags.ts",
+  { file = "web/src/map/index.ts", name = "map", context = "Its export `zoom` is deprecated: leave it out." },
+]
+goal = "Write web/tests/{each.name}.test.ts for {each.file}: every function it exports, edge cases included."
+paths = ["{each.file}", "web/tests/dates.test.ts"]
+write_scope = ["web/tests/{each.name}.test.ts"]
+checks = ["pnpm --dir web exec vitest run tests/{each.name}.test.ts"]
+```
+
+- `{each.file}` is the file as it's listed, `{each.name}` its name without the extension, or the `name` that's given with it, `{each.dir}` its folder. They're filled in everywhere in the order, also in what comes from
+  the plan's `context` and `defaults`. The goal has to have one of them. A plain `{name}` stays as it is.
+- An entry's own `context` goes after the order's. The files needn't exist yet; `paths` have to, as always.
+- From there on they're ordinary orders, each with its job and its merge: `tests-tags`, `tests-map`. An id is at most 32 characters, so a long one is cut, and a second of the same name gets a number.
+- `needs = ["tests"]` in another order means all of them.
+
 ### Written by a model
 
 **Drafts (v0.7).** `ork plan draft "GOAL"` has a model write the plan. It's a read-only job (kind
