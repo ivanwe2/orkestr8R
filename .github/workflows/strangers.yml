@@ -1,0 +1,76 @@
+name: strangers
+
+# Does ork work in twenty projects that aren't ours (scripts/strangers)? Started by hand, before a release: it takes an hour or
+# so, and the table is on the run's page. On Linux each project has a container of its own; Windows and macOS are tried on the
+# machine itself, which GitHub throws away afterwards.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only these projects, by name, with commas (empty: all)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Other people's code runs on this machine later: no token for it to find.
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # What the containers bring along on Linux.
+      - uses: actions/setup-python@v7
+        if: runner.os != 'Linux'
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-go@v7
+        if: runner.os != 'Linux'
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-dotnet@v6
+        if: runner.os != 'Linux'
+        with:
+          dotnet-version: 10.0.x
+      # petclinic wants 17 (Gradle), and the last one listed is the one that `java` is.
+      - uses: actions/setup-java@v6
+        if: runner.os != 'Linux'
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - if: runner.os != 'Linux'
+        run: npm install --global pnpm yarn@1 && pip install --quiet uv poetry
+      - run: rustup toolchain install
+      # One that runs in every container, whatever its C library: as it's released.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          mkdir -p target/release && cp target/x86_64-unknown-linux-musl/release/ork target/release/ork
+      - if: runner.os != 'Linux'
+        run: cargo build --release --locked
+      - name: Twenty projects
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          # Tests commit in repositories of their own.
+          git config --global user.name dev; git config --global user.email dev@localhost
+          exe=target/release/ork; here=--here
+          case "$RUNNER_OS" in Windows) exe=$exe.exe;; Linux) here=;; esac
+          node scripts/strangers/run.mjs $here --ork "$exe" --at-once 1 --out table.md ${ONLY:+--only "$ONLY"}
+          cat table.md >> "$GITHUB_STEP_SUMMARY"

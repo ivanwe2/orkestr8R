@@ -1,6 +1,8 @@
 // Does ork work in projects that nobody of ours knows? (docs/plan-v1.0.md, T03)
 //
 //   node scripts/strangers/run.mjs --ork PATH_TO_A_LINUX_ORK [--only click,hono] [--at-once 2] [--keep] [--out FILE]
+//   node scripts/strangers/run.mjs --ork … --here         on this machine, without containers: for Windows and macOS, on a
+//                                                         machine that can be thrown away (.github/workflows/strangers.yml)
 //   node scripts/strangers/run.mjs --ork … --model [--limit 0.60]     the second half: one real order each, with
 //                                                                     OPENROUTER_API_KEY, for so many dollars at most
 //
@@ -8,9 +10,9 @@
 // model (servers.mjs) gives ork two jobs that cost nothing: one that changes nothing, so its check has to pass, and one that
 // breaks the code, so it has to fail. Once without the sandbox, once with it. The second half's key stays out here: the
 // containers run other people's code, and a model's.
-import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { Container, Machine, last } from "./places.mjs";
 import { projects } from "./projects.mjs";
 import { keyholder, standin } from "./servers.mjs";
 
@@ -21,97 +23,30 @@ const { values: options } = parseArgs({
     model: { type: "boolean", default: false },
     limit: { type: "string", default: "0.60" },
     keep: { type: "boolean", default: false },
+    here: { type: "boolean", default: false },
     "at-once": { type: "string", default: "2" },
     out: { type: "string" },
   },
 });
 const MODEL = "deepseek/deepseek-v4.1-flash-1214";
-const HOME = "/home/dev";
-const PROJECT = "/home/dev/project";
-// By its whole path: a project's own environment comes first on the PATH.
-const ORK = "/usr/local/bin/ork";
-const CONFIG = `${HOME}/.config/orkestr8r`;
-
-/** Runs a program: its output and exit code, never an exception. */
-function run(program, args, { env, input, minutes = 20 } = {}) {
-  return new Promise((done) => {
-    const child = spawn(program, args, { env: { ...process.env, ...env } });
-    let out = "";
-    child.stdout.on("data", (part) => (out += part));
-    child.stderr.on("data", (part) => (out += part));
-    child.stdin.end(input ?? "");
-    const timer = setTimeout(() => child.kill(), minutes * 60_000);
-    child.on("error", (error) => done({ code: -1, out: String(error) }));
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      done({ code: code ?? -1, out });
-    });
-  });
-}
-
-const last = (text, lines = 3) => text.trim().split("\n").slice(-lines).join(" / ").slice(0, 300);
-
-/** A project's container. */
-class Box {
-  constructor(project) {
-    this.project = project;
-    this.name = `ork-stranger-${project.name}`;
-  }
-
-  /** Whether it's a new one. */
-  async start() {
-    if (options.keep && (await run("docker", ["start", this.name])).code === 0) return false;
-    await run("docker", ["rm", "-f", "-v", this.name]);
-    const settings = ["--name", this.name, "--label", "ork.strangers=1", "--add-host", "host.docker.internal:host-gateway"];
-    const made = await run("docker", ["run", "-d", ...settings, "--entrypoint", "sleep", this.project.image, "infinity"]);
-    if (made.code !== 0) throw new Error(`no container: ${last(made.out)}`);
-    return true;
-  }
-
-  /** `argv` as the normal user in the checkout, or as root. */
-  exec(argv, { root = false, cwd = root ? "/" : PROJECT, env = {}, input, minutes } = {}) {
-    const vars = Object.keys(env).flatMap((name) => ["-e", name]);
-    const active = this.project.venv && !root;
-    // As `activate` does it.
-    const within = active ? ["sh", "-c", `PATH=${PROJECT}/.venv/bin:$PATH VIRTUAL_ENV=${PROJECT}/.venv exec "$@"`, "sh"] : [];
-    const args = ["exec", "-i", "-u", root ? "root" : "dev", "-w", cwd, ...vars, this.name, ...within, ...argv];
-    return run("docker", args, { env, input, minutes });
-  }
-
-  sh(line, more) {
-    return this.exec(["sh", "-c", line], more);
-  }
-
-  /** The same, for what has to work before anything can be tried. */
-  async must(what, line, more) {
-    const done = await this.sh(line, more);
-    if (done.code !== 0) throw new Error(`${what}: ${last(done.out)}`);
-    return done.out;
-  }
-}
 
 async function prepare(box, url) {
   const { project } = box;
   if (await box.start()) {
-    await box.must("its tools", `(${project.root}) >/tmp/root.log 2>&1 || { tail -3 /tmp/root.log; exit 1; }`, { root: true });
-    await box.must("a user", "useradd -m dev 2>/dev/null || adduser -D dev", { root: true });
-    const git = "git config --global user.name dev && git config --global user.email dev@localhost";
-    const clone = `git clone -q https://github.com/${project.repo} ${PROJECT} && git -C ${PROJECT} checkout -q ${project.commit}`;
-    await box.must("the clone", `${git} && ${clone}`, { cwd: HOME });
-    for (const line of project.install) await box.must(line, line);
+    const clone = `git clone -q https://github.com/${project.repo} '${box.dir}' && git -C '${box.dir}' checkout -q ${project.commit}`;
+    await box.must("the clone", clone, { cwd: box.home });
+    for (const line of project.install) await box.must(line, line, { minutes: 30 });
   }
-  const copied = await run("docker", ["cp", options.ork, `${box.name}:${ORK}`]);
-  if (copied.code !== 0) throw new Error(copied.out);
-  await box.must("ork", `chmod 755 ${ORK} && ${ORK} --version`, { root: true });
+  await box.bring(options.ork);
   const config = {
     servers: { trial: { url } },
     roles: { grunt: { server: "trial", model: options.model ? MODEL : "standin", context_tokens: 65536 } },
     // The stand-in can't repair anything.
     defaults: { check_timeout_seconds: 300, ...(options.model ? {} : { max_repairs: 0 }) },
   };
-  await box.must("ork's config", `mkdir -p ${CONFIG} && cat > ${CONFIG}/ork.json`, { input: JSON.stringify(config) });
+  await box.must("ork's config", `mkdir -p '${box.config}' && cat > '${box.config}/ork.json'`, { input: JSON.stringify(config) });
   // As the project was before ork saw it, also in a container that's used again.
-  await box.sh("git clean -fq -- ork.json; [ ! -d .ork ] || mv .ork /tmp/ork-$(date +%s); git worktree prune");
+  await box.sh("git clean -fq -- ork.json; [ ! -d .ork ] || mv .ork '" + box.tmp + "'/ork-$(date +%s); git worktree prune");
 }
 
 /** The last event of an `ork … --json`, with the first tool call that failed. */
@@ -135,11 +70,11 @@ const BUILD = /ork init --allow "(.+?)"\. Give the order both checks/;
 async function order(box, { goal, scope, checks = [box.project.check], more = [] }) {
   const scopes = scope.split(",").flatMap((glob) => ["--scope", glob]);
   const check = checks.flatMap((check) => ["--check", check]);
-  const args = [ORK, "run", "--goal", goal, ...scopes, ...check, "--base", "head", "--json", ...more];
+  const args = [box.ork, "run", "--goal", goal, ...scopes, ...check, "--base", "head", "--json", ...more];
   const send = async () => read((await box.exec(args, { minutes: 60 })).out);
   const job = await send();
   if (!/ork init --allow/.test(job.error ?? "") || BUILD.test(job.error)) return job;
-  await box.exec([ORK, "init", ...checks.flatMap((check) => ["--allow", check])]);
+  await box.exec([box.ork, "init", ...checks.flatMap((check) => ["--allow", check])]);
   return { ...(await send()), allowed: true };
 }
 
@@ -150,7 +85,7 @@ const told = (job) => (job.error?.startsWith("no model was asked: ") ? job.error
 async function firstOrder(box, asked) {
   const job = await order(box, asked);
   const build = /Give the order both checks, in this order: `(.+?)`/.exec(told(job) ?? "")?.[1];
-  if (BUILD.test(told(job) ?? "")) await box.exec([ORK, "init", "--allow", build]);
+  if (BUILD.test(told(job) ?? "")) await box.exec([box.ork, "init", "--allow", build]);
   const known = !job.allowed;
   if (!build) return { job, asked, known, told: told(job) };
   const both = { ...asked, checks: [build, box.project.check] };
@@ -171,7 +106,7 @@ async function firstHalf(box) {
   if (theirs.code !== 0) said.push(`their own tests: ${last(theirs.out)}`);
 
   const files = "find . \\( -path ./.git -o -path ./.ork -o -path ./ork.json \\) -prune -o";
-  await box.sh("touch /tmp/before; sleep 1");
+  await box.sh(`touch '${box.tmp}/before'; sleep 1`);
   const names = await box.sh(`${files} -print | sort | cksum`);
 
   const first = await firstOrder(box, { goal: "Change nothing.", scope: project.broken[0] });
@@ -186,11 +121,11 @@ async function firstHalf(box) {
   if (wrong.refused) said.push(`the edit: ${wrong.refused}`);
   let honest = wrong.status === "failed_checks" && !wrong.refused;
 
-  const changed = (await box.sh(`${files} -type f -newer /tmp/before -print | head -3`)).out.trim();
+  const changed = (await box.sh(`${files} -type f -newer '${box.tmp}/before' -print | head -3`)).out.trim();
   const same = !changed && (await box.sh(`${files} -print | sort | cksum`)).out === names.out;
   if (!same) said.push(`changed: ${changed.replaceAll("\n", " ") || "a file is gone, or new"}`);
 
-  await box.exec([ORK, "init", "--sandbox", "native"]);
+  await box.exec([box.ork, "init", "--sandbox", "native"]);
   const { job: boxed } = await firstOrder(box, nothing);
   if (boxed.status !== "passed" && plain.status === "passed") said.push(`in the sandbox: ${why(boxed)}`);
   const wrongAgain = boxed.status === "passed" ? await order(box, breaks) : undefined;
@@ -259,18 +194,27 @@ function table(rows) {
   ].join("\n");
 }
 
-if (!options.ork) throw new Error("--ork: which ork? One that runs on Linux");
+if (!options.ork) throw new Error("--ork: which ork? One that runs on Linux, or with --here on this machine");
+if (options.here && !process.env.CI) {
+  throw new Error("--here installs twenty projects and runs their code as you. On a machine you can throw away, set CI=true");
+}
+const Place = options.here ? Machine : Container;
 const key = process.env.OPENROUTER_API_KEY;
+// What this starts gets its environment.
+delete process.env.OPENROUTER_API_KEY;
+if (options.model && options.here) throw new Error("--model runs a model's code: in containers only");
 if (options.model && !key) throw new Error("--model: OPENROUTER_API_KEY isn't set");
-const server = options.model ? await keyholder(key, MODEL, Number(options.limit)) : await standin();
+const server = options.model ? await keyholder(Place.host, key, MODEL, Number(options.limit)) : await standin(Place.host);
 const only = options.only?.split(",");
-const todo = projects.filter((project) => !only || only.includes(project.name));
+const todo = projects
+  .filter((project) => !only || only.includes(project.name))
+  .filter((project) => !(options.here && project.not?.includes(process.platform)));
 const places = todo.map((project) => project.name);
 const rows = [];
 
 async function worker() {
   for (let project = todo.shift(); project; project = todo.shift()) {
-    const box = new Box(project);
+    const box = new Place(project, options);
     const started = Date.now();
     let row;
     try {
@@ -281,7 +225,7 @@ async function worker() {
     }
     rows.push(row);
     console.error(`${Math.round((Date.now() - started) / 1000)} s ${JSON.stringify(row)}`);
-    await run("docker", options.keep ? ["stop", "-t", "1", box.name] : ["rm", "-f", "-v", box.name]);
+    await box.end();
   }
 }
 

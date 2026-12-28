@@ -6,6 +6,7 @@
 // - `venv`: the project's own Python environment is active, as in a terminal where someone works on it.
 // - `check`: what an order would run. `broken`: [file, text that's in it once, what it becomes].
 // - `order`: [goal, the file to look at, where it may write].
+// - `not`: where it can't be tried without a container.
 const apt = (more = "") => `apt-get update -qq && apt-get install -y -qq git curl ca-certificates ${more}`;
 const node = { image: "node:24-trixie-slim", root: `${apt("libatomic1")} && npm i -g pnpm yarn@1 --force` };
 const python = { image: "python:3.14-slim", root: `${apt("build-essential")} && pip install -q uv poetry` };
@@ -295,6 +296,7 @@ export const projects = [
     commit: "6d9f2443ab071f86e5d9b43025a40929ec41c46c",
     ...rust,
     install: ["true"],
+    not: ["win32"],
     check: "make test",
     broken: [
       "cJSON.c",

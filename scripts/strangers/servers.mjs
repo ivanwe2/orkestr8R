@@ -4,15 +4,15 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
-/** Where a container finds this machine: Docker Desktop leads there from inside, on Linux it's the bridge's address. */
-function place() {
-  if (process.platform !== "linux") return "127.0.0.1";
+/** Where `host` finds this machine: Docker Desktop leads there from inside, on Linux it's the bridge's address. */
+function place(host) {
+  if (process.platform !== "linux" || host === "127.0.0.1") return "127.0.0.1";
   const format = "{{(index .IPAM.Config 0).Gateway}}";
   return execFileSync("docker", ["network", "inspect", "bridge", "--format", format], { encoding: "utf8" }).trim();
 }
 
-/** Serves `answer(path, body, response)`: the URL for a container, and a way to stop it. */
-function serve(answer) {
+/** Serves `answer(path, body, response)`: the URL for whoever calls this machine `host`, and a way to stop it. */
+function serve(host, answer) {
   const secret = `/${randomUUID()}/v1`;
   const server = createServer(async (request, response) => {
     try {
@@ -25,8 +25,8 @@ function serve(answer) {
       response.end(String(error));
     }
   });
-  const url = () => `http://host.docker.internal:${server.address().port}${secret}`;
-  return new Promise((ready) => server.listen(0, place(), () => ready({ url: url(), close: () => server.close() })));
+  const url = () => `http://${host}:${server.address().port}${secret}`;
+  return new Promise((ready) => server.listen(0, place(host), () => ready({ url: url(), close: () => server.close() })));
 }
 
 /**
@@ -34,8 +34,8 @@ function serve(answer) {
  * `DO [{"tool": "edit_file", "args": {…}}, …]`: one call a turn, then `finish`. With no such line it finishes at once, so
  * the job is nothing but its checks.
  */
-export function standin() {
-  return serve((path, body, response) => {
+export function standin(host) {
+  return serve(host, (path, body, response) => {
     const send = (value) => {
       response.setHeader("content-type", "application/json");
       response.end(JSON.stringify(value));
@@ -69,17 +69,21 @@ const AT_MOST = 0.05;
  * OpenRouter with one model and with the key put in here, so that no container ever has it. Nothing goes out that could take
  * it over `limit` dollars.
  */
-export async function keyholder(key, model, limit) {
+export async function keyholder(host, key, model, limit) {
   const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
   let spent = 0;
-  const server = await serve(async (path, body, response) => {
+  const server = await serve(host, async (path, body, response) => {
     if (path !== "/models" && path !== "/chat/completions") return response.writeHead(404).end();
     let asked = {};
     if (path === "/chat/completions") {
       if (spent + AT_MOST > limit) return response.writeHead(402).end("the trial's limit is reached");
+      // Text and an order's own tools, and no more of it than `AT_MOST` pays for: nothing that the provider runs or fetches.
       const given = JSON.parse(body);
+      const plain = given.messages?.every((message) => typeof (message.content ?? "") === "string");
+      const ours = (given.tools ?? []).every((tool) => tool.type === "function");
+      if (body.length > 400_000 || !plain || !ours) return response.writeHead(400).end("not a request of ork's");
       const taken = Object.fromEntries(ASKED.filter((name) => name in given).map((name) => [name, given[name]]));
-      const max_tokens = Math.min(Number(given.max_tokens) || 16_384, 32_768);
+      const max_tokens = Math.min(Number(given.max_tokens) || 8_192, 16_384);
       asked = { method: "POST", body: JSON.stringify({ ...taken, model, max_tokens }) };
       spent += AT_MOST;
     }
