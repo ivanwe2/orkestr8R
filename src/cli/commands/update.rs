@@ -56,13 +56,7 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
     // Newest first; the one that was asked for is the only one.
     let versions = match &args.version {
         // It becomes part of an address.
-        Some(version)
-            if !version
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) =>
-        {
-            bail!("no such release: {version}")
-        }
+        Some(version) if !fits_an_address(version) => bail!("no such release: {version}"),
         Some(version) => vec![version.trim_start_matches('v').to_string()],
         None => releases(&client, &site).await?,
     };
@@ -149,7 +143,7 @@ pub async fn run(ctx: &CliContext, args: UpdateArgs) -> anyhow::Result<CommandRe
     })))
 }
 
-/// The project's releases, newest first, without test versions (`1.0.0-rc.1`): from its feed.
+/// The project's releases that this ork may become, newest first: from its feed.
 async fn releases(client: &reqwest::Client, site: &str) -> anyhow::Result<Vec<String>> {
     let url = format!("{site}/releases.atom");
     let feed = client
@@ -161,25 +155,34 @@ async fn releases(client: &reqwest::Client, site: &str) -> anyhow::Result<Vec<St
         .text()
         .await
         .context("reading GitHub's list of releases")?;
-    Ok(versions_in(&feed))
+    Ok(versions_in(&feed, VERSION))
 }
 
-/// The versions in a feed of releases, in its order: each entry links to `…/releases/tag/vX.Y.Z`. A link in a
-/// release's own words is escaped there (`href=&quot;`), so it isn't taken for an entry.
-pub fn versions_in(feed: &str) -> Vec<String> {
+/// The versions in a feed of releases for someone who has `current`, newest first. Test versions (`1.0.0-rc.2`) are only
+/// for whoever has one: they asked for it by name, and would never hear of the next one.
+///
+/// Each entry links to `…/releases/tag/vX.Y.Z`. A link in a release's own words is escaped there (`href=&quot;`), so it
+/// isn't taken for an entry.
+pub fn versions_in(feed: &str, current: &str) -> Vec<String> {
     let links = feed.split("href=\"").skip(1);
     let links = links.filter_map(|rest| rest.split('"').next());
     let versions = links.filter_map(|link| Some(link.split_once("/releases/tag/v")?.1));
-    let plain = |version: &&str| {
-        !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+    let tester = current.contains('-');
+    let wanted = |version: &&str| {
+        fits_an_address(version) && parse(version).is_some() && (tester || !version.contains('-'))
     };
-    let mut out: Vec<String> = Vec::new();
-    for version in versions.filter(plain) {
-        if out.len() < LOOK_BACK && !out.iter().any(|seen| seen == version) {
-            out.push(version.to_string());
-        }
-    }
-    out
+    let mut out: Vec<&str> = versions.filter(wanted).collect();
+    // The feed goes by the day: a fix for an old version may come after a new one.
+    out.sort_by_key(|version| std::cmp::Reverse(parse(version)));
+    out.dedup();
+    out.truncate(LOOK_BACK);
+    out.into_iter().map(String::from).collect()
+}
+
+fn fits_an_address(version: &str) -> bool {
+    version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
 }
 
 /// The file `name` of release `version`, by its checksum's file; `None` when the release has none (yet).
@@ -233,23 +236,24 @@ pub fn asset_name(os: &str, arch: &str) -> anyhow::Result<&'static str> {
 /// Whether `latest` (`X.Y.Z`, or a test version `X.Y.Z-rc.N`) comes after `current`. A test version comes
 /// before its release: whoever tries `1.0.0-rc.1` is offered `1.0.0`.
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    // Tuples compare field by field, and `false < true`: at the same X.Y.Z, the release wins.
-    let parse = |v: &str| -> Option<(u64, u64, u64, bool, u64)> {
-        let (number, test) = match v.split_once('-') {
-            Some((number, test)) => (number, Some(test)),
-            None => (v, None),
-        };
-        let mut parts = number.split('.').map(|p| p.parse::<u64>().ok());
-        let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
-        let round = test
-            .and_then(|t| t.rsplit('.').next()?.parse().ok())
-            .unwrap_or(0);
-        Some((major, minor, patch, test.is_none(), round))
-    };
     match (parse(latest), parse(current)) {
         (Some(a), Some(b)) => a > b,
         _ => false,
     }
+}
+
+/// A version, to compare. Tuples compare field by field, and `false < true`: at the same X.Y.Z, the release wins.
+fn parse(version: &str) -> Option<(u64, u64, u64, bool, u64)> {
+    let (number, test) = match version.split_once('-') {
+        Some((number, test)) => (number, Some(test)),
+        None => (version, None),
+    };
+    let mut parts = number.split('.').map(|p| p.parse::<u64>().ok());
+    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+    let round = test
+        .and_then(|t| t.rsplit('.').next()?.parse().ok())
+        .unwrap_or(0);
+    Some((major, minor, patch, test.is_none(), round))
 }
 
 /// Downloads and unpacks the archive into `work`, checks the new binary, and puts it in place.

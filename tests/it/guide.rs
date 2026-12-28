@@ -225,7 +225,12 @@ fn the_guide_says_what_changed_in_this_version() {
     let named = section
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| !c.is_ascii_digit()))
-        .find(|word| word.split('.').count() == 3)
+        // `1.0.0`, or a test version, `1.0.0-rc.1`.
+        .find(|word| {
+            word.split('-')
+                .next()
+                .is_some_and(|number| number.split('.').count() == 3)
+        })
         .expect("a version");
     let current = env!("CARGO_PKG_VERSION");
     assert!(

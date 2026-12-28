@@ -36,8 +36,9 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v0.9.10 is out,** with what a review of the whole for safety found: two serious mistakes among it, so whichever version you have, `ork update`. Since v0.9.8 ork works in more kinds
-of projects, and where it can't it says so before a model is paid. [What's new](CHANGELOG.md).
+**v1.0.0-rc.1 is out for testers:** what 1.0 is meant to be, with the names that stay, one order for many files, and a check whether tests notice mistakes. Get it with
+`ork update --version v1.0.0-rc.1`, or [install it](#start-here), and [tell us](https://github.com/ivanwe2/orkestr8R/issues) what stopped you. Everyone else gets v0.9.10, which closed two serious holes: if yours is
+older, `ork update`. [What's new](CHANGELOG.md).
 
 ## What it's for
 
@@ -63,7 +64,7 @@ the work. ork runs the checks and hands back a short report, and nothing reaches
 | Of 165 small mistakes put into the code, the tests notice (7 can't be) | 157 | 156 | 157 |
 
 A third cheaper, and the tests are as good, though twice as long. The cheap models' share is $0.12. The rest is your agent reading the code and checking what comes back, and that's where ork's own part counts: it puts the mistakes
-in by itself and says which ones the tests miss. The version that's out, v0.9.10, can't do that yet: with it the same work cost $4.10 and took 68 minutes. [How we measured, and what it doesn't show](docs/dogfood/v1.0.md#the-number-on-wide-work-2026-12-28).
+in by itself and says which ones the tests miss. That's new in v1.0.0-rc.1: before, the same work cost $4.10 and took 68 minutes. [How we measured, and what it doesn't show](docs/dogfood/v1.0.md#the-number-on-wide-work-2026-12-28).
 You can [do it again](scripts/wide-work/).
 
 **One feature that hangs together: hardly.** A form with its server side, guides and tests cost $4.48 with ork 0.9.5 and $5.56 without, but took 52 minutes instead of 20. If you sit and wait for it, it isn't worth it. It may be
@@ -91,6 +92,23 @@ irm https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.ps1 | iex
 It downloads the latest release for your computer, checks it against the release's checksum and puts it in a folder of your
 own, without admin rights. Both are short, if you'd rather read them first: [install.sh](install.sh),
 [install.ps1](install.ps1). Later, `ork update` gets the next version.
+
+<details>
+<summary>The test version, v1.0.0-rc.1</summary>
+
+On Linux and macOS:
+
+```
+curl -fsSL https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.sh | ORK_VERSION=v1.0.0-rc.1 sh
+```
+
+On Windows, in PowerShell:
+
+```
+$env:ORK_VERSION = 'v1.0.0-rc.1'; irm https://raw.githubusercontent.com/ivanwe2/orkestr8R/main/install.ps1 | iex
+```
+
+</details>
 
 <details>
 <summary>By hand instead, or on a Mac</summary>

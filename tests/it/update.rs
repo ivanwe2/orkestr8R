@@ -156,7 +156,11 @@ async fn feed(State(state): State<Serve>) -> String {
              type=\"html\">&lt;a href=&quot;https://github.com/o/r/releases/tag/v0.1.0&quot;&gt;</content></entry>"
         )
     };
-    let test = entry(&"v100.0.0-rc.1".to_string());
+    // Only a release passes a test version over: an ork that is one would take this one.
+    let test = match env!("CARGO_PKG_VERSION").contains('-') {
+        true => String::new(),
+        false => entry(&"v100.0.0-rc.1".to_string()),
+    };
     test + &state.tags.iter().map(entry).collect::<String>()
 }
 
@@ -339,6 +343,30 @@ fn the_versions_come_from_the_feeds_own_links() {
         <content type="html">&lt;a href=&quot;https://github.com/o/r/releases/tag/v0.1.0&quot;&gt;</content></entry>
         <entry><link href="https://github.com/o/r/releases/tag/v1.2.0-rc.1"/></entry>
         <entry><link href="https://github.com/o/r/releases/tag/v1.1.0"/></entry>"#;
-    assert_eq!(update::versions_in(feed), ["1.2.0", "1.1.0"]);
-    assert!(update::versions_in("<html>sign in</html>").is_empty());
+    assert_eq!(update::versions_in(feed, "1.1.0"), ["1.2.0", "1.1.0"]);
+    assert!(update::versions_in("<html>sign in</html>", "1.1.0").is_empty());
+}
+
+/// Whoever tries 1.0.0-rc.1 has to hear of rc.2, also when a fix for an old version was published after it.
+#[test]
+fn a_tester_is_offered_the_next_test_version() {
+    let feed = |tags: &[&str]| -> String {
+        tags.iter()
+            .map(|tag| format!(r#"<link href="https://github.com/o/r/releases/tag/{tag}"/>"#))
+            .collect()
+    };
+    let testing = feed(&["v0.9.11", "v1.0.0-rc.2", "v1.0.0-rc.1", "v0.9.10"]);
+    assert_eq!(
+        update::versions_in(&testing, "1.0.0-rc.1"),
+        ["1.0.0-rc.2", "1.0.0-rc.1", "0.9.11", "0.9.10"]
+    );
+    assert_eq!(
+        update::versions_in(&testing, "0.9.10"),
+        ["0.9.11", "0.9.10"]
+    );
+    let out = feed(&["v1.0.0", "v1.0.0-rc.2"]);
+    assert_eq!(update::versions_in(&out, "1.0.0-rc.1")[0], "1.0.0");
+    assert_eq!(update::versions_in(&out, "0.9.10"), ["1.0.0"]);
+    // It becomes part of an address.
+    assert!(update::versions_in(&feed(&["v1.0.0-rc/../../x.1"]), "1.0.0-rc.1").is_empty());
 }
