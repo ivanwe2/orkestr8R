@@ -1438,6 +1438,27 @@ fn load_does_not_link_with_docker_or_an_installer_or_a_link_of_its_own() {
     assert!(loaded.config.worktree.link.is_empty());
 }
 
+/// memos: a web app in web/, with pnpm. `pnpm test` was allowed, which finds no project in the root, and the one that works
+/// wasn't.
+#[test]
+fn a_command_of_a_subfolder_is_one_that_works_from_the_root() {
+    let setup = Setup::new();
+    write_json(&setup.user_file(), grunt_config("qwen"));
+    web_with_node_modules(&setup);
+    fs::write(setup.repo().join("web/pnpm-lock.yaml"), "").unwrap();
+
+    let loaded = config::load(&setup.repo(), &setup.env).unwrap();
+
+    let allowed = &loaded.config.allow_commands;
+    assert!(
+        allowed.contains(&"pnpm --dir web test".to_string()),
+        "{allowed:?}"
+    );
+    assert!(!allowed.contains(&"pnpm test".to_string()), "{allowed:?}");
+    // It installs nothing, so the packages are linked.
+    assert_eq!(loaded.linked, ["web/node_modules"]);
+}
+
 #[test]
 fn can_install_packages_names_the_installers() {
     let yes = [
@@ -1463,6 +1484,10 @@ fn can_install_packages_names_the_installers() {
         "bun add",
         "npm update",
         "npm --prefix web",
+        "pnpm --dir web",
+        "pnpm --dir web install",
+        "yarn --cwd web",
+        "yarn --cwd web add",
         "uv run",
         "uv run --with x pytest",
         "composer",

@@ -644,7 +644,8 @@ pub fn user_path(env: &Env) -> Option<PathBuf> {
 /// doesn't list its own. The root and each folder directly below it count (sorted by name),
 /// except folders starting with `.` and `node_modules`, `target`, `dist`, `build` and `vendor`:
 /// a monorepo's `server/Cargo.toml` and `web/package.json` are found the same as a root one.
-/// Each command appears once, in root-then-subfolder order.
+/// Each command appears once, in root-then-subfolder order. Commands run in the root, so one of pnpm's or yarn's that belongs
+/// to a subfolder names it (`pnpm --dir web test`), as an order has to (orders::no_project_here); npm takes it at the end.
 ///
 /// - `Cargo.toml`: `cargo build|test|clippy|fmt`; `go.mod`: `go build|test|vet`;
 ///   a `.sln`/`.slnx`/`.csproj`: `dotnet build|test`;
@@ -675,9 +676,26 @@ pub fn detect_commands(dir: &Path) -> Vec<String> {
 pub fn detected_in(dir: &Path) -> Vec<(String, Vec<String>)> {
     project_folders(dir)
         .into_iter()
-        .map(|(name, path)| (name, detect_one(&path)))
-        .filter(|(_, commands)| !commands.is_empty())
+        .map(|(name, path)| {
+            let found = detect_one(&path).into_iter();
+            let commands = found.map(|command| from_the_root(command, &name)).collect();
+            (name, commands)
+        })
+        .filter(|(_, commands): &(_, Vec<String>)| !commands.is_empty())
         .collect()
+}
+
+/// `command`, found in `folder`, for a package manager that takes the folder only before the rest.
+fn from_the_root(command: String, folder: &str) -> String {
+    if folder == "." || folder.starts_with('-') || folder.contains(char::is_whitespace) {
+        return command;
+    }
+    for (program, option) in [("pnpm ", "--dir"), ("yarn ", "--cwd")] {
+        if let Some(rest) = command.strip_prefix(program) {
+            return format!("{program}{option} {folder} {rest}");
+        }
+    }
+    command
 }
 
 /// Where a project's parts may be: the repo's root (`"."`) and each folder directly below it, by
@@ -898,6 +916,12 @@ pub fn can_install_packages(commands: &[String]) -> bool {
 /// is a prefix: a bare program name allows everything it can do, and a flag right after it
 /// (`npm --prefix web`) says nothing about what follows.
 fn changes_packages(tokens: &[&str]) -> bool {
+    // Where it runs, the way from_the_root says it, and then the command after all.
+    if let ["pnpm", "--dir", _, rest @ ..] | ["yarn", "--cwd", _, rest @ ..] = tokens
+        && !rest.is_empty()
+    {
+        return changes_packages(&[&tokens[..1], rest].concat());
+    }
     let harmless: &[&str] = match tokens {
         [
             "npm" | "pnpm" | "yarn" | "bun",

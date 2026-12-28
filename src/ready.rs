@@ -6,8 +6,11 @@
 //!   ([`Way`]), and what came of it. A job whose check passes says so too, so a repo that's in use is never asked.
 //! - **`ork init` and `ork doctor --try` find out.** So does the first job of a repo where nothing is known: it runs its
 //!   checks, or the project's tests, on the code as it is, before it asks a model for anything ([`first_job`]).
-//! - **Once.** A job that was stopped for it can be started again as it is, and then goes on: the tests may be red for a
-//!   reason of their own, and that's for whoever gave the order to say.
+//! - **Once.** Jobs that start together, a plan's, wait for the first one's try ([`alone`]) and take what it found: twelve
+//!   orders ran a suite of three minutes twelve times at once. A job that was stopped for it can be started again as it is,
+//!   and then goes on without another try: the tests may be red for a reason of their own, and that's for whoever gave the
+//!   order to say.
+//! - **A suite with a few red tests has run** ([`Counted`]): the folder has what it needs, and those few aren't the order's.
 
 use std::path::{Path, PathBuf};
 
@@ -48,6 +51,80 @@ impl Way {
     }
 }
 
+/// How many tests passed and failed, by what the runner said itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub passed: u64,
+    pub failed: u64,
+}
+
+impl Counted {
+    /// From the end of a suite's output. `None`: it doesn't say, or not in a way that's known here.
+    pub fn read(tail: &str) -> Option<Self> {
+        let mut all = Self::default();
+        for line in tail.lines() {
+            // vitest and jest count the files first.
+            let first = line.trim_start();
+            if first.starts_with("Test Files") || first.starts_with("Test Suites") {
+                continue;
+            }
+            // Go counts packages: `ok  \tpkg\t0.1s`, `FAIL\tpkg\t0.1s`.
+            match line.split_once('\t').map(|(word, _)| word.trim()) {
+                Some("ok") => all.passed += 1,
+                Some("FAIL") => all.failed += 1,
+                _ => all.add(line),
+            }
+        }
+        (all.passed + all.failed > 0).then_some(all)
+    }
+
+    /// `3 failed, 120 passed` and `12 passing`; `Failed: 1, Passed: 10` and `Tests run: 10, Failures: 1, Errors: 0`;
+    /// `10 examples, 2 failures`.
+    fn add(&mut self, line: &str) {
+        let words: Vec<String> = line
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let number = |at: usize| words.get(at)?.parse::<u64>().ok();
+        // `Passed: 10`: every number follows its word. Else it comes before it.
+        let after = line.contains(':')
+            && ["passed", "failed", "run"]
+                .iter()
+                .any(|word| line.to_lowercase().contains(&format!("{word}: ")));
+        let (mut passed, mut failed, mut whole) = (None, None, None);
+        for (at, word) in words.iter().enumerate() {
+            let count = match after {
+                true => number(at + 1),
+                false => at.checked_sub(1).and_then(number),
+            };
+            let Some(count) = count else { continue };
+            match word.as_str() {
+                "passed" | "passing" | "pass" => passed = Some(count),
+                "failed" | "failing" | "fail" | "failures" | "failure" | "errors" | "error" => {
+                    failed = Some(failed.unwrap_or(0) + count);
+                }
+                "examples" | "runs" | "run" => whole = Some(count),
+                _ => {}
+            }
+        }
+        let passed = passed.or_else(|| Some(whole?.saturating_sub(failed?)));
+        // "2 errors" alone is anybody's: a compiler's, a linter's.
+        if let Some(passed) = passed {
+            self.passed += passed;
+            self.failed += failed.unwrap_or(0);
+        } else if words.iter().any(|word| word == "failing") {
+            self.failed += failed.unwrap_or(0);
+        }
+    }
+
+    /// Whether the tests can run where this was counted: nearly all of them pass. Where something is missing, as a rule none
+    /// does, or a whole part doesn't.
+    fn mostly(self) -> bool {
+        self.failed > 0 && self.passed >= 19 * self.failed
+    }
+}
+
 /// One check, tried in a job's folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tried {
@@ -59,9 +136,21 @@ pub struct Tried {
     /// The end of what it said, when it failed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub said: String,
+    /// Its exit code (v1.0).
+    #[serde(default)]
+    pub exit: i32,
+    /// It passes once this has run, the project's build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
     /// A job was stopped for it: the next one goes on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// The plan that job was in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// How many of its tests passed, when it failed and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted: Option<Counted>,
 }
 
 impl Tried {
@@ -78,15 +167,111 @@ impl Tried {
             } else {
                 result.tail.clone()
             },
+            exit: result.exit,
+            after: None,
             stopped: false,
+            plan: None,
+            counted: (!passed).then(|| Counted::read(&result.tail)).flatten(),
         }
     }
+
+    /// The few tests that are red, when the others show that tests can run in a job's folder: `5 of 2504`.
+    pub fn a_few_red(&self) -> Option<String> {
+        let counted = self.counted.filter(|counted| counted.mostly())?;
+        let all = counted.passed + counted.failed;
+        Some(format!("{} of {all}", counted.failed))
+    }
+
+    /// What the check came to, as far as it was kept.
+    pub fn result(&self) -> CheckResult {
+        CheckResult {
+            cmd: self.check.clone(),
+            exit: self.exit,
+            seconds: self.seconds,
+            tail: self.said.clone(),
+        }
+    }
+
+    pub fn timed_out(&self) -> bool {
+        crate::sandbox::trial::timed_out(&self.result())
+    }
+
+    /// Whether it shows that a job's checks can pass there.
+    pub fn works(&self) -> bool {
+        self.passed || self.a_few_red().is_some()
+    }
+}
+
+/// What a repo's first jobs do about the tests of the project.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    /// Nothing: a job's checks can pass here, or nobody could say more by trying again.
+    Go,
+    /// Go on although this one failed: the job was started again after it had been stopped for it.
+    GoOn(Tried),
+    /// End here, for what this one found.
+    Stop(Tried),
+    Try,
+}
+
+/// Whether `tried` is the try of a job beside `job`, one that began with it, and not one that `job` is a second go at. A
+/// plan's orders are beside each other whenever they begin; its retry of a stopped order is that second go.
+pub fn beside(
+    tried: &Tried,
+    job: &crate::jobs::JobState,
+    began: DateTime<Utc>,
+    before: &[crate::jobs::JobState],
+) -> bool {
+    let same_order = |other: &crate::jobs::JobState| {
+        other.id != job.id && other.plan == job.plan && other.plan_order == job.plan_order
+    };
+    let stopped = |other: &crate::jobs::JobState| {
+        let why = other.reason.as_deref().unwrap_or_default();
+        why.starts_with(NOBODY_ASKED)
+    };
+    let again = || {
+        before
+            .iter()
+            .any(|other| same_order(other) && stopped(other))
+    };
+    tried.at >= began || (tried.plan.is_some() && tried.plan == job.plan && !again())
+}
+
+/// What a job with `checks` does by what's `known`, once the jobs beside it have had their try: `just_now` says whether it
+/// was one of theirs.
+pub fn next(known: &Ready, checks: &[String], just_now: impl Fn(&Tried) -> bool) -> Next {
+    let (Ready::Yes(tried) | Ready::No(tried)) = known else {
+        return Next::Try;
+    };
+    let its_own = checks.contains(&tried.check);
+    let just_now = just_now(tried);
+    if tried.passed || (tried.works() && !its_own) {
+        return Next::Go;
+    }
+    if let Some(build) = &tried.after {
+        return match just_now {
+            true if !checks.contains(build) => Next::Stop(tried.clone()),
+            true => Next::Go,
+            false => Next::Try,
+        };
+    }
+    if tried.stopped {
+        return match just_now {
+            true => Next::Stop(tried.clone()),
+            false => Next::GoOn(tried.clone()),
+        };
+    }
+    // All the project's tests may take longer than one check may: that says nothing about the order.
+    if tried.timed_out() && !its_own {
+        return Next::Go;
+    }
+    Next::Try
 }
 
 /// What's known about a repo, the way its jobs' folders are made now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ready {
-    /// A check has passed: the last one that did.
+    /// A check has passed, or all but a few of a suite's tests: the last one that did.
     Yes(Tried),
     /// None has, and this one failed.
     No(Tried),
@@ -109,11 +294,34 @@ pub fn state(root: &Path, config: &OrkConfig) -> Ready {
     let way = Way::of(config);
     let mut here = known(root);
     here.retain(|tried| tried.way == way);
-    here.sort_by_key(|tried| (tried.passed, tried.at));
+    here.sort_by_key(|tried| (tried.passed, tried.works(), tried.at));
     match here.pop() {
-        Some(tried) if tried.passed => Ready::Yes(tried),
+        Some(tried) if tried.works() => Ready::Yes(tried),
         Some(tried) => Ready::No(tried),
         None => Ready::Unknown,
+    }
+}
+
+/// Held while a job tries the repo's tests: the others wait, and then know. `None` where the file can't be made or locked:
+/// then each tries for itself.
+pub async fn alone(
+    root: &Path,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Option<std::fs::File> {
+    let file = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".ork").join("ready.lock"))
+        .ok()?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(std::fs::TryLockError::WouldBlock) if !cancel.is_cancelled() => {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            Err(_) => return None,
+        }
     }
 }
 
@@ -162,10 +370,13 @@ pub fn from_old_jobs(root: &Path, config: &OrkConfig) -> bool {
     false
 }
 
+/// How the reason of a job that was stopped for its tests begins.
+const NOBODY_ASKED: &str = "no model was asked: ";
+
 /// A test that needs the project built first, for a job's reason.
 pub fn needs_a_build(check: &str, build: &str) -> String {
     format!(
-        "no model was asked: `{check}` passes in a job's folder only once `{build}` has run, since what it builds isn't in \
+        "{NOBODY_ASKED}`{check}` passes in a job's folder only once `{build}` has run, since what it builds isn't in \
          git. Give the order both checks, in this order: `{build}`, `{check}`"
     )
 }
@@ -200,13 +411,22 @@ pub fn in_short(tail: &str) -> String {
 pub fn stopped(failed: &CheckResult, config: &OrkConfig, build: Option<&str>) -> String {
     if crate::sandbox::trial::timed_out(failed) {
         return format!(
-            "no model was asked: `{}` didn't end within {:.0} s in a job's folder, on the code as it is. Give the order a \
+            "{NOBODY_ASKED}`{}` didn't end within {:.0} s in a job's folder, on the code as it is. Give the order a \
              check that runs less, or raise defaults.check_timeout_seconds. If only a first build takes that long, start \
              the order again: it goes on then",
             failed.cmd, failed.seconds
         );
     }
     let said = in_short(&failed.tail);
+    // Its own check is the suite that was red before: it would be after, too.
+    if let Some(few) = Tried::new(config, failed).a_few_red() {
+        return format!(
+            "{NOBODY_ASKED}`{}` fails in a job's folder on the code as it is, {few} tests, and the order's work can't \
+             change that. Give the order a check that runs less, the tests it's about. If making them pass is the order, start \
+             it again: it goes on then",
+            failed.cmd
+        );
+    }
     let sandbox = match config.sandbox.mode {
         crate::config::SandboxMode::Off => "",
         _ => " What the sandbox keeps from it, sandbox.read and sandbox.write can open.",
@@ -219,7 +439,7 @@ pub fn stopped(failed: &CheckResult, config: &OrkConfig, build: Option<&str>) ->
         )
     });
     format!(
-        "no model was asked: `{}` fails in a job's folder on the code as it is (exit {}: {said}), and no check has \
+        "{NOBODY_ASKED}`{}` fails in a job's folder on the code as it is (exit {}: {said}), and no check has \
          passed there yet.{} What it needs first can go into worktree.setup (ork doctor --try tries again).{sandbox} If \
          it's meant to fail, start the order again: it goes on then",
         failed.cmd,

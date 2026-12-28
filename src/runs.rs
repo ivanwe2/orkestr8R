@@ -2,7 +2,7 @@
 //! `finish`, a commit of whatever came of it, and the report.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -164,7 +164,7 @@ impl RunService<'_> {
 
         let mut judge = judge;
         if order.mode == OrderMode::Write && order.answer.is_none() && !order.checks.is_empty() {
-            self.first_job(store, order, &mut judge, &ctx.git(), &links)
+            self.first_job(store, job, order, &mut judge, &ctx.git(), &links)
                 .await?;
         }
 
@@ -557,21 +557,28 @@ impl RunService<'_> {
 impl RunService<'_> {
     /// A repo where no check is known to have passed in a job's folder: the order's checks, then the project's own tests, on
     /// the code as it is, until one passes. None does: the job ends here, and nobody has paid for work that can't be
-    /// checked. Only once (src/ready.rs), and not where ork knows no tests of the project: an order's own check is
-    /// often about something that isn't there yet.
+    /// checked. Only once, by one of the jobs that begin together (src/ready.rs), and not where ork knows no tests of the
+    /// project: an order's own check is often about something that isn't there yet.
     async fn first_job(
         &self,
         store: &JobStore,
+        job: &JobState,
         order: &Order,
         judge: &mut Judge<'_>,
         git: &Git,
         links: &[crate::worktree::Link],
     ) -> anyhow::Result<()> {
-        use crate::ready::{self, Ready, Tried};
+        use crate::ready::{self, Next, Tried};
         use crate::sandbox::trial::{self, Here};
         let root = store.root();
-        let known = ready::state(root, self.config);
-        if matches!(known, Ready::Yes(_)) || ready::from_old_jobs(root, self.config) {
+        let began = chrono::Utc::now();
+        let next = || {
+            let before = store.list().unwrap_or_default();
+            ready::next(&ready::state(root, self.config), &order.checks, |tried| {
+                ready::beside(tried, job, began, &before)
+            })
+        };
+        if next() == Next::Go || ready::from_old_jobs(root, self.config) {
             return Ok(());
         }
         let tests = trial::checks_of(root, self.config, self.env);
@@ -591,6 +598,26 @@ impl RunService<'_> {
         checks.retain(|check| trial::is_test(check));
         if !checks.contains(test) {
             checks.push(test.clone());
+        }
+        // Twelve orders of one plan ran a suite of three minutes twelve times, all at once.
+        let _alone = ready::alone(root, &judge.cancel).await;
+        match next() {
+            Next::Go => return Ok(()),
+            Next::GoOn(before) => {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "unproven".into(),
+                    message: format!(
+                        "`{}` failed in a job's folder on the code as it was; going on, as asked",
+                        before.check
+                    ),
+                });
+                return Ok(());
+            }
+            Next::Stop(just_now) => match &just_now.after {
+                Some(build) => anyhow::bail!(ready::needs_a_build(&just_now.check, build)),
+                None => anyhow::bail!(self.no_test_passes(root, order, &just_now.result())),
+            },
+            Next::Try => {}
         }
         self.events.emit(&OrkEvent::Warning {
             code: "first_job".into(),
@@ -630,30 +657,38 @@ impl RunService<'_> {
         let mut tried = Tried::new(self.config, &last);
         if let Some(build) = after.filter(|build| !order.checks.contains(build)) {
             // It would fail whatever the model writes, and pass on an old build if ork built it once.
+            tried.passed = false;
+            tried.after = Some(build.clone());
+            ready::note(root, tried)?;
             anyhow::bail!(ready::needs_a_build(&last.cmd, &build));
         }
+        let its_own = order.checks.contains(&last.cmd);
         // All the project's tests may take longer than one check should: that says nothing about the order.
-        if tried.passed || (trial::timed_out(&last) && !order.checks.contains(&last.cmd)) {
-            return match tried.passed {
-                true => ready::note(root, tried),
-                false => Ok(()),
-            };
+        if tried.passed || (trial::timed_out(&last) && !its_own) {
+            return ready::note(root, tried);
         }
-        if matches!(&known, Ready::No(before) if before.stopped) {
+        if let Some(few) = tried.a_few_red().filter(|_| !its_own) {
             self.events.emit(&OrkEvent::Warning {
-                code: "unproven".into(),
+                code: "partly_red".into(),
                 message: format!(
-                    "`{}` still fails on the code as it is; going on, as asked",
+                    "{few} tests that `{}` runs fail in a job's folder on the code as it is, so they aren't this \
+                     order's; going on",
                     last.cmd
                 ),
             });
-            return Ok(());
+            return ready::note(root, tried);
         }
         tried.stopped = true;
+        tried.plan = job.plan.clone();
         ready::note(root, tried)?;
-        let build = trial::build_not_allowed(root, self.config);
+        anyhow::bail!(self.no_test_passes(root, order, &last))
+    }
+
+    /// Why a job of `order` ended before a model was asked.
+    fn no_test_passes(&self, root: &Path, order: &Order, last: &CheckResult) -> String {
+        let build = crate::sandbox::trial::build_not_allowed(root, self.config);
         let build = build.filter(|build| !order.checks.contains(build));
-        anyhow::bail!(ready::stopped(&last, self.config, build.as_deref()))
+        crate::ready::stopped(last, self.config, build.as_deref())
     }
 }
 

@@ -1060,9 +1060,17 @@ impl Setup<'_> {
                 }
                 continue;
             }
-            ready::note(root, ready::Tried::new(&config, &here.result))?;
+            let noted = ready::Tried::new(&config, &here.result);
+            let few = noted.a_few_red();
+            ready::note(root, noted)?;
             if here.result.exit == 0 {
                 self.ctx.say(&format!("✓ {test} passes there"));
+                continue;
+            }
+            if let Some(few) = few {
+                self.ctx.say(&format!(
+                    "✓ {test} runs there. {few} tests fail on the code as it is, so give orders a check that runs less than all of them"
+                ));
                 continue;
             }
             self.ctx.say(&format!(
