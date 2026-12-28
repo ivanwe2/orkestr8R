@@ -662,15 +662,22 @@ impl RunService<'_> {
                 checks.join(", ")
             ),
         });
+        let build = trial::build_allowed(root, self.config);
         let mut last = None;
         for check in checks {
             let process = judge.runner.process().clone();
             let at = &judge.root;
-            let here =
+            let mut here =
                 trial::try_one(root, self.config, process, &check, at, &judge.cancel).await?;
+            // The order builds the project before this one: then what counts is how it does after that.
+            let mut before = order.checks.iter().take_while(|other| **other != check);
+            let built_first = before.any(|other| Some(other) == build.as_ref());
+            if built_first && let Some(again) = here.again.take() {
+                here.result = again;
+            }
             let passed = here.result.exit == 0;
             // The same as on the base commit: this is what's there.
-            if here.after.is_none() {
+            if here.after.is_none() || built_first {
                 let failed = (!passed).then(|| here.result.clone());
                 judge.base.insert(check, failed);
             }
@@ -687,6 +694,7 @@ impl RunService<'_> {
             result: last,
             after,
             built,
+            ..
         }) = last
         else {
             return Ok(());
@@ -777,16 +785,24 @@ struct BaseRun<'a> {
 }
 
 impl BaseRun<'_> {
-    /// `Some`: the check fails on the base too, and how; `None`: it passes there.
+    /// `Some`: the check fails on the base too, and how; `None`: it passes there. What `checks`, the order's, build before it
+    /// is built there as well: without that, tests that need it fail there whatever the model did.
     async fn run(
         &self,
         cmd: &str,
+        checks: &[String],
         cancel: &CancellationToken,
     ) -> anyhow::Result<Option<CheckResult>> {
+        let before = checks.iter().take_while(|check| *check != cmd);
+        let builds = before.filter(|check| crate::sandbox::trial::is_build(check));
         let run = self
             .in_a_folder(self.base_sha, cancel, async |dir, runner| {
-                let cmd = std::slice::from_ref(&cmd.to_string()).to_vec();
-                runner(None).run(&cmd, dir, &Quiet, cancel).await
+                let runner = runner(None);
+                for build in builds {
+                    let build = std::slice::from_ref(build);
+                    runner.run(build, dir, &Quiet, cancel).await?;
+                }
+                runner.run(&[cmd.to_string()], dir, &Quiet, cancel).await
             })
             .await?;
         Ok(if run.passed() {
@@ -1479,7 +1495,8 @@ impl Judge<'_> {
         if let Some(failure) = run.failure.as_ref()
             && !self.base.contains_key(&failure.cmd)
         {
-            let found = match self.base_run.run(&failure.cmd, &self.cancel).await {
+            let tried = self.base_run.run(&failure.cmd, self.checks, &self.cancel);
+            let found = match tried.await {
                 Ok(found) => found,
                 Err(err) => {
                     self.events.emit(&OrkEvent::Warning {

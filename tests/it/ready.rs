@@ -527,6 +527,50 @@ async fn a_project_that_has_to_be_built_first_is_found_out() {
     );
 }
 
+/// An order that builds the project first hears how its tests do after that, not how they did without it.
+#[tokio::test]
+async fn an_order_that_builds_first_hears_what_fails_after_the_build() {
+    let server = FakeModelServer::start(Script::new()).await;
+    let ws = Workspace::new(&server.base_url(), &["npm test", "npm run build"]);
+    if orkestr8r::process::find("npm", &ws.env, &ws.repo).is_none() {
+        assert!(ws.env.get("CI").is_none(), "GitHub's machines have npm");
+        return;
+    }
+    ws.write(".gitignore", "dist/\n");
+    ws.write(
+        "package.json",
+        r#"{"scripts": {"test": "node test.js", "build": "node build.js"}}"#,
+    );
+    ws.write("build.js", "require('fs').mkdirSync('dist');");
+    ws.write(
+        "test.js",
+        "const red = require('fs').existsSync('dist') ? 1 : 8;\n\
+         console.log(`Tests  ${red} failed | ${200 - red} passed (200)`);\nprocess.exit(1);\n",
+    );
+    ws.write("src/calc.rs", "one\n");
+    ws.commit("initial");
+    let args = [
+        "run",
+        "--goal",
+        "Add Sum",
+        "--scope",
+        "src/**",
+        "--check",
+        "npm run build",
+        "--check",
+        "npm test",
+        "--json",
+    ];
+
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::ERROR, "{}", out.stdout);
+    let events = json_lines(&out.stdout);
+    let why = events.last().unwrap()["error"].as_str().unwrap();
+    assert!(why.contains("1 of 200 tests"), "{why}");
+    assert!(server.requests().is_empty());
+}
+
 #[tokio::test]
 async fn the_doctor_says_whats_known_and_tries_when_asked() {
     let (ws, _server) = project("ready\n", Script::new(), &[]).await;

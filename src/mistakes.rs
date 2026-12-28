@@ -423,14 +423,13 @@ pub fn choose(files: &[(String, String)]) -> Vec<Mistake> {
 /// The checks that say whether a mistake is noticed: the tests, and what builds the code for them. A linter's word isn't a
 /// test's.
 pub fn tests_among(checks: &[String]) -> Vec<String> {
-    let builds = |check: &String| check.split([' ', ':']).any(|word| word == "build");
-    let is_test = |check: &String| crate::sandbox::trial::is_test(check);
-    if !checks.iter().any(is_test) {
+    use crate::sandbox::trial::{is_build, is_test};
+    if !checks.iter().any(|check| is_test(check)) {
         return Vec::new();
     }
     let kept = checks
         .iter()
-        .filter(|check| is_test(check) || builds(check));
+        .filter(|check| is_test(check) || is_build(check));
     kept.cloned().collect()
 }
 

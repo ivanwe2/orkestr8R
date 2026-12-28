@@ -638,8 +638,8 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
 - `files_read` (read-only orders only, left out when empty): the files the grunt read, each once,
   so the chief can judge how far it looked.
 - `failing_before` (left out when empty): when the checks failed, the failing one is run once more
-  on the base commit, in a throwaway worktree; it's listed here if it fails there too, so the
-  grunt didn't break it. A warning event (`already_failing`) says the same.
+  on the base commit, in a throwaway worktree, after what the order builds before it (`npm run build`);
+  it's listed here if it fails there too, so the grunt didn't break it. A warning event (`already_failing`) says the same.
 - `verification` (left out when none ran): a verifier's verdict on the job (`ork verify`, or a
   plan's `verify`): `verdict` (`held_up`, `found`, `none`), `job` (the verifier's), `check` and
   `detail` (the check its test failed, and its tail), `files` (its test).

@@ -1,3 +1,4 @@
+use orkestr8r::cli::exit;
 use orkestr8r::config::{OrkConfig, RoleConfig};
 use orkestr8r::env::Env;
 use orkestr8r::events::OrkEvent;
@@ -9,9 +10,11 @@ use orkestr8r::runs::{FAILS_ON_BASE, RunService};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::support::cli::run_cli;
 use crate::support::events::CollectSink;
 use crate::support::fake_server::{FakeModelServer, Script};
 use crate::support::temp_repo::TempRepo;
+use crate::support::workspace::{Workspace, json_lines};
 
 const CALC: &str = "pub fn one() -> i32 {\n    1\n}\n";
 const CHECK: &str = "git grep --untracked -q Sum -- src/calc.rs";
@@ -435,6 +438,61 @@ async fn a_check_the_grunt_broke_isnt_blamed_on_the_base() {
     assert!(run.report.failing_before.is_empty(), "{:?}", run.report);
     // the check passes on the base: the grunt broke it, and it's not blamed on the base
     assert_eq!(already_failing_count(&run.events), 0, "{:?}", run.events);
+}
+
+/// Tests that need the project built fail on the base commit too, as long as nobody builds it there. That was said to be the
+/// base's fault, whatever the model had broken.
+#[tokio::test]
+async fn what_the_order_builds_first_is_built_on_the_base_too() {
+    let script = Script::new()
+        .tool_call(
+            "edit_file",
+            json!({ "path": "src/calc.rs", "old": "one", "new": "two" }),
+        )
+        .tool_call("finish", json!({ "summary": "Renamed" }));
+    let server = FakeModelServer::start(script).await;
+    let ws = Workspace::new(
+        &server.base_url(),
+        &["git init", "git --git-dir=build/.git"],
+    );
+    ws.write(".gitignore", "build/\n");
+    ws.write("src/calc.rs", "one\n");
+    ws.commit("initial");
+    // They need what's in build/, which the order's first check makes.
+    let tests = "git --git-dir=build/.git --work-tree=. grep --untracked -q one -- src/calc.rs";
+    let args = [
+        "run",
+        "--goal",
+        "Rename it",
+        "--scope",
+        "src/**",
+        "--check",
+        "git init -q build",
+        "--check",
+        tests,
+        "--max-repairs",
+        "0",
+        "--json",
+    ];
+
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::CHECKS_FAILED, "{}", out.stdout);
+    let events = json_lines(&out.stdout);
+    let report = &events.last().unwrap()["report"];
+    assert_eq!(report["checks"][0]["exit"], 0, "it was built: {report}");
+    assert_eq!(
+        report["checks"][1]["exit"], 1,
+        "the model broke it: {report}"
+    );
+    assert_eq!(report["failing_before"], Value::Null, "{report}");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["code"] == "already_failing"),
+        "{}",
+        out.stdout
+    );
 }
 
 #[tokio::test]
