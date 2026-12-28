@@ -344,13 +344,13 @@ A test version with the final names, for T12. `ork update` offers it to nobody w
 **Branch** none, a log in docs/dogfood/v1.0.md · **Depends on** T15 · **Who** Ivan finds them, frontier writes it down
 
 Three people, two systems, their own projects, the README and a stopwatch. Nobody helps; they say where they got stuck. Ivan's friend, on a
-Mac with an API key, starts with v1.0.0 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
+Mac with an API key, starts with v1.0.1 and counts as one of the three if it went without help. If there aren't three among friends: one post that looks for testers, which isn't the announcement.
 
 ### T13 · What stopped them
 
 **Branch** one per fix · **Depends on** T12 · **Who** frontier
 
-Only what stopped someone, or nearly did, as 1.0.1 and so on. The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
+Only what stopped someone, or nearly did, as 1.0.1 and so on (1.0.1 is out, 2026-12-29: a review's ten findings and Ivan's first two). The rest goes to docs/ideas.md. If two of the three needed help, it's fixed,
 released and tried by someone new.
 
 ### T14 · The contract
