@@ -10,7 +10,7 @@
 
 pub mod brief;
 mod tools;
-pub use tools::wait_s;
+pub use tools::{ApplyMode, Mode, PlanAction, Until, wait_s};
 
 use std::path::PathBuf;
 

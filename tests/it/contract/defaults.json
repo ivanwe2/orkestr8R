@@ -1,0 +1,80 @@
+{
+  "a plan": {
+    "base": null,
+    "checks": [],
+    "name": null,
+    "orders": [
+      {
+        "checks": [],
+        "goal": "g",
+        "id": "a",
+        "mode": "write",
+        "needs": [],
+        "paths": [],
+        "write_scope": []
+      }
+    ]
+  },
+  "an order": {
+    "checks": [],
+    "goal": "g",
+    "mode": "write",
+    "paths": [],
+    "write_scope": []
+  },
+  "ork.json": {
+    "allow_commands": [],
+    "defaults": {
+      "check_timeout_seconds": "a number of ork's",
+      "max_concurrent_commands": "a number of ork's",
+      "max_escalations": "a number of ork's",
+      "max_minutes": "a number of ork's",
+      "max_repairs": "a number of ork's",
+      "max_turns": "a number of ork's",
+      "request_timeout_seconds": "a number of ork's",
+      "tool_timeout_seconds": "a number of ork's"
+    },
+    "notify": {
+      "on": [
+        "waiting",
+        "done",
+        "error"
+      ],
+      "url": ""
+    },
+    "roles": {
+      "r": {
+        "context_tokens": "a number of ork's",
+        "model": "m",
+        "server": "s",
+        "temperature": "a number of ork's"
+      }
+    },
+    "routing": {
+      "min_jobs": "a number of ork's",
+      "min_pass_rate": "a number of ork's",
+      "pool": []
+    },
+    "sandbox": {
+      "cache": [],
+      "mode": "off",
+      "network": true,
+      "read": [],
+      "write": []
+    },
+    "secrets": {
+      "allow": [],
+      "deny": []
+    },
+    "servers": {
+      "s": {
+        "url": "http://127.0.0.1:9/v1"
+      }
+    },
+    "worktree": {
+      "link": [],
+      "setup": [],
+      "warm": []
+    }
+  }
+}

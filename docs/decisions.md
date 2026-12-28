@@ -2,6 +2,13 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-28
+
+- **v1.0.0 comes before the testers, not after** (Ivan). What they find is fixed in 1.0.1 and so on. The names were gone through already (T09, below), and one that
+  still turns out wrong can get a better one with the old one read until 2.0. The announcement waits for them.
+- **What stays until 2.0 is a table on top of docs/cli.md,** and what may change stands right below it, so that nobody relies on a text or on a file in `.ork/`.
+  Defaults are in it, ork's own numbers aren't: how many turns are enough changes with the models. A security hole is closed even if that breaks something.
+
 ## 2026-12-27
 
 - **The names of 1.0** (T09 of docs/plan-v1.0.md; Ivan decided all eight). Old names go on being read until 2.0, and the help doesn't show them.

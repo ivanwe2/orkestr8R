@@ -1,8 +1,9 @@
 # The `ork` CLI and MCP contract
 
 This is a contract: agents, scripts, the MCP server and the web UI all depend on it. It changes in the same PR as the
-code, and `tests/it/contract.rs` fails when a command, an option or a field goes away. `(v0.9)` says since when something is there.
+code. `(v0.9)` says since when something is there.
 
+- [What stays until 2.0](#what-stays-until-20)
 - [Commands](#commands)
 - [`--json`](#--json)
 - [Exit codes](#exit-codes)
@@ -18,6 +19,39 @@ code, and `tests/it/contract.rs` fails when a command, an option or a field goes
 - [MCP tools](#mcp-tools)
 - [For agents: the skill](#for-agents-the-skill)
 - [The eval](#the-eval)
+
+## What stays until 2.0
+
+What works with ork 1.0 goes on working with every 1.x. A new version may bring something new; of what's in this table nothing goes away,
+gets another type or means something else.
+
+| | What stays |
+|---|---|
+| **Commands** | Names, arguments and options, the [old names](#old-names) too. What you may leave out today you may always leave out |
+| **Exit codes** | 0, 1, 3 and 4, and [what each means](#exit-codes) |
+| **`--json`** | An object per line, `result` last; the fields of `result` and of every event; the words in `status`, and the ones that this file gives for `reason` |
+| **Orders, plans and reports** | Every field |
+| **`ork.json`** | Every key, what it means when you leave it out (so the sandbox stays off until you turn it on), and where your own file is |
+| **MCP** | The tools, what they take, and that they answer with the command's `result` |
+| **Variables** | `ORK_CONFIG` and `ORK_STATE_DIR`; for the install scripts `ORK_VERSION` and `ORK_INSTALL_DIR` |
+| **Your work** | You can update in the middle of it: ork goes on with the jobs and plans that an older one left, back to v0.9 |
+
+**So that yours lasts too:** go by `status` and the exit code, not by a text, and pass over a field, an event or a word that you don't know.
+
+**What may be different in any version:**
+
+- what's written for people or for a model: messages, `error`, a `summary`, a check's `tail`, the help, the guide, the skill;
+- the dashboard and the war room, with the addresses its page asks;
+- the files in `.ork/` and in the state dir, and [where a job's folder is](#where-a-jobs-folder-is);
+- ork's own numbers, where neither you nor the order says one: turns, minutes, retries, how much of a file a model sees. And which model an order goes
+  to when it names none, and which mistakes `covers` tries;
+- `ork eval`: how a suite is written, and its results file;
+- commands that begin with `__`, any other `ORK_…` variable, and the Rust library.
+
+**One exception:** a security hole gets closed, even if something in the table has to give. The changelog says so first.
+
+`tests/it/contract.rs` holds the table with an example of each (the install scripts' variables aside), and fails when one no longer fits. If ork
+does something else than this file says, that's a bug: [tell us](https://github.com/ivanwe2/orkestr8R/issues).
 
 ## Commands
 
@@ -214,7 +248,7 @@ examples below leave `ts` out after the first two.
 | `order` | one of a plan's orders moved: `plan`, `order`, `status`, `job`, `reason` (held) |
 | `merge` | an order's job was merged into the plan's branch: `plan`, `order`, `job`, `commit`, `checks` (the plan's, `[{cmd, exit, seconds, tail}]`), `ok` (false: a conflict or a failed check undid it) |
 | `warning` | e.g. a malformed tool call, a truncated output, a think block stripped; `bad_tool_call`: the server couldn't parse the model's tool call (llama-server answers 500 when a call is cut off mid-JSON), which counts as a malformed call, not retried, so a run of them ends `gave_up` (`malformed_tool_calls`), not `error` |
-| `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `error`; `ork status` also `queued`, `running`, `applied`, `discarded`; `waiting` later), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
+| `result` | always last: `status` (`ok`, `passed`, `failed_checks`, `gave_up`, `waiting`, `error`; for a job or a plan that hasn't ended or was decided on also `queued`, `running`, `done`, `applied`, `discarded`; `ork verify` says its verdict), `exit_code`; then, as needed, `job`, `report` (`run`, `status`), `data` (other commands' output) and `error` (the message, when the status is `error`) |
 
 `call` events add up to the token ledger: what each job cost on which model.
 
@@ -605,7 +639,6 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
 - **`mode: readonly`** removes every writing tool. Use it for investigations ("find every place
   that…"): the answer comes back in the summary.
 - **`draft`** (v0.7): a read-only order whose answer is a plan, set by `ork plan draft`.
-- **Planned:** `approve` (v0.2), and `id`, `needs`, `tier` for plans (iteration 3, docs/swarm.md).
 
 ## The report
 
