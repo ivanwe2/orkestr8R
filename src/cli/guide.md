@@ -42,12 +42,12 @@ them. Then one plan with one order:
 [[orders]]
 id = "tests"
 kind = "test"
-each = ["web/src/lib/tags.ts", { file = "web/src/map/index.ts", name = "map" }]
-goal = "Write web/tests/{each.name}.test.ts for {each.file}: everything it exports, edge cases included."
-context = "In the style of web/tests/dates.test.ts. A bug you find: leave the code as it is and put it into open_questions."
-paths = ["{each.file}", "web/tests/dates.test.ts"]
-write_scope = ["web/tests/{each.name}.test.ts"]
-checks = ["pnpm --dir web exec vitest run tests/{each.name}.test.ts", "pnpm --dir web run lint"]
+each = ["shop/prices.py", { file = "shop/api/__init__.py", name = "api" }]
+goal = "Write tests/test_{each.name}.py for {each.file}: every public function, edge cases included."
+context = "In the style of tests/test_dates.py. A bug you find: leave the code as it is and put it into open_questions."
+paths = ["{each.file}", "tests/test_dates.py"]
+write_scope = ["tests/test_{each.name}.py"]
+checks = ["pytest tests/test_{each.name}.py"]
 covers = ["{each.file}"]
 ```
 
