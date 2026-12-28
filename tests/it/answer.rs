@@ -115,6 +115,33 @@ async fn a_grunt_that_asks_waits_and_the_answer_resumes_it() {
     assert!(calc.contains("Sum"), "{calc}");
 }
 
+/// A job reads `waiting` before its worker is done tidying up. Answered at once, it used to stay queued for good: the new
+/// worker found the lock taken and left.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_waits_for_the_last_worker_to_leave() {
+    let server = FakeModelServer::start(asks_then_works()).await;
+    let ws = workspace(&server);
+    let order = ["--goal", "Add a sum function", "--scope", "src/**"];
+    let run = [&["run"], &order[..], &["--check", CHECK]].concat();
+    let (code, result) = ork(&ws, &run).await;
+    assert_eq!(code, exit::WAITING, "{result:#}");
+    let job = result["job"].as_str().unwrap().to_string();
+
+    let path = ws.repo.join(format!(".ork/jobs/{job}/lock"));
+    let lock = std::fs::File::create(path).unwrap();
+    lock.lock().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2_500));
+        drop(lock);
+    });
+    let (code, result) = ork(&ws, &["answer", &job, "Call it Sum"]).await;
+    assert_eq!(code, exit::OK, "{result:#}");
+    let (code, result) = ork(&ws, &["wait", &job, "--timeout", "60"]).await;
+
+    assert_eq!(code, exit::OK, "{result:#}");
+    assert_eq!(result["status"], "passed", "{result:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_waiting_job_takes_an_answer() {
     let server =

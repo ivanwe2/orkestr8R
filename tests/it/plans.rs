@@ -3,15 +3,15 @@
 
 use orkestr8r::cli::commands::plan::{build_fix_order, next_command};
 use orkestr8r::plans::{
-    Plan, PlanChange, PlanFinding, PlanOrder, PlanState, PlanStore, ProofStatus, Request,
-    changes_in, detail_excerpt, in_order, is_plan_id, next_fix_id, notes, scopes_may_overlap,
-    wants_prove, width as plan_width,
+    OrderStatus, Plan, PlanChange, PlanFinding, PlanOrder, PlanState, PlanStore, ProofStatus,
+    Request, changes_in, detail_excerpt, in_order, is_plan_id, next_fix_id, notes,
+    scopes_may_overlap, wants_prove, width as plan_width,
 };
 use orkestr8r::verify::VerifySetting;
 use serde_json::{Value, json};
 
 use crate::support::cli::{run_cli, run_cli_stdin};
-use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::fake_server::{FakeModelServer, Script, Signal};
 use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
@@ -1361,13 +1361,30 @@ fn job_order(ws: &Workspace, job: &Value) -> orkestr8r::orders::Order {
         .unwrap()
 }
 
+/// Sets `signal` once `order` of the workspace's plan is `status`.
+fn when(ws: &Workspace, order: &'static str, status: OrderStatus, signal: Signal) {
+    let plans = PlanStore::new(&ws.repo);
+    std::thread::spawn(move || {
+        for _ in 0..3_000 {
+            let listed = plans.list().unwrap_or_default();
+            let is = |plan: &PlanState| plan.order(order).is_some_and(|o| o.status == status);
+            if listed.iter().any(is) {
+                signal.store(true, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke() {
+    let side_is_in = Signal::default();
     let (ws, _servers) = plan_workspace(vec![
         // Its first job drops `base`, which the plan's check wants; its second keeps it. The first
         // takes a while: `side` merges meanwhile.
         Script::new()
-            .delay(2_000)
+            .until(&side_is_in)
             .then(rewrites_base("other"))
             // What it broke may be in what the others changed: it can go there too now.
             .then(
@@ -1382,6 +1399,7 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
         writes("src/side.txt", "SIDE\n"),
     ])
     .await;
+    when(&ws, "side", OrderStatus::Merged, side_is_in);
     let mut breaks = order("breaks", "grunt", "src/base.txt", "other", &[]);
     breaks["context"] = json!("Keep it short.");
     let plan = json!({
@@ -1430,18 +1448,51 @@ async fn with_recover_an_order_that_breaks_the_merge_runs_again_told_what_broke(
     assert_eq!(kept.orders[0].order.write_scope, ["src/base.txt"]);
 }
 
+/// Its next job starts from the branch as it is then, so what lands after the break counts as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_may_change_what_was_merged_after_the_break_too() {
+    let it_broke = Signal::default();
+    let (ws, _servers) = plan_workspace(vec![
+        rewrites_base("other").then(rewrites_base("base other")),
+        Script::new()
+            .until(&it_broke)
+            .then(writes("src/side.txt", "SIDE\n")),
+    ])
+    .await;
+    when(&ws, "breaks", OrderStatus::Held, it_broke);
+    let id = held_plan(
+        &ws,
+        json!({ "checks": [BASE], "orders": [
+            order("breaks", "grunt", "src/base.txt", "other", &[]),
+            order("side", "b", "src/side.txt", "SIDE", &[]),
+        ]}),
+    )
+    .await;
+
+    let (code, _, stderr) = ork(&ws, &["plan", "retry", &id, "breaks"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let state = wait_done(&ws, &id).await;
+    let last = &state["orders"][0]["job"];
+    assert_eq!(
+        job_order(&ws, last).write_scope,
+        ["src/base.txt", "src/side.txt"]
+    );
+}
+
 /// The chief's retry gets the same: its job would meet the same wall.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retry_after_a_broken_merge_may_change_what_the_others_changed() {
+    let side_is_in = Signal::default();
     let (ws, _servers) = plan_workspace(vec![
         Script::new()
-            .delay(2_000)
+            .until(&side_is_in)
             .then(rewrites_base("other"))
             .then(rewrites_base("another other"))
             .then(rewrites_base("base other")),
         writes("src/side.txt", "SIDE\n"),
     ])
     .await;
+    when(&ws, "side", OrderStatus::Merged, side_is_in);
     let id = held_plan(
         &ws,
         json!({ "checks": [BASE], "orders": [

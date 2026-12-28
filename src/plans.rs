@@ -830,6 +830,12 @@ pub fn is_plan_id(id: &str) -> bool {
 /// Why an order is held, or a plan waits: a plan check fails without the order's change too, so
 /// it's the machine, or the check itself.
 pub const ENVIRONMENT: &str = "environment";
+/// Its merge conflicts with what the plan has.
+pub const CONFLICT: &str = "conflict";
+/// The plan's checks fail after its merge.
+pub const PLAN_CHECKS: &str = "plan_checks";
+/// A verifier wrote a test that fails because of it.
+pub const VERIFIER: &str = "verifier";
 
 /// Where a plan is. `waiting`: an order is held (or asks), and nothing else can move: the chief
 /// decides (exit 3).

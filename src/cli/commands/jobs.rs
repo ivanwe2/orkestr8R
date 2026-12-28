@@ -1063,22 +1063,47 @@ async fn landed(
     Ok(())
 }
 
+/// The lock of the job's last worker, once that one has let go of it. A job reads `waiting` a moment before its worker is done:
+/// it still closes the sandbox, which takes seconds in a big folder. A new worker would find the lock taken and leave, and
+/// the job would stay queued with nobody to run it. `None`: `ork run` ran it itself, with no worker.
+async fn has_left(store: &JobStore, id: &str) -> anyhow::Result<Option<std::fs::File>> {
+    let path = store.paths(id).dir.join("lock");
+    let Ok(lock) = std::fs::File::options().write(true).open(path) else {
+        return Ok(None);
+    };
+    // Less than the minute that an agent may give a tool.
+    for _ in 0..800 {
+        if lock.try_lock().is_ok() {
+            return Ok(Some(lock));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    bail!("job {id} is still tidying up after its question: answer it again in a minute")
+}
+
 /// `ork answer JOB "…"` (v0.6): a job whose grunt asked goes on with the answer, from where it
 /// stopped: its worker starts again and the conversation resumes from its transcript, the answer
 /// as the `ask` call's result. A plan's order: the plan goes on too.
 pub async fn answer(ctx: &CliContext, args: AnswerArgs) -> anyhow::Result<CommandResult> {
     let (_, root, store) = open(ctx).await?;
     let id = job_id(&args.job);
-    let state = store.load(id)?;
-    if state.status != JobStatus::Waiting {
-        bail!(
-            "job {id} is {}: only a job that asked (waiting) takes an answer",
-            state.status.as_str()
-        );
-    }
+    let asked = || {
+        let state = store.load(id)?;
+        if state.status != JobStatus::Waiting {
+            bail!(
+                "job {id} is {}: only a job that asked (waiting) takes an answer",
+                state.status.as_str()
+            );
+        }
+        Ok(state)
+    };
+    asked()?;
     if args.answer.trim().is_empty() {
         bail!("the answer is empty");
     }
+    // Before anything changes, and again after: someone else may have answered meanwhile.
+    let last_worker = has_left(&store, id).await?;
+    let state = asked()?;
     if !args.scope.is_empty() {
         // A glob that isn't one is refused before anything moves; a secret file stays refused
         // whatever the scope says (the guard checks secrets before scope).
@@ -1114,6 +1139,7 @@ pub async fn answer(ctx: &CliContext, args: AnswerArgs) -> anyhow::Result<Comman
     // Its heartbeat is as old as the question: fresh, or the queued job would read as stopped.
     store.beat(id)?;
     store.set_status(id, JobStatus::Queued, None)?;
+    drop(last_worker);
     if let Some(warning) = crate::work::start_worker(&store, id, &super::run::worker_env(ctx))? {
         ctx.emit(warning);
     }
