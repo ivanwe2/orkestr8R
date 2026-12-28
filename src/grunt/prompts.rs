@@ -179,7 +179,7 @@ pub fn draft_brief(allowed: &[&str]) -> String {
     DRAFT_BRIEF.replace("{commands}", &commands)
 }
 
-const DRAFT_BRIEF: &str = r#"
+pub const DRAFT_BRIEF: &str = r#"
 ## Your task
 Don't do the goal: write the plan for it. A plan is a set of orders for coding agents. Each order runs
 in its own copy of the repository. Once its checks pass it's merged into one branch, and the orders

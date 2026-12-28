@@ -148,6 +148,9 @@ pub struct Tried {
     /// A job was stopped for it: the next one goes on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// It was a check of that job's order, and the project's own tests weren't tried after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_the_projects: bool,
     /// The plan that job was in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -174,6 +177,7 @@ impl Tried {
             after: None,
             built: false,
             stopped: false,
+            not_the_projects: false,
             plan: None,
             counted: (!passed).then(|| Counted::read(&result.tail)).flatten(),
         }
@@ -265,7 +269,11 @@ pub fn next(
             false => Next::Try,
         };
     }
-    if tried.stopped {
+    // One order's own check that hangs says nothing about the others.
+    if tried.stopped && tried.not_the_projects && !its_own {
+        return Next::Try;
+    }
+    if tried.stopped && (its_own || !tried.timed_out()) {
         return match just_now {
             true => Next::Stop(tried.clone()),
             false if can_build && !tried.built => Next::Try,

@@ -42,14 +42,33 @@ pub fn outside_scope(write_scope: &[String], changed: &[FileChange]) -> Vec<Stri
 /// An order's `write_scope` as a matcher for paths relative to the root, with `/`.
 pub fn scope_set(write_scope: &[String]) -> anyhow::Result<GlobSet> {
     let mut builder = GlobSetBuilder::new();
-    for pattern in write_scope {
-        // literal_separator: `*` stays within one directory, as in a shell; `**` crosses them.
-        let glob = GlobBuilder::new(pattern)
+    // literal_separator: `*` stays within one directory, as in a shell; `**` crosses them.
+    let glob = |pattern: &str| {
+        GlobBuilder::new(pattern)
             .literal_separator(true)
             .case_insensitive(cfg!(windows))
             .build()
-            .with_context(|| format!("write_scope: {pattern} is not a valid glob"))?;
-        builder.add(glob);
+    };
+    for pattern in write_scope {
+        // `app/[id]/page.tsx` is a file in Next.js, and so is `[user-id]`, which is no valid choice of letters. A pattern with
+        // brackets means the name as it's written too.
+        let (open, closed) = (pattern.matches('[').count(), pattern.matches(']').count());
+        let named = (open > 0 && open == closed).then(|| {
+            let named = pattern.replace('[', "\u{0}").replace(']', "[]]");
+            glob(&named.replace('\u{0}', "[[]"))
+        });
+        let named = named.and_then(Result::ok);
+        match glob(pattern) {
+            Ok(glob) => drop(builder.add(glob)),
+            Err(_) if named.is_some() => {}
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("write_scope: {pattern} is not a valid glob"));
+            }
+        }
+        if let Some(named) = named {
+            builder.add(named);
+        }
     }
     Ok(builder.build()?)
 }

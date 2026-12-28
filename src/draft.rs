@@ -53,6 +53,11 @@ fn order_schema(required: &[&str]) -> serde_json::Value {
                 "items": { "type": "string", "maxLength": 32 },
                 "description": "Ids of orders that must be merged first; empty when it needs none"
             },
+            "each": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Only for the same work on many files: those files, and {each.file} or {each.name} in the other fields"
+            },
             "goal": { "type": "string", "description": "What to do, and what done looks like" },
             "context": { "type": "string", "description": "What only this order needs to know" },
             "paths": {
@@ -69,6 +74,11 @@ fn order_schema(required: &[&str]) -> serde_json::Value {
                 "type": "array",
                 "items": { "type": "string" },
                 "description": "Commands that prove it"
+            },
+            "covers": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Only for tests of code that's there: the files they're for"
             },
             "role": { "type": "string", "description": "Who does it, only when you were told" },
             "max_cost": { "type": "number", "description": "What it may cost in dollars, only when you were told" },

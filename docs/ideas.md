@@ -29,6 +29,13 @@ Ivan during the dogfood).
 and its suite (T05, T06), `ork refresh` (#75), the reread nudge (#99), the doctor's Windows key hint
 (#87). The entries below that name them are history.
 
+## From the first days of 1.0 (docs/dogfood/v1.0.md, T12)
+
+| Idea | Assessment | Where |
+|---|---|---|
+| **A key of its own for a project** (Ivan) | To see what a project costs, or to give it a budget. A repo's `ork.json` may not name a key: a cloned one could send yours elsewhere. So it would be your own file that says "in this folder, that key" | after the testers |
+| **`each` in an order that's added to a running plan** | Refused, and it says so. The names of an `each` in the plan's file work there since 1.0.1 | when someone needs it |
+
 ## From the measurement of wide work (2026-12-28, docs/dogfood/v1.0.md)
 
 | Idea | Assessment | Where |

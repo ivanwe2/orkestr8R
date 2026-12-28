@@ -1849,8 +1849,11 @@ pub async fn merge(ctx: &CliContext, args: MergeArgs) -> anyhow::Result<CommandR
 /// `ork plan retry`: a held order runs again, or its job is merged (`same_job`, `fixed`: [`merge`]). With
 /// `--plan-check` the plan's checks are replaced first. With no order, the plan itself carries on
 /// after its checks failed before any merge.
-pub async fn retry(ctx: &CliContext, args: RetryArgs) -> anyhow::Result<CommandResult> {
+pub async fn retry(ctx: &CliContext, mut args: RetryArgs) -> anyhow::Result<CommandResult> {
     let (_, root, plans) = open(ctx).await?;
+    if let Some(file) = plans.load_file(&args.plan) {
+        args.needs = file.all_of(&args.needs);
+    }
     take_in_ended(&plans, &JobStore::new(&root), &args.plan)?;
     let (mut plan, state) = for_a_move(&plans, &args.plan)?;
     let changes_job = args.role.is_some()
@@ -2034,16 +2037,26 @@ pub async fn add(ctx: &CliContext, args: AddArgs) -> anyhow::Result<CommandResul
         .map_err(|err| anyhow::anyhow!("{}: the order {err}", args.file.display()))?;
     // The plan's own file, when it has one: the new order gets the same shared context and
     // defaults, once.
-    let value = match plans.load_file(&args.plan) {
+    let file = plans.load_file(&args.plan);
+    let value = match &file {
         Some(file) => file.fold(value),
         None => value,
     };
+    if value.get("each").is_some() {
+        bail!(
+            "{}: each: only in a plan's own file. Add one order for each file, or run these as a plan of their own",
+            args.file.display()
+        );
+    }
     let unknown = plans::unknown_fields(&json!({ "orders": [&value] }));
     if !unknown.is_empty() {
         bail!("{}: {}", args.file.display(), unknown.join("; "));
     }
-    let order: PlanOrder = serde_json::from_value(value)
+    let mut order: PlanOrder = serde_json::from_value(value)
         .with_context(|| format!("{}: not an order", args.file.display()))?;
+    if let Some(file) = &file {
+        order.needs = file.all_of(&order.needs);
+    }
     for need in &order.needs {
         if state.order(need).map(|o| o.status) == Some(OrderStatus::Dropped) {
             bail!("order {need} was dropped: it can't be needed");

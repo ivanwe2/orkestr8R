@@ -281,6 +281,36 @@ goal = "{each.file} {each.name} {each.dir}"
     assert_eq!(plan.orders[2].order.context, None);
 }
 
+/// The routes of Next.js and SvelteKit: `[id]` in a scope is the folder of that name, not "an i or a d".
+#[test]
+fn a_file_with_brackets_in_its_name_is_in_its_own_scope() {
+    use orkestr8r::tools::guard::scope_set;
+    let text = r#"
+[[orders]]
+id = "pages"
+each = ["app/[id]/page.tsx", "app/blog/[user-id]/page.tsx", "app/[[...slug]]/page.tsx"]
+goal = "Mend {each.file}"
+write_scope = ["{each.file}", "{each.dir}/parts/**"]
+checks = ["git grep -q x"]
+"#;
+    let plan = plan(text).unwrap();
+    assert_eq!(plan.orders.len(), 3);
+    for (order, dir) in
+        plan.orders
+            .iter()
+            .zip(["app/[id]", "app/blog/[user-id]", "app/[[...slug]]"])
+    {
+        let scope = &order.order.write_scope;
+        let set = scope_set(scope).unwrap_or_else(|err| panic!("{scope:?}: {err:#}"));
+        assert!(set.is_match(format!("{dir}/page.tsx")), "{scope:?}");
+        assert!(set.is_match(format!("{dir}/parts/a/b.tsx")), "{scope:?}");
+        assert!(!set.is_match("app/other/page.tsx"), "{scope:?}");
+    }
+    // And it's still a choice of letters.
+    let letters = scope_set(&["src/[ab].rs".to_string()]).unwrap();
+    assert!(letters.is_match("src/a.rs") && !letters.is_match("src/c.rs"));
+}
+
 #[test]
 fn needs_naming_an_order_that_isnt_there_are_left_as_they_are() {
     let text = r#"

@@ -9,8 +9,10 @@ use orkestr8r::secrets::Secrets;
 use orkestr8r::tools::PathGuard;
 use serde_json::{Value, json};
 
+use crate::background::wait_until;
 use crate::support::cli::run_cli;
 use crate::support::fake_server::{FakeModelServer, Script};
+use crate::support::temp_repo::git;
 use crate::support::workspace::{Workspace, json_lines};
 
 /// Line, what's there, what it becomes.
@@ -294,6 +296,130 @@ async fn work_that_passed_stays_when_better_tests_come_to_nothing() {
     assert_eq!(changed.len(), 1, "{changed:?}");
 }
 
+/// It isn't "nothing came of it": the question is for whoever wrote the order.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_about_better_tests_is_asked() {
+    let ask = Script::new().tool_call("ask", json!({ "question": "Is 10 small?" }));
+    let first = Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "tests/calc.txt", "content": FIRST }),
+        )
+        .tool_call("finish", json!({ "summary": "one line" }));
+    let sharper = Script::new().tool_call(
+        "edit_file",
+        json!({ "path": "tests/calc.txt", "old": FIRST, "new": BOTH }),
+    );
+    let (ws, _server) = project(first.then(ask).then(finishes(sharper))).await;
+
+    let result = job(&ws).await;
+
+    assert_eq!(result["status"], "waiting", "{result:#}");
+    assert_eq!(result["report"]["open_questions"], json!(["Is 10 small?"]));
+    let id = result["report"]["job"].as_str().unwrap().to_string();
+    run_cli(&["answer", &id, "No"], &ws.repo, ws.env.clone()).await;
+    let wait = ["wait", &id, "--timeout", "60", "--json"];
+    let out = run_cli(&wait, &ws.repo, ws.env.clone()).await;
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert_eq!(result["report"]["covers"]["noticed"], 7, "{result:#}");
+}
+
+/// The second go's tests need a file that git ignores, so nothing can be said about them. What was found out before stays.
+#[tokio::test]
+async fn what_the_first_look_found_stays_when_the_second_cant_be_had() {
+    const CHECK: &str = "git grep --untracked --no-exclude-standard -q one -- tests";
+    let write = |script: Script, path: &str, text: &str| {
+        script.tool_call("write_file", json!({ "path": path, "content": text }))
+    };
+    let script = finishes(write(Script::new(), "tests/new.txt", "one\n"));
+    let script = script.tool_call(
+        "edit_file",
+        json!({ "path": "tests/new.txt", "old": "one", "new": "two" }),
+    );
+    let script = finishes(write(script, "tests/ignored.txt", "one\n"));
+    let (ws, _server) = project(script).await;
+    ws.write(".gitignore", "tests/ignored.txt\n");
+    ws.commit("ignore one");
+
+    let args = ["run", "--goal", "Test calc.ts", "--scope", "tests/**"];
+    let more = ["--check", CHECK, "--covers", "src/calc.ts", "--json"];
+    let args = [&args[..], &more[..]].concat();
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let result = json_lines(&out.stdout).pop().unwrap();
+    assert_eq!(result["status"], "passed", "{result:#}");
+    assert!(out.stdout.contains("covers_failed"), "{}", out.stdout);
+    let covers = &result["report"]["covers"];
+    assert_eq!(covers["tried"], 7, "{result:#}");
+    assert_eq!(covers["noticed"], 0, "{result:#}");
+}
+
+/// Its throwaway folder goes too, with the mistake in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_cancelled_among_the_mistakes_leaves_nothing_behind() {
+    let tests = format!("{} lock tests.lock 1", env!("CARGO_BIN_EXE_ork-testtool"));
+    let script = Script::new()
+        .tool_call(
+            "write_file",
+            json!({ "path": "tests/calc.txt", "content": FIRST }),
+        )
+        .tool_call("finish", json!({ "summary": "one line" }));
+    let server = FakeModelServer::start(script).await;
+    let ws = Workspace::new(&server.base_url(), &[&tests]);
+    ws.write("src/calc.ts", CODE);
+    ws.write(".gitignore", "tests.lock\n");
+    ws.commit("initial");
+    let args = [
+        "run",
+        "--goal",
+        "Test calc.ts",
+        "--scope",
+        "tests/**",
+        "--check",
+        &tests,
+        "--covers",
+        "src/calc.ts",
+        "--detach",
+        "--json",
+    ];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+    let id = json_lines(&out.stdout).pop().unwrap()["job"].clone();
+    let id = id.as_str().unwrap();
+    let store = JobStore::new(&ws.repo);
+    let folder = ws.repo.join(".ork/baseline").join(id);
+    wait_until(60, "the first mistake", || {
+        let events = std::fs::read_to_string(store.paths(id).events).unwrap_or_default();
+        events.contains("small mistakes in src/calc.ts") && folder.join("tests.lock").exists()
+    })
+    .await;
+
+    let out = run_cli(&["cancel", id, "--json"], &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(!folder.exists(), "{}", folder.display());
+    let list = git(&ws.repo, &["worktree", "list"]);
+    assert!(!list.contains("baseline"), "{list}");
+}
+
+/// One that a killed ork left is in nobody's way.
+#[tokio::test]
+async fn a_folder_left_behind_doesnt_stop_the_next_look() {
+    let (ws, _server) = project(finishes(writes(BOTH))).await;
+    let result = job(&ws).await;
+    let id = result["report"]["job"].as_str().unwrap();
+    let folder = ws.repo.join(".ork/baseline").join(id);
+    let at = folder.display().to_string();
+    git(&ws.repo, &["worktree", "add", "-q", "--detach", &at]);
+    std::fs::write(folder.join("src/calc.ts"), "a mistake\n").unwrap();
+
+    let args = ["recheck", id, "--fresh", "--json"];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    assert_eq!(out.code, exit::OK, "{}", out.stdout);
+    assert!(!folder.exists());
+}
+
 #[tokio::test]
 async fn a_plan_says_at_its_end_what_its_tests_miss() {
     let (ws, _server) = project(finishes(writes(SAME))).await;
@@ -442,6 +568,21 @@ async fn covers_reads_what_the_models_tools_may_read() {
         json!({ "tried": 0, "noticed": 0 })
     );
     assert_eq!(server.requests().len(), 2);
+}
+
+/// Tests may start the file itself: one that can't be started any more would fail them all, and look well tested.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_can_still_be_started_with_a_mistake_in_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let (ws, _server) = project(Script::new()).await;
+    let code = ws.repo.join("src/calc.ts");
+    std::fs::set_permissions(&code, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    tried(&ws, "git grep -q a -- tests/a.txt").await.unwrap();
+
+    let mode = std::fs::metadata(&code).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
 }
 
 /// ork isn't in the sandbox, and a model's code has run in that folder: a link there must not lead it out.

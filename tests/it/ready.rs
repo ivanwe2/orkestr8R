@@ -432,6 +432,34 @@ async fn an_orders_check_that_never_ends_is_found_out_before_a_model_is_asked() 
     assert_eq!(warned(&events, "first_job"), None);
 }
 
+/// One order's own check that hangs says nothing about the plan's others: they try the project's tests themselves.
+#[tokio::test]
+async fn an_order_isnt_stopped_for_a_check_that_only_another_one_has() {
+    let hangs = format!("{} lock tests.lock 30", env!("CARGO_BIN_EXE_ork-testtool"));
+    let server = FakeModelServer::start(adds_sum(1)).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url() } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": [TESTS, "git grep", &hangs],
+        "defaults": { "check_timeout_seconds": 1 },
+    }));
+    ws.write("src/calc.rs", "one\n");
+    ws.write("test.txt", "ready\n");
+    ws.write(".gitignore", "tests.lock\n");
+    ws.commit("initial");
+    let order = |id: &str, check: &str| json!({ "id": id, "goal": "Add Sum", "write_scope": ["src/**"], "checks": [check] });
+    let plan = json!({ "orders": [order("a", &hangs), order("b", CHECK)] });
+    ws.write("plan.json", &plan.to_string());
+
+    let args = ["plan", "run", "plan.json", "--json"];
+    let out = run_cli(&args, &ws.repo, ws.env.clone()).await;
+
+    let result = json_lines(&out.stdout).pop().unwrap();
+    let orders = &result["data"]["plan"]["orders"];
+    assert_eq!(orders[0]["status"], "held", "{result:#}");
+    assert_eq!(orders[1]["status"], "merged", "{result:#}");
+}
+
 /// A job that goes on after an answer has work in its folder: nothing is tried there, and nothing put back.
 #[tokio::test]
 async fn work_thats_there_is_never_undone() {

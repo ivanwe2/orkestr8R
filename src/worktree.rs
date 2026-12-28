@@ -419,6 +419,77 @@ pub async fn delete_branch_or_warn(git: &Git, root: &Path, branch: &str, events:
     }
 }
 
+/// Whether `path`, relative to the worktree, is one of ork's links in it or below one: not the job's own work.
+pub fn under_a_link(path: &str, links: &[Link]) -> bool {
+    let under = |link: &str| path == link || path.starts_with(&format!("{link}/"));
+    links.iter().any(|link| under(&link.path))
+}
+
+/// A job's throwaway worktree, `.ork/baseline/<id>`: its checks run there on the base commit, on its own commit in a new
+/// folder, and with small mistakes in the code. One at a time, for as long as this lives.
+pub struct Throwaway {
+    pub dir: PathBuf,
+    /// Its own build cache.
+    pub cache: Option<PathBuf>,
+    _alone: std::fs::File,
+}
+
+impl Throwaway {
+    pub fn of(root: &Path, job: &str, env: &Env) -> anyhow::Result<Self> {
+        let path = root
+            .join(".ork")
+            .join("jobs")
+            .join(job)
+            .join("baseline.lock");
+        let alone = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        if !crate::jobs::lock_briefly(&alone) {
+            anyhow::bail!(
+                "another ork is running checks of job {job} in {}",
+                Self::folder(root, job).display()
+            );
+        }
+        let dir = Self::folder(root, job);
+        let cache = cargo_target(env, &dir);
+        Ok(Self {
+            dir,
+            cache,
+            _alone: alone,
+        })
+    }
+
+    fn folder(root: &Path, job: &str) -> PathBuf {
+        root.join(".ork").join("baseline").join(job)
+    }
+
+    /// What an ork that was killed left there goes. Its links go as links: nothing is deleted behind them.
+    pub async fn clear(&self, git: &Git, root: &Path) -> anyhow::Result<()> {
+        if !self.dir.exists() {
+            return Ok(());
+        }
+        std::fs::remove_dir_all(&self.dir)
+            .with_context(|| format!("removing {}", self.dir.display()))?;
+        if let Some(cache) = &self.cache {
+            let _ = std::fs::remove_dir_all(cache);
+        }
+        git.run(root, &["worktree", "prune"]).await?;
+        Ok(())
+    }
+
+    /// The same for a job that's over. It's no reason not to end it.
+    pub async fn clear_for(git: &Git, root: &Path, job: &str, env: &Env) {
+        if Self::folder(root, job).exists()
+            && let Ok(left) = Self::of(root, job, env)
+        {
+            let _ = left.clear(git, root).await;
+        }
+    }
+}
+
 /// Removes a worktree: its links first, then the worktree itself, then its build cache `cache`
 /// (it can be gigabytes, and it's no use to anyone else): [`recorded_cache`] for a job's, or
 /// [`cargo_target`] in the process that made it.

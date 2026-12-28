@@ -622,10 +622,7 @@ impl RunService<'_> {
             return Ok(());
         };
         // Work that's there already (a job that goes on after an answer) isn't touched.
-        let linked = |path: &String| {
-            let under = |link: &str| path == link || path.starts_with(&format!("{link}/"));
-            links.iter().any(|link| under(&link.path))
-        };
+        let linked = |path: &String| crate::worktree::under_a_link(path, links);
         if !git.dirty_paths(&judge.root).await?.iter().all(linked) {
             return Ok(());
         }
@@ -728,6 +725,7 @@ impl RunService<'_> {
             return ready::note(root, tried);
         }
         tried.stopped = true;
+        tried.not_the_projects = last.cmd != *test;
         tried.plan = job.plan.clone();
         ready::note(root, tried)?;
         anyhow::bail!(self.no_test_passes(root, order, &last))
@@ -820,7 +818,9 @@ impl BaseRun<'_> {
         cancel: &CancellationToken,
         work: impl AsyncFnOnce(&Path, &MakesRunner) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let dir = self.root.join(".ork").join("baseline").join(self.job_id);
+        let throwaway = crate::worktree::Throwaway::of(&self.root, self.job_id, self.env)?;
+        let dir = throwaway.dir.clone();
+        throwaway.clear(&self.git, &self.root).await?;
         self.git
             .worktree_add_detached(&self.root, &dir, sha)
             .await?;
@@ -829,7 +829,7 @@ impl BaseRun<'_> {
         // Its own build cache, not the job's: the base commit's build there would be newer than
         // the job's files, and a later check of the job would reuse it (#83).
         // The same cache its runner is given (this process, this env).
-        let cache = crate::worktree::cargo_target(self.env, &dir);
+        let cache = throwaway.cache.clone();
         let job_dir = self.root.join(".ork").join("jobs").join(self.job_id);
         let run = async {
             // What the job's folder needed first, this one needs too.
@@ -1354,6 +1354,7 @@ struct Judge<'a> {
 }
 
 /// The mistakes that ork put into the code the tests are for, and the texts it chose them in.
+#[derive(Clone)]
 struct Covered {
     files: Vec<(String, String)>,
     tally: mistakes::Tally,
@@ -1380,7 +1381,8 @@ impl Judge<'_> {
             Some((path.clone(), std::fs::read_to_string(file).ok()?))
         };
         let files: Vec<(String, String)> = self.covers.iter().filter_map(read).collect();
-        let before = self.covered.take();
+        // It stays until there's something newer: the second look may come to nothing.
+        let before = self.covered.clone();
         let first = before.is_none();
         // The second time, those that weren't noticed; unless the code is another by now.
         let (noticed, todo) = match before.filter(|before| before.files == files) {
@@ -1454,7 +1456,9 @@ impl Judge<'_> {
     fn better_before(&mut self, end: LoopEnd, reason: Option<&str>) -> Option<Kept> {
         let kept = self.kept.take()?;
         let passes = self.last.as_ref().is_some_and(CheckRun::passed);
-        let lost = end != LoopEnd::Finished || !passes;
+        // A question isn't nothing: the job waits, with its work as it is.
+        let asks = end == LoopEnd::Waiting;
+        let lost = !asks && (end != LoopEnd::Finished || !passes);
         (lost && reason != Some("cancelled")).then_some(kept)
     }
 

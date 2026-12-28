@@ -123,6 +123,14 @@ fn id_for(order: &str, name: &str, taken: &[String]) -> String {
 /// `orders` with each `each` unfolded, and `needs` that name one of those meaning all of its orders. An order whose `each` is
 /// no good stays as it is, without it, and `problems` says what's wrong.
 pub fn unfold(orders: Vec<Value>, problems: &mut Vec<String>) -> Vec<Value> {
+    unfold_with_ids(orders, problems).0
+}
+
+/// The same, and the ids that each `each` became, by its order's own.
+pub fn unfold_with_ids(
+    orders: Vec<Value>,
+    problems: &mut Vec<String>,
+) -> (Vec<Value>, Map<String, Value>) {
     let id_of = |order: &Value| order["id"].as_str().unwrap_or_default().to_string();
     let mut taken: Vec<String> = orders.iter().map(id_of).collect();
     let mut made: Map<String, Value> = Map::new();
@@ -189,5 +197,5 @@ pub fn unfold(orders: Vec<Value>, problems: &mut Vec<String>) -> Vec<Value> {
             *needs = all.collect();
         }
     }
-    out
+    (out, made)
 }

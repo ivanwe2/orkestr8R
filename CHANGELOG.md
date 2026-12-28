@@ -3,6 +3,18 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
+## v1.0.1 (not released yet)
+
+What a review of everything new in 1.0 found, and the first tester. Nothing here lost work or let work pass that didn't.
+
+- **Files in folders like `app/[id]` can be changed.** In a `write_scope` the brackets were only read as a choice of letters, so ork refused every change to such a route of Next.js or SvelteKit.
+- **`ork init` sets a second project up in one go,** and says how to add another model, on another server too.
+- Another usual model in `ork init` no longer takes a role's name away from a job or a plan that still needs it.
+- In a new repo, an order whose own check hangs no longer stops the plan's others.
+- A job that's cancelled during its checks leaves no folder behind. `ork discard JOB` also removes one that's there already.
+- `covers`: a question from the model reaches you, a program stays one with a mistake in it (its tests looked better than they were), and what the first look found stays in the report.
+- `ork plan draft` can use `each` and `covers`. In `ork plan add` and `ork plan retry --needs`, the name of an order with `each` means all that it became.
+
 ## v1.0.0 (2026-12-28): what you build on it stays
 
 **What works with 1.0 goes on working until 2.0:** the commands and their options, exit codes, `--json`, the fields of orders, plans and reports, `ork.json` with its defaults, and the MCP tools. A test fails when one of them changes.
