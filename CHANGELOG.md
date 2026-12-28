@@ -3,12 +3,14 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
-## v1.0.0-rc.1 (2026-12-28): 1.0, for testers
+## v1.0.0 (2026-12-28): what you build on it stays
 
-**A test version:** what 1.0 is meant to be, for people who try it first. `ork update` doesn't offer it. To get it: `ork update --version v1.0.0-rc.1`. From there, `ork update` brings you the next test version, and then 1.0.
-If something stops you, [tell us](https://github.com/ivanwe2/orkestr8R/issues): that's what this version is for.
+**What works with 1.0 goes on working until 2.0:** the commands and their options, exit codes, `--json`, the fields of orders, plans and reports, `ork.json` with its defaults, and the MCP tools. A test fails when one of them changes.
+[The table](docs/cli.md#what-stays-until-20) says it exactly, and what may change right below it. You can update in the middle of your work.
 
-**The names that stay.** Some were confusing, and after 1.0 nothing goes away until 2.0. The old ones go on working until then; [docs/cli.md](docs/cli.md#old-names) lists them.
+If something stops you, [tell us](https://github.com/ivanwe2/orkestr8R/issues).
+
+**The names that stay.** Some were confusing. The old ones go on working until 2.0; [docs/cli.md](docs/cli.md#old-names) lists them.
 
 - `ork plan merge PLAN ORDER` takes what's in an order's folder, with your own changes to it (it was `retry --fixed` and `retry --same-job`). `ork plan resume PLAN` goes on with a plan that was stopped.
 - `max_total_tokens` is a job's whole budget (it was `max_tokens`, which everywhere else means one reply). `auto_retries` in a plan was `recover`.
@@ -24,12 +26,22 @@ an example and not a proof: [how we measured](docs/dogfood/v1.0.md#the-number-on
 
 - ork tries a new repo's tests once, not once for every order that starts. A few that were red before don't stop anybody.
 - Tests that need the project built first are tried again once you've allowed the build.
+- In a project that has to be built, tests that the model broke were said to "fail on the base commit too: the model didn't break it". ork builds the base commit first now, as the order does. Such a job never passed, but the model was told the wrong thing.
 - pnpm and yarn projects in a subfolder: `pnpm --dir web test` may run.
 
 **What a job leaves behind**
 
 - The report names files outside the order's `write_scope` that its commands made (`outside_scope`), and the model can delete what it left.
 - On Windows, a job no longer ends because another program is reading ork's files at that moment.
+
+**Answers and plans**
+
+- An answer given at once isn't lost. A job that asked was still tidying up for a moment, with the sandbox on for seconds, and an answer in that moment left it queued with nobody to run it.
+- An order that broke something as it was merged may change what others merged after that too, not only before.
+
+## v1.0.0-rc.1 (2026-12-28)
+
+The test version of 1.0.0. From it, `ork update` brings you 1.0.0, which has three fixes more (projects that have to be built, answers given at once, orders that go on after a broken merge), and says what stays until 2.0.
 
 ## v0.9.10 (2026-12-27): what a review of the whole for safety found
 

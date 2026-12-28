@@ -58,7 +58,7 @@ As in plan-v0.9.5.md. **A new idea goes to docs/ideas.md, not into this plan.** 
 **Part 4: v1.0.0, then people** (Ivan, 2026-12-28: release first, fix what the testers find after)
 
 - [x] T14 The contract, and a test that holds it · explain
-- [ ] T15 v1.0.0
+- [x] T15 v1.0.0
 - [ ] T12 Strangers try it
 - [ ] T13 What stopped them
 - [ ] T16 The announcement
@@ -371,7 +371,7 @@ released and tried by someone new.
 
 **Branch** `release/v1.0.0` · **Depends on** T14 · **Who** frontier, on Ivan's word (2026-12-28)
 
-What rc.1 was, with the contract and the fix for projects that have to be built (#321). The README names one version again, and links to what stays until 2.0.
+What rc.1 was, with the contract, the fix for projects that have to be built (#321) and one for answers that got lost, which the release's own checks found. The README names one version again, and links to what stays until 2.0.
 
 **Acceptance:** all five files with their checksums; the install line on each system; `ork update` from v0.9.10 and from v1.0.0-rc.1.
 
