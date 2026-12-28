@@ -299,6 +299,9 @@ A plan you write yourself (`ork plan check FILE` finds every problem, `ork plan 
   merged and say what's wrong (step 4). It holds nothing up. `{ "prove": false }`: only say it.
 - Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
   fields an order leaves out (an order's own value wins). A plan file may be TOML too.
+- **The same work for many files is one order:** `"each": ["src/a.ts", "src/b.ts"]`, with `{each.file}` and `{each.name}` in its
+  goal, `write_scope` and `checks`; `{ "file": …, "name": …, "context": … }` for one that needs a word of its own. Look at one of the
+  files, not at all: the models that do the work read them.
 
 Then `ork plan run PLAN.json --detach`, and on from step 3. `ork plan wait ID --change` returns at each merge, for when you
 have something to do there; `ork plan status ID --findings` says the findings again.
@@ -367,10 +370,7 @@ conversation.
 - `ork models [--test]`: each role's model and server, its strength, what a typical job costs, and its speed.
 - `ork update [--check]`: replace ork with the latest release, or only say whether there is one.
 - A cloud role's model usually has a large window: give it a larger `context_tokens` (e.g. 131072).
-  With too small a context a model can reread trimmed files in circles (`reread_nudge`). A model that
-  reads for 12 turns without writing a file is nudged once (`write_nudge`), every job is told at 80%
-  of its turns to bring it to an end (`turn_budget`), and one that keeps making the same calls
-  without changing a file is told so, then stopped (`circling`).
+  With too small a context a model can reread trimmed files in circles (`reread_nudge`).
 - A job's worktree has only tracked files. When its checks need untracked ones (`node_modules`,
   a venv, `.env`), people list them in `worktree.link` in ork.json, and install steps in
   `worktree.setup`; a check that fails with "module not found" or the like is the hint. Run a job's checks

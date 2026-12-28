@@ -14,6 +14,7 @@ pub mod critic;
 pub mod diff_parts;
 pub mod draft;
 pub mod drain;
+pub mod each;
 pub mod env;
 pub mod escalation;
 pub mod eval;

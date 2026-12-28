@@ -173,7 +173,8 @@ pub struct DelegateArgs {
 pub struct PlanArgs {
     /// The plan: { "name", "checks" (run after each merge), "base", "context" (put before each
     /// order's own), "defaults" (for the fields an order leaves out), "orders": [ an order's fields
-    /// plus "id" and "needs" (ids that must be merged first) ] }. `ork guide` says how. Or `file`.
+    /// plus "id" and "needs" (ids that must be merged first), and "each": [files] for the same work on many files:
+    /// one order each, with {each.file} and {each.name} filled in ] }. `ork guide` says how. Or `file`.
     pub plan: Option<Value>,
     /// Instead of `plan`: a file in the repo that has it, JSON or TOML, relative to its root (a
     /// draft's, once you've read and edited it)

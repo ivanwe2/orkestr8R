@@ -43,8 +43,9 @@ const ROOT_KEYS: [&str; 11] = [
 ];
 
 /// The keys of an order, in the order [`PlanFile::to_toml`] writes them.
-const ORDER_KEYS: [&str; 9] = [
+const ORDER_KEYS: [&str; 10] = [
     "id",
+    "each",
     "needs",
     "role",
     "kind",
@@ -194,8 +195,14 @@ impl PlanFile {
         Value::Object(fields)
     }
 
-    /// The plan as it runs: no `context`, `defaults`, `notes` or `assumed`, each order folded.
+    /// The plan as it runs: no `context`, `defaults`, `notes` or `assumed`, each order folded, and one with `each` made
+    /// into its orders (src/each.rs).
     pub fn resolved(&self) -> Value {
+        self.unfolded(&mut Vec::new())
+    }
+
+    /// [`PlanFile::resolved`], and what's wrong with its `each`.
+    fn unfolded(&self, problems: &mut Vec<String>) -> Value {
         let mut out = self.0.clone();
         out.remove("context");
         out.remove("defaults");
@@ -203,7 +210,8 @@ impl PlanFile {
         out.remove("assumed");
         if let Some(Value::Array(orders)) = out.get("orders").cloned() {
             let folded = orders.into_iter().map(|order| self.fold(order)).collect();
-            out.insert("orders".to_string(), Value::Array(folded));
+            let orders = crate::each::unfold(folded, problems);
+            out.insert("orders".to_string(), Value::Array(orders));
         }
         Value::Object(out)
     }
@@ -237,7 +245,7 @@ impl PlanFile {
                 }
             }
         }
-        let mut rest = self.resolved();
+        let mut rest = self.unfolded(&mut problems);
         problems.extend(crate::plans::unknown_fields(&rest));
         // Each order is typed by itself, so an error names it; the rest of the plan is typed
         // without them.
