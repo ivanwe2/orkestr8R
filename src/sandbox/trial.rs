@@ -89,6 +89,11 @@ pub fn is_test(command: &str) -> bool {
     words.into_iter().any(|word| RUNNERS.contains(&word)) || command.ends_with(" check")
 }
 
+/// Whether `command` builds the project, by its words: tests may need what it leaves, and that isn't in git.
+pub fn is_build(command: &str) -> bool {
+    command.split([' ', ':']).any(|word| word == "build")
+}
+
 /// `command` when it runs tests, said so that it works from the repository's root.
 fn in_folder(command: &str, folder: &str) -> Option<String> {
     let here = folder == ".";
@@ -138,6 +143,8 @@ pub struct Here {
     pub after: Option<String>,
     /// The project was built on the way, whether that helped or not.
     pub built: bool,
+    /// It failed after the build too, and this is how.
+    pub again: Option<CheckResult>,
 }
 
 /// Runs each of `checks` as a job of `root` would with `config` as it is, in the sandbox or not (v0.9.8 T04).
@@ -205,6 +212,7 @@ pub(crate) async fn try_one(
     // Built by that check already, or nothing to build.
     let build = build.filter(|build| first.exit != 0 && !timed_out(&first) && check != build);
     let built = build.is_some();
+    let mut again = None;
     if let Some(build) = build
         && run(&build).await?.exit == 0
     {
@@ -214,13 +222,16 @@ pub(crate) async fn try_one(
                 result: second,
                 after: Some(build),
                 built,
+                again,
             });
         }
+        again = Some(second);
     }
     Ok(Here {
         result: first,
         after: None,
         built,
+        again,
     })
 }
 
