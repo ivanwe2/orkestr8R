@@ -7,7 +7,7 @@ fix failures, and reports back. Nothing reaches your branch until you run `ork a
 
 ## What changed
 
-Notes you kept about ork may be older than it is. This is 1.0.0:
+Notes you kept about ork may be older than it is. This is 1.0.1:
 - "the checks couldn't run": the job didn't pass, its work is kept. Mend what it says, then `ork recheck JOB`.
 - "no model was asked: …": the tests can't pass in a job's folder yet. Do what it says; `ork doctor --try` tries again.
 - New names, the old ones still work: `ork plan merge ID ORDER` (`retry --fixed`, `--same-job`), `ork plan resume ID`

@@ -3,9 +3,9 @@
 What each version brought, newest first. The plan behind each one is in [docs/](docs/) (`plan-v0.x.md`), and what
 happened when it was used on real work in [docs/dogfood/](docs/dogfood/).
 
-## v1.0.1 (not released yet)
+## v1.0.1 (2026-12-29): what a review and the first tester found
 
-What a review of everything new in 1.0 found, and the first tester. Nothing here lost work or let work pass that didn't.
+A review of everything new in 1.0 made ten findings, all of them right, and the first tester two more. None let work pass that didn't, and none touched your own files. [The list](docs/dogfood/v1.0.md#a-cloud-review-of-whats-new-in-10-2026-12-29).
 
 - **Files in folders like `app/[id]` can be changed.** In a `write_scope` the brackets were only read as a choice of letters, so ork refused every change to such a route of Next.js or SvelteKit.
 - **`ork init` sets a second project up in one go,** and says how to add another model, on another server too.

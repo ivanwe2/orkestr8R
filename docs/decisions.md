@@ -2,6 +2,12 @@
 
 Newest first. Each line: what was decided, and why. Open questions at the bottom.
 
+## 2026-12-29
+
+- **A release's tag is final** (Ivan: "make sure the repo is safe"). GitHub refuses to move or delete a `v*` tag, for everyone: `ork update` and the install lines trust what's behind it. A broken release
+  gets a new version. And `main` also needs the war room's check to be green.
+- **1.0.1 doesn't wait for the testers.** What a review found on the first day would have been in their way.
+
 ## 2026-12-28
 
 - **v1.0.0 comes before the testers, not after** (Ivan). What they find is fixed in 1.0.1 and so on. The names were gone through already (T09, below), and one that

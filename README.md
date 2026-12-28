@@ -36,7 +36,7 @@
   <img src="assets/screenshots/dashboard.png" width="100%" alt="The ork dashboard: the jobs, a live speed meter, tokens and cost per model (local and cloud), and a running job's track, events and context">
 </p>
 
-**v1.0.0 is out,** and what you build on it goes on working until 2.0: [what stays, and what may change](docs/cli.md#what-stays-until-20). New besides: one order for many files, and a check whether tests notice mistakes
+**v1.0 is out,** and what you build on it goes on working until 2.0: [what stays, and what may change](docs/cli.md#what-stays-until-20). New besides: one order for many files, and a check whether tests notice mistakes
 ([all of it](CHANGELOG.md)). `ork update` brings it; versions before v0.9.10 have two serious holes. If something stops you, [tell us](https://github.com/ivanwe2/orkestr8R/issues).
 
 ## What it's for
