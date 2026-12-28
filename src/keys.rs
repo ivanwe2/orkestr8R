@@ -95,7 +95,7 @@ fn save(path: &Path, keys: &BTreeMap<String, String>) -> anyhow::Result<()> {
         _ => {}
     }
     let written = write_private(&new, &serde_json::to_vec_pretty(keys)?)
-        .and_then(|()| Ok(std::fs::rename(&new, path)?));
+        .and_then(|()| Ok(crate::jobs::replace(&new, path)?));
     if written.is_err() {
         let _ = std::fs::remove_file(&new);
     }

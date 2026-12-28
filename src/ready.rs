@@ -215,12 +215,13 @@ pub enum Next {
 }
 
 /// Whether `tried` is the try of a job beside `job`, one that began with it, and not one that `job` is a second go at. A
-/// plan's orders are beside each other whenever they begin; its retry of a stopped order is that second go.
+/// plan's orders are beside each other whenever they begin; its retry of a stopped order is that second go. `before` reads the
+/// repo's jobs, only when it hangs on them.
 pub fn beside(
     tried: &Tried,
     job: &crate::jobs::JobState,
     began: DateTime<Utc>,
-    before: &[crate::jobs::JobState],
+    before: impl Fn() -> Vec<crate::jobs::JobState>,
 ) -> bool {
     let same_order = |other: &crate::jobs::JobState| {
         other.id != job.id && other.plan == job.plan && other.plan_order == job.plan_order
@@ -230,7 +231,7 @@ pub fn beside(
         why.starts_with(NOBODY_ASKED)
     };
     let again = || {
-        before
+        before()
             .iter()
             .any(|other| same_order(other) && stopped(other))
     };

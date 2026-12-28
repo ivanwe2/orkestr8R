@@ -603,9 +603,9 @@ impl RunService<'_> {
         let root = store.root();
         let began = chrono::Utc::now();
         let next = || {
-            let before = store.list().unwrap_or_default();
+            let before = || store.list().unwrap_or_default();
             ready::next(&ready::state(root, self.config), &order.checks, |tried| {
-                ready::beside(tried, job, began, &before)
+                ready::beside(tried, job, began, before)
             })
         };
         if next() == Next::Go || ready::from_old_jobs(root, self.config) {

@@ -1389,3 +1389,31 @@ async fn apply_warns_when_the_job_changed_hook_files() {
         "{warning}"
     );
 }
+
+/// Windows refuses to replace a file that anyone has open, if only to read it. A job was lost for that, with eleven others
+/// reading its state.
+#[tokio::test]
+async fn a_state_is_written_while_someone_reads_the_old_one() {
+    let script = Script::new()
+        .tool_call("edit_file", add_sum())
+        .tool_call("finish", json!({ "summary": "Added Sum" }));
+    let (ws, _server, id) = one_job(script, &[]).await;
+    let store = JobStore::new(&ws.repo);
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(3); // others may read and write it, not replace it
+    }
+    let reader = options.open(store.paths(&id).state).unwrap();
+    let reads = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(reader);
+    });
+
+    store.set_status(&id, JobStatus::Discarded, None).unwrap();
+
+    reads.join().unwrap();
+    assert_eq!(store.load(&id).unwrap().status, JobStatus::Discarded);
+}

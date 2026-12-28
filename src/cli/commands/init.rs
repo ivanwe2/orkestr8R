@@ -342,7 +342,7 @@ pub(super) fn write_repo_config(path: &Path, file: &Value) -> anyhow::Result<()>
         // `create_new` fails on anything that's there, a link too.
         let mut out = std::fs::File::create_new(&new)?;
         let written = writeln!(out, "{}", serde_json::to_string_pretty(file)?)
-            .and_then(|()| std::fs::rename(&new, path));
+            .and_then(|()| crate::jobs::replace(&new, path));
         if written.is_err() {
             let _ = std::fs::remove_file(&new);
         }
