@@ -227,6 +227,10 @@ object in this form:
   as you were told: `"role": "a-role"`, `"max_cost": 0.5` (dollars an order),
   `"review": { "role": "a-role", "prove": false }` (`prove` only when it's mentioned). An order that
   differs has its own. Don't choose any of these yourself.
+- `covers`: only in an order whose work is tests for code that's there: the files they're for. Once its checks pass, small
+  mistakes are put into those files, one at a time, and its tests have to notice.
+- `each`: the same work for many files is one order with a list of them, and `{each.file}` and `{each.name}` (its name without
+  the extension) in its `goal`, `paths`, `write_scope`, `checks` and `covers`: it becomes one order for each.
 - `max_parallel` (beside `checks`): how many orders may run at once. Only when what's decided says how many.
 - There are no other fields.
 

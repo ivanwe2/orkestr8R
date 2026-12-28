@@ -131,5 +131,12 @@ fn rules(order: &Order, seed: &Seed) -> String {
             out += &format!("- `{check}`\n");
         }
     }
+    if !order.covers.is_empty() {
+        out += &format!(
+            "Once they pass, small mistakes are put into {}, one at a time (`<=` for `<`, a number that's one off, `&&` for `||`), \
+             and your tests should notice each of them. So ask for exact values, and test at the edges.\n",
+            order.covers.join(", ")
+        );
+    }
     out
 }

@@ -195,6 +195,7 @@
     "--base": "value",
     "--check": "value",
     "--context": "value",
+    "--covers": "value",
     "--detach": "flag",
     "--escalate": "flag",
     "--goal": "value",

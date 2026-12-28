@@ -215,7 +215,16 @@ async fn jobs_that_begin_together_try_the_tests_once() {
 /// The same, with nothing in each other's way: they begin together, and wait for the first one's try.
 #[tokio::test]
 async fn jobs_side_by_side_wait_for_the_first_try() {
-    let (ws, _server) = project("ready\n", adds_sum(3), &[]).await;
+    // Tests that take a second, and a server that takes three at once: without the wait all three would be at it.
+    let tests = format!("{} lock tests.lock 1", env!("CARGO_BIN_EXE_ork-testtool"));
+    let server = FakeModelServer::start(adds_sum(3)).await;
+    let ws = Workspace::with_config(json!({
+        "servers": { "box": { "url": server.base_url(), "max_concurrent": 3 } },
+        "roles": { "grunt": { "server": "box", "model": "fake-model" } },
+        "allow_commands": [&tests, "git grep"],
+    }));
+    ws.write("src/calc.rs", "one\n");
+    ws.commit("initial");
     let order = |id: &str| json!({ "id": id, "goal": "Add Sum", "write_scope": [format!("{id}/**")], "checks": [CHECK] });
     ws.write(
         "plan.json",
@@ -372,6 +381,11 @@ async fn an_orders_check_that_never_ends_is_found_out_before_a_model_is_asked() 
         warned(&events, "first_job").unwrap().contains("tests.lock"),
         "{events:?}"
     );
+
+    // Nor does the next one wait for it again.
+    let (_, events) = job(&ws).await;
+
+    assert_eq!(warned(&events, "first_job"), None);
 }
 
 /// A job that goes on after an answer has work in its folder: nothing is tried there, and nothing put back.

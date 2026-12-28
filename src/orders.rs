@@ -75,6 +75,10 @@ pub struct Order {
     pub write_scope: Vec<String>,
     /// Command lines; each must pass the command policy.
     pub checks: Vec<String>,
+    /// The code that the order's tests are for, files relative to the repo root (v1.0): once the checks pass, ork puts small
+    /// mistakes into it, one at a time, and the tests should notice (src/mistakes.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
     pub mode: OrderMode,
     /// `None` → the config's default.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,6 +308,22 @@ pub fn validate_but(
             ));
         }
     }
+    for path in &order.covers {
+        let scope = crate::tools::guard::scope_set(&order.write_scope);
+        let written = scope.is_ok_and(|scope| scope.is_match(path));
+        if !stays_inside(path) {
+            problems.push(format!(
+                "covers: {path} leads outside the repository (files, relative to its root)"
+            ));
+        } else if !root.join(path).is_file() && !written && !comes_later(path) {
+            problems.push(format!(
+                "covers: {path} not found (the files that the tests are for, relative to the repo root)"
+            ));
+        }
+    }
+    if !order.covers.is_empty() && crate::mistakes::tests_among(&order.checks).is_empty() {
+        problems.push("covers: no check runs tests, so nothing could notice a mistake".to_string());
+    }
     for check in &order.checks {
         if let Err(refused) = policy.check(check) {
             // A person fixing the order needs the next step; the model-facing refusal
@@ -431,6 +451,9 @@ pub struct Report {
     /// commit, since a check may have passed because of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside_scope: Vec<String>,
+    /// Whether the tests notice small mistakes in the code they're for (v1.0): when the order has `covers`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers: Option<crate::mistakes::Covers>,
     /// The scoped plain files the summary names that did not change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub summary_unbacked: Vec<String>,

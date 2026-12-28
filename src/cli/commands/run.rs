@@ -39,6 +39,10 @@ pub struct RunArgs {
     /// A command that proves the work is done, e.g. "cargo test" (repeat for more)
     #[arg(long = "check")]
     pub checks: Vec<String>,
+    /// For an order that writes tests: a file they're for. ork puts small mistakes into it, one at a time, to see whether the
+    /// tests notice (repeat for more)
+    #[arg(long = "covers", value_name = "FILE")]
+    pub covers: Vec<String>,
     /// An investigation: no writing tools; the answer comes back in the summary
     #[arg(long)]
     pub readonly: bool,
@@ -575,6 +579,13 @@ fn build_order(ctx: &CliContext, args: &RunArgs, root: &Path) -> anyhow::Result<
     if !args.checks.is_empty() {
         order.checks = args.checks.clone();
     }
+    if !args.covers.is_empty() {
+        order.covers = args
+            .covers
+            .iter()
+            .map(|path| super::repo_relative(path, &ctx.cwd, root).unwrap_or_else(|| path.clone()))
+            .collect();
+    }
     if args.readonly {
         order.mode = OrderMode::Readonly;
     }
@@ -619,6 +630,9 @@ fn print_summary(ctx: &CliContext, report: &Report, readonly: bool) {
     }
     if !report.outside_scope.is_empty() {
         ctx.say(&super::jobs::outside_line(&report.outside_scope));
+    }
+    if let Some(covers) = &report.covers {
+        ctx.say(&super::jobs::covers_line(covers));
     }
     for entry in &report.summary_unbacked {
         ctx.say(&format!("the summary names {entry}, which didn't change"));

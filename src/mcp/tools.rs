@@ -149,6 +149,10 @@ pub struct DelegateArgs {
     /// Commands that prove the work is done, e.g. "cargo test" (at least one to write)
     #[serde(default)]
     pub checks: Vec<String>,
+    /// For an order that writes tests: the files they're for. ork puts small mistakes into those, one at a time, and the
+    /// report says which ones the tests miss (`report.covers`)
+    #[serde(default)]
+    pub covers: Vec<String>,
     /// write (default), or readonly: an investigation whose answer comes back in the summary
     pub mode: Option<Mode>,
     /// test, fix, feature, refactor, docs, chore or investigate
@@ -726,6 +730,7 @@ impl OrkServer {
             paths: args.paths,
             write_scope: args.write_scope,
             checks: args.checks,
+            covers: args.covers,
             mode: match args.mode {
                 Some(Mode::Readonly) => OrderMode::Readonly,
                 _ => OrderMode::Write,

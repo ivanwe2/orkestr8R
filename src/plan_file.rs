@@ -43,7 +43,7 @@ const ROOT_KEYS: [&str; 11] = [
 ];
 
 /// The keys of an order, in the order [`PlanFile::to_toml`] writes them.
-const ORDER_KEYS: [&str; 10] = [
+const ORDER_KEYS: [&str; 11] = [
     "id",
     "each",
     "needs",
@@ -54,6 +54,7 @@ const ORDER_KEYS: [&str; 10] = [
     "paths",
     "write_scope",
     "checks",
+    "covers",
 ];
 
 /// An order's field that `name` was probably meant to be.
