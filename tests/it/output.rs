@@ -46,6 +46,7 @@ fn report() -> Report {
         failing_before: vec![],
         failing_alike: false,
         refused_writes: vec![],
+        covers: None,
         outside_scope: vec![],
         summary_unbacked: vec![],
         tokens: TokenCount {

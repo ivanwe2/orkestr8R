@@ -22,6 +22,7 @@ use crate::grunt::{
     FinishCall, FinishHandler, FinishVerdict, GruntLoop, LoopEnd, LoopSettings, Transcript,
 };
 use crate::jobs::{JobState, JobStore};
+use crate::mistakes;
 use crate::model::ModelClient;
 use crate::orders::{CheckResult, Form, JobStatus, Order, OrderMode, Report, TokenCount};
 use crate::places::Finder;
@@ -131,6 +132,7 @@ impl RunService<'_> {
             ctx.runner.clone(),
             Duration::from_secs(self.config.defaults.check_timeout_seconds),
         );
+        let message = format!("ork({}): {}", job.id, first_line(&order.goal));
         // A second handle for the checks run once, after a give-up at a limit (below): the judge's
         // copy is moved into the handler, and that run is not a repair turn.
         let at_limit_runner = checks.clone();
@@ -160,6 +162,12 @@ impl RunService<'_> {
                 env: self.env,
                 sandbox: sandbox.clone(),
             },
+            covers: &order.covers,
+            covered: None,
+            kept: None,
+            git: ctx.git(),
+            message: message.clone(),
+            leave_out: leave_out.clone(),
         };
 
         let mut judge = judge;
@@ -253,12 +261,31 @@ impl RunService<'_> {
             grunt = grunt.with_resume(resume.clone());
         }
         let earlier = earlier.and_then(|(_, report)| report);
-        let outcome = grunt.run(order, &ctx, &mut handler).await;
+        let mut outcome = grunt.run(order, &ctx, &mut handler).await;
         // Nothing of the job's runs any more when ork, which isn't in the sandbox, works in its folder.
         ctx.runner
             .settled()
             .await
             .context("the job's folder is left as it is")?;
+        // It passed, was sent back for better tests, and that came to nothing: what passed is the work.
+        if let Handler::Checks(judge) = &mut handler
+            && let Some(kept) = judge.better_before(outcome.end, outcome.reason.as_deref())
+        {
+            ctx.git().undo_all(&ctx.root, &kept.sha, &links).await?;
+            self.events.emit(&OrkEvent::Warning {
+                code: "covers_kept".into(),
+                message:
+                    "better tests didn't work out: the work is as it was when its checks passed"
+                        .into(),
+            });
+            judge.last = Some(kept.run);
+            judge.unrun = None;
+            judge.elsewhere.clear();
+            outcome.end = LoopEnd::Finished;
+            outcome.reason = None;
+            outcome.summary = Some(kept.call.summary);
+            outcome.open_questions = kept.call.open_questions;
+        }
         // The findings went back and no valid plan came after them, whatever stopped it (three bad
         // tries, no turns or money left): the draft that was valid when the critic ran is kept.
         let mut kept_outcome = None;
@@ -283,7 +310,6 @@ impl RunService<'_> {
 
         // Whatever came of it, keep it on the job branch, so failed work can be inspected too.
         let git = ctx.git();
-        let message = format!("ork({}): {}", job.id, first_line(&order.goal));
         match git.restore_git_file() {
             Ok(true) => self.events.emit(&OrkEvent::Warning {
                 code: "git_file_changed".into(),
@@ -437,6 +463,10 @@ impl RunService<'_> {
             status,
             summary,
             summary_unbacked,
+            covers: judge
+                .as_ref()
+                .and_then(|judge| judge.covered.as_ref())
+                .map(|covered| covered.tally.covers()),
             outside_scope: outside_scope(&order.write_scope, &files_changed),
             files_changed,
             checks: at_limit
@@ -717,6 +747,9 @@ impl EventSink for Counted<'_> {
     }
 }
 
+/// Makes what runs checks in a folder, with a timeout of its own or the config's.
+type MakesRunner<'a> = dyn Fn(Option<Duration>) -> CheckRunner + Sync + 'a;
+
 /// Runs one check on the job's base commit, in a throwaway worktree (`.ork/baseline/<id>`), and
 /// removes it afterwards. The same links as the job's, and its own build cache, so the check
 /// finds what it found in the job's worktree.
@@ -739,9 +772,30 @@ impl BaseRun<'_> {
         cmd: &str,
         cancel: &CancellationToken,
     ) -> anyhow::Result<Option<CheckResult>> {
+        let run = self
+            .in_a_folder(self.base_sha, cancel, async |dir, runner| {
+                let cmd = std::slice::from_ref(&cmd.to_string()).to_vec();
+                runner(None).run(&cmd, dir, &Quiet, cancel).await
+            })
+            .await?;
+        Ok(if run.passed() {
+            None
+        } else {
+            run.results.last().cloned()
+        })
+    }
+
+    /// `work` in a throwaway worktree of `sha`, made as the job's was. It gets the folder, and what makes a runner for checks
+    /// there, with a timeout of its own or the config's.
+    async fn in_a_folder<T>(
+        &self,
+        sha: &str,
+        cancel: &CancellationToken,
+        work: impl AsyncFnOnce(&Path, &MakesRunner) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let dir = self.root.join(".ork").join("baseline").join(self.job_id);
         self.git
-            .worktree_add_detached(&self.root, &dir, self.base_sha)
+            .worktree_add_detached(&self.root, &dir, sha)
             .await?;
         // The same links as the job's, so the check finds what it found there.
         let (base_links, _) = crate::worktree::make(&self.root, &dir, &self.config.worktree.link);
@@ -768,14 +822,12 @@ impl BaseRun<'_> {
                 process =
                     process.with_sandbox(sandbox.for_worktree(&dir, cache.as_deref(), &file)?);
             }
-            let runner = CheckRunner::new(
-                self.policy.clone(),
-                process,
-                Duration::from_secs(self.config.defaults.check_timeout_seconds),
-            );
-            runner
-                .run(std::slice::from_ref(&cmd.to_string()), &dir, &Quiet, cancel)
-                .await
+            let usual = Duration::from_secs(self.config.defaults.check_timeout_seconds);
+            let runner = |timeout: Option<Duration>| {
+                let timeout = timeout.unwrap_or(usual).min(usual);
+                CheckRunner::new(self.policy.clone(), process.clone(), timeout)
+            };
+            work(&dir, &runner).await
         }
         .await;
         // Whatever came of the run, the base worktree goes; if it can't, nothing sandboxed may
@@ -785,12 +837,7 @@ impl BaseRun<'_> {
         if removed.is_err() && self.sandbox.is_some() {
             crate::sandbox::unlabel(&dir, cache.as_deref());
         }
-        let run = run?;
-        Ok(if run.passed() {
-            None
-        } else {
-            run.results.last().cloned()
-        })
+        run
     }
 }
 
@@ -1246,6 +1293,9 @@ impl FinishHandler for PlanJudge<'_> {
 /// The `on_finish` that runs the checks. Passing checks accept; failing ones reject with their
 /// output while repairs are left, which is all a repair turn is: a rejected `finish`. With no
 /// repairs left it accepts, and the failure goes into the report.
+/// Turns on top of the order's, for better tests.
+const MORE_TURNS: u32 = 8;
+
 struct Judge<'a> {
     checks: &'a [String],
     runner: CheckRunner,
@@ -1265,9 +1315,122 @@ struct Judge<'a> {
     /// A command is run on the base at most once per job.
     base: HashMap<String, Option<CheckResult>>,
     base_run: BaseRun<'a>,
+    /// The code that the tests are for (v1.0, src/mistakes.rs).
+    covers: &'a [String],
+    /// What came of the mistakes in it.
+    covered: Option<Covered>,
+    /// What passed before the model was sent back for better tests.
+    kept: Option<Kept>,
+    git: Git,
+    message: String,
+    leave_out: Vec<String>,
+}
+
+/// The mistakes that ork put into the code the tests are for, and the texts it chose them in.
+struct Covered {
+    files: Vec<(String, String)>,
+    tally: mistakes::Tally,
+}
+
+/// A job's work that passed its checks, committed: asking for better tests can't lose it.
+struct Kept {
+    sha: String,
+    run: CheckRun,
+    call: FinishCall,
 }
 
 impl Judge<'_> {
+    /// Whether the tests notice small mistakes in the code they're for. The first time some aren't noticed, what the model is
+    /// told; else nothing, and what came of it is in `covered`. Trouble on the way is a warning: the checks have passed.
+    async fn unnoticed(&mut self, run: &CheckRun, call: FinishCall) -> Option<String> {
+        let tests = mistakes::tests_among(self.checks);
+        if self.covers.is_empty() || tests.is_empty() {
+            return None;
+        }
+        // As the model's tools read: a link may not lead ork out of the worktree, nor to a secret file.
+        let read = |path: &String| {
+            let file = self.guard.resolve(path, false).ok()?;
+            Some((path.clone(), std::fs::read_to_string(file).ok()?))
+        };
+        let files: Vec<(String, String)> = self.covers.iter().filter_map(read).collect();
+        let before = self.covered.take();
+        let first = before.is_none();
+        // The second time, those that weren't noticed; unless the code is another by now.
+        let (noticed, todo) = match before.filter(|before| before.files == files) {
+            Some(before) => (before.tally.noticed, before.tally.unnoticed),
+            None => (0, mistakes::choose(&files)),
+        };
+        if todo.is_empty() {
+            let tally = mistakes::Tally {
+                noticed,
+                unnoticed: todo,
+            };
+            self.covered = Some(Covered { files, tally });
+            return None;
+        }
+        self.events.emit(&OrkEvent::Warning {
+            code: "covers".into(),
+            message: format!(
+                "the checks pass; now {} small mistake{} in {}, one at a time, to see whether the tests notice",
+                todo.len(),
+                if todo.len() == 1 { "" } else { "s" },
+                self.covers.join(", ")
+            ),
+        });
+        let tried = async {
+            let sha = self.commit().await?;
+            let cancel = &self.cancel;
+            let tally = self
+                .base_run
+                .in_a_folder(&sha, cancel, async |dir, runner| {
+                    let secrets = crate::secrets::Secrets::built_in();
+                    let guard = crate::tools::PathGuard::new(dir, &[], secrets)?;
+                    mistakes::try_out(&guard, &files, &todo, &tests, runner, cancel).await
+                })
+                .await?;
+            anyhow::Ok((sha, tally))
+        };
+        let (sha, mut tally) = match tried.await {
+            Ok(done) => done,
+            Err(err) => {
+                self.events.emit(&OrkEvent::Warning {
+                    code: "covers_failed".into(),
+                    message: format!("couldn't see whether the tests notice mistakes: {err:#}"),
+                });
+                return None;
+            }
+        };
+        tally.noticed += noticed;
+        let told = (first && !tally.unnoticed.is_empty()).then(|| mistakes::message(&tally));
+        self.covered = Some(Covered { files, tally });
+        if told.is_some() {
+            let run = run.clone();
+            self.kept = Some(Kept { sha, run, call });
+        }
+        told
+    }
+
+    /// The job's work as it is, on its branch.
+    async fn commit(&self) -> anyhow::Result<String> {
+        let made = self
+            .git
+            .commit_all(&self.root, &self.message, &self.leave_out)
+            .await?;
+        match made {
+            Some(sha) => Ok(sha),
+            None => self.git.head_sha(&self.root).await,
+        }
+    }
+
+    /// The work that passed, when what came after it doesn't: the model ran out of turns over better tests, or broke
+    /// something.
+    fn better_before(&mut self, end: LoopEnd, reason: Option<&str>) -> Option<Kept> {
+        let kept = self.kept.take()?;
+        let passes = self.last.as_ref().is_some_and(CheckRun::passed);
+        let lost = end != LoopEnd::Finished || !passes;
+        (lost && reason != Some("cancelled")).then_some(kept)
+    }
+
     /// Why nobody can say whether the work is right: the order has checks, and the latest round of them didn't get to its end.
     fn unjudged(&self) -> Option<String> {
         if self.checks.is_empty() || self.last.is_some() {
@@ -1332,7 +1495,7 @@ impl Judge<'_> {
 }
 
 impl FinishHandler for Judge<'_> {
-    async fn on_finish(&mut self, _call: FinishCall) -> FinishVerdict {
+    async fn on_finish(&mut self, call: FinishCall) -> FinishVerdict {
         // Nothing to run, or it couldn't: another try by the model wouldn't help. It's no pass (`unjudged`).
         let Some(run) = self.run_checks().await else {
             return FinishVerdict::Accept;
@@ -1344,7 +1507,10 @@ impl FinishHandler for Judge<'_> {
             .is_some_and(Option::is_some);
         let before = std::mem::take(&mut self.elsewhere);
         let Some(failure) = &run.failure else {
-            return FinishVerdict::Accept;
+            return match self.unnoticed(&run, call).await {
+                Some(message) => FinishVerdict::RejectWithExtra(message, MORE_TURNS),
+                None => FinishVerdict::Accept,
+            };
         };
         self.elsewhere = self.off_limits(failure);
         let stuck = !self.elsewhere.is_empty();

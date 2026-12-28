@@ -19,6 +19,7 @@
     "base": "optional",
     "checks": "optional",
     "context": "optional",
+    "covers": "optional",
     "escalate": "optional",
     "goal": "required",
     "kind": "optional",

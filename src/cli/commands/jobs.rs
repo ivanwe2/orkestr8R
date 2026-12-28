@@ -235,6 +235,9 @@ pub async fn status(ctx: &CliContext, args: StatusArgs) -> anyhow::Result<Comman
         if !report.outside_scope.is_empty() {
             ctx.say(&outside_line(&report.outside_scope));
         }
+        if let Some(covers) = &report.covers {
+            ctx.say(&covers_line(covers));
+        }
         for entry in &report.summary_unbacked {
             ctx.say(&format!("the summary names {entry}, which didn't change"));
         }
@@ -1401,6 +1404,21 @@ async fn run_checks_again(
 pub fn outside_line(files: &[String]) -> String {
     let made = "by a command it ran, or by hand";
     format!("outside its scope: {} ({made})", files.join(", "))
+}
+
+/// Whether the tests notice mistakes, for people: `the tests: 11 of 12 small mistakes noticed. Not noticed:`, and those.
+pub fn covers_line(covers: &crate::mistakes::Covers) -> String {
+    if covers.tried == 0 {
+        return "the tests: no mistake was tried on them".into();
+    }
+    let mut line = format!("the tests: {}", covers.in_short());
+    if !covers.unnoticed.is_empty() {
+        line.push_str(". Not noticed:");
+    }
+    for one in &covers.unnoticed {
+        line.push_str(&format!("\n  {one}"));
+    }
+    line
 }
 
 /// Whether someone worked in the job's folder since it ended: something there isn't committed, or its branch has a

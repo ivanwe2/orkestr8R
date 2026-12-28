@@ -14,6 +14,7 @@
 //! - `not COMMAND …`: run one of the above and turn its exit around (the sandbox tests' checks
 //!   prove a denial by passing)
 //! - `fail FILE`: print the file and exit 1
+//! - `compile FILE`: like a compiler, for a file that mustn't have `<=` in it
 //! - `linger FILE`: leave a process behind, in a group of its own, that writes `x` to FILE a second later (`late FILE`)
 //! - `--version`: print `ork 99.0.0` (the update tests' fake release)
 
@@ -56,6 +57,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
+    if command == "compile" {
+        let text = std::fs::read_to_string(value).unwrap_or_default();
+        if text.contains("<=") {
+            println!("{value}:2:9: error: no operator <=");
+            return ExitCode::from(1);
+        }
+        return ExitCode::SUCCESS;
+    }
     if command == "fail" {
         match std::fs::read_to_string(value) {
             Ok(text) => print!("{text}"),

@@ -35,6 +35,13 @@
   "outside_scope": [
     "cover.out"
   ],
+  "covers": {
+    "tried": 12,
+    "noticed": 11,
+    "unnoticed": [
+      "src/time.rs:14: `<=` instead of `<` in `if seconds < 60 {`"
+    ]
+  },
   "summary_unbacked": [
     "tests/guide.rs"
   ],

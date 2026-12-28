@@ -63,7 +63,7 @@ ork skill list [--repo]                    each agent: on this machine?, the ski
 ork ask "QUESTION" [--path FILE]… [--role NAME] [--lines N]
                                            a one-shot, read-only answer; without --path, ork finds the code itself
 ork run [ORDER.json | -] [--goal "…"] [--context "…"] [--path FILE]… [--scope GLOB]… [--check "CMD"]…
-        [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
+        [--covers FILE]… [--readonly] [--role NAME]… [--kind KIND] [--max-turns N] [--max-repairs N] [--max-minutes N]
         [--max-total-tokens N] [--max-cost DOLLARS] [--escalate] [--base head|worktree|JOB] [--detach] [--wait [--timeout S]]
                                            run one order: worktree, grunt loop, checks, report (flags override the file)
 ork jobs                                   every job, newest first
@@ -593,6 +593,13 @@ the root. `--scope` globs and an order file's `paths` are always relative to the
   is a problem with the order: refused before any job or model request. So is one whose project isn't in the repo's root, where checks run
   (v0.9.7): `cargo test` with the only `Cargo.toml` in `server/` needs `--manifest-path server/Cargo.toml`; `npm` takes `--prefix`,
   `pnpm` `--dir`, `yarn` `--cwd`, `go` `-C`.
+- **`covers`** (v1.0, `--covers FILE`): the files that the order's tests are for. A test that passes says little by itself, so once the checks pass, ork puts small mistakes into
+  those files, one at a time, and runs the order's tests: `<=` for `<`, `&&` for `||`, `true` for `false`, a number that's one off, another word.
+  - Each should make a test fail. When some don't, the model hears which, once, and gets up to eight turns more to add to its tests; then only those are tried again. What's still not noticed is in the report. It never
+    fails a job: some mistakes make no difference that a test could see. If the work no longer passes after that second go, the job keeps what had passed.
+  - At most 12 in a file and 24 in an order, the same every time, and no new one after four minutes. One that doesn't build counts as neither. The order needs a check that runs tests; its linters and type checks aren't asked.
+  - They're only ever in a throwaway worktree of the job's own commit (`.ork/baseline/`), never in the job's.
+  - Rust, TypeScript, JavaScript, Python, Go, Java, Kotlin, C#, C, C++, Swift, Dart, PHP, Ruby, Scala, Elixir. In a file of any other kind there's nothing to try.
 - **`mode: readonly`** removes every writing tool. Use it for investigations ("find every place
   that…"): the answer comes back in the summary.
 - **`draft`** (v0.7): a read-only order whose answer is a plan, set by `ork plan draft`.
@@ -652,6 +659,8 @@ Aim for under ~400 tokens: this is what the chief reads instead of the work.
   tools; a command it runs, or a check, may make or change others (a coverage file, a lock file). They're in the
   commit, since a check may have passed because of them: look at them before you apply. For a plan, `ork plan wait` says them at
   the end (`data.outside_scope`: per order).
+- `covers` (v1.0, only when the order has `covers`): `tried`, `noticed`, and `unnoticed`, one line each: `src/tags.ts:12: `<=` instead of `<` in …`.
+  `ork run`, `ork status JOB` and, for all its orders together, `ork plan wait` say it too (`data.covers`, with `unnoticed` per order).
 - `summary_unbacked` (left out when empty): the plain files in the order's `write_scope` that
   the summary names, by whole path or by file name alone, but that did not change (`src/x/mod.rs` doesn't name another
   `mod.rs`). Write orders only; it changes no status or exit code. `ork run` and `ork status JOB` print one line per
@@ -892,7 +901,7 @@ with `--detach` it starts the plan's own process (`ork __plan ID`) and returns a
   `average` (`job_s / wall_s`) and `share_3` (the share of `wall_s` with three or more jobs running).
   `ork plan status`, `wait` and `run` say it in a line: `5 orders in 14.0 min · 31.2 min of work · 2.2 at
   once · 3 or more for 52%`.
-- **The report.** `ork plan report ID` prints Markdown for a pull request or a log: `## What it does` (the
+- **The report.** `ork plan report ID` prints Markdown for a pull request or a log, with whether the tests notice mistakes when orders have `covers`: `## What it does` (the
   first line of each order that landed, and which ones aren't in it), `## What the
   reviews found` (each finding, with its test and its fix, or why there's none), `## Still open` (what the
   jobs that landed asked) and `## What it took` (a table by model: jobs, work, orders at the first try,

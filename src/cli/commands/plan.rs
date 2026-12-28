@@ -1051,6 +1051,9 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
     }
     // What the orders' commands left outside their scopes is on the plan's branch: said here, before someone applies it.
     let mut outside = serde_json::Map::new();
+    // And whether their tests notice mistakes: what's not noticed is worth more of someone's time than the tests are.
+    let mut covers = crate::mistakes::Covers::default();
+    let mut missed = serde_json::Map::new();
     for o in state
         .orders
         .iter()
@@ -1058,13 +1061,21 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
     {
         let last = o.job.as_ref().and_then(|job| jobs.last_rung(job).ok());
         let report = last.and_then(|(last, _)| jobs.load_report(&last).ok().flatten());
-        let files = report
-            .map(|report| report.outside_scope)
-            .unwrap_or_default();
+        let Some(report) = report else { continue };
+        let files = report.outside_scope;
         if !files.is_empty() {
             ctx.say(&format!("  {} {}", o.id, super::jobs::outside_line(&files)));
             outside.insert(o.id.clone(), json!(files));
         }
+        if let Some(tests) = report.covers {
+            if !tests.unnoticed.is_empty() {
+                missed.insert(o.id.clone(), json!(tests.unnoticed));
+            }
+            covers.add(tests);
+        }
+    }
+    if covers.tried > 0 {
+        ctx.say(&super::jobs::covers_line(&covers));
     }
     let mut parts = None;
     if state.status == PlanStatus::Done {
@@ -1107,6 +1118,12 @@ async fn ended(ctx: &CliContext, git: &Git, root: &Path, state: &PlanState) -> C
         }
         if !outside.is_empty() {
             data.insert("outside_scope".into(), json!(outside));
+        }
+        if covers.tried > 0 {
+            data.insert(
+                "covers".into(),
+                json!({ "tried": covers.tried, "noticed": covers.noticed, "unnoticed": missed }),
+            );
         }
     }
     result

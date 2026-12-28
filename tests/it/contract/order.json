@@ -10,6 +10,9 @@
   "checks": [
     "cargo test --test time"
   ],
+  "covers": [
+    "src/time.rs"
+  ],
   "mode": "write",
   "max_turns": 30,
   "max_repairs": 1,

@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 
+use crate::mistakes::Covers;
 use crate::orders::{JobStatus, Report, TokenCount};
 use crate::plans::{FindingProof, OrderState, OrderStatus, Plan, PlanState, PlanWidth};
 use crate::review::Finding;
@@ -16,6 +17,9 @@ pub struct PlanReport {
     pub status: String,
     pub branch: String,
     pub orders: Vec<OrderReport>,
+    /// Whether the tests notice small mistakes in the code they're for, over the orders that landed (v1.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers: Option<Covers>,
     pub findings: Vec<FindingReport>,
     /// Orders whose review gave no answer.
     pub unreviewed: Vec<String>,
@@ -87,6 +91,7 @@ pub fn build(
                 .is_some_and(|r| r.status == JobStatus::Passed && r.repairs_used == 0)
     };
     let mut open_questions: Vec<String> = Vec::new();
+    let mut covers = Covers::default();
     let mut orders = Vec::new();
     for order in &state.orders {
         let job = last(order);
@@ -96,6 +101,9 @@ pub fn build(
                 if !open_questions.contains(question) {
                     open_questions.push(question.clone());
                 }
+            }
+            if let Some(tests) = report.as_ref().and_then(|report| report.covers.clone()) {
+                covers.add(tests);
             }
         }
         let planned = plan.orders.iter().find(|o| o.id == order.id);
@@ -159,6 +167,7 @@ pub fn build(
         status: state.status.as_str().to_string(),
         branch: state.branch.clone(),
         orders,
+        covers: (covers.tried > 0).then_some(covers),
         findings: state.findings.iter().enumerate().map(found).collect(),
         unreviewed: state.unreviewed.clone(),
         assumed: Vec::new(),
@@ -180,6 +189,20 @@ pub fn markdown(report: &PlanReport) -> String {
     let not: Vec<String> = not.map(|o| format!("{} ({})", o.id, o.status)).collect();
     if !not.is_empty() {
         out.extend([String::new(), format!("Not in it: {}.", not.join(", "))]);
+    }
+    if let Some(covers) = &report.covers {
+        out.extend([
+            String::new(),
+            format!(
+                "Do the tests notice a mistake? {} small ones were put into the code they're for, one at a time: {} made a test \
+                 fail.{}",
+                covers.tried,
+                covers.noticed,
+                if covers.unnoticed.is_empty() { "" } else { " Not noticed:" }
+            ),
+        ]);
+        let unnoticed = covers.unnoticed.iter();
+        out.extend(unnoticed.map(|one| format!("- {}", squash(one))));
     }
     if !report.findings.is_empty() || !report.unreviewed.is_empty() {
         out.extend(["", "## What the reviews found", ""].map(String::from));

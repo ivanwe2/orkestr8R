@@ -12,8 +12,7 @@ Notes you kept about ork may be older than it is. This is 0.9.10:
 - "no model was asked: …": the tests can't pass in a job's folder yet. Do what it says; `ork doctor --try` tries again.
 - New names, the old ones still work: `ork plan merge ID ORDER` (`retry --fixed`, `--same-job`), `ork plan resume ID`
   (`run --resume`), `auto_retries` (`recover`), `max_total_tokens` (`max_tokens`). A config needs no role called `grunt`.
-- Since 0.9.5: `ork plan draft --from notes.md --run` goes from your notes to a running plan in minutes; `max_parallel` in it
-  limits the orders at once; `ork drain SERVER --now` gives a server back while jobs run, `ork move JOB` one job.
+- New: `each`, one order for many files, and `covers`, whether tests notice mistakes ("Wide work", below).
 
 ## When to delegate
 
@@ -32,6 +31,30 @@ The checks prove only what the tests test. Name the edge cases you care about in
 for tests of them), then still read the diff: a model's code can pass its own tests and be wrong.
 Say the repo's conventions too, e.g. "run `cargo fmt` before you call finish" when a check is
 `cargo fmt --check`.
+
+## Wide work
+
+The same work for many files (tests for twelve modules, one change in thirty places) is where ork saves most, **if you don't
+do the reading**. Look at one of the files and at one test like those you want, not at the others: the models that do the work read
+them. Then one plan with one order:
+
+```toml
+[[orders]]
+id = "tests"
+kind = "test"
+each = ["shop/prices.py", { file = "shop/api/__init__.py", name = "api" }]
+goal = "Write tests/test_{each.name}.py for {each.file}: every public function, edge cases included."
+context = "In the style of tests/test_dates.py. A bug you find: leave the code as it is and put it into open_questions."
+paths = ["{each.file}", "tests/test_dates.py"]
+write_scope = ["tests/test_{each.name}.py"]
+checks = ["pytest tests/test_{each.name}.py"]
+covers = ["{each.file}"]
+```
+
+`covers`: once an order's checks pass, ork puts small mistakes into that file, one at a time, and the tests have to notice. The model
+hears which ones they miss and adds to them. `ork plan wait ID` says at the end how many were noticed, and names the others: look at
+those, and at two or three of the files. It's a better proof than reading every test, and you needn't break the code yourself.
+`ork plan report ID` has the bugs they found, under "Still open", and the text for a pull request.
 
 ## With the MCP tools
 
@@ -90,11 +113,7 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
   "context": "Use the existing Page<T> type; page numbers start at 1",
   "paths": ["src/Orders/OrderQuery.cs"],
   "write_scope": ["src/Orders/**", "tests/Orders/**"],
-  "checks": ["dotnet test tests/Orders"],
-  "mode": "write",
-  "max_turns": 40,
-  "max_repairs": 2,
-  "max_minutes": 20
+  "checks": ["dotnet test tests/Orders"]
 }
 ```
 
@@ -127,27 +146,20 @@ to `ork run - --json`: no quoting trouble with long goals (PowerShell), and no t
 - `--base JOB`: build on another job's work (the next step of a change, before the first is
   applied). Apply them in order: the parent first. Left out, a job starts from your working tree
   when it has uncommitted changes, else from HEAD (`--base head` to leave them out).
-- `--escalate` (`"escalate": true`): when the job fails its checks or gives up, ork starts it again,
-  fresh from the same base, on the role's `escalate_to` in the config, once by default (`defaults.max_escalations`), with
-  a note on how the attempt ended. Wait on the id you got: `ork wait` follows the climb and returns the last job's result, with
-  `data.escalated`. With a `routing.pool`, a role with no `escalate_to` climbs to a stronger model
-  from the pool (a step up in strength, not its same-strength cloud twin). Use it for orders worth a paid retry; it never climbs on `error`,
-  nor when its change made no difference to the failing check (`failing_alike`: it fails on the
-  base commit the same way; look at the environment or the check).
+- `--covers FILE` (`"covers"`): for an order that writes tests, the code they're for ("Wide work", above).
+- `--escalate` (`"escalate": true`): when the job fails its checks or gives up, ork starts it again, fresh, on a stronger model (the
+  role's `escalate_to`, else one from `routing.pool`), once by default. Wait on the id you got: `ork wait` follows it. Not on
+  `error`, nor when its change made no difference to the failing check (`failing_alike`: look at the environment or the check).
 - Limits: `max_turns` 40, `max_repairs` 2, `max_minutes` 20 unless the config or the order says
   otherwise. `max_total_tokens` (`--max-total-tokens N`): a token budget, in + out over every request; at 80%
   the model is told to finish, at the budget it stops (`gave_up`, `max_total_tokens`). Worth setting on
   paid roles. `max_cost` (`--max-cost DOLLARS`): a budget in dollars, from the cost the server
   reports per request; better than tokens for paid roles, where cached input is cheap. A role can
   set its own (`roles.<name>.max_cost`); the order's wins.
-- **In a sandbox** (`sandbox` in the config; `ork doctor` shows it, and so does the `sandbox` event
-  after `start`): the model's commands and the checks can write only in the worktree, its temp dir
-  and its build cache, so don't ask for anything that writes elsewhere (a global install, a file
-  in your home). With `sandbox.network: false` they have no network (on Linux not even
-  localhost): a check that downloads or starts a server needs it on. In `docker` mode they run in
-  the image, with its programs, not yours (`ork run` doesn't look for them on your PATH); on
-  Windows the worktree is `/work/repo` in there, so paths in their output look like that;
-  dependencies come from `worktree.setup`, which has the network.
+- **In a sandbox** (`ork doctor` shows it): the model's commands and the checks can write only in the worktree, its temp dir
+  and its build cache, so don't ask for a global install or a file in your home. With `sandbox.network: false` a check that
+  downloads or starts a server fails. In `docker` mode they run in the image, with its programs, not yours; dependencies come
+  from `worktree.setup`, which has the network.
 
 ## Running it
 
@@ -164,17 +176,13 @@ A run takes minutes, often 5–20. Run it in the background and keep working:
    going: run it again. If your shell tool can run a command in the background and tell you when it
    ends, run `ork wait JOB --json` that way instead, with no timeout.
 
-Several orders can run at once: start each with `--detach`. Jobs on the same server take turns
-(a local server runs one at a time unless its `max_concurrent` says more), so `queued` can last a
-while; jobs on different servers (a local and a cloud role) run side by side. `ork wait A B --json`
-waits for all of them (`data.jobs`, the worst exit code); `--any` returns the first to end, with
-`data.waiting` for the rest. Orders that touch the same files conflict when applied: give them
-separate scopes, or build the second on the first with `--base JOB`.
+Several orders can run at once: start each with `--detach`. Jobs on the same server take turns (a local one runs one at a time
+unless its `max_concurrent` says more), so `queued` can last a while. `ork wait A B --json` waits for all of them (`data.jobs`, the
+worst exit code); `--any` returns the first to end, with `data.waiting` for the rest. Orders that touch the same files conflict
+when applied: give them separate scopes, or build the second on the first with `--base JOB`.
 
-`ork status JOB --json` gives the same result without waiting. If the process running a job was
-killed (a closed terminal, a crash), `status` says `error` with a reason that starts `ork stopped`
-after 90 seconds without its heartbeat: `ork discard` it. `ork cancel JOB` stops a job you no
-longer want.
+`ork status JOB --json` gives the same result without waiting. If the process running a job was killed, it says `error` after 90
+seconds, with a reason that starts `ork stopped`: `ork discard` it. `ork cancel JOB` stops a job you no longer want.
 
 ## Reading the result
 
@@ -189,6 +197,7 @@ The `result` line carries the `report`:
 - `open_questions`: what the model needed to know; `reason`: why it stopped, when it didn't pass
 - `refused_writes`: files it tried to change outside its `write_scope`; it was refused, and told so
 - `outside_scope`: files in its change that a command it ran made or changed, outside its `write_scope`: look at them first
+- `covers`: how many small mistakes its tests noticed (`tried`, `noticed`), and those they didn't (`unnoticed`)
 - `summary_unbacked`: files its summary names that it could have changed and didn't: maybe a false claim
 
 Read the report. Look at the diff only if the status isn't `passed`, or the change is risky.
@@ -246,10 +255,8 @@ Read the report. Look at the diff only if the status isn't `passed`, or the chan
 - `ork stats [--by role] [--kind KIND]`: which model does which kind of order well (first-try and
   pass rates, applied, time, tokens, cost); `~` marks too few jobs to trust. Below it, the tokens
   each model has used in all, asks included, local and cloud apart.
-- `ork tui` (and `ork` alone): a live view for people (not for you): jobs, tokens and speed per model. Use
-  `ork status JOB --json` instead. `ork serve [--port N]`: the war room, the same as a web page, for
-  people too. Tell yours about it when they want to watch a plan or act on it from a phone. Its link
-  is a key: never put it in a file or a message to anyone else.
+- `ork tui` (and `ork` alone) and `ork serve`, the same as a web page: live views for people, not for you. Tell yours about
+  them when they want to watch a plan, or act on it from a phone. The page's link is a key: never put it in a file or a message to anyone else.
 
 ## Plans
 
@@ -299,9 +306,7 @@ A plan you write yourself (`ork plan check FILE` finds every problem, `ork plan 
   merged and say what's wrong (step 4). It holds nothing up. `{ "prove": false }`: only say it.
 - Say a thing once: the plan's `context` goes before every order's own, and `defaults` fills in the
   fields an order leaves out (an order's own value wins). A plan file may be TOML too.
-- **The same work for many files is one order:** `"each": ["src/a.ts", "src/b.ts"]`, with `{each.file}` and `{each.name}` in its
-  goal, `write_scope` and `checks`; `{ "file": …, "name": …, "context": … }` for one that needs a word of its own. Look at one of the
-  files, not at all: the models that do the work read them.
+- The same work for many files is one order with `each` ("Wide work", above).
 
 Then `ork plan run PLAN.json --detach`, and on from step 3. `ork plan wait ID --change` returns at each merge, for when you
 have something to do there; `ork plan status ID --findings` says the findings again.
@@ -382,14 +387,9 @@ conversation.
   hands in places; ork checks each one and prints the lines itself from the disk, numbered, up to
   `--lines N` (400) in all.
 - `ork guide`: this text. `ork eval --role A --role B`: people rank models with the repo's `eval/` suite.
-- `ork mcp`: the same commands as MCP tools (`ork_delegate`, `ork_wait`, `ork_result`, `ork_apply`,
-  `ork_discard`, `ork_ask`, `ork_answer`, `ork_verify`, `ork_review`, and for plans `ork_plan` and
-  `ork_plan_act`: the job tools take a plan id too), for agents that work through tools; people
-  register it once (`ork init --agent claude`, or codex, gemini, antigravity, opencode). A client with MCP Tasks
-  (Claude Code) gets a task for `ork_delegate` that completes with the result: no `ork_wait` loop
-  needed. `ork_wait` returns within 50 s (600 for Claude Code): call it again while
-  `data.timed_out`. For a plan, `until: "change"` returns as soon as something happened;
-  `ork_result` with no job lists everything that's open.
+- `ork mcp`: the same commands as MCP tools ("With the MCP tools", above; the job tools take a plan id too), which people
+  register once (`ork init --agent claude`, or codex, gemini, antigravity, opencode). `ork_wait` on a plan with
+  `until: "change"` returns as soon as something happened; `ork_result` with no job lists everything that's open.
 - `ork skill install AGENT`: people install the orkestr8r skill (the short form of this guide) with it, once. `ork license`: whose work is in ork.
 
 ## Exit codes

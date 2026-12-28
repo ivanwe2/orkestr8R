@@ -38,6 +38,7 @@ mod keys;
 mod licences;
 mod mcp;
 mod merge;
+mod mistakes;
 mod model;
 mod notify;
 mod openrouter;
