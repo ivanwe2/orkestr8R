@@ -347,7 +347,7 @@ fn write<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
     // Written next to it, then renamed: a reader never sees half a file.
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
-    std::fs::rename(&tmp, path)?;
+    crate::jobs::replace(&tmp, path)?;
     Ok(())
 }
 

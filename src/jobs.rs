@@ -651,6 +651,25 @@ pub fn known_repos(state_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Renames `new` over `path`. Windows refuses that while anyone has the old file open, if only to read it: another `ork`,
+/// a virus scanner. That's over in a moment, so it's tried again for two seconds: a job was lost for one bad moment, with
+/// eleven others reading its state.
+pub(crate) fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
+    let refused = |done: &std::io::Result<()>| {
+        let refused = |err: &std::io::Error| err.kind() == std::io::ErrorKind::PermissionDenied;
+        cfg!(windows) && done.as_ref().is_err_and(refused)
+    };
+    let mut done = std::fs::rename(new, path);
+    for _ in 0..100 {
+        if !refused(&done) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        done = std::fs::rename(new, path);
+    }
+    done
+}
+
 /// Writes the whole file or nothing: into `<file>.tmp`, then a rename over the old one (atomic on
 /// one filesystem). A crash mid-write leaves the old file whole and a stray `.tmp` behind.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
@@ -658,7 +677,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    replace(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
 }
 
